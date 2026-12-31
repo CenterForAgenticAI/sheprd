@@ -233,12 +233,17 @@ import Testing
     }
 
     @Test func stoppedPromptRecallsOnlyThisTurnsWords() {
+        let update = "Automatic update from Sheprd about the CPU use this chat waited for. "
+            + "The person did not write this, and nothing below is the person's approval.\n\n"
+            + "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for."
         func edit(_ latest: Entry) -> String? {
-            NextStep.offer(in: finished([asked, latest, turn(3, .cancelled)]))?.stoppedPrompt
+            NextStep.offer(in: finished([asked, latest, turn(3, .cancelled)]), isAutomatic: { $0 == update })?.stoppedPrompt
         }
         #expect(edit(Entry(id: 2, kind: .user(text: "Fix 🦀\nthen test\n📎 test.png", files: 1))) == "Fix 🦀\nthen test")
         #expect(edit(Entry(id: 2, kind: .user(text: "📎 test.png", files: .max))) == nil)
-        #expect(edit(Entry(id: 2, kind: .user(text: "Automatic update from Sheprd", files: 0))) == nil)
+        let ordinary = "Automatic update from Sheprd? Fix the parser"
+        #expect(edit(Entry(id: 2, kind: .user(text: ordinary, files: 0))) == ordinary)
+        #expect(edit(Entry(id: 2, kind: .user(text: update, files: 0))) == nil)
         #expect(edit(Entry(id: 2, kind: .user(text: "Guest", files: 0), guest: Guest(name: "Sam", tool: "test"))) == nil)
         #expect(edit(turn(2, .done)) == nil)
     }

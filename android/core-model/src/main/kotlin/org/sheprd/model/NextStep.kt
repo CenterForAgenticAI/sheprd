@@ -314,6 +314,8 @@ data class NextStep(
             hidden: Set<String> = emptySet(),
             shortcuts: TextShortcuts = TextShortcuts(),
             limit: Int = MAX_SUGGESTIONS,
+            // The composer supplies the fleet library's full update reader.
+            isAutomatic: (String) -> Boolean = { false },
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
@@ -321,7 +323,8 @@ data class NextStep(
                 val entry = transcript.entries[index]
                 if (!waits || entry.id == dismissedEntry) return null
                 if (entry.kind is EntryKind.TurnEntry) {
-                    return NextStep(entry.id, listOf(CONTINUING), stoppedPrompt(transcript.entries, index))
+                    val prompt = stoppedPrompt(transcript.entries, index)?.takeUnless(isAutomatic)
+                    return NextStep(entry.id, listOf(CONTINUING), prompt)
                 }
                 return if (transcript.queued.isEmpty()) NextStep(entry.id, listOf(CONTINUING)) else null
             }
@@ -358,7 +361,7 @@ data class NextStep(
                 when (val kind = entries[index].kind) {
                     is EntryKind.User -> {
                         val text = kind.text
-                        if (kind.guest != null || AutomaticUpdate.mayBe(text)) return null
+                        if (kind.guest != null) return null
                         var length = text.length
                         for (file in 0 until kind.files) {
                             val line = text.lastIndexOf('\n', length - 1) + 1

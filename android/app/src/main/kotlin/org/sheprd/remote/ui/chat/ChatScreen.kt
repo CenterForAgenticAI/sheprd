@@ -345,6 +345,7 @@ fun ChatScreen(
         NextStep.shown(
             transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext?.entry,
             live = liveSteps, hidden = dismissedNext?.hints.orEmpty(), shortcuts = settings.shortcuts,
+            isAutomatic = { AutomaticUpdates.of(it) != null },
         )
     }
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.

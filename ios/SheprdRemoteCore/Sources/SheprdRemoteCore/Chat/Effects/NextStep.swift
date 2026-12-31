@@ -318,7 +318,8 @@ public enum NextStep {
     /// the conversation, it is `continuing` alone, as on the computer.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
-        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered
+        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered,
+        isAutomatic: (String) -> Bool = { _ in false }
     ) -> Offer? {
         guard transcript.status == .idle, transcript.turn == nil, !transcript.readOnly,
               transcript.permissions.isEmpty, transcript.queued.allSatisfy(\.held)
@@ -338,7 +339,9 @@ public enum NextStep {
                 return Offer(entry: entry.id, texts: next)
             case let .turn(summary) where summary.end == .cancelled:
                 guard entry.id != dismissed else { return nil }
-                return Offer(entry: entry.id, texts: [continuing], stoppedPrompt: stoppedPrompt(in: transcript.entries[..<index]))
+                // The composer supplies the fleet library's full update reader.
+                let prompt = stoppedPrompt(in: transcript.entries[..<index])
+                return Offer(entry: entry.id, texts: [continuing], stoppedPrompt: prompt.flatMap { isAutomatic($0) ? nil : $0 })
             case let .notice(notice):
                 guard let agent = tookOver(notice) else { continue }
                 // One to another agent, since switched away from, is not
@@ -358,7 +361,7 @@ public enum NextStep {
         for entry in entries.reversed() {
             switch entry.kind {
             case let .user(text, files):
-                guard entry.guest == nil, !text.hasPrefix("Automatic update from Sheprd") else { return nil }
+                guard entry.guest == nil else { return nil }
                 var words = text[...]
                 for _ in 0..<max(0, files) {
                     guard let end = words.lastIndex(of: "\n") else {

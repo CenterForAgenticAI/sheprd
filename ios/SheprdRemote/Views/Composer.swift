@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import PhotosUI
 import SwiftUI
@@ -184,7 +185,8 @@ struct Composer: View {
               pictures.isEmpty, contexts.isEmpty, !dictation.active, !composing, !saving else { return nil }
         return NextStep.offer(
             in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
-            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered
+            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered,
+            isAutomatic: { AutomaticUpdate.of($0) != nil }
         )
     }
 

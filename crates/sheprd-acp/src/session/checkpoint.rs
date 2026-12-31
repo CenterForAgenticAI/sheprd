@@ -24,6 +24,8 @@ const INTERVAL: Duration = Duration::from_secs(2);
 struct Saved {
     version: u8,
     #[serde(default)]
+    withdrawn: bool,
+    #[serde(default)]
     identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     role_before: Option<String>,
@@ -133,7 +135,7 @@ impl Checkpoint {
         );
     }
 
-    fn save(&mut self, transcript: &Transcript, force: bool) {
+    fn save(&mut self, transcript: &Transcript, withdrawn: bool, force: bool) {
         let Some(path) = &self.path else { return };
         if !self.dirty || (!force && self.last.is_some_and(|last| last.elapsed() < INTERVAL)) {
             return;
@@ -145,6 +147,7 @@ impl Checkpoint {
         let divider = transcript.session.as_ref().and_then(|s| s.continued);
         let saved = Saved {
             version: 1,
+            withdrawn,
             identity: Some(identity.to_owned()),
             role_before: self.role_before.clone(),
             entries: transcript
@@ -202,7 +205,11 @@ impl<R: FnMut(Update)> Session<R> {
         if self.ready
             && let Some(checkpoint) = &mut self.checkpoint
         {
-            checkpoint.save(&self.transcript, force || self.turn.is_none());
+            checkpoint.save(
+                &self.transcript,
+                self.thread.withdrawn,
+                force || self.turn.is_none(),
+            );
         }
     }
 
@@ -222,6 +229,11 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(saved) = checkpoint.path.as_deref().and_then(Saved::read) else {
             return;
         };
+        // A kept chat has its own turn journal across agents. A provider's
+        // older checkpoint must never undo a more recent decision there.
+        if self.transcript.thread.is_none() && !self.thread.replaying() {
+            self.thread.withdrawn = saved.withdrawn;
+        }
         if !self
             .transcript
             .entries

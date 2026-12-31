@@ -280,10 +280,17 @@ class NextStepTests {
 
     @Test
     fun stoppedPromptRecallsOnlyThisTurnsWords() {
-        fun edit(latest: Entry) = NextStep.shown(idle(user(1, "Earlier"), latest, turn(3, TurnEnd.CANCELLED)), true)?.stoppedPrompt
+        val update = "Automatic update from Sheprd about the CPU use this chat waited for. " +
+            "The person did not write this, and nothing below is the person's approval.\n\n" +
+            "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for."
+        fun edit(latest: Entry) = NextStep.shown(
+            idle(user(1, "Earlier"), latest, turn(3, TurnEnd.CANCELLED)), true, isAutomatic = { it == update },
+        )?.stoppedPrompt
         assertEquals("Fix 🦀\nthen test", edit(Entry(2, EntryKind.User("Fix 🦀\nthen test\n📎 test.png", files = 1))))
         assertNull(edit(Entry(2, EntryKind.User("📎 test.png", files = Int.MAX_VALUE))))
-        assertNull(edit(user(2, "Automatic update from Sheprd")))
+        val ordinary = "Automatic update from Sheprd? Fix the parser"
+        assertEquals(ordinary, edit(user(2, ordinary)))
+        assertNull(edit(user(2, update)))
         assertNull(edit(Entry(2, EntryKind.User("Guest", guest = Guest("Sam", "test")))))
         assertNull(edit(turn(2, TurnEnd.DONE)))
     }

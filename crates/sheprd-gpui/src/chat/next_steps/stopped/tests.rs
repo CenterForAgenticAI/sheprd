@@ -56,7 +56,14 @@ fn never_fall_back_to_an_unrelated_message() {
     }
     for other in [
         guest,
-        user(2, "Automatic update from Sheprd about pull requests", 0),
+        user(
+            2,
+            &format!(
+                "{}\n\nCPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for.",
+                Automatic::Cpu.header()
+            ),
+            0,
+        ),
         user(2, "📎 test.png", usize::MAX),
         turn(2, TurnEnd::Done),
     ] {
@@ -64,4 +71,12 @@ fn never_fall_back_to_an_unrelated_message() {
         chat.entries = vec![user(1, "Earlier", 0), other, turn(3, TurnEnd::Cancelled)];
         assert_eq!(prompt(&chat, EntryId(3)), None);
     }
+}
+
+#[test]
+fn an_update_prefix_in_an_ordinary_prompt_does_not_hide_edit() {
+    let text = "Automatic update from Sheprd? Fix the parser";
+    let mut chat = Transcript::new("Claude");
+    chat.entries = vec![user(1, text, 0), turn(2, TurnEnd::Cancelled)];
+    assert_eq!(prompt(&chat, EntryId(2)), Some(text));
 }

@@ -64,3 +64,25 @@ fn only_a_loaded_session_gets_its_saved_conversation_and_never_double_replays_it
         assert!(h.transcript().queued.is_empty());
     }
 }
+
+#[test]
+fn a_checkpoint_without_a_thread_restores_a_confirmed_stop_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = started(dir.path(), false);
+    let id = h.last_request("session/new")["id"].as_i64().unwrap();
+    h.respond(id, json!({"sessionId":"s1"}));
+    let turn = prompt(&mut h, 1, "withdraw this");
+    h.command(1, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    drop(h);
+
+    for pending in [true, false] {
+        let mut h = started(dir.path(), true);
+        let load = h.last_request("session/load")["id"].as_i64().unwrap();
+        h.respond(load, json!({}));
+        let agent = h.agent.clone();
+        let (turn, blocks) = super::threads::sent_prompt(&mut h, &agent, "Commit");
+        assert_eq!(blocks[0].contains("cancelled request"), pending);
+        h.respond(turn, json!({"stopReason":"end_turn"}));
+    }
+}

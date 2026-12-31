@@ -339,3 +339,40 @@ fn restart_with_budget_holds_pending_until_explicit_send() {
     h.command(1, Command::SendNow { id: next });
     assert_eq!(*h.prompts.borrow(), ["later"]);
 }
+
+#[test]
+fn a_confirmed_stop_survives_reopening_until_the_agent_accepts_the_follow_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "withdraw this");
+    h.command(1, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    drop(h);
+
+    for end in ["refusal", "end_turn"] {
+        let mut h = kept(dir.path(), id, Some("s1"));
+        let agent = h.agent.clone();
+        let (turn, blocks) = sent_prompt(&mut h, &agent, "Commit");
+        assert!(blocks[0].contains("cancelled request"));
+        assert_eq!(blocks[1], "Commit");
+        h.respond(turn, json!({"stopReason":end}));
+    }
+    let mut h = kept(dir.path(), id, Some("s1"));
+    let agent = h.agent.clone();
+    assert_eq!(sent_prompt(&mut h, &agent, "next").1, ["next"]);
+}
+
+#[test]
+fn a_provider_interruption_is_not_a_withdrawal_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "still wanted");
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    drop(h);
+
+    let mut h = kept(dir.path(), id, Some("s1"));
+    let agent = h.agent.clone();
+    assert_eq!(sent_prompt(&mut h, &agent, "Commit").1, ["Commit"]);
+}

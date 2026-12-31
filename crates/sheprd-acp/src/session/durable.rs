@@ -60,6 +60,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.journal.store = Some(Box::new(store));
         match loaded {
             Ok(Some(state)) => {
+                self.thread.withdrawn = state.withdrawn;
                 self.journal.accepted = state.accepted;
                 for saved in state.active.into_iter().chain(state.waiting) {
                     let mut row = saved.row;
@@ -141,6 +142,7 @@ impl<R: FnMut(Update)> Session<R> {
         Snapshot {
             version: 1,
             thread,
+            withdrawn: self.thread.withdrawn,
             active,
             waiting: waiting
                 .iter()

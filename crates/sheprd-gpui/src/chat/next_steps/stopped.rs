@@ -18,7 +18,7 @@ pub(crate) fn prompt(transcript: &Transcript, entry: EntryId) -> Option<&str> {
                 ..
             } => {
                 let text = assist::typed(text, *files);
-                return (!text.trim().is_empty() && !Automatic::titled(text)).then_some(text);
+                return (!text.trim().is_empty() && Automatic::of(text).is_none()).then_some(text);
             }
             EntryKind::Turn(_) | EntryKind::Handoff(_) | EntryKind::User { .. } => return None,
             _ => {}
