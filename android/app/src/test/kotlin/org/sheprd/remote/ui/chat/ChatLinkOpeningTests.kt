@@ -1,6 +1,8 @@
 package org.sheprd.remote.ui.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.Computer
@@ -39,6 +41,30 @@ class ChatLinkOpeningTests {
             ),
         ),
     )
+
+    @Test
+    fun `copied chat references resolve across hosts by thread and never by a reused pane`() {
+        val id = "0123abcd-0123-4567-89ab-0123456789ab"
+        val chat = Home.ChatRow("a/b", "t1", "Fix]\n[login", summary = Home.Summary(threadId = id))
+        val home = home("a/b")
+        val source = machine("studio", 'd', home.copy(workspaces = listOf(home.workspaces.first().copy(chats = listOf(chat)))))
+        val text = ScreenLink.chatReference(chat, source.computer)
+        assertEquals("[Sheprd chat · Fix login · studio](sheprd://chat/a%2Fb?on=dddddddddddddddd&thread=$id)", text)
+        val desktop = "sheprd://chat/core:t7?on=ssh:studio&thread=$id"
+        val link = ScreenLink.parse(desktop)!!
+        val opened = ChatLinkOpening.Opens(AgentRoute.Chat(PaneKey("studio", "a/b"), chat.title))
+        assertEquals(opened, ChatLinkOpening.of(link, "mac", machines + source))
+        val mobile = ScreenLink.parse(text.substringAfter("](").dropLast(1))!!
+        assertEquals(opened, ChatLinkOpening.of(mobile, "mac", machines + source))
+        val twin = machine("twin", 'd', null)
+        assertTrue(ChatLinkOpening.of(mobile, "mac", machines + source + twin) is ChatLinkOpening.Refused)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines) is ChatLinkOpening.Refused)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + source + source) is ChatLinkOpening.Refused)
+        val wrong = ScreenLink.parse("sheprd://chat/p?on=bbbbbbbbbbbbbbbb&thread=$id")!!
+        assertTrue(ChatLinkOpening.of(wrong, "mac", machines + source) is ChatLinkOpening.Refused)
+        assertNull(ScreenLink.parse("$desktop&thread=$id"))
+        assertNull(ScreenLink.parse("sheprd://chat/p?on=local&thread=bad"))
+    }
 
     // "t7" is 0x74 0x37.
     private val machines = listOf(

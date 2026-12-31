@@ -151,6 +151,7 @@ impl SheprdWindow {
                     // watching a share are counted on its button.
                     row.children(self.render_chat_machine_control(chat, cx))
                         .children(self.render_chat_display_control(chat, cx))
+                        .children(self.chat_link_button(chat, cx))
                         .children(self.chat_share_button(
                             chat,
                             self.config.header_layout == HeaderLayout::OneRow,
@@ -158,6 +159,55 @@ impl SheprdWindow {
                         ))
                 })
                 .child(toggle),
+        )
+    }
+
+    pub(super) fn chat_link_button(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !chat.attached() || chat.target.existing.is_some() {
+            return None;
+        }
+        let target = chat.target.clone();
+        let label = fl!("chat-copy-link");
+        Some(
+            div()
+                .id("chat-copy-link")
+                .debug_selector(|| "chat-copy-link".into())
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .tooltip(self.chat_hint(label))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(22.))
+                .rounded(px(corners::CONTROL))
+                .cursor_pointer()
+                .hover(|button| button.bg(rgb(self.theme.active)))
+                .child(
+                    svg()
+                        .path("icons/link.svg")
+                        .size(px(13.))
+                        .text_color(rgb(self.theme.subtext())),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    use crate::window::{Flash, clipboard::write::write_item};
+                    cx.stop_propagation();
+                    let Some((_, text)) = this
+                        .chats
+                        .at(&target)
+                        .and_then(|chat| this.chat_reference(chat, cx))
+                    else {
+                        this.show_flash(Flash::warning(fl!("finder-link-gone")), cx);
+                        return;
+                    };
+                    write_item(ClipboardItem::new_string(text), cx);
+                    this.show_flash(Flash::success(fl!("chat-copy-link-done")), cx);
+                })),
         )
     }
 

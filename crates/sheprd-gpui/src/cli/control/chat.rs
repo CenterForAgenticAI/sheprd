@@ -15,6 +15,10 @@ pub enum ChatCommand {
     },
     /// The window's chat panes and how each shows.
     Status,
+    Link {
+        pane: Option<String>,
+        thread: Option<String>,
+    },
     /// Open a tab running a chat with `agent`, else the caller's own
     /// chat's agent with that chat's settings.
     New {
@@ -252,6 +256,20 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             });
         }
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
+        Some("link") => {
+            let pane = args.text_option("--pane")?;
+            let thread = args.text_option("--thread")?;
+            if pane.is_some() && thread.is_some() {
+                return Err(CliError::Conflicting("--pane", "--thread"));
+            }
+            if thread.as_ref().is_some_and(|id| {
+                id.parse::<sheprd_chat_protocol::thread::ThreadId>()
+                    .is_err()
+            }) {
+                return Err(CliError::InvalidValue("--thread"));
+            }
+            return Ok(ChatCommand::Link { pane, thread });
+        }
         Some("commands") => {
             return Ok(ChatCommand::Commands {
                 pane: args.text_option("--pane")?,

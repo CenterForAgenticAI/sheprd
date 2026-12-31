@@ -2,6 +2,27 @@ use super::*;
 use control::{ChatCommand, ControlCommand, Invocation, Switch};
 
 #[test]
+fn chat_link_takes_a_pane_or_a_thread() {
+    let id = sheprd_chat_protocol::thread::ThreadId::random().to_string();
+    assert_eq!(
+        command(&["chat", "link", "--thread", &id]),
+        ControlCommand::Chat(ChatCommand::Link {
+            pane: None,
+            thread: Some(id.clone())
+        })
+    );
+    assert_eq!(
+        command(&["chat", "link", "--pane", "core:t1"]),
+        ControlCommand::Chat(ChatCommand::Link {
+            pane: Some("core:t1".into()),
+            thread: None
+        })
+    );
+    assert!(parse(&["chat", "link", "--thread", "t1"]).is_err());
+    assert!(parse(&["chat", "link", "--thread", &id, "--pane", "p"]).is_err());
+}
+
+#[test]
 fn inbox_failover_requests_one_named_agent() {
     use sheprd_chat_protocol::{Agent, inbox::Action};
     assert!(matches!(

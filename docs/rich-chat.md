@@ -305,6 +305,27 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Copy a chat link
+
+In an ACP chat, choose **Copy chat link** (the chain icon beside **Share**
+on desktop, or in the toolbar or **More** menu on mobile). Paste it into
+another chat and add your question. For example, ask “Does this fix the
+issue in [Sheprd chat · Login timeout · Studio]?” with the pasted link.
+
+The clipboard holds a Markdown link with a title, computer name and
+host-scoped pane address. When the source reports its persistent thread ID,
+the link includes it too. That lets another device find the same conversation
+even when the two devices name the computer and pane differently. The
+destination needs a unique loaded match. A missing or ambiguous thread
+never falls back to another chat with the same pane ID. Older chats without
+a thread use the original client’s host and pane addressing.
+
+Copying a link shares no transcript or access grant. The receiving agent
+can identify the chat and look up its host and session with
+`sheprd chat link --thread UUID --json` where the desktop CLI is available.
+The SSH shim does not provide this lookup. Use **Share** to give a guest
+read access.
+
 ## Copy a prompt on a phone
 
 On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
@@ -1502,7 +1523,9 @@ agent has no chat), or `sheprd://term/PANE`, with Herdr's ids
 it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-something)
 is given does: a host's id in the desktop app, or on a phone the first 16 hex
 digits (or more) of a paired computer's certificate fingerprint. One that
-names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+names a computer not known there opens nothing. [Copied chat links](#copy-a-chat-link)
+also carry `&thread=UUID` when available, which lets a phone resolve a
+desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 For tmux, the phone matches the desktop's `core:tmux-UUID` to its own

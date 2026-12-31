@@ -13,6 +13,47 @@ public enum ScreenLink {
     /// The fewest hex digits of a fingerprint `on` names a computer by.
     public static let shortestComputer = 16
 
+    /// Plain Markdown also works when the composer and the agent are on
+    /// different computers. The title is data, never another link or line.
+    public static func chatReference(pane: String, title: String, computer: Computer, threadID: String?) -> String {
+        func label(_ text: String) -> String {
+            let plain = text.unicodeScalars.prefix(100).map { scalar -> String in
+                if CharacterSet.controlCharacters.contains(scalar) || "[]\\`<>".unicodeScalars.contains(scalar) { return " " }
+                return String(scalar)
+            }.joined()
+            return plain.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        var link = "sheprd://chat/\(ChatLink.pathSegment(pane))?on=\(computer.fingerprint.hex.prefix(shortestComputer))"
+        if let id = threadID.flatMap(UUID.init(uuidString:)) {
+            link += "&thread=\(id.uuidString.lowercased())"
+        }
+        return "[Sheprd chat · \(label(title)) · \(label(computer.name))](\(link))"
+    }
+
+    /// A copied thread can come from desktop, where neither the pane ID
+    /// nor the host ID is necessarily the one this phone lists.
+    public static func destination(
+        _ url: URL, own: String, among computers: [Computer],
+        chats: @autoclosure () -> [(thread: String?, device: String, pane: String)]
+    ) -> (screen: AgentScreen, device: String)? {
+        guard let screen = screen(url) else { return nil }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let threads = items.filter { $0.name == "thread" }
+        if threads.isEmpty {
+            guard let device = device(url, own: own, among: computers) else { return nil }
+            return (screen, device)
+        }
+        let hosts = items.filter { $0.name == "on" }
+        guard case .chat = screen, hosts.count == 1, let host = hosts[0].value, !host.isEmpty,
+              threads.count == 1, let value = threads[0].value, let id = UUID(uuidString: value)
+        else { return nil }
+        let matches = chats().filter { $0.thread.flatMap(UUID.init(uuidString:)) == id }
+        guard matches.count == 1, let match = matches.first,
+              computers.contains(where: { $0.device == match.device }) else { return nil }
+        if host.allSatisfy(\.isHexDigit), device(url, own: own, among: computers) != match.device { return nil }
+        return (.chat(pane: match.pane), match.device)
+    }
+
     /// The screen `url` names; `nil` for any other URL or kind.
     public static func screen(_ url: URL) -> AgentScreen? {
         guard url.scheme?.lowercased() == scheme,

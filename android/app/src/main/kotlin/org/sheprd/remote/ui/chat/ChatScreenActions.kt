@@ -1,9 +1,13 @@
 package org.sheprd.remote.ui.chat
 
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
@@ -16,10 +20,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ScreenLink
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.components.copyText
 import org.sheprd.remote.ui.design.Tokens
 
 internal data class ChatScreenMeta(
@@ -62,6 +68,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
 }
 
 internal fun ChatScreenMeta.barActions(
+    context: Context,
     showFilter: Boolean,
     promptsOnly: Boolean,
     showLiveMachine: Boolean,
@@ -70,6 +77,26 @@ internal fun ChatScreenMeta.barActions(
     toggleMachine: () -> Unit,
     toggleFilter: () -> Unit,
 ): List<ChatBarAction> = buildList {
+    if (item != null) {
+        val copy: () -> Unit = {
+            val text = ScreenLink.chatReference(item.chat, item.computer)
+            if (!copyText(context, "Chat link", text)) {
+                Toast.makeText(context, "Couldn’t copy chat link", Toast.LENGTH_SHORT).show()
+            } else if (Build.VERSION.SDK_INT < 33) {
+                Toast.makeText(context, "Chat link copied", Toast.LENGTH_SHORT).show()
+            }
+        }
+        add(
+            ChatBarAction(
+                label = "Copy chat link",
+                menuIcon = { Icon(Icons.Default.Link, contentDescription = null) },
+                toolbarButton = {
+                    IconButton(onClick = copy) { Icon(Icons.Default.Link, contentDescription = "Copy chat link") }
+                },
+                onClick = copy,
+            ),
+        )
+    }
     if (terminal != null) {
         add(
             ChatBarAction(

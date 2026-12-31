@@ -185,6 +185,17 @@ impl super::Chats {
         })
     }
 
+    /// A pane address can be reused on any host. Resolve a copied conversation
+    /// by its persistent identity, including chats set aside for room.
+    pub(crate) fn by_thread(&self, id: ThreadId) -> Option<&ChatPane> {
+        let mut matches = self
+            .all_panes()
+            .chain(self.resting.panes())
+            .filter(|chat| thread(chat) == Some(id));
+        let chat = matches.next()?;
+        matches.next().is_none().then_some(chat)
+    }
+
     /// The thread the chat at `endpoint` holds, once it told this window.
     pub(in crate::chat) fn thread_of(&self, endpoint: &EndpointId) -> Option<ThreadId> {
         self.all_panes()

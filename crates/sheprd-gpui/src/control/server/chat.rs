@@ -78,6 +78,43 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             Response::error(ErrorCode::Failed, "A move is answered by the parked server")
         }
         ChatOp::Role { pane, role } => roles::serve(&caller, pane, role, cx),
+        ChatOp::Link { pane, thread } => in_window(&caller, cx, |view, window, cx| {
+            let chat = if let Some(thread) = thread {
+                let Ok(id) = thread.parse() else {
+                    return Response::error(ErrorCode::InvalidRequest, "Invalid thread ID");
+                };
+                if pane.is_some() {
+                    return Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Choose either --pane or --thread",
+                    );
+                }
+                view.chats.by_thread(id)
+            } else {
+                let Some(key) = target_pane(&caller, pane, view, window, cx) else {
+                    return not_found("No chat pane");
+                };
+                let route =
+                    caller_endpoint(view, &caller).and_then(|index| view.chat_route_for(index));
+                view.chats.launching_chat_on(&key, route.as_ref())
+            };
+            let Some(chat) = chat.filter(|chat| chat.target.existing.is_none()) else {
+                return not_found("No unique loaded ACP chat matches");
+            };
+            let Some((host, reference)) = view.chat_reference(chat, cx) else {
+                return not_found("The chat is no longer on a connected host");
+            };
+            let transcript = chat.session.transcript();
+            Response::Chat {
+                reply: Reply::Link {
+                    reference,
+                    host,
+                    pane_id: chat.target.pane_id.clone(),
+                    thread_id: transcript.thread.as_ref().map(|t| t.id.to_string()),
+                    session_id: transcript.session.as_ref().map(|s| s.id.clone()),
+                },
+            }
+        }),
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {
             let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");

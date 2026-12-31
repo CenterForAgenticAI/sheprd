@@ -117,6 +117,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 pane,
             }
         }
+        ChatCommand::Link { pane, thread } => ChatOp::Link { pane, thread },
         ChatCommand::Commands { pane } => ChatOp::Commands { pane },
         ChatCommand::Role { pane, role } => ChatOp::Role { pane, role },
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
@@ -171,6 +172,9 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             Output::data(text, &data)
         }
 
+        Response::Chat {
+            reply: ref reply @ Reply::Link { ref reference, .. },
+        } => Output::data(reference.clone(), reply),
         Response::Chat {
             reply: Reply::Chats { chats },
         } => {

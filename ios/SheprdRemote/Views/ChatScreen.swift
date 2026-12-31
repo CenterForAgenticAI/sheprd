@@ -18,6 +18,7 @@ struct ChatScreen: View {
     @State private var historyAfterSession = false
     @State private var roleAfterSession = false
     @State private var showingPanel = false
+    @State private var copiedLink: UUID?
     @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
@@ -106,6 +107,17 @@ struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
+        .overlay(alignment: .top) {
+            if copiedLink != nil {
+                ToastCapsule(lead: .symbol("checkmark", Tokens.Status.done), title: "Chat link copied", compact: true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: copiedLink) {
+            guard copiedLink != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { copiedLink = nil }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if !LockState.shared.hidesNames,
@@ -355,7 +367,20 @@ struct ChatScreen: View {
     }
 
     private var extraButtons: Int {
-        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+        [canCopyChat, nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+    }
+
+    private var canCopyChat: Bool {
+        observer.hasTranscript && observer.terminal == nil && observer.computer != nil && !LockState.shared.hidesNames
+    }
+
+    private func copyChatLink() {
+        guard canCopyChat, let computer = observer.computer else { return }
+        let item = model.fleet.chatItems.first { $0.key == key }
+        UIPasteboard.general.string = ScreenLink.chatReference(
+            pane: key.pane, title: observer.name, computer: computer, threadID: item?.chat.summary?.threadID
+        )
+        copiedLink = UUID()
     }
 
     /// Whether the bar has room for every button and the workspace's name.
@@ -398,6 +423,14 @@ struct ChatScreen: View {
     /// row each in the menu.
     @ViewBuilder
     private func extras(inMenu: Bool) -> some View {
+        if canCopyChat {
+            Button(action: copyChatLink) {
+                if inMenu { Label("Copy chat link", systemImage: "link") }
+                else { Image(systemName: "link").modifier(BarButtonFrame()) }
+            }
+            .accessibilityLabel("Copy chat link")
+            .accessibilityIdentifier("chat-copy-link")
+        }
         if let nearbyComputer {
             OpenNearbyButton(key: key, computer: nearbyComputer, nearby: nearby, inMenu: inMenu)
         }

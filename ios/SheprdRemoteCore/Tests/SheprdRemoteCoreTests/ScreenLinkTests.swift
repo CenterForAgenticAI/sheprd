@@ -46,6 +46,29 @@ struct ScreenLinkTests {
         }
     }
 
+    @Test func copiedChatFollowsTheThreadAcrossHostsAndRefusesReuse() throws {
+        let computer = Computer(
+            device: "studio", name: "Studio", origins: [],
+            fingerprint: try #require(Fingerprint(String(repeating: "A", count: 64))),
+            keyKind: .software, keyData: Data()
+        )
+        let id = "0123abcd-0123-4567-89ab-0123456789ab"
+        let text = ScreenLink.chatReference(pane: "a/b", title: "Fix]\n[login", computer: computer, threadID: id)
+        #expect(text == "[Sheprd chat · Fix login · Studio](sheprd://chat/a%2Fb?on=AAAAAAAAAAAAAAAA&thread=\(id))")
+        let link = "sheprd://chat/core:t7?on=ssh:studio&thread=\(id)"
+        let url = try #require(URL(string: link))
+        let row = (Optional(id), "studio", "core:0a1b2c3d-7437")
+        let found = ScreenLink.destination(url, own: "other", among: [computer], chats: [row])
+        #expect(found?.device == "studio")
+        #expect(found?.screen == .chat(pane: row.2))
+        #expect(ScreenLink.destination(url, own: "other", among: [computer], chats: [row, row]) == nil)
+        #expect(ScreenLink.destination(url, own: "other", among: [computer], chats: [(nil, "studio", "core:t7")]) == nil)
+        let wrongHost = try #require(URL(string: "sheprd://chat/p?on=BBBBBBBBBBBBBBBB&thread=\(id)"))
+        #expect(ScreenLink.destination(wrongHost, own: "studio", among: [computer], chats: [row]) == nil)
+        let repeated = try #require(URL(string: "\(link)&thread=\(id)"))
+        #expect(ScreenLink.destination(repeated, own: "other", among: [computer], chats: [row]) == nil)
+    }
+
     @Test func refusesAnythingElse() throws {
         for text in [
             "https://x.dev/workspace/wF9",

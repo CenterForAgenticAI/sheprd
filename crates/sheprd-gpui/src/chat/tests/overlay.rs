@@ -185,6 +185,48 @@ fn a_shared_chats_live_pill_opens_its_popover(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn copying_either_header_keeps_the_source_thread_and_draft(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{
+        Agent,
+        thread::{Thread, ThreadId},
+    };
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let id = ThreadId::random();
+    let mut transcript = Transcript::new("Claude");
+    transcript.thread = Some(Thread::new(id, Agent::Claude));
+    transcript.status = Status::Idle;
+    transcript.entries.push(agent(1, "Private reply"));
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    cx.simulate_input("Draft");
+    for expanded in [false, true] {
+        if expanded {
+            expand_header(&view, &program, cx);
+        }
+        let button = cx.debug_bounds("chat-copy-link").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+        assert!(copied.contains("sheprd://chat/w1:p1?on="));
+        assert!(copied.ends_with(&format!("&thread={id})")));
+        assert!(!copied.contains("Private reply"));
+        assert!(!copied.contains("Draft"));
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(pane.composer.as_ref().unwrap().read(cx).text(), "Draft");
+        });
+    }
+}
+
+#[gpui::test]
 fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

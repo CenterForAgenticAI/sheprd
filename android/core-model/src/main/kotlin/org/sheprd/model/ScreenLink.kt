@@ -13,6 +13,7 @@ data class ScreenLink(
     val screen: AgentScreen,
     /** The start of another computer's certificate fingerprint, as written; null for the chat's own computer. */
     val on: String? = null,
+    val thread: String? = null,
 ) {
     /**
      * The computer it opens on, for a chat on [device]; null when [on] does not name exactly one of
@@ -25,6 +26,19 @@ data class ScreenLink(
     }
 
     companion object {
+        private val threadId = Regex("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
+
+        /** A private reference that can be pasted as plain text on any host. */
+        fun chatReference(chat: Home.ChatRow, computer: Computer): String {
+            fun label(text: String) = text.take(100).map {
+                if (it.isISOControl() || it.category == CharCategory.FORMAT || it in "[]\\`<>") ' ' else it
+            }.joinToString("").trim().replace(Regex("\\s+"), " ")
+            val title = chat.title.ifBlank { chat.agent ?: "Chat" }
+            val url = write("chat", chat.pane, computer.fingerprint)
+            val suffix = chat.summary?.threadId?.takeIf(threadId::matches)?.let { "&thread=$it" }.orEmpty()
+            return "[Sheprd chat · ${label(title)} · ${label(computer.name)}]($url$suffix)"
+        }
+
         /** The fewest hex characters of a fingerprint that name a computer, and how many this app writes. */
         const val MIN_PREFIX = 16
 
@@ -42,9 +56,16 @@ data class ScreenLink(
                 "changes" -> AgentScreen.Changes(id)
                 else -> return null
             }
-            val hosts = uri.rawQuery.orEmpty().split('&').filter { decode(it.substringBefore('=')) == "on" }
-            if (hosts.size > 1) return null
-            return ScreenLink(screen, hosts.singleOrNull()?.let { decode(it.substringAfter('=', "")) })
+            val pairs = uri.rawQuery.orEmpty().split('&')
+            fun values(key: String) = pairs.filter { decode(it.substringBefore('=')) == key }
+                .map { decode(it.substringAfter('=', "")) }
+            val hosts = values("on")
+            val threads = values("thread")
+            if (hosts.size > 1 || threads.size > 1) return null
+            val on = hosts.singleOrNull()
+            val thread = threads.singleOrNull()
+            if (thread != null && (screen !is AgentScreen.Chat || on.isNullOrEmpty() || !threadId.matches(thread))) return null
+            return ScreenLink(screen, on, thread)
         }
 
         /** `sheprd://KIND/ID?on=COMPUTER`, with [id] as one path segment. */

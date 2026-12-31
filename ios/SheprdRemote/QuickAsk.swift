@@ -94,8 +94,7 @@ extension AppModel {
         else { return }
         quick.followed[key] = entry
         guard let asked = fleet.machines.first(where: { $0.id == key.device })?.computer, agents.allows(asked),
-              let screen = ScreenLink.screen(url),
-              let device = ScreenLink.device(url, own: key.device, among: fleet.machines.map(\.computer))
+              let (screen, device) = fleet.screenDestination(url, own: key.device)
         else { return }
         // One that is gone by now leaves its link to say so when tapped.
         _ = agents.open(screen, on: device, model: self)

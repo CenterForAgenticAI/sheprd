@@ -93,14 +93,18 @@ impl Links {
             }
             return;
         }
-        if let Some(target) = crate::chat::screen_link::target(destination) {
-            if let Some(host) = crate::chat::screen_link::host(destination) {
+        if let Some(link) = crate::chat::screen_link::parse(destination) {
+            if let Some(host) = link.host {
                 let _ = self.view.update(cx, |view, cx| {
-                    view.open_place(Some(&host), &target, window, cx);
+                    if let Some(id) = link.thread {
+                        view.open_chat_thread(id, &host, window, cx);
+                    } else {
+                        view.open_place(Some(&host), &link.target, window, cx);
+                    }
                 });
-                return;
+            } else {
+                self.open_screen(&link.target, window, cx);
             }
-            self.open_screen(&target, window, cx);
             return;
         }
         self.open_with(

@@ -3,6 +3,7 @@ package org.sheprd.remote.ui.chat
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.FileLink
 import org.sheprd.model.Home
+import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.MachineState
@@ -16,6 +17,20 @@ internal sealed interface ChatLinkOpening {
     companion object {
         /** [link] as tapped in a chat on [device]. */
         fun of(link: ScreenLink, device: String, machines: List<MachineState>): ChatLinkOpening {
+            // Desktop scopes panes differently. Never open a reused pane
+            // if the copied thread is gone or appears more than once.
+            link.thread?.let { id ->
+                val match = machines.asSequence().flatMap { machine ->
+                    machine.home?.workspaces.orEmpty().asSequence().flatMap { it.chats.asSequence() }
+                        .filter { it.summary?.threadId.equals(id, ignoreCase = true) }
+                        .map { AgentRoute.Chat(PaneKey(machine.computer.device, it.pane), it.title) }
+                }.singleOrNull() ?: return Refused("Couldn’t find a single chat for this link.")
+                val host = link.on ?: return Refused("This link is missing its computer.")
+                if (host.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } &&
+                    link.computer(device, machines.map { it.computer })?.device != match.key.device
+                ) return Refused("That chat isn’t on the linked computer.")
+                return Opens(match)
+            }
             val computer = link.computer(device, machines.map { it.computer })
                 ?: return Refused("That is on a computer this phone is not paired with.")
             val home = machines.firstOrNull { it.computer.device == computer.device }?.home

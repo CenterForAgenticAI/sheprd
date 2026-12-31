@@ -48,8 +48,35 @@ fn chat_requests_have_a_stable_wire_form() {
 }
 
 #[test]
+fn chat_link_accepts_a_pane_or_thread_selector() {
+    let op: ChatOp = serde_json::from_str(r#"{"op":"link","pane":"core:t7"}"#).unwrap();
+    assert_eq!(
+        op,
+        ChatOp::Link {
+            pane: Some("core:t7".into()),
+            thread: None
+        }
+    );
+    let op = ChatOp::Link {
+        pane: None,
+        thread: Some("0123abcd-0123-4567-89ab-0123456789ab".into()),
+    };
+    assert_eq!(
+        serde_json::from_value::<ChatOp>(serde_json::to_value(&op).unwrap()).unwrap(),
+        op
+    );
+}
+
+#[test]
 fn chat_replies_round_trip() {
     for reply in [
+        Reply::Link {
+            reference: "[Sheprd chat · Login · Studio](sheprd://chat/core:t7?on=ssh:studio)".into(),
+            host: "ssh:studio".into(),
+            pane_id: "core:t7".into(),
+            thread_id: None,
+            session_id: None,
+        },
         Reply::Chats {
             chats: vec![ChatInfo {
                 creator_pane_id: Some("w2:p2".into()),

@@ -501,6 +501,7 @@ fun ChatScreen(
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
                 overflowActions = meta.barActions(
+                    context = context,
                     showFilter = promptsOnly || flatItems.isNotEmpty() || earlier != null,
                     promptsOnly = promptsOnly,
                     showLiveMachine = showLiveMachine,

@@ -1,6 +1,15 @@
 import SheprdRemoteCore
 import SwiftUI
 
+extension Fleet {
+    func screenDestination(_ url: URL, own: String) -> (screen: AgentScreen, device: String)? {
+        ScreenLink.destination(
+            url, own: own, among: machines.map(\.computer),
+            chats: chatItems.map { ($0.chat.summary?.threadID, $0.computer.device, $0.chat.pane) }
+        )
+    }
+}
+
 extension View {
     /// Opens a tapped `ScreenLink` on the computer `device`, the one whose
     /// chat shows it, or the other paired one it names; opens `SharedFileLink`s
@@ -38,10 +47,9 @@ private struct ScreenLinkOpening: ViewModifier {
                 file = shared
                 return .handled
             }
-            if let screen = ScreenLink.screen(url) {
-                let computers = model.fleet.machines.map(\.computer)
-                guard let target = ScreenLink.device(url, own: device, among: computers) else {
-                    model.message = "That is on a computer this phone is not paired with."
+            if ScreenLink.screen(url) != nil {
+                guard let (screen, target) = model.fleet.screenDestination(url, own: device) else {
+                    model.message = "That link doesn’t match a single screen on your paired computers."
                     return .handled
                 }
                 // The person's own tap: no banner, and no need for "Let agents

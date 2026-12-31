@@ -126,6 +126,68 @@ fn a_caller_in_a_core_terminal_converts_its_own_terminal() {
 mod shortcuts;
 
 #[gpui::test]
+fn a_chat_link_resolves_only_the_named_conversation(cx: &mut gpui::TestAppContext) {
+    use sheprd_chat_protocol::{
+        Agent, Cursor, ServerMessage, Transcript,
+        thread::{Thread, ThreadId},
+    };
+    let (view, cx) = cx.add_window_view(fixture_window);
+    switch::attach_gemini_pane(&view, cx);
+    let id = ThreadId::random();
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane_mut("p1").unwrap();
+        let mut transcript = Transcript::new("Gemini");
+        transcript.thread = Some(Thread::new(id, Agent::Gemini));
+        chat.session
+            .receive(ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            })
+            .unwrap();
+        // A remote core pane has the same address as a local one.
+        let host =
+            crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint("ssh:studio"));
+        chat.target.surface = crate::chat::Surface::RemoteCore {
+            host,
+            terminal: sheprd_backend::TerminalId::new("t7").unwrap(),
+        };
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:studio".into(),
+            "Studio".into(),
+            sheprd_client::ConnectTarget::Ssh {
+                target: "studio".into(),
+                session: "default".into(),
+            },
+            true,
+        ));
+    });
+    cx.cx.update(|cx| {
+        let resolve = |id: ThreadId| {
+            call(ChatOp::Link {
+                pane: None,
+                thread: Some(id.to_string()),
+            })
+        };
+        let Response::Chat {
+            reply: Reply::Link {
+                reference, host, ..
+            },
+        } = serve(resolve(id), cx)
+        else {
+            panic!("expected a chat link")
+        };
+        assert_eq!(host, "ssh:studio");
+        assert!(reference.ends_with(&format!(
+            "(sheprd://chat/core:t7?on=ssh:studio&thread={id})"
+        )));
+        assert_eq!(
+            code(&serve(resolve(ThreadId::random()), cx)),
+            Some(ErrorCode::NotFound)
+        );
+    });
+}
+
+#[gpui::test]
 fn palette_commands_and_suggestions_read_only_the_target_chat(cx: &mut gpui::TestAppContext) {
     use crate::control::protocol::chat::SuggestionInfo;
     use sheprd_chat_protocol::{Cursor, Entry, EntryId, EntryKind, ServerMessage, Transcript};

@@ -499,3 +499,6 @@ chat-settings-unmute-push = Unmute push notifications
 chat-queue-steering-note = the agent reads it at its next step
 chat-queue-waiting-note = sent after this turn
 chat-queue-held-note = held until you send it
+
+chat-copy-link = Copy chat link
+chat-copy-link-done = Chat link copied

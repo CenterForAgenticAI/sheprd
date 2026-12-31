@@ -80,6 +80,13 @@ impl Place<'_> {
                 line.push_str(" · ");
             }
         }
+        line.push_str(&self.link());
+        line
+    }
+
+    /// The host-scoped screen URL, without the search result's description.
+    pub fn link(&self) -> String {
+        let mut line = String::new();
         let (kind, id) = match self.screen {
             Screen::Pane(id) => ("chat", id),
             Screen::Workspace(id) => ("workspace", id),
