@@ -22,6 +22,20 @@ class AgentActivitySheetTests {
     )
 
     @Test
+    fun `the header includes running workers alongside all native activities`() {
+        val chat = Transcript(agent = "Codex")
+        val workers = (1..9).map {
+            Home.ChatRow(pane = "p$it", tab = "t$it", title = "Worker $it", status = Home.AgentStatus.WORKING)
+        }
+        val meta = ChatScreenMeta(workers = workers + workers.first().copy(pane = "done", status = Home.AgentStatus.DONE))
+        assertEquals(9, meta.runningActivities(chat))
+        val mixed = chat.copy(activities = listOf(activity(AgentActivityKind.SHELL)))
+        assertEquals(10, meta.runningActivities(mixed))
+        assertEquals("9 running", ActivitySection.SUBAGENTS.summary(mixed, meta.workers))
+        assertEquals(1, ChatScreenMeta().runningActivities(mixed))
+    }
+
+    @Test
     fun `worker chats open Sub-agents alone and count alongside native tasks only there`() {
         val chat = Transcript(agent = "Codex")
         val worker = Home.ChatRow(pane = "p", tab = "t", title = "Check", status = Home.AgentStatus.WORKING)

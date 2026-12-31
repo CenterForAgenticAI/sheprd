@@ -481,7 +481,7 @@ fun ChatScreen(
                     showPromptPanel = !showPromptPanel
                 },
                 answering = transcript?.answering == true,
-                running = transcript?.runningActivities ?: 0,
+                running = meta.runningActivities(transcript),
                 workspace = workspace,
                 onOpenWorkspace = {
                     showPromptPanel = false
