@@ -5,7 +5,12 @@ use std::{
     fs::{File, OpenOptions, TryLockError},
     io::Write,
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+/// How long a starting daemon waits out status checks: one second in all.
+const STATUS_CHECK_RETRIES: u32 = 100;
+const STATUS_CHECK_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -41,14 +46,25 @@ impl Lock {
             .write(true)
             .open(path)
             .map_err(io)?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(Error::Running {
-                    pid: running(path).unwrap_or(0),
-                });
+        let mut checks = 0;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) => match running(path) {
+                    // Only a daemon's lock is exclusive. A status check
+                    // shares it for a moment, so wait for that to end.
+                    None if checks < STATUS_CHECK_RETRIES => {
+                        checks += 1;
+                        std::thread::sleep(STATUS_CHECK_DELAY);
+                    }
+                    pid => {
+                        return Err(Error::Running {
+                            pid: pid.unwrap_or(0),
+                        });
+                    }
+                },
+                Err(TryLockError::Error(source)) => return Err(io(source)),
             }
-            Err(TryLockError::Error(source)) => return Err(io(source)),
         }
         file.set_len(0).map_err(io)?;
         write!(file, "{}", std::process::id()).map_err(io)?;
@@ -92,5 +108,21 @@ mod tests {
         assert!(matches!(Lock::take(&path), Err(Error::Running { .. })));
         drop(lock);
         assert_eq!(running(&path), None);
+    }
+
+    #[test]
+    fn a_status_check_does_not_stop_a_starting_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.lock");
+        let probe = File::create(&path).unwrap();
+        probe.lock_shared().unwrap();
+        let checking = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(probe);
+        });
+        let taken = Lock::take(&path);
+        checking.join().unwrap();
+        assert!(taken.is_ok(), "{taken:?}");
+        assert!(running(&path).is_some());
     }
 }
