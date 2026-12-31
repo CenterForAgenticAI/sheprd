@@ -8043,7 +8043,7 @@ dependencies = [
 [[package]]
 name = "moonframe"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "anstream",
  "anstyle",
@@ -8090,7 +8090,7 @@ dependencies = [
 [[package]]
 name = "moonframe-acp"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -8105,7 +8105,7 @@ dependencies = [
 [[package]]
 name = "moonframe-activity"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -8119,7 +8119,7 @@ dependencies = [
 [[package]]
 name = "moonframe-core"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -8141,7 +8141,7 @@ dependencies = [
 [[package]]
 name = "moonframe-diagram"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "gpui-kit",
 ]
@@ -8149,7 +8149,7 @@ dependencies = [
 [[package]]
 name = "moonframe-history"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "tracing",
 ]
@@ -8157,7 +8157,7 @@ dependencies = [
 [[package]]
 name = "moonframe-packages"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8171,7 +8171,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "serde",
  "serde_json",
@@ -8181,7 +8181,7 @@ dependencies = [
 [[package]]
 name = "moonframe-providers"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -8198,7 +8198,7 @@ dependencies = [
 [[package]]
 name = "moonframe-store"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
+source = "git+https://github.com/moonframehq/moonframe?rev=84ba641f7f2d8c5e39837b6e26f8c9e285f62df3#84ba641f7f2d8c5e39837b6e26f8c9e285f62df3"
 dependencies = [
  "moonframe-core",
  "rusqlite",

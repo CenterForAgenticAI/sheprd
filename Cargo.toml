@@ -176,10 +176,11 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
 # The revision is on Moonframe's `timeline-summary-lines-pin` branch, not its
-# main: the older pin plus PR #887 and `card_width`, which its main has too.
+# main: the older pin plus PR #887, `card_width` and the stale tick fix of PR
+# #897, which its main has too.
 # Builds fetch it from there, so keep that branch until the pin moves to main.
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "84ba641f7f2d8c5e39837b6e26f8c9e285f62df3" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "84ba641f7f2d8c5e39837b6e26f8c9e285f62df3" }
 # Keep the shared Moonkit crates at one revision. flake.nix uses one source hash.
 moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
 moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
