@@ -192,28 +192,7 @@ class RowTextTests {
     }
 
     @Test
-    fun placeVisibilityAndFooterPartsCollapseRedundantMetadata() {
-        assertEquals(
-            PlaceVisibility(showsWorkspace = false, showsComputer = false),
-            RowText.placeVisibility(AgentSort.WORKSPACE, machineCount = 3, filteredByDevice = false),
-        )
-        assertEquals(
-            PlaceVisibility(showsWorkspace = true, showsComputer = false),
-            RowText.placeVisibility(AgentSort.COMPUTER, machineCount = 3, filteredByDevice = false),
-        )
-        assertEquals(
-            PlaceVisibility(showsWorkspace = true, showsComputer = false),
-            RowText.placeVisibility(AgentSort.PRIORITY, machineCount = 1, filteredByDevice = false),
-        )
-        assertEquals(
-            PlaceVisibility(showsWorkspace = true, showsComputer = false),
-            RowText.placeVisibility(AgentSort.RECENT, machineCount = 2, filteredByDevice = true),
-        )
-        assertEquals(
-            PlaceVisibility(showsWorkspace = true, showsComputer = true),
-            RowText.placeVisibility(AgentSort.PRIORITY, machineCount = 2, filteredByDevice = false),
-        )
-
+    fun placePartsKeepMergedTintAndRespectExplicitVisibility() {
         val mergedParts = RowText.placeParts("Studio", workspace(label = "ship", merged = true), showsWorkspace = true, showsComputer = true)
         assertEquals(listOf(PlacePart("ship", merged = true), PlacePart("Studio", merged = false)), mergedParts)
 

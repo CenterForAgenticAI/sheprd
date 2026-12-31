@@ -169,7 +169,7 @@ private fun AgentRowFooter(
             val badge = children[1].measure(loose)
             val room = if (badge.width > 0) width - badge.width - gap else width
             // Avoid wrapping the title a letter at a time beside a large badge.
-            val stackBadge = showName && badge.width > 0 && room < (caption.fontSize * 4).roundToPx()
+            val stackBadge = showName && badge.width > 0 && room < caption.fontSize.toPx() * 4
             val name = children[0].measure(loose.copy(maxWidth = if (stackBadge) width else room.coerceAtLeast(0)))
             val host = children[2].measure(loose)
             val activity = children[3].measure(loose)
@@ -359,7 +359,7 @@ internal fun AgentRowCard(
 /**
  * Compact chat row without a leading LLM logo: slim leading unread rail,
  * trailing chevron, title + timestamp, full-width preview, and a footer
- * ending in [StatusLine]. Grouping by workspace hides the place labels. A
+ * ending in [StatusLine]. Grouping by workspace hides only its name. A
  * chat that waits for a sign-in, or whose agent can be restarted, has the
  * button for it: signing in is done in the chat, and [onRestart] restarts.
  */
@@ -481,7 +481,7 @@ fun ChatAgentRow(
             ) {
                 val waitsOn = item.waitsOn
                 if (waitsOn > 0) StatusLine(item.chat) { _, _ -> ChatRowStatus.waiting(waitsOn) }
-                else StatusLine(item.chat)
+                else StatusLine(item.chat, reserveClockWidth = showsComputer || offline)
             }
 
             val below = Modifier.padding(top = Tokens.Space.s)
@@ -578,8 +578,8 @@ internal fun ChatRowMenu(
 
 /**
  * Compact terminal-agent row without a leading LLM logo: slim leading status
- * rail, trailing chevron, timestamp, terminal-prefixed full-width preview,
- * and a quiet metadata footer that collapses when grouped by workspace.
+ * rail, trailing chevron, terminal-prefixed full-width preview, and a footer
+ * with the host opposite the status or timestamp.
  */
 @Composable
 fun TerminalAgentRow(

@@ -6,11 +6,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -87,13 +92,13 @@ class AgentFooterTest {
                             val position = groupRowShape(entries, index)
                             when (row) {
                                 is HomeRow.Chat -> ChatListCard(
-                                    row.item, showsComputer = true, offline = false, showsWorkspace = true,
+                                    row.item, offline = false, showsWorkspace = true,
                                     position = position, titleLines = 1, detailLines = 2, onClick = {},
                                     onToggleFavorite = {}, onToggleRead = {}, onSummarize = {},
                                     onOpenWorkspace = {}, onRestart = { null }, onAskClose = {},
                                 )
                                 is HomeRow.AgentTerminal -> AgentTerminalCard(
-                                    row.item, showsComputer = true, offline = false, showsWorkspace = true,
+                                    row.item, offline = false, showsWorkspace = true,
                                     position = position, titleLines = 1, detailLines = 2, onClick = {},
                                 )
                             }
@@ -130,6 +135,45 @@ class AgentFooterTest {
     }
 
     @Test
+    fun groupedOfflineRowKeepsTheHostAndAnnouncesThePullRequestState() {
+        val position = groupRowShape(homeEntries(listOf(HomeRow.Chat(chat))), 0)
+        compose.setContent {
+            SheprdTheme {
+                ChatListCard(
+                    chat, offline = true, showsWorkspace = false, position = position,
+                    titleLines = 1, detailLines = 1, onClick = {}, onToggleFavorite = {},
+                    onToggleRead = {}, onSummarize = {}, onOpenWorkspace = {},
+                    onRestart = { null }, onAskClose = {},
+                )
+            }
+        }
+        compose.onNodeWithText(workspace.label, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("studio", useUnmergedTree = true).assertIsDisplayed()
+        val row = compose.onNodeWithText(chat.chat.title).fetchSemanticsNode().config
+        val descriptions = row[SemanticsProperties.ContentDescription]
+        assertTrue("Unread" in descriptions)
+        assertTrue("Offline" in descriptions)
+        assertEquals(1, descriptions.count { it == "Pull request 841, ready to merge" })
+        assertTrue(row[SemanticsProperties.Text].none { it.text == "#841" })
+    }
+
+    @Test
+    fun workspaceDetailCanStillOmitBothNamesAndTheBadge() {
+        compose.setContent {
+            SheprdTheme {
+                ChatAgentRow(
+                    chat, 1, 2, showsWorkspace = false, showsComputer = false,
+                    showsPullRequest = false, onClick = {},
+                )
+            }
+        }
+        for (hidden in listOf(workspace.label, "studio", "#841")) {
+            compose.onNodeWithText(hidden, useUnmergedTree = true).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Finished", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
     fun narrowColumnKeepsTheHostAndMovesStatusBelowIt() {
         val host = "build-machine-west"
         val item = chat.copy(computer = chat.computer.copy(name = host))
@@ -143,6 +187,52 @@ class AgentFooterTest {
         }
         compose.onNodeWithText(workspace.label, useUnmergedTree = true).assertDoesNotExist()
         assertTrue(bounds(host).bottom < bounds("Finished").top)
+    }
+
+    @Test
+    fun runningClockKeepsTheSameFooterHeightAcrossDigitsAndMinutes() {
+        compose.mainClock.autoAdvance = false
+        val seconds = mutableLongStateOf(4L)
+        compose.setContent {
+            val summary = Home.Summary(
+                standing = Home.Standing.WORKING,
+                turnStartedMs = System.currentTimeMillis() - seconds.longValue * 1000,
+                lastText = "Testing",
+            )
+            SheprdTheme {
+                ChatAgentRow(
+                    chat.copy(chat = chat.chat.copy(summary = summary)), 1, 1,
+                    showsWorkspace = false, showsPullRequest = false, onClick = {},
+                    modifier = Modifier.width(192.dp),
+                )
+            }
+        }
+        fun rowHeight() = compose.onNodeWithText("studio").fetchSemanticsNode().boundsInRoot.height
+        val height = rowHeight()
+        val labels = mutableSetOf<String>()
+        for (elapsed in listOf(4L, 54L, 64L, 594L, 604L, 654L)) {
+            seconds.longValue = elapsed
+            compose.mainClock.advanceTimeByFrame()
+            val clock = compose.onNodeWithText("Working · ", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNode()
+            assertTrue(labels.add(clock.config[SemanticsProperties.Text].single().text))
+            assertTrue("Clock should already be stacked at ${elapsed}s", bounds("studio").bottom < clock.boundsInRoot.top)
+            assertEquals(height, rowHeight(), 0f)
+        }
+    }
+
+    @Test
+    fun doubleSystemFontScaleReservesFourScaledCaptionWidths() {
+        val item = chat.copy(workspace = workspace.copy(label = "Release notes"))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
+                SheprdTheme {
+                    ChatAgentRow(item, 1, 1, onClick = {}, modifier = Modifier.width(220.dp))
+                }
+            }
+        }
+        assertTrue(bounds("Release notes").bottom < bounds("#841").top)
+        assertTrue(bounds("#841").bottom < bounds("studio").top)
     }
 
     @Test

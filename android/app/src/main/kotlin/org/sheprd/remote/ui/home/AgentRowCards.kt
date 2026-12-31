@@ -138,7 +138,6 @@ internal fun Modifier.agentDivider(position: GroupRowShape): Modifier {
 @Composable
 internal fun ChatListCard(
     item: ChatItem,
-    showsComputer: Boolean,
     offline: Boolean,
     showsWorkspace: Boolean,
     position: GroupRowShape,
@@ -166,7 +165,6 @@ internal fun ChatListCard(
             item = item,
             titleLines = titleLines,
             detailLines = detailLines,
-            showsComputer = showsComputer,
             offline = offline,
             showsWorkspace = showsWorkspace,
             showsPullRequest = true,
@@ -189,7 +187,6 @@ internal fun ChatListCard(
 @Composable
 internal fun AgentTerminalCard(
     item: TerminalItem,
-    showsComputer: Boolean,
     offline: Boolean,
     showsWorkspace: Boolean,
     position: GroupRowShape,
@@ -214,7 +211,6 @@ internal fun AgentTerminalCard(
             item = item,
             titleLines = titleLines,
             detailLines = detailLines,
-            showsComputer = showsComputer,
             offline = offline,
             showsWorkspace = showsWorkspace,
             showsPullRequest = true,
