@@ -77,6 +77,9 @@ pub(crate) fn spawn(
     }
     command
         .args(args)
+        // Never inherit a parent Pi chat's MCP servers; this chat sets its own
+        // below when it launches Pi with servers.
+        .env_remove(crate::pi::MCP_SERVERS_ENV)
         .envs(env.iter().copied())
         // Meant for this program alone: a chat the agent starts gets its own.
         .env_remove(sheprd_chat_protocol::SETTINGS_ENV)

@@ -2,7 +2,8 @@
 //! own thread ([`crate::thread_mcp`]), and any the program that started the
 //! chat named with `--mcp-server`. ACP agents take them in `session/new` and
 //! `session/load`; Claude and Codex, reached natively, on their command
-//! lines; Pi takes none.
+//! lines; Pi through `sheprd-mcp.js` (`pi.registerMcpServer`, falling back to
+//! `pi.registerTool`).
 
 use acp::v1 as wire;
 use serde_json::{Map, Value, json};
@@ -183,6 +184,30 @@ pub(crate) fn claude_config(servers: &[Server]) -> String {
         })
         .collect();
     json!({"mcpServers": servers}).to_string()
+}
+
+/// `SHEPRD_PI_MCP_SERVERS`'s value: `servers` as JSON for `sheprd-mcp.js`.
+pub(crate) fn pi_config(servers: &[Server]) -> String {
+    let list: Vec<Value> = servers
+        .iter()
+        .map(|server| {
+            let mut entry = json!({
+                "name": server.name,
+                "command": server.program,
+                "args": server.args,
+            });
+            if !server.env.is_empty() {
+                entry["env"] = server
+                    .env
+                    .iter()
+                    .map(|(name, value)| (name.clone(), Value::from(value.as_str())))
+                    .collect::<Map<_, _>>()
+                    .into();
+            }
+            entry
+        })
+        .collect();
+    Value::Array(list).to_string()
 }
 
 /// `codex -c` overrides that add `servers`. JSON strings and arrays of
