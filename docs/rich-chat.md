@@ -826,9 +826,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
-During a turn, the tool activity pane above the composer shows up to five rows.
-Its header counts the turn's calls and how many are running, waiting, failed,
-and done. Click the tool count to collapse or expand the list.
+During a turn, the tool activity pane above the composer counts the turn's calls
+and how many are running, waiting, failed, and done. Its list starts collapsed:
+click the tool count to expand it, up to five rows at a time, or collapse it again.
 The chat keeps this choice for later turns in the same session.
 By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
