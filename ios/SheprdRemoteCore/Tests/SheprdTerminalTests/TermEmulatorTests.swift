@@ -43,6 +43,18 @@ struct TermRecordingTests {
         #expect(events == [.reset(Data("a".utf8)), .bytes(Data("b".utf8)), .ended])
     }
 
+    @Test func floodSustainsTwoBatchesPerRefreshForTenSeconds() {
+        let flood = TermRecording.sustainedFlood()
+        #expect(flood.chunks.count == 2_400)
+        #expect(flood.duration > 9.99 && flood.duration <= 10)
+        for (index, chunk) in flood.chunks.enumerated() {
+            #expect(chunk.time == Double(index) / 240)
+            #expect(!chunk.data.isEmpty)
+        }
+        #expect(flood.chunks[0].data.count { $0 == 10 } == 50)
+        #expect(TermRecording.flood(lines: 10_000).chunks.count == 50)
+    }
+
     @Test func fixturesParse() throws {
         for name in ["agent", "top"] {
             let recording = try TermFixtures.recording(name)

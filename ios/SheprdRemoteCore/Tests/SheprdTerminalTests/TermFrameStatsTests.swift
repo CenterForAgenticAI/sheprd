@@ -24,6 +24,17 @@ struct TermFrameStatsTests {
         #expect(empty == nil)
     }
 
+    @Test func rateChangesUseTheTargetOfThePreviousTick() {
+        var stats = TermFrameStats()
+        let fast = 1.0 / 120
+        #expect(stats.tick(at: 0, interval: 2 * fast) == 0)
+        #expect(stats.tick(at: 2 * fast, interval: fast) == 0)
+        #expect(stats.tick(at: 3 * fast, interval: 2 * fast) == 0)
+        // One actual miss at 60 Hz as the display speeds up again.
+        #expect(stats.tick(at: 7 * fast, interval: fast) == 1)
+        #expect(stats.tick(at: 9 * fast, interval: 2 * fast) == 1)
+    }
+
     @Test func aResumeIsNotALateFrame() {
         var stats = TermFrameStats()
         stats.tick(at: 0, interval: 0.008)

@@ -1,4 +1,5 @@
 import Metal
+import SheprdRemoteCore
 import SheprdTerminal
 import SwiftUI
 import UIKit
@@ -7,6 +8,7 @@ import UIKit
 /// decides on (docs/ios-terminal-ghostty-spike.md, Measurements) and shows
 /// them as one text to copy.
 struct TermMeasurementsView: View {
+    @Environment(AppModel.self) private var model
     @State private var recording = TermRecorder.shared.isRecording
     @State private var testing = false
     @State private var copied = false
@@ -18,7 +20,7 @@ struct TermMeasurementsView: View {
                 Button {
                     testing = true
                     Task {
-                        await TermMemoryTest.run()
+                        await TermMemoryTest.run(fleet: model.fleet)
                         testing = false
                     }
                 } label: {
@@ -26,7 +28,7 @@ struct TermMeasurementsView: View {
                 }
                 .disabled(!recording || testing)
             } footer: {
-                Text("While on, every terminal you open is timed until you turn this off or quit Sheprd. Only counts and times are kept, never what a terminal shows or what you type. Test Memory fills 1, then 5 terminals with 10,000 lines each.")
+                Text("While on, every terminal you open is timed until you turn this off or quit Sheprd. Only counts and times are kept, never what a terminal shows or what you type. Test Memory counts the bytes in loaded chat text and images, then fills 1 and 5 terminals with 10,000 lines each.")
             }
             if recording || TermRecorder.shared.summary != nil {
                 Section("Summary") {
@@ -58,23 +60,53 @@ struct TermMeasurementsView: View {
 /// lines and the renderer that drew them, without the window's own buffers.
 @MainActor
 enum TermMemoryTest {
-    static let lines = 10_000
+    nonisolated static let lines = 10_000
 
-    static func run() async {
+    static func run(fleet: Fleet) async {
+        await measureChats(fleet)
+        // Prepare the input once, outside both measured allocations.
+        let flood = await Task.detached { TermRecording.flood(lines: lines, columns: 60) }.value
         for count in [1, 5] {
-            let before = TermRecorder.footprint
+            guard let before = TermRecorder.footprint else { return }
             var panes: [(TermEmulator, TermRenderer)] = []
             for _ in 0..<count {
-                guard let pane = await pane() else { return }
+                guard let pane = await pane(flood) else { return }
                 panes.append(pane)
             }
-            let each = max(0, TermRecorder.footprint - before) / count
+            guard let after = TermRecorder.footprint else { return }
+            let each = max(0, after - before) / count
             withExtendedLifetime(panes) { TermRecorder.shared.panes(count, each: each) }
         }
     }
 
-    private static func pane() async -> (TermEmulator, TermRenderer)? {
-        let flood = TermRecording.flood(lines: lines, columns: 60)
+    private static func measureChats(_ fleet: Fleet) async {
+        let entries = fleet.chats.values.map { [$0.transcript?.entries ?? [], $0.history.entries, $0.history.olderPrompts] }
+        let sizes = await Task.detached(priority: .utility) { payload(entries.joined().joined()) }.value
+        TermRecorder.shared.chatPayload(count: entries.count, text: sizes.text, images: sizes.images)
+    }
+
+    /// Count the large fields without serializing another copy of the chats.
+    nonisolated static func payload(_ entries: some Sequence<Entry>) -> (text: Int, images: Int) {
+        var text = 0, images = 0
+        for entry in entries {
+            switch entry.kind {
+            case let .image(_, image, _): images += image.data.utf8.count
+            case let .tool(tool):
+                for item in tool.content {
+                    switch item {
+                    case let .text(value): text += value.utf8.count
+                    case let .diff(_, old, new): text += (old?.utf8.count ?? 0) + new.utf8.count
+                    case let .image(image): images += image.data.utf8.count
+                    case .terminal: break
+                    }
+                }
+            default: text += entry.kind.text?.utf8.count ?? 0
+            }
+        }
+        return (text, images)
+    }
+
+    private static func pane(_ flood: TermRecording) async -> (TermEmulator, TermRenderer)? {
         guard let emulator = try? TermEmulator(columns: 60, rows: 40),
               let renderer = TermRenderer(metrics: TermCellMetrics(fontSize: 12, scale: 3))
         else { return nil }

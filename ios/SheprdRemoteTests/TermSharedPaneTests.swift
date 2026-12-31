@@ -75,6 +75,23 @@ final class TermSharedPaneTests: XCTestCase {
         await link.stop()
     }
 
+    func testMemoryTestCountsPayloadBytesIncludingToolOutput() throws {
+        let entries = try JSONDecoder().decode([Entry].self, from: Data("""
+        [
+          {"id":1,"kind":{"type":"user","text":"é"}},
+          {"id":2,"kind":{"type":"image","author":"agent","image":{"mime_type":"image/png","data":"YWJj"}}},
+          {"id":3,"kind":{"type":"tool","call_id":"id","title":"read","content":[
+            {"type":"text","text":"ok"},
+            {"type":"diff","path":"p","old":"ab","new":"def"},
+            {"type":"image","image":{"mime_type":"image/png","data":"YWJjYQ=="}}
+          ]}}
+        ]
+        """.utf8))
+        let counts = TermMemoryTest.payload(entries)
+        XCTAssertEqual(counts.text, 9)
+        XCTAssertEqual(counts.images, 12)
+    }
+
     func testTheRecorderCountsAndNamesNothing() async throws {
         let recorder = TermRecorder()
         let key = PaneKey(device: "SECRET-MAC", pane: "secret:pane")

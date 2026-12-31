@@ -106,6 +106,7 @@ final class TermMetalView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        resetTiming()
         guard window != nil else {
             link?.invalidate()
             link = nil
@@ -123,12 +124,17 @@ final class TermMetalView: UIView {
     /// Whether the display link is paused, with nothing to draw.
     var isResting: Bool { link?.isPaused == true }
 
+    /// Never bridge a display link pause, including backgrounding the app.
+    func resetTiming() {
+        pacer.resumed()
+        drewLastTick = false
+    }
+
     /// Asks for frames again, after output or a scroll.
     func wake() {
         pacer.woke()
         if link?.isPaused == true {
-            pacer.resumed()
-            drewLastTick = false
+            resetTiming()
             link?.isPaused = false
         }
     }
@@ -150,7 +156,7 @@ final class TermMetalView: UIView {
         let start = CACurrentMediaTime()
         let interval = link.targetTimestamp - link.timestamp
         let missed = pacer.tick(at: link.timestamp, interval: interval)
-        TermRecorder.shared.refreshed(measured.path, interval: interval, missed: missed)
+        TermRecorder.shared.refreshed(measured.path, interval: interval, missed: missed, afterDraw: drewLastTick)
         applyScroll()
         if let frame = emulator.frame(force: forceFrame || scene.rows.isEmpty) {
             // Rows read again for a selection are nobody's echo.
@@ -174,10 +180,14 @@ final class TermMetalView: UIView {
         // waits for a drawable.
         let built = CACurrentMediaTime() - start
         let echoed = echoShown(by: renderer)
-        guard let encoded = renderer.draw(in: layer, scroll: Float(shown.pixel), shown: presentation(of: echoed)) else {
+        let callback = presentation(of: echoed)
+        let drawing = CACurrentMediaTime()
+        guard let encoded = renderer.draw(in: layer, scroll: Float(shown.pixel), shown: callback) else {
+            TermRecorder.shared.skipped(measured.path)
             drewLastTick = false
             return
         }
+        let wait = max(0, CACurrentMediaTime() - drawing - encoded)
         if echoed != nil, let pane = measured.pane {
             _ = TermRecorder.shared.answered(measured.path, in: pane)
             echo = nil
@@ -185,7 +195,7 @@ final class TermMetalView: UIView {
         needsBuild = false
         needsDraw = false
         drewLastTick = true
-        TermRecorder.shared.drew(measured.path, work: (built + encoded) * 1000)
+        TermRecorder.shared.drew(measured.path, work: (built + encoded) * 1000, wait: wait * 1000)
         if let summary = pacer.drew(at: start, work: (built + encoded) * 1000) { onStats?(summary) }
     }
 

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 import QuartzCore
@@ -42,9 +43,9 @@ final class TermRecorder: @unchecked Sendable {
     /// Starts afresh, or stops and keeps what there is to read and copy.
     @MainActor
     func record(_ on: Bool) {
+        guard isRecording != on else { return }
         let now = CACurrentMediaTime()
         lock.withLock {
-            guard recording != on else { return }
             if on {
                 current = TermMeasurements(started: now, open: open)
             } else {
@@ -52,7 +53,8 @@ final class TermRecorder: @unchecked Sendable {
             }
             recording = on
         }
-        if on { sampleMemory() }
+        sampler?.cancel()
+        sampler = on ? sampleMemory() : nil
         TermScreenWatch.shared.follow()
         if !on { logSummary() }
     }
@@ -120,11 +122,15 @@ final class TermRecorder: @unchecked Sendable {
 
     func isOpen(_ path: TermMeasurements.Path) -> Bool { lock.withLock { (open[path] ?? 0) > 0 } }
 
-    func refreshed(_ path: TermMeasurements.Path, interval: Double, missed: Int) {
-        record { $0.refreshed(path, interval: interval, missed: missed) }
+    func refreshed(_ path: TermMeasurements.Path, interval: Double, missed: Int, afterDraw: Bool = false) {
+        record { $0.refreshed(path, interval: interval, missed: missed, afterDraw: afterDraw) }
     }
 
-    func drew(_ path: TermMeasurements.Path, work: Double) { record { $0.drew(path, work: work) } }
+    func drew(_ path: TermMeasurements.Path, work: Double, wait: Double) {
+        record { $0.drew(path, work: work, wait: wait) }
+    }
+
+    func skipped(_ path: TermMeasurements.Path) { record { $0.skipped(path) } }
 
     func showed(_ path: TermMeasurements.Path, apart milliseconds: Double) {
         record { $0.showed(path, apart: milliseconds) }
@@ -168,18 +174,37 @@ final class TermRecorder: @unchecked Sendable {
 
     // MARK: Memory
 
-    @MainActor
-    private func sampleMemory() {
-        Task { @MainActor [weak self] in
-            while let self, isRecording {
-                record { $0.memory(Self.footprint) }
+    @MainActor private var sampler: Task<Void, Never>?
+
+    /// Neither heap enumeration nor the kernel query should hold the
+    /// recorder lock or delay a display callback on the main thread.
+    private func sampleMemory() -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled, self != nil {
+                if let info = Self.vmInfo {
+                    var heap = malloc_statistics_t()
+                    malloc_zone_statistics(nil, &heap)
+                    let sample = TermMeasurements.Memory(
+                        footprint: Int(info.phys_footprint), heap: Int(heap.size_in_use),
+                        graphics: Int(info.ledger_tag_graphics_footprint + info.ledger_tag_graphics_footprint_compressed),
+                        media: Int(info.ledger_tag_media_footprint + info.ledger_tag_media_footprint_compressed),
+                        compressed: Int(info.compressed)
+                    )
+                    self?.record { if !Task.isCancelled { $0.memory(sample) } }
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
+    func chatPayload(count: Int, text: Int, images: Int) {
+        record { $0.chatPayload(count: count, text: text, images: images) }
+    }
+
     /// What iOS counts against the app's memory limit, in bytes.
-    static var footprint: Int {
+    static var footprint: Int? { vmInfo.map { Int($0.phys_footprint) } }
+
+    private static var vmInfo: task_vm_info_data_t? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -187,7 +212,7 @@ final class TermRecorder: @unchecked Sendable {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+        return result == KERN_SUCCESS ? info : nil
     }
 }
 
@@ -223,6 +248,15 @@ final class TermScreenWatch: NSObject {
     private var stats = TermFrameStats()
     /// Key presses echoed by a screen not on the display yet.
     private var waiting: [Double] = []
+
+    override init() {
+        super.init()
+        // There may be no inactive tick between suspension and re-entry.
+        NotificationCenter.default.addObserver(self, selector: #selector(resumed),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func resumed() { stats.resumed() }
 
     /// Runs only while recording with the current view open.
     func follow() {

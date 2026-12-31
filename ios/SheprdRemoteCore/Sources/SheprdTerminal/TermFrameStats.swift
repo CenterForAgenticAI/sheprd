@@ -4,6 +4,11 @@ import Foundation
 /// (docs/ios-terminal-ghostty-spike.md, Measurements): how long each frame
 /// took to build and encode, and how many display refreshes were missed.
 public struct TermFrameStats: Equatable, Sendable {
+    private struct Tick: Equatable, Sendable {
+        let time: Double
+        let interval: Double
+    }
+
     /// A summary over the frames since the last `summary()`.
     public struct Summary: Equatable, Sendable {
         /// Frames drawn.
@@ -23,7 +28,7 @@ public struct TermFrameStats: Equatable, Sendable {
     private var work: [Double] = []
     private var late = 0
     private var started: Double?
-    private var last: Double?
+    private var last: Tick?
     private var refresh = 0.0
 
     public init() {}
@@ -37,11 +42,13 @@ public struct TermFrameStats: Equatable, Sendable {
     public mutating func tick(at time: Double, interval: Double) -> Int {
         if started == nil { started = time }
         var missed = 0
-        if let last, interval > 0, time - last > interval * 1.5 {
-            missed = max(1, Int(((time - last) / interval).rounded()) - 1)
+        // Each tick predicts the *next* refresh. Applying the new interval
+        // to the previous gap invents a miss on a 60 -> 120 Hz transition.
+        if let last, last.interval > 0, time - last.time > last.interval * 1.5 {
+            missed = max(1, Int(((time - last.time) / last.interval).rounded()) - 1)
         }
         late += missed
-        last = time
+        last = Tick(time: time, interval: interval)
         refresh = interval * 1000
         return missed
     }

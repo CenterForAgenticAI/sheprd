@@ -64,12 +64,13 @@ public struct TermRecording: Sendable {
         let chunks = chunks
         return AsyncStream { continuation in
             let task = Task {
-                var last = 0.0
+                // Relative sleeps accumulate scheduler delays over thousands
+                // of batches. Anchor every deadline to the same start.
+                let start = ContinuousClock.now
                 for (index, chunk) in chunks.enumerated() {
-                    if speed > 0, chunk.time > last {
-                        try? await Task.sleep(for: .seconds((chunk.time - last) / speed))
+                    if speed > 0, chunk.time > 0 {
+                        try? await Task.sleep(until: start + .seconds(chunk.time / speed), clock: .continuous)
                     }
-                    last = chunk.time
                     if Task.isCancelled { break }
                     continuation.yield(index == 0 ? .reset(chunk.data) : .bytes(chunk.data))
                 }
@@ -80,9 +81,24 @@ public struct TermRecording: Sendable {
         }
     }
 
+    /// Ten seconds at 12,000 lines/s. Two batches per 120 Hz refresh leave
+    /// room for scheduling jitter. Reuse the payloads so the benchmark
+    /// doesn't measure allocating and retaining 120,000 lines of input.
+    public static func sustainedFlood(columns: Int = 60) -> TermRecording {
+        let blocks = flood(lines: 1_200, columns: columns, batch: 50).chunks
+        let chunks = (0..<2_400).map { index in
+            Chunk(time: Double(index) / 240, data: blocks[index % blocks.count].data)
+        }
+        return TermRecording(columns: columns, rows: 24, title: "flood", chunks: chunks)
+    }
+
     /// Output as fast as `yes` or `cat` of a big file makes it: `lines`
     /// numbered, colored lines, for scrollback and flood timing.
     public static func flood(lines: Int, columns: Int = 80) -> TermRecording {
+        flood(lines: lines, columns: columns, batch: 200)
+    }
+
+    private static func flood(lines: Int, columns: Int, batch: Int) -> TermRecording {
         let colors = [31, 32, 33, 34, 35, 36]
         var chunks: [Chunk] = []
         var block = ""
@@ -90,7 +106,7 @@ public struct TermRecording: Sendable {
             let color = colors[line % colors.count]
             let text = "\u{1B}[\(color)m\(String(format: "%6d", line))\u{1B}[0m the quick brown fox jumps over the lazy dog "
             block += String(text.prefix(columns + 9)) + "\r\n"
-            if line % 200 == 199 || line == lines - 1 {
+            if (line + 1).isMultiple(of: batch) || line == lines - 1 {
                 chunks.append(Chunk(time: Double(chunks.count) * 0.016, data: Data(block.utf8)))
                 block = ""
             }
