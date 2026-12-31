@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -142,7 +144,9 @@ internal data class AgentStartSetting(
 /**
  * Persists user settings, paired computers, and instant-launch cached homes/transcripts.
  */
-class AppRepository(private val context: Context) {
+class AppRepository internal constructor(context: Context, private val preferences: DataStore<Preferences>) {
+    constructor(context: Context) : this(context, context.dataStore)
+
     internal val cache = MobileCache(context.cacheDir, CoroutineScope(Dispatchers.IO))
     private val computersStore = ComputersStore(
         file = File(context.filesDir, "computers.json"),
@@ -153,13 +157,25 @@ class AppRepository(private val context: Context) {
     /** The Library's first pages, previews, and opened files; cleared with the rest of the cache. */
     internal val libraryCacheDir: File get() = cache.library
 
-    internal suspend fun mergeMethod(key: String) = context.dataStore.data.first()[stringPreferencesKey(key)]
+    internal suspend fun mergeMethod(key: String) = preferences.data.first()[stringPreferencesKey(key)]
 
     internal suspend fun saveMergeMethod(key: String, method: String) {
-        context.dataStore.edit { it[stringPreferencesKey(key)] = method }
+        preferences.edit { it[stringPreferencesKey(key)] = method }
     }
 
-    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
+    /** Changing the display order must leave unrelated preferences, including encrypted tokens, untouched. */
+    internal suspend fun saveWorktreeSort(sort: WorktreeSort) {
+        preferences.edit { it[KEY_WORKTREE_SORT] = sort.name }
+    }
+
+    internal suspend fun setComputersCollapsed(devices: Set<String>, collapsed: Boolean) {
+        preferences.edit { p ->
+            val saved = p[KEY_COLLAPSED_COMPUTERS].orEmpty()
+            p[KEY_COLLAPSED_COMPUTERS] = if (collapsed) saved + devices else saved - devices
+        }
+    }
+
+    val settingsFlow: Flow<UserSettings> = preferences.data.map { p ->
         UserSettings(
             appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
             appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
@@ -203,7 +219,7 @@ class AppRepository(private val context: Context) {
     }
 
     suspend fun updateSettings(transform: (UserSettings) -> UserSettings) {
-        context.dataStore.edit { p ->
+        preferences.edit { p ->
             val current = UserSettings(
                 appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
                 appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
@@ -320,7 +336,7 @@ class AppRepository(private val context: Context) {
     /** Updates what decides when to ask for a rating, and returns it. */
     suspend fun updateReviewPrompt(transform: (ReviewPrompt) -> ReviewPrompt): ReviewPrompt {
         var next = ReviewPrompt()
-        context.dataStore.edit { p ->
+        preferences.edit { p ->
             val saved = p[KEY_REVIEW_PROMPT]?.let { runCatching { SheprdJson.decodeFromString<ReviewPrompt>(it) }.getOrNull() }
             next = transform(saved ?: ReviewPrompt())
             p[KEY_REVIEW_PROMPT] = SheprdJson.encodeToString(ReviewPrompt.serializer(), next)

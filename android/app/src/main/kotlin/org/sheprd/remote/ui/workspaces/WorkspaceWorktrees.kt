@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,7 +42,11 @@ import org.sheprd.model.WorktreeSort
 import org.sheprd.remote.data.FleetController
 
 @Composable
-internal fun WorktreeSortMenu(fleet: FleetController, current: WorktreeSort) {
+internal fun WorktreeSortMenu(
+    fleet: FleetController,
+    current: WorktreeSort,
+    extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -56,14 +61,17 @@ internal fun WorktreeSortMenu(fleet: FleetController, current: WorktreeSort) {
                     onClick = {
                         expanded = false
                         scope.launch {
-                            // Finish saving even if the sheet closes right after the tap.
-                            withContext(NonCancellable) {
-                                fleet.repository.updateSettings { it.copy(worktreeSort = sort) }
+                            try {
+                                // Finish saving even if the sheet closes right after the tap.
+                                withContext(NonCancellable) { fleet.repository.saveWorktreeSort(sort) }
+                            } catch (_: IOException) {
+                                fleet.notify("Couldn’t save the worktree order. Try again.")
                             }
                         }
                     },
                 )
             }
+            extraActions { expanded = false }
         }
     }
 }
