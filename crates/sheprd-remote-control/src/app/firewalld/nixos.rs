@@ -17,7 +17,7 @@ pub use change::{allow, apply};
 use crate::app::{
     config::{Bind, RemoteConfig},
     firewall,
-    firewalld::{Change, Plan, Result},
+    firewalld::{Change, Error, Plan, Result},
 };
 use record::Entry;
 use std::{
@@ -54,10 +54,13 @@ impl LanRule {
         config.enabled && config.port == self.port && listens(config, self.address)
     }
 
+    fn same_network(self, other: Self) -> bool {
+        (self.address, self.network, self.prefix) == (other.address, other.network, other.prefix)
+    }
+
     /// Whether both name the same traffic, whenever they were made.
     fn same_traffic(self, other: Self) -> bool {
-        (self.address, self.network, self.prefix, self.port)
-            == (other.address, other.network, other.prefix, other.port)
+        self.port == other.port && self.same_network(other)
     }
 }
 
@@ -171,10 +174,12 @@ impl Loaded {
     }
 }
 
-/// The unit's properties while it is NixOS's own active firewall.
-fn unit() -> Option<String> {
+/// The unit's properties and load while it is NixOS's own active firewall.
+/// An answer that could not be read is an error, never an absent firewall:
+/// exceptions may still stand in it.
+fn unit() -> Result<Option<(String, Loaded)>> {
     if !Path::new(SYSTEMCTL).is_file() {
-        return None;
+        return Ok(None);
     }
     let (status, unit) = firewall::output(
         SYSTEMCTL,
@@ -185,9 +190,25 @@ fn unit() -> Option<String> {
         ]
         .map(OsStr::new),
         firewall::DEADLINE,
-    )
-    .ok()?;
-    (status.success() && active_script(&unit).is_some()).then_some(unit)
+    )?;
+    loaded_unit(status.success(), unit)
+}
+
+fn loaded_unit(success: bool, unit: String) -> Result<Option<(String, Loaded)>> {
+    let unread = |unit: &str| Error::Failed {
+        program: SYSTEMCTL,
+        message: unit.trim().chars().take(512).collect(),
+    };
+    if !success || property(&unit, "ActiveState=").is_none() {
+        return Err(unread(&unit));
+    }
+    if active_script(&unit).is_none() {
+        return Ok(None);
+    }
+    match Loaded::parse(&unit) {
+        Some(loaded) => Ok(Some((unit, loaded))),
+        None => Err(unread(&unit)),
+    }
 }
 
 /// The exception that would let the LAN reach remote control, if the
@@ -234,16 +255,20 @@ fn standing(state: &Path, loaded: Loaded) -> Result<Vec<Entry>> {
 
 /// What the settings need of the exceptions that stand. One remote control
 /// no longer listens behind is removed, or replaced where the new port needs
-/// one of its own. Moving to another network asks nothing by itself: the old
+/// one of its own on the same network: the approval of a move does not name
+/// the network, so another one is only ever opened from Settings, which does.
+/// Moving to another network asks nothing by itself: the old
 /// exception names an address this computer gave up, and the next Allow
 /// replaces it.
 fn decide(entries: &[Entry], needed: Option<LanRule>, config: &RemoteConfig) -> Plan {
     let unused = entries.iter().find(|entry| !entry.rule.serves(config));
     match (unused, needed) {
-        (Some(old), Some(new)) if old.rule.port != new.port => Plan::Approval(Change::Move {
-            from: old.rule.port,
-            to: new.port,
-        }),
+        (Some(old), Some(new)) if old.rule.port != new.port && old.rule.same_network(new) => {
+            Plan::Approval(Change::Move {
+                from: old.rule.port,
+                to: new.port,
+            })
+        }
         (Some(old), _) => Plan::Approval(Change::Close {
             port: old.rule.port,
         }),
@@ -260,11 +285,19 @@ fn decide(entries: &[Entry], needed: Option<LanRule>, config: &RemoteConfig) -> 
 
 /// Decides what `config` needs of the NixOS firewall. Elevates nothing.
 pub(super) fn plan(state: &Path, config: &RemoteConfig) -> Result<Plan> {
-    let Some((unit, loaded)) = unit().and_then(|unit| {
-        let loaded = Loaded::parse(&unit)?;
-        Some((unit, loaded))
-    }) else {
-        return Ok(Plan::NotApplicable);
+    let (unit, loaded) = match unit() {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(Plan::NotApplicable),
+        // Only worth a warning while an exception may still stand.
+        Err(error) if record::read(state)?.is_empty() => {
+            tracing::debug!(%error, "Cannot read the NixOS firewall's state");
+            return Ok(Plan::NotApplicable);
+        }
+        Err(cause) => {
+            return Err(Error::Nixos {
+                cause: Box::new(cause),
+            });
+        }
     };
     let entries = standing(state, loaded)?;
     Ok(decide(&entries, needed(&unit, loaded, config), config))

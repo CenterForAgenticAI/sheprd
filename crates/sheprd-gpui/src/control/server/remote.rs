@@ -22,6 +22,12 @@ mod push_status;
 
 const OFF: &str = "Remote control is off; turn it on in Settings > Remote control";
 
+/// Whether `op` only reads what this app knows with remote control off. A
+/// firewall rule whose removal was declined or failed is warned of then too.
+fn answers_while_off(op: &RemoteOp) -> bool {
+    matches!(op, RemoteOp::Status | RemoteOp::Firewall)
+}
+
 pub(super) fn serve(
     call: Call<RemoteOp>,
     incoming: socket::Incoming,
@@ -112,7 +118,7 @@ pub(super) fn serve(
             Err(response) => incoming.respond(response),
         };
     }
-    if !enabled && op != RemoteOp::Status {
+    if !enabled && !answers_while_off(&op) {
         return incoming.respond(Response::error(ErrorCode::Failed, OFF));
     }
     if op == RemoteOp::Restart {

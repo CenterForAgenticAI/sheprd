@@ -1,7 +1,7 @@
-use super::{
+use crate::app::firewalld::nixos::{
     LanRule, Loaded, active_script,
-    change::{Stopped, arguments, close, replace},
-    decide, default_interface, denied,
+    change::{Stopped, close, replace},
+    decide, default_interface, denied, loaded_unit,
     record::{self, Entry},
 };
 use crate::app::{
@@ -87,6 +87,21 @@ fn only_an_active_nixos_service_and_default_lan_are_considered() {
 }
 
 #[test]
+fn a_state_that_cannot_be_read_is_not_an_absent_firewall() {
+    let unit = "ActiveState=active\nExecStart={ path=/nix/store/abc123-firewall-start/bin/firewall-start ; }\nInvocationID=abc\nStateChangeTimestampMonotonic=2\n";
+    let read = |success, unit: &str| loaded_unit(success, unit.to_owned());
+    assert_eq!(read(true, unit).unwrap().unwrap().1, LOADED);
+    assert!(
+        read(true, &unit.replace("=active", "=inactive"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(read(false, unit).is_err());
+    assert!(read(true, "").is_err());
+    assert!(read(true, &unit.replace("=abc\n", "=\n")).is_err());
+}
+
+#[test]
 fn an_exception_remote_control_stopped_using_is_planned_away() {
     let stands = [entry(7443, true)];
     let on = config(true, 7443);
@@ -102,6 +117,17 @@ fn an_exception_remote_control_stopped_using_is_planned_away() {
             from: 7443,
             to: 9000
         })
+    );
+    // On another network too, the move's approval would not say which one it
+    // opens: only the removal is asked for.
+    let elsewhere = LanRule {
+        address: Ipv4Addr::new(10, 0, 0, 5),
+        network: Ipv4Addr::new(10, 0, 0, 0),
+        ..rule(9000)
+    };
+    assert_eq!(
+        decide(&stands, Some(elsewhere), &moved),
+        Plan::Approval(Change::Close { port: 7443 })
     );
     // The new port is open by the firewall's own rules.
     assert_eq!(
@@ -134,21 +160,26 @@ fn the_record_names_an_exception_before_it_can_exist() {
     let old = [entry(7443, true)];
     record::write(state.path(), &old).unwrap();
 
-    // Given up on: the new one may still land, so both stay recorded.
+    // A partial move may have removed the old rule or added the new one.
     let result = replace(state.path(), &old, rule(9000), |remove, add| {
         assert_eq!(remove, [rule(7443)]);
         assert_eq!(add, Some(rule(9000)));
-        let during = [entry(7443, true), entry(9000, false)];
+        let during = [entry(7443, false), entry(9000, false)];
         assert_eq!(record::read(state.path()).unwrap(), during);
-        Err(Stopped::Unknown(failed()))
+        Err(Stopped::Partial(failed()))
     });
     assert!(result.is_err());
     let during = record::read(state.path()).unwrap();
-    assert_eq!(during, [entry(7443, true), entry(9000, false)]);
+    assert_eq!(during, [entry(7443, false), entry(9000, false)]);
+    // Back on the old port, access is offered again rather than assumed.
+    assert_eq!(
+        decide(&[entry(7443, false)], Some(rule(7443)), &config(true, 7443)),
+        Plan::Blocked(rule(7443))
+    );
 
     // Refused: nothing was added.
     let result = replace(state.path(), &old, rule(9000), |_, _| {
-        Err(Stopped::Ended(failed()))
+        Err(Stopped::Untouched(failed()))
     });
     assert!(result.is_err());
     assert_eq!(record::read(state.path()).unwrap(), old);
@@ -164,10 +195,18 @@ fn an_exception_is_forgotten_only_once_removed() {
     record::write(state.path(), &stands).unwrap();
     let on = config(true, 9000);
     let refused = close(state.path(), &stands, &on, |_, _| {
-        Err(Stopped::Ended(failed()))
+        Err(Stopped::Untouched(failed()))
     });
     assert!(refused.is_err());
     assert_eq!(record::read(state.path()).unwrap(), stands);
+    let stopped = close(state.path(), &stands, &on, |_, _| {
+        Err(Stopped::Partial(failed()))
+    });
+    assert!(stopped.is_err());
+    assert_eq!(
+        record::read(state.path()).unwrap(),
+        [entry(9000, true), entry(7443, false)]
+    );
     close(state.path(), &stands, &on, |remove, add| {
         assert_eq!((remove, add), (&[rule(7443)][..], None));
         Ok(())
@@ -180,7 +219,11 @@ fn an_exception_is_forgotten_only_once_removed() {
 /// the latter keeping its rules in a file.
 #[cfg(unix)]
 mod script {
-    use super::*;
+    use crate::app::firewalld::nixos::{
+        LanRule,
+        change::arguments,
+        tests::{LOADED, rule},
+    };
     use sheprd_client::new_command;
     use std::{fs, path::Path};
 
@@ -197,7 +240,8 @@ mod script {
         path
     }
 
-    /// The exit code and the rules left.
+    /// The exit code and the rules left. The firewall reports `changed` as
+    /// its load, and one later once a rule for port 9999 is in.
     fn run(before: &str, changed: u64, remove: &[LanRule], add: Option<LanRule>) -> (i32, String) {
         let dir = tempfile::tempdir().unwrap();
         let rules = dir.path().join("rules");
@@ -205,8 +249,12 @@ mod script {
         let systemctl = tool(
             &dir.path().join("systemctl"),
             &format!(
-                "case $3 in *InvocationID) echo {:032x} ;; *) echo {changed} ;; esac\n",
-                LOADED.generation
+                "case $3 in
+*InvocationID) echo {:032x} ;;
+*) if grep -q 'dport 9999 ' \"${{0%/*}}/rules\"; then echo {}; else echo {changed}; fi ;;
+esac\n",
+                LOADED.generation,
+                changed + 1
             ),
         );
         let iptables = tool(
@@ -239,6 +287,14 @@ esac
         let reloaded = LOADED.changed + 1;
         assert_eq!(
             run("other\n", reloaded, &[], Some(rule(9000))),
+            (75, "other\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_exception_that_lands_in_a_reloaded_firewall_is_taken_out() {
+        assert_eq!(
+            run("other\n", LOADED.changed, &[], Some(rule(9999))),
             (75, "other\n".to_owned())
         );
     }
