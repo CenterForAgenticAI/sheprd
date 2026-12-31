@@ -240,12 +240,12 @@ impl Places {
             seen: HashSet::new(),
         };
         let usual = sheprd_traces::default_roots(&self.home);
-        if !listed.tell(self, sessions(&usual), &mut found) {
+        if !listed.tell(self, sessions(&usual, &guard), &mut found) {
             return;
         }
         let mut own = (self.configured)(&self.home);
         own.retain(|root| !usual.contains(root));
-        if !listed.tell(self, sessions(&own), &mut found)
+        if !listed.tell(self, sessions(&own, &guard), &mut found)
             || !listed.tell(self, (self.jumps)(), &mut found)
         {
             return;
@@ -286,13 +286,18 @@ impl Places {
 }
 
 /// Where Claude and Codex last worked, newest first, by what they keep under
-/// `roots`.
-fn sessions(roots: &[Root]) -> Vec<PathBuf> {
+/// `roots`. Nothing is read behind a folder `guard` keeps: a root may be set
+/// up there, or be a link that leads there.
+fn sessions(roots: &[Root], guard: &Guard) -> Vec<PathBuf> {
     let mut dirs: Vec<(u64, PathBuf)> = roots
         .iter()
         .flat_map(|root| match root.agent {
-            AgentKind::Claude => root.dir.parent().map(claude).unwrap_or_default(),
-            AgentKind::Codex if root.dir.ends_with("sessions") => codex(&root.dir),
+            AgentKind::Claude => root
+                .dir
+                .parent()
+                .map(|dir| claude(dir, guard))
+                .unwrap_or_default(),
+            AgentKind::Codex if root.dir.ends_with("sessions") => codex(&root.dir, guard),
             _ => Vec::new(),
         })
         .collect();
@@ -447,13 +452,17 @@ fn tail(path: &Path) -> Option<String> {
 
 /// The folders Claude Code was prompted in, with when, in milliseconds, from
 /// the history in its own folder `dir`.
-fn claude(dir: &Path) -> Vec<(u64, PathBuf)> {
+fn claude(dir: &Path, guard: &Guard) -> Vec<(u64, PathBuf)> {
     #[derive(serde::Deserialize)]
     struct Line {
         project: PathBuf,
         timestamp: u64,
     }
-    tail(&dir.join("history.jsonl"))
+    let history = dir.join("history.jsonl");
+    guard
+        .allows(&history)
+        .then(|| tail(&history))
+        .flatten()
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Line>(line).ok())
@@ -463,8 +472,11 @@ fn claude(dir: &Path) -> Vec<(u64, PathBuf)> {
 
 /// The folders Codex's newest sessions ran in. They are kept by day, so the
 /// newest are found without listing every one.
-fn codex(sessions: &Path) -> Vec<(u64, PathBuf)> {
-    fn newest(dir: &Path) -> Vec<PathBuf> {
+fn codex(sessions: &Path, guard: &Guard) -> Vec<(u64, PathBuf)> {
+    let newest = |dir: &Path| {
+        if !guard.allows(dir) {
+            return Vec::new();
+        }
         let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -472,13 +484,13 @@ fn codex(sessions: &Path) -> Vec<(u64, PathBuf)> {
             .collect();
         entries.sort_unstable_by(|a, b| b.cmp(a));
         entries
-    }
+    };
     let days = newest(sessions)
         .into_iter()
         .flat_map(|year| newest(&year))
         .flat_map(|month| newest(&month));
     days.flat_map(|day| newest(&day))
-        .filter(|file| file.extension().is_some_and(|kind| kind == "jsonl"))
+        .filter(|file| file.extension().is_some_and(|kind| kind == "jsonl") && guard.allows(file))
         .take(CODEX_SESSIONS)
         .filter_map(|file| {
             let changed = file.metadata().ok()?.modified().ok()?;

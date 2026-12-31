@@ -105,6 +105,44 @@ fn agents_kept_elsewhere_are_read_after_the_usual_ones() {
     assert_eq!(told, [vec![shop], vec![api]]);
 }
 
+/// An agent's own history may be kept behind a guarded folder too, by its
+/// environment or a link.
+#[cfg(unix)]
+#[test]
+fn agent_history_in_a_guarded_folder_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let home = Home::new();
+    let shop = home.repo("code/shop");
+    home.write(
+        "Documents/claude/history.jsonl",
+        &format!("{{\"timestamp\":1,\"project\":{shop:?}}}\n"),
+    );
+    home.write(
+        "Documents/codex/sessions/2026/12/31/a.jsonl",
+        &format!("{{\"payload\":{{\"cwd\":{shop:?}}}}}\n"),
+    );
+    let documents = home.path().join("Documents");
+    let set_up = [
+        Root {
+            agent: AgentKind::Claude,
+            dir: documents.join("claude/projects"),
+        },
+        Root {
+            agent: AgentKind::Codex,
+            dir: documents.join("codex/sessions"),
+        },
+    ];
+    symlink(documents.join("claude"), home.path().join(".claude")).unwrap();
+    symlink(documents.join("codex"), home.path().join(".codex")).unwrap();
+    let usual = sheprd_traces::default_roots(&home.path());
+    let guarded = Guard::new(&home.path(), &["Documents"]);
+    let open = Guard::new(&home.path(), &[]);
+    for roots in [set_up.as_slice(), usual.as_slice()] {
+        assert!(sessions(roots, &guarded).is_empty());
+        assert_eq!(sessions(roots, &open), [shop.clone(), shop.clone()]);
+    }
+}
+
 #[test]
 fn a_bare_name_is_taken_only_when_one_folder_has_it() {
     let home = Home::new();

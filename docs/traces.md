@@ -38,8 +38,9 @@ read only: `opencode.db` in `~/.local/share/opencode` (or under
 `XDG_DATA_HOME`), and `conversation_summaries.db` in
 `~/.gemini/antigravity-cli`, with each conversation's transcript beside it.
 They are checked every 30 seconds rather than followed, and a session already
-indexed is read again once it has been quiet for a minute. Their tokens count
-in Traces, not in [Usage](usage.md).
+indexed is read again once it has been quiet for a minute. Of a very long
+session, the newest 64 MB are read. Their tokens count in Traces,
+not in [Usage](usage.md).
 
 The index is private to the host's user account. Connected, authenticated hosts
 exchange its redacted session records automatically; previously replicated

@@ -1,7 +1,7 @@
 //! Agents that keep their sessions in a SQLite database of their own rather
 //! than one file each: Antigravity and OpenCode. The database is opened read
-//! only and only listed on each scan; a session is read again, whole, when
-//! its last change moved. It is never watched: these agents write to it
+//! only and only listed on each scan; a session is read again, up to its
+//! newest [`MAX_SESSION`], when its last change moved. It is never watched: these agents write to it
 //! constantly, so the regular rescan picks changes up.
 use super::{Batch, MAX_RECORD, PreparedUpdate, Root, open, session_id};
 use crate::{
@@ -15,23 +15,29 @@ use serde_json::{Value, json};
 use sheprd_client::herdr::AgentKind;
 use std::{
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::Duration,
 };
+use uuid::Uuid;
 
 /// How long an indexed session must have been quiet to be read again. Each
 /// reading replaces all of it, here and on every connected computer.
 const QUIET: i64 = 60_000;
 /// The most sessions listed, the newest ones.
 const MAX_SESSIONS: i64 = 5_000;
+/// How much of a session is read, its newest part: every change reads it
+/// again, and an agent may write anything of any size into it.
+const MAX_SESSION: u64 = 64 * 1024 * 1024;
 /// How many events of a session are held before they are handed on: a long
-/// session is indexed whole, in pieces, and never kept in memory whole.
+/// session is indexed in pieces, and never kept in memory whole.
 const PIECE: usize = 1024;
 /// Names this way of reading; a new one reads every session again.
 const IDENT: &str = "stored:2";
 /// Kept while a session's later pieces are still to come. A scan that stops
-/// between two leaves it, and the next one reads the session again.
+/// between two leaves it, and the next one reads the session again. Which
+/// reading and which of its pieces follow: another process may be reading the
+/// same session, and neither may go on from what the other kept.
 const PARTIAL: &str = "stored:2:partial";
 
 /// Whether `agent` keeps its sessions in a database.
@@ -175,7 +181,11 @@ struct Reading<'a, S> {
     cursor: Cursor,
     events: Vec<crate::Event>,
     path: &'a str,
+    /// The pieces handed on so far.
+    pieces: usize,
     previous: Option<(String, u64)>,
+    /// Tells this reading from any other.
+    reading: Uuid,
     redactor: &'a Redactor,
     restart: bool,
     session: &'a Listed,
@@ -197,7 +207,8 @@ impl<S: FnMut(&mut Batch) -> crate::Result<bool>> Reading<'_, S> {
         if self.events.len() < PIECE {
             return Ok(());
         }
-        self.hand_on(PARTIAL);
+        self.pieces += 1;
+        self.hand_on(format!("{PARTIAL}:{}:{}", self.reading, self.pieces));
         match (self.step)(self.batch) {
             Ok(true) => Ok(()),
             Ok(false) => Err(Halt::Stopped),
@@ -207,14 +218,14 @@ impl<S: FnMut(&mut Batch) -> crate::Result<bool>> Reading<'_, S> {
 
     /// Gives the batch the events read since the last piece. Only the first
     /// piece replaces what was indexed of the session before.
-    fn hand_on(&mut self, ident: &str) {
+    fn hand_on(&mut self, ident: String) {
         let meta = &mut self.cursor.parser.meta;
         meta.native_id = Some(self.session.id.clone());
         meta.cwd.clone_from(&self.session.cwd);
         meta.started_at = self.session.started.or(meta.started_at);
         meta.updated_at = Some(self.session.updated);
-        ident.clone_into(&mut self.cursor.ident);
-        let next = Some((ident.to_owned(), self.cursor.offset));
+        self.cursor.ident.clone_from(&ident);
+        let next = Some((ident, self.cursor.offset));
         self.batch.push(PreparedUpdate {
             agent: self.agent,
             path: self.path.to_owned(),
@@ -227,6 +238,18 @@ impl<S: FnMut(&mut Batch) -> crate::Result<bool>> Reading<'_, S> {
     }
 }
 
+/// Moves `file`, `length` long, to the first whole line of its last `most`
+/// bytes, and says where that is.
+fn newest(file: &mut (impl Read + Seek), length: u64, most: u64) -> std::io::Result<u64> {
+    let Some(before) = length.checked_sub(most + 1) else {
+        return Ok(0);
+    };
+    // From the byte before, so a line that starts right there is kept.
+    file.seek(SeekFrom::Start(before))?;
+    let skipped = BufReader::new(file.by_ref().take(most + 1)).skip_until(b'\n')?;
+    file.seek(SeekFrom::Start(before + skipped as u64))
+}
+
 fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
     root: &Root,
     into: &mut Reading<'_, S>,
@@ -236,13 +259,14 @@ fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
         .join("brain")
         .join(&into.session.id)
         .join(".system_generated/logs/transcript.jsonl");
-    let Some(file) = open::beneath(&root.dir, &path)? else {
+    let Some(mut file) = open::beneath(&root.dir, &path)? else {
         return Ok(());
     };
     // Only what is there now: the agent may be writing as fast as this reads.
     let length = file.metadata()?.len();
-    let mut transcript = BufReader::new(file.take(length));
-    let (mut line, mut offset) = (Vec::new(), 0);
+    let mut offset = newest(&mut file, length, MAX_SESSION)?;
+    let mut transcript = BufReader::new(file.take(length - offset));
+    let mut line = Vec::new();
     loop {
         line.clear();
         let read = (&mut transcript)
@@ -265,17 +289,54 @@ fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
     }
 }
 
+/// The parts of a message that can be read, in the order they were said.
+const PARTS: &str = "FROM message m JOIN part p ON p.message_id = m.id
+     WHERE m.session_id = ?1 AND length(p.data) <= ?2 AND length(m.data) <= ?2";
+
+/// The oldest part among the last `most` bytes of `session`, by its message's
+/// time, its message, and its own ID. Only sizes are read, not the parts.
+fn oldest_kept(
+    connection: &Connection,
+    session: &str,
+    most: u64,
+) -> rusqlite::Result<Option<(i64, String, String)>> {
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT m.time_created, m.id, p.id, octet_length(p.data) + octet_length(m.data) {PARTS}
+         ORDER BY m.time_created DESC, m.id DESC, p.id DESC"
+    ))?;
+    let mut rows = statement.query(rusqlite::params![session, MAX_RECORD as i64])?;
+    let (mut kept, mut size) = (None, 0_u64);
+    while let Some(row) = rows.next()? {
+        size = size.saturating_add(u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default());
+        if size > most {
+            break;
+        }
+        kept = Some((row.get(0)?, row.get(1)?, row.get(2)?));
+    }
+    Ok(kept)
+}
+
 fn opencode<S: FnMut(&mut Batch) -> crate::Result<bool>>(
     connection: &Connection,
     into: &mut Reading<'_, S>,
 ) -> Result<(), Halt> {
-    let mut statement = connection.prepare_cached(
-        "SELECT m.id, m.time_created, m.data, p.data FROM message m
-         JOIN part p ON p.message_id = m.id
-         WHERE m.session_id = ?1 AND length(p.data) <= ?2 AND length(m.data) <= ?2
-         ORDER BY m.time_created, m.id, p.id",
-    )?;
-    let mut rows = statement.query(rusqlite::params![into.session.id, MAX_RECORD as i64])?;
+    let Some((time, message, part)) = oldest_kept(connection, &into.session.id, MAX_SESSION)?
+    else {
+        return Ok(());
+    };
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT m.id, m.time_created, m.data, p.data {PARTS}
+         AND (m.time_created, m.id, p.id) >= (?3, ?4, ?5)
+         ORDER BY m.time_created, m.id, p.id"
+    ))?;
+    let id = &into.session.id;
+    let mut rows = statement.query(rusqlite::params![
+        id,
+        MAX_RECORD as i64,
+        time,
+        message,
+        part
+    ])?;
     let (mut last, mut at) = (String::new(), 0);
     while let Some(row) = rows.next()? {
         let message_id: String = row.get(0)?;
@@ -354,6 +415,8 @@ pub(super) fn scan(
             },
             events: Vec::new(),
             path: &key,
+            pieces: 0,
+            reading: Uuid::new_v4(),
             restart: previous.is_some(),
             previous,
             redactor,
@@ -365,7 +428,7 @@ pub(super) fn scan(
             _ => opencode(&connection, &mut read),
         };
         match ended {
-            Ok(()) => read.hand_on(IDENT),
+            Ok(()) => read.hand_on(IDENT.to_owned()),
             Err(Halt::Stopped) => return Ok(()),
             Err(Halt::Index(error)) => return Err(error),
             Err(Halt::Unreadable(error)) => batch.report.skipped.push(format!("{key}: {error}")),
@@ -425,8 +488,24 @@ mod tests {
             batch.updates
         };
         let left = read(1, None).pop().unwrap().cursor;
-        assert_eq!((left.ident.as_str(), left.offset), (PARTIAL, 2));
+        assert!(left.ident.starts_with(PARTIAL) && left.offset == 2);
         let whole = read(usize::MAX, Some((left.ident, left.offset)));
+        // Each piece goes only after the one before it, of the same reading:
+        // the index refuses the rest of a reading another one replaced.
+        let other = read(usize::MAX, None);
+        let mut kept: Vec<_> = (whole.iter().chain(&other))
+            .map(|piece| piece.cursor.ident.as_str())
+            .filter(|ident| *ident != IDENT)
+            .collect();
+        kept.sort_unstable();
+        kept.dedup();
+        assert_eq!(kept.len(), 4);
+        for pieces in [&whole, &other] {
+            for pair in pieces.windows(2) {
+                let after = pair[1].previous.as_ref().unwrap();
+                assert_eq!(after.0, pair[0].cursor.ident);
+            }
+        }
         let restarts: Vec<_> = whole.iter().map(|piece| piece.restart).collect();
         assert_eq!(restarts, [true, false, false]);
         assert_eq!(
@@ -436,6 +515,50 @@ mod tests {
         let done = &whole[2].cursor;
         assert_eq!(done.ident, IDENT);
         assert!(read(usize::MAX, Some((done.ident.clone(), done.offset))).is_empty());
+    }
+
+    #[test]
+    fn the_newest_whole_lines_of_a_long_transcript_are_read() {
+        let text = "one\ntwo\nthree\n";
+        for (most, rest) in [
+            (100, text),
+            (14, text),
+            (10, "two\nthree\n"),
+            (9, "three\n"),
+            (6, "three\n"),
+            (3, ""),
+        ] {
+            let mut file = std::io::Cursor::new(text);
+            let start = newest(&mut file, text.len() as u64, most).unwrap();
+            let mut read = String::new();
+            file.read_to_string(&mut read).unwrap();
+            assert_eq!(read, rest, "{most}");
+            assert_eq!(start as usize, text.len() - rest.len());
+        }
+    }
+
+    #[test]
+    fn the_newest_parts_of_a_long_session_are_read() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+                 CREATE TABLE part (id TEXT, message_id TEXT, data TEXT);
+                 INSERT INTO message VALUES ('b', 's', 1, '{}'), ('a', 's', 2, '{}'),
+                    ('c', 'other', 3, '{}');
+                 INSERT INTO part VALUES ('1', 'b', '12345678'), ('2', 'b', '12345678'),
+                    ('3', 'a', '12345678'), ('4', 'c', '12345678');",
+            )
+            .unwrap();
+        let oldest = |most| {
+            oldest_kept(&connection, "s", most)
+                .unwrap()
+                .map(|(_, _, part)| part)
+        };
+        assert_eq!(oldest(100).as_deref(), Some("1"));
+        assert_eq!(oldest(29).as_deref(), Some("2"));
+        assert_eq!(oldest(10).as_deref(), Some("3"));
+        assert_eq!(oldest(9), None);
     }
 
     #[test]
