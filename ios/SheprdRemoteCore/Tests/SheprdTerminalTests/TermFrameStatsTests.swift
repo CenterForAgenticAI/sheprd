@@ -136,6 +136,27 @@ struct TermFramePacerTests {
         #expect(published == 2)
     }
 
+    @Test func resumingMidWindowDropsPrePauseWorkAndElapsedTime() throws {
+        var pacer = TermFramePacer()
+        pacer.tick(at: 0, interval: refresh)
+        _ = pacer.drew(at: 0, work: 40)
+        pacer.tick(at: 0.1, interval: refresh)
+        pacer.resumed()
+
+        for index in 0..<60 {
+            let time = 10 + Double(index) * refresh
+            pacer.tick(at: time, interval: refresh)
+            #expect(pacer.drew(at: time, work: 1) == nil)
+        }
+        pacer.tick(at: 10.5, interval: refresh)
+        let result = pacer.idle(at: 10.5, holding: false)
+        let summary = try #require(result.summary)
+        #expect(summary.frames == 60)
+        #expect(summary.fps == 120)
+        #expect(summary.worst == 1)
+        #expect(summary.late == 0)
+    }
+
     @Test func aResumeStartsANewHalfSecond() throws {
         var pacer = TermFramePacer()
         _ = pacer.drew(at: 0, work: 1)

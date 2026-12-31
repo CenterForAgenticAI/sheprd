@@ -1,6 +1,7 @@
 import Metal
 import QuartzCore
 import SheprdTerminal
+import Synchronization
 import UIKit
 
 /// The Labs terminal renderer (docs/ios-terminal-ghostty-spike.md, step 3):
@@ -82,9 +83,8 @@ final class TermMetalView: UIView {
             layer.framebufferOnly = true
             layer.contentsScale = scale
         }
-        emulator.onChange = { [weak self] in
-            Task { @MainActor in self?.wake() }
-        }
+        let output = TermWake { [weak self] in self?.wake() }
+        emulator.onChange = { output.request() }
         renderer?.atlas.onArrival = { [weak self] in
             self?.needsBuild = true
             self?.wake()
@@ -291,6 +291,30 @@ final class TermMetalView: UIView {
         needsBuild = true
         step(blink.follow(frame.cursor))
         onFrame?()
+    }
+}
+
+/// The display link reads the latest emulator state. Any number of writes
+/// before the main actor wakes it need just one pending callback.
+final class TermWake: Sendable {
+    private let pending = Mutex(false)
+    private let wake: @MainActor @Sendable () -> Void
+
+    init(_ wake: @escaping @MainActor @Sendable () -> Void) {
+        self.wake = wake
+    }
+
+    func request() {
+        let enqueue = pending.withLock { pending in
+            guard !pending else { return false }
+            pending = true
+            return true
+        }
+        guard enqueue else { return }
+        DispatchQueue.main.async { [self] in
+            pending.withLock { $0 = false }
+            wake()
+        }
     }
 }
 

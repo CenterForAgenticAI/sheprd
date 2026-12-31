@@ -55,6 +55,8 @@ final class TermRecorder: @unchecked Sendable {
         }
         sampler?.cancel()
         sampler = on ? sampleMemory() : nil
+        memoryTest?.task.cancel()
+        memoryTest = nil
         TermScreenWatch.shared.follow()
         if !on { logSummary() }
     }
@@ -167,14 +169,35 @@ final class TermRecorder: @unchecked Sendable {
         return pressed
     }
 
-    func panes(_ count: Int, each: Int) { record { $0.panes(count, each: each) } }
-
     /// Tells terminals apart while recording; never shown.
     static func name(_ key: PaneKey) -> String { "\(key.device)/\(key.pane)" }
 
     // MARK: Memory
 
     @MainActor private var sampler: Task<Void, Never>?
+    @MainActor private var memoryTest: (id: UUID, task: Task<Void, Never>)?
+
+    /// Register synchronously with the current recording. Another window
+    /// can stop it and start a new test while this one is suspended.
+    @MainActor
+    func startMemoryTest(_ measure: @escaping @MainActor () async -> TermMemoryTest.Result) -> Task<Void, Never>? {
+        guard isRecording else { return nil }
+        if let memoryTest { return memoryTest.task }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard self?.memoryTest?.id == id else { return }
+            let result = await measure()
+            guard let self, memoryTest?.id == id else { return }
+            memoryTest = nil
+            guard !Task.isCancelled else { return }
+            record { measurements in
+                measurements.chatPayload(count: result.chats, text: result.text, images: result.images)
+                for pane in result.panes { measurements.panes(pane.count, each: pane.each) }
+            }
+        }
+        memoryTest = (id, task)
+        return task
+    }
 
     /// Neither heap enumeration nor the kernel query should hold the
     /// recorder lock or delay a display callback on the main thread.
@@ -195,10 +218,6 @@ final class TermRecorder: @unchecked Sendable {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-    }
-
-    func chatPayload(count: Int, text: Int, images: Int) {
-        record { $0.chatPayload(count: count, text: text, images: images) }
     }
 
     /// What iOS counts against the app's memory limit, in bytes.

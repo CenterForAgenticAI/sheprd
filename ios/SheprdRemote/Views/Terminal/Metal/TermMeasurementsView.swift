@@ -18,9 +18,10 @@ struct TermMeasurementsView: View {
             Section {
                 Toggle("Record Terminals", isOn: $recording)
                 Button {
+                    guard let task = TermMemoryTest.start(fleet: model.fleet) else { return }
                     testing = true
                     Task {
-                        await TermMemoryTest.run(fleet: model.fleet)
+                        await task.value
                         testing = false
                     }
                 } label: {
@@ -62,33 +63,50 @@ struct TermMeasurementsView: View {
 enum TermMemoryTest {
     nonisolated static let lines = 10_000
 
-    static func run(fleet: Fleet) async {
-        await measureChats(fleet)
-        // Prepare the input once, outside both measured allocations.
-        let flood = await Task.detached { TermRecording.flood(lines: lines, columns: 60) }.value
-        for count in [1, 5] {
-            guard let before = TermRecorder.footprint else { return }
-            var panes: [(TermEmulator, TermRenderer)] = []
-            for _ in 0..<count {
-                guard let pane = await pane(flood) else { return }
-                panes.append(pane)
-            }
-            guard let after = TermRecorder.footprint else { return }
-            let each = max(0, after - before) / count
-            withExtendedLifetime(panes) { TermRecorder.shared.panes(count, each: each) }
-        }
+    struct Result: Sendable {
+        let chats, text, images: Int
+        var panes: [(count: Int, each: Int)] = []
     }
 
-    private static func measureChats(_ fleet: Fleet) async {
-        let entries = fleet.chats.values.map { [$0.transcript?.entries ?? [], $0.history.entries, $0.history.olderPrompts] }
-        let sizes = await Task.detached(priority: .utility) { payload(entries.joined().joined()) }.value
-        TermRecorder.shared.chatPayload(count: entries.count, text: sizes.text, images: sizes.images)
+    static func start(fleet: Fleet) -> Task<Void, Never>? {
+        TermRecorder.shared.startMemoryTest { await run(fleet: fleet) }
+    }
+
+    private static func run(fleet: Fleet) async -> Result {
+        var result = await measureChats(count: fleet.chats.count, entries: fleet.chats.values.flatMap {
+            [$0.transcript?.entries ?? [], $0.history.entries, $0.history.olderPrompts]
+        })
+        guard !Task.isCancelled else { return result }
+        // Prepare the input once, outside both measured allocations.
+        let flood = await makeFlood()
+        for count in [1, 5] {
+            guard !Task.isCancelled, let before = TermRecorder.footprint else { return result }
+            var panes: [(TermEmulator, TermRenderer)] = []
+            for _ in 0..<count {
+                guard let pane = await pane(flood) else { return result }
+                panes.append(pane)
+            }
+            let after = withExtendedLifetime((panes, flood)) { TermRecorder.footprint }
+            guard let after else { return result }
+            result.panes.append((count, max(0, after - before) / count))
+        }
+        return result
+    }
+
+    @concurrent private static func makeFlood() async -> TermRecording {
+        TermRecording.flood(lines: lines, columns: 60)
+    }
+
+    @concurrent private static func measureChats(count: Int, entries: [[Entry]]) async -> Result {
+        let sizes = payload(entries.joined())
+        return Result(chats: count, text: sizes.text, images: sizes.images)
     }
 
     /// Count the large fields without serializing another copy of the chats.
     nonisolated static func payload(_ entries: some Sequence<Entry>) -> (text: Int, images: Int) {
         var text = 0, images = 0
         for entry in entries {
+            if Task.isCancelled { break }
             switch entry.kind {
             case let .user(value, _), let .agent(value), let .thought(value):
                 text += value.utf8.count
@@ -121,6 +139,7 @@ enum TermMemoryTest {
               let renderer = TermRenderer(metrics: TermCellMetrics(fontSize: 12, scale: 3))
         else { return nil }
         await emulator.consume(flood.events(speed: 0))
+        guard !Task.isCancelled else { return nil }
         if let frame = emulator.frame(force: true) {
             var scene = TermScene()
             scene.rows = (0..<frame.rows).map { frame.changed[$0] ?? TermGridRow(cells: []) }

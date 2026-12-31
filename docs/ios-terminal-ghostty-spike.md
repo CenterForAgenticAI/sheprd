@@ -230,10 +230,13 @@ typed, and names no terminal or computer.
 3. **Renderer alone:** Settings > Labs, turn on **New terminal renderer**.
    Open **Measurements** and turn on **Record Terminals**. Open **Renderer
    Demo** and choose **Flood** at recorded speed. Let it finish (10 seconds,
-   240 batches of 50 lines per second). It has its own section in the
-   summary. Run **Monitor** and **Agent** for recorded output. Back in
-   **Measurements**, run **Test Memory** and tap **Copy Summary**. Turn
-   recording off. Restart recording before changing playback speed.
+   240 batches of 50 lines per second). If playback wakes over 50 ms late,
+   it shifts the remaining deadlines by that delay to avoid a burst of
+   output. Repeat interrupted runs for comparable timings. Flood has its
+   own section in the summary. Run **Monitor** and **Agent** for recorded
+   output. Back in **Measurements**, run **Test Memory** and tap **Copy
+   Summary**. Turn recording off. Restart recording before changing
+   playback speed.
 4. **Flood, new renderer:** turn recording on, open a herdr-core terminal,
    and run each of these for 60 seconds: `yes`, `cat` of a file over
    100 MB, `htop`, and a Claude Code session that is working. Record each
@@ -269,7 +272,8 @@ typed, and names no terminal or computer.
    largest app footprint. Heap in use, graphics, media and compressed
    memory can overlap. Do not add them. **Test Memory** also counts UTF-8
    text, tool output, diffs and encoded image bytes in loaded chats, including
-   background subscriptions. These are payload sizes, excluding decoded
+   background subscriptions. Stopping recording cancels an unfinished
+   memory test. These are payload sizes, excluding decoded
    bitmaps and view caches. The synthetic pane test excludes window buffers.
    For an unexpectedly high starting value, compare a fresh launch before
    opening a terminal with the same test after opening and leaving chats.

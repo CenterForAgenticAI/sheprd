@@ -59,10 +59,10 @@ public struct TermFrameStats: Equatable, Sendable {
         work.append(milliseconds)
     }
 
-    /// Forgets the last tick, as after an idle pause, so a display link
-    /// resuming does not count as a missed refresh.
+    /// A pause may interrupt a reporting window. Its work and elapsed
+    /// time belong together, so start both afresh on the next tick.
     public mutating func resumed() {
-        last = nil
+        self = Self()
     }
 
     /// The frames since the last summary, nil when none were drawn; starts

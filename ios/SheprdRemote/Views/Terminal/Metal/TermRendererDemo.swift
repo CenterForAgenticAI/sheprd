@@ -130,7 +130,9 @@ struct TermRendererDemo: View {
             TermRecorder.shared.record(true)
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            await TermMemoryTest.run(fleet: model.fleet)
+            guard let test = TermMemoryTest.start(fleet: model.fleet) else { return }
+            await test.value
+            guard !Task.isCancelled, !test.isCancelled else { return }
             TermRecorder.shared.logSummary()
             measuring = true
         }

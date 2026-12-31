@@ -61,15 +61,28 @@ public struct TermRecording: Sendable {
     /// paint (`.reset`), the rest as output at the pace recorded, divided
     /// by `speed`; 0 sends everything at once. Ends with `.ended`.
     public func events(speed: Double = 1) -> AsyncStream<TermStreamEvent> {
+        events(speed: speed) { deadline in
+            try await Task.sleep(until: deadline, clock: .continuous)
+            return .now
+        }
+    }
+
+    func events(
+        speed: Double,
+        waitUntil: @escaping @Sendable (ContinuousClock.Instant) async throws -> ContinuousClock.Instant
+    ) -> AsyncStream<TermStreamEvent> {
         let chunks = chunks
         return AsyncStream { continuation in
             let task = Task {
-                // Relative sleeps accumulate scheduler delays over thousands
-                // of batches. Anchor every deadline to the same start.
-                let start = ContinuousClock.now
+                var start = ContinuousClock.now
                 for (index, chunk) in chunks.enumerated() {
                     if speed > 0, chunk.time > 0 {
-                        try? await Task.sleep(until: start + .seconds(chunk.time / speed), clock: .continuous)
+                        let deadline = start + .seconds(chunk.time / speed)
+                        guard let now = try? await waitUntil(deadline) else { break }
+                        // Absorb normal jitter with absolute deadlines. Treat
+                        // longer stalls as pauses instead of replaying a backlog.
+                        let delay = deadline.duration(to: now)
+                        if delay > .milliseconds(50) { start += delay }
                     }
                     if Task.isCancelled { break }
                     continuation.yield(index == 0 ? .reset(chunk.data) : .bytes(chunk.data))

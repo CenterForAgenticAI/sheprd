@@ -120,6 +120,39 @@ final class TermSharedPaneTests: XCTestCase {
         XCTAssertEqual(counts.images, 4)
     }
 
+    func testRestartingRecordingDiscardsAnInFlightMemoryTest() async throws {
+        let recorder = TermRecorder()
+        recorder.record(true)
+        defer { recorder.record(false) }
+        let (started, signal) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        let old = try XCTUnwrap(recorder.startMemoryTest {
+            await withCheckedContinuation { resume in
+                signal.yield(resume)
+                signal.finish()
+            }
+            return .init(chats: 9, text: 0, images: 0, panes: [(5, 1 << 20)])
+        })
+        var iterator = started.makeAsyncIterator()
+        let pending = await iterator.next()
+        let resume = try XCTUnwrap(pending)
+        recorder.record(false)
+        recorder.record(true)
+        resume.resume()
+        await old.value
+        XCTAssertTrue(old.isCancelled)
+        let summary = try XCTUnwrap(recorder.summary)
+        XCTAssertFalse(summary.contains("Payload in"))
+        XCTAssertFalse(summary.contains("Test with"))
+
+        let fresh = try XCTUnwrap(recorder.startMemoryTest {
+            .init(chats: 2, text: 0, images: 0, panes: [(1, 2 << 20)])
+        })
+        await fresh.value
+        let updated = try XCTUnwrap(recorder.summary)
+        XCTAssertTrue(updated.contains("Payload in 2 chats"))
+        XCTAssertTrue(updated.contains("Test with 1 pane: 2.0 MB each"))
+    }
+
     func testTheRecorderCountsAndNamesNothing() async throws {
         let recorder = TermRecorder()
         let key = PaneKey(device: "SECRET-MAC", pane: "secret:pane")
