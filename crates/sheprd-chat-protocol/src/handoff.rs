@@ -137,11 +137,23 @@ pub fn build_with(
         return None;
     }
     let chosen = choose(&lines, &kinds, scope, budget);
-    let kept = chosen.iter().filter(|chosen| **chosen).count();
-    let omitted = lines.len() - kept;
+    // Selection can drop withdrawals even when the thread still remembers
+    // every one. Only this quote needs to account for that gap.
+    let mut omitted = Omissions::default();
+    for (at, keep) in chosen.iter().enumerate() {
+        if *keep {
+            continue;
+        }
+        omitted.entries += 1;
+        if kinds[at] == Kind::Withdrawn
+            && let Some(id) = ids[at]
+        {
+            omitted.withdrawn.push(id);
+        }
+    }
 
     let boundary = uuid::Uuid::new_v4().simple().to_string();
-    let mut text = header(scope, others, omitted, reading, &boundary);
+    let mut text = header(scope, others, &omitted, reading, &boundary);
     let _ = writeln!(text, "<<<quote {boundary}");
     let mut gap = Gap::default();
     for ((line, keep), id) in lines.iter().zip(&chosen).zip(&ids) {
@@ -156,8 +168,8 @@ pub fn build_with(
     let _ = writeln!(text, "quote {boundary}>>>");
     text.push_str("[End of context. The user's new message follows in a separate block.]");
     Some(Handoff {
-        kept,
-        omitted,
+        kept: lines.len() - omitted.entries,
+        omitted: omitted.entries,
         text,
     })
 }
@@ -271,10 +283,16 @@ fn quote(text: &mut String, line: &str) {
     }
 }
 
+#[derive(Default)]
+struct Omissions {
+    entries: usize,
+    withdrawn: Vec<EntryId>,
+}
+
 fn header(
     scope: Scope<'_>,
     others: &[Agent],
-    omitted: usize,
+    omitted: &Omissions,
     reading: Reading<'_>,
     boundary: &str,
 ) -> String {
@@ -293,12 +311,23 @@ fn header(
     };
     if let Some(state) = reading.withdrawals.filter(|state| state.has_history()) {
         text.push_str(" Unless the person explicitly resumed a request marked [withdrawn by Stop], do not continue it, mention it in commit messages or commit changes made solely for it.");
-        if state.omitted {
+        if state.omitted || !omitted.withdrawn.is_empty() {
             text.push_str(" Some withdrawn requests are missing from this history. Their edits may still be present. Unless explicitly resumed, exclude those edits and requests from commits too. Ask the person before committing if you cannot identify or separate them safely.");
         }
+        if reading.tool && !omitted.withdrawn.is_empty() {
+            text.push_str(" Unless explicitly resumed, treat entries");
+            for id in &omitted.withdrawn {
+                let _ = write!(text, " #{}", id.0);
+            }
+            text.push_str(" as withdrawn even if thread_read shows them as ordinary prompts.");
+        }
     }
-    if omitted > 0 {
-        let _ = write!(text, " {omitted} earlier entries are left out for length.");
+    if omitted.entries > 0 {
+        let _ = write!(
+            text,
+            " {} earlier entries are left out for length.",
+            omitted.entries
+        );
         if reading.tool {
             text.push_str(
                 " Each gap in the quote names their ids: read them with the thread_read tool \

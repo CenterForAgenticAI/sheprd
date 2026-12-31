@@ -353,4 +353,36 @@ fn a_withdrawal_stays_with_its_prompt_when_the_middle_is_omitted() {
             .contains("| [withdrawn by Stop] User: Replace the logo")
     );
     assert!(handoff.text.contains("| User: And now?"));
+    assert!(!handoff.text.contains("Some withdrawn requests are missing"));
+}
+
+#[test]
+fn withdrawals_over_the_quote_budget_still_protect_later_commits() {
+    let mut state = crate::thread::Withdrawals::default();
+    let text = "x".repeat(ENTRY_CAP);
+    let mut entries = Vec::new();
+    for id in 1..=20 {
+        state.record(Some(EntryId(id)));
+        entries.push(user(id, &text));
+    }
+    entries.push(user(21, "What time is it?"));
+    state.pending = false;
+    assert!(!state.omitted);
+
+    for scope in [full(), Scope::Since] {
+        for tool in [false, true] {
+            let reading = Reading {
+                withdrawals: Some(&state),
+                tool,
+                trimmed: 0,
+            };
+            let handoff = build_with(&entries, scope, &[], BUDGET, reading).unwrap();
+            assert!(handoff.omitted > 0);
+            assert!(handoff.text.contains("Some withdrawn requests are missing"));
+            assert!(handoff.text.contains("Ask the person before committing"));
+            let header = handoff.text.split_once("<<<quote").unwrap().0;
+            assert_eq!(header.contains(" #2 "), tool);
+            assert!(!header.contains(" #20"));
+        }
+    }
 }
