@@ -225,6 +225,23 @@ mod tests {
     }
 
     #[test]
+    fn language_prompts_stay_separate_from_the_shared_prompt_and_shortcut_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let prompts = dir.path();
+        let review = prompts.join("review");
+        fs::create_dir(&review).unwrap();
+        let rust = review.join("rust.md");
+        fs::write(&rust, "Check ownership.").unwrap();
+
+        ensure_builtins(prompts).unwrap();
+        let main = fs::read_to_string(prompts.join("review.md")).unwrap();
+        assert!(main.contains("review/<language>.md"));
+        assert!(!main.contains("Check ownership."));
+        assert_eq!(fs::read_to_string(&rust).unwrap(), "Check ownership.");
+        assert!(!list(prompts).iter().any(|file| file.path == rust));
+    }
+
+    #[test]
     fn list_orders_builtins_first_skips_hidden_and_non_markdown() {
         let dir = tempfile::tempdir().unwrap();
         let prompts_dir = dir.path().join("prompts");

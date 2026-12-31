@@ -76,6 +76,7 @@ commands-recent-pane = Recent Pane
 commands-recent-pane-reverse = Recent Pane Reverse
 commands-reload-config = Reload Config
 commands-remote-pair = Remote Control: Pair Device
+commands-pair-computer = Pair with Another Computer
 commands-remove-merged-worktrees = Remove Merged Worktrees
 commands-remove-worktree = Delete Worktree Checkout
 commands-rename-pane = Rename Pane

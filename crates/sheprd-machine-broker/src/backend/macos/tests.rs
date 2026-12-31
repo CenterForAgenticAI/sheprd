@@ -34,6 +34,7 @@ fn failed_stop_requires_a_fresh_service_answer() {
             protocol: 1,
             machines,
             installs: true,
+            sandboxes: true,
         })
     };
     assert!(confirmed_stopped(&name, hello(vec![])).is_ok());

@@ -34,31 +34,58 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.show_computer_pairing(true, Some(link), window, cx)
+    }
+
+    /// Go straight to Bluetooth discovery without constructing the SSH form
+    /// or starting its network discovery.
+    pub(crate) fn open_computer_pairing(
+        &mut self,
+        from_script: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.show_computer_pairing(from_script, None, window, cx)
+    }
+
+    fn show_computer_pairing(
+        &mut self,
+        from_script: bool,
+        link: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.device_setup_unavailable().is_some() {
             return false;
         }
-        // Another main window's Add Device takes the link: one draft.
+        // Keep a single draft even when another main window owns Add Device.
         if let Some(owner) = self.add_device_elsewhere(cx) {
             if self.menu.page.is_some() {
                 self.dismiss_menu(window, cx);
             }
-            let link = link.to_owned();
+            let link = link.map(str::to_owned);
             owner.defer(cx, move |view, window, cx| {
-                view.open_pairing_link(&link, window, cx);
+                view.show_computer_pairing(from_script, link.as_deref(), window, cx);
             });
             return true;
         }
-        if self.menu.add.page.is_none() {
-            self.open_device_setup(window, cx);
+        if self.add_device_shows(crate::menu::Page::AddNearby) {
+            // Bring an existing scan or pairing forward without losing its focus.
+            self.show_add_device(crate::menu::Page::AddNearby, window, cx);
+        } else {
+            self.open_source(crate::menu::devices::rail::Source::Nearby, window, cx);
         }
-        self.open_source(crate::menu::devices::rail::Source::Nearby, window, cx);
+        // Bringing a draft forward from a script also needs confirmation.
+        // Reopening it from the title bar must never clear that guard.
+        self.menu.add.opened_without_user_gesture |= from_script;
+        let Some(link) = link else {
+            return true;
+        };
         let Some(setup) = &self.menu.add.nearby_setup else {
             return false;
         };
         let input = setup.link.clone();
         input.update(cx, |input, cx| input.set_text_at(link, link.len(), cx));
-        // A script opened it: pairing waits for a deliberate confirmation.
-        self.menu.add.opened_without_user_gesture = true;
         self.focus_add_device(&input.read(cx).focus.clone(), window, cx);
         cx.notify();
         true

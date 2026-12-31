@@ -8,7 +8,7 @@ import Foundation
 public struct ChatCredit: Decodable, Hashable, Sendable {
     /// How much of the estimate the plan's own reads measured.
     public enum Basis: String, Decodable, Hashable, Sendable {
-        case measured, partly, estimated
+        case measured, partly, estimated, plan, tokens
 
         public init(from decoder: Decoder) throws {
             self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .estimated
@@ -167,16 +167,11 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
             exhausted = try c.decodeIfPresent(Bool.self, forKey: .exhausted) ?? false
         }
 
-        /// The pace line under the spend line, such as
-        /// `Using 1.5× weekly credit · runs out in 1d 4h`.
+        /// The time left takes priority over the rate in the single-row footer.
         public var line: String {
-            if exhausted {
-                return "\(window.title) credit spent · resets in \(resetsIn)"
-            }
-            if let runsOut {
-                return "Using \(rate) \(window.adjective) credit · runs out in \(runsOut)"
-            }
-            return "Using \(rate) \(window.adjective) credit · lasts until reset"
+            if exhausted { return "Spent · resets in \(resetsIn)" }
+            if let runsOut { return "\(runsOut) left" }
+            return "\(rate) \(window.adjective)"
         }
 
         /// The pace sentence for VoiceOver.
@@ -188,6 +183,35 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
                 return "using \(rate) your \(window.spokenAdjective) credit pace, runs out in \(runsOut), resets in \(resetsIn)"
             }
             return "using \(rate) your \(window.spokenAdjective) credit pace, lasts until reset in \(resetsIn)"
+        }
+    }
+
+    /// Provider usage in clock hours, oldest first. Amounts can be credit,
+    /// API dollars or tokens, so keep the computer's labels.
+    public struct Day: Decodable, Hashable, Sendable {
+        public struct Hour: Decodable, Hashable, Sendable {
+            public let start: Int64
+            public let used: Double
+            public let amount: String
+        }
+
+        public let total: String
+        public let hours: [Hour]
+
+        /// Heights as percentages of the busiest hour for the compact bar strip.
+        public var heights: [Int] {
+            guard let peak = hours.map(\.used).max(), peak > 0 else {
+                return Array(repeating: 0, count: hours.count)
+            }
+            return hours.map { Int(($0.used / peak * 100).rounded()) }
+        }
+
+        public func label(at index: Int?) -> String {
+            guard let index, hours.indices.contains(index) else { return "24h \(total)" }
+            let hour = hours[index]
+            if index == hours.count - 1 { return "now · \(hour.amount)" }
+            let date = Date(timeIntervalSince1970: Double(hour.start) / 1000)
+            return "\(date.formatted(.dateTime.hour().minute())) · \(hour.amount)"
         }
     }
 
@@ -207,6 +231,7 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
     public var suggestion: Suggestion?
     /// Pace against the plan's budget window (usually weekly), when known.
     public var pace: Pace?
+    public let day: Day?
 
     public init(
         family: String,
@@ -217,7 +242,8 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
         spans: Int,
         factors: [String: [String: String]],
         suggestion: Suggestion?,
-        pace: Pace? = nil
+        pace: Pace? = nil,
+        day: Day? = nil
     ) {
         self.family = family
         self.prompt = prompt
@@ -228,9 +254,10 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
         self.factors = factors
         self.suggestion = suggestion
         self.pace = pace
+        self.day = day
     }
 
-    enum CodingKeys: String, CodingKey { case family, prompt, chat, hour, basis, spans, factors, suggestion, pace }
+    enum CodingKeys: String, CodingKey { case family, prompt, chat, hour, basis, spans, factors, suggestion, pace, day }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -243,21 +270,37 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
         factors = try c.decodeIfPresent([String: [String: String]].self, forKey: .factors) ?? [:]
         suggestion = try c.decodeIfPresent(Suggestion.self, forKey: .suggestion)
         pace = try c.decodeIfPresent(Pace.self, forKey: .pace)
+        // Keep the spend and pace on older computers or an incomplete day.
+        let history = try? c.decode(Day.self, forKey: .day)
+        day = history.flatMap { day in
+            guard day.hours.count == 24, !day.total.isEmpty,
+                  day.hours.allSatisfy({ $0.used.isFinite && $0.used >= 0 }) else { return nil }
+            return day
+        }
     }
 
-    /// The line under the composer, in parts: `1.1%/prompt`,
-    /// `11% this chat`, `4.5% last hour`.
+    /// With history, keep the day total and chat together beside the bars.
     public var parts: [String] {
+        if let day {
+            return [day.label(at: nil), chat.map { "\($0.amount) chat" }].compactMap { $0 }
+        }
         let trimmedHour = hour.trimmingCharacters(in: .whitespacesAndNewlines)
         return [
+            chat.map { "\($0.amount) chat" },
             prompt.map { "\($0)/prompt" },
-            chat.map { "\($0.amount) this chat" },
             trimmedHour.isEmpty ? nil : "\(trimmedHour) last hour",
         ].compactMap { $0 }
     }
 
     /// The line as one string, its parts apart by a middle dot.
     public var line: String { parts.joined(separator: " · ") }
+
+    /// Keep the pace visible on computers that don't send hourly history.
+    public var lineWithoutChat: String {
+        var shorter = self
+        shorter.chat = nil
+        return shorter.line
+    }
 
     /// The line as VoiceOver reads it.
     public var spokenLine: String {
@@ -267,6 +310,7 @@ public struct ChatCredit: Decodable, Hashable, Sendable {
         let trimmedHour = hour.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedHour.isEmpty { sentences.append("the last hour used \(trimmedHour)") }
         if let pace { sentences.append(pace.spokenLine) }
+        if let day { sentences.append("this provider used \(day.total) in the last 24 hours") }
         return sentences.joined(separator: ", ")
     }
 

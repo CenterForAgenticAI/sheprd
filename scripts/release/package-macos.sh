@@ -15,8 +15,10 @@ version_check "$1"
 # there. Virtual machines run in sheprd-vm and the optional macOS menu bar UI
 # runs in sheprd-vm-menubar, each getting a bundle of its own under
 # Contents/Helpers below (reusing SheprdVM.app without duplicating sheprd-vm).
+# SheprdHostSharing, which shares this Mac with agents the owner allows, gets
+# one too, so macOS asks for its permissions and not for the app's.
 companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby sheprd-machine-broker herdr-core)
-for companion in "${companions[@]}" sheprd-vm sheprd-vm-menubar; do
+for companion in "${companions[@]}" sheprd-vm sheprd-vm-menubar SheprdHostSharing; do
     [[ -f $(dirname -- "$2")/$companion && -f $(dirname -- "$3")/$companion ]] || fail "A $companion beside each binary required"
 done
 # herdr-core's notices, which fetch-herdr-core.py leaves beside it; both
@@ -32,7 +34,7 @@ catalog=${icons##*$'\n'}
 [[ -f $icns && -f $catalog ]] || fail 'Could not select the macOS icons'
 [[ $(lipo -archs "$2") == arm64 ]] || fail 'First binary must be arm64 only'
 [[ $(lipo -archs "$3") == x86_64 ]] || fail 'Second binary must be x86_64 only'
-for companion in "${companions[@]}" sheprd-vm sheprd-vm-menubar; do
+for companion in "${companions[@]}" sheprd-vm sheprd-vm-menubar SheprdHostSharing; do
     [[ $(lipo -archs "$(dirname -- "$2")/$companion") == arm64 ]] || fail "First $companion must be arm64 only"
     [[ $(lipo -archs "$(dirname -- "$3")/$companion") == x86_64 ]] || fail "Second $companion must be x86_64 only"
 done
@@ -73,7 +75,18 @@ for forbidden_key in NSAccessibilityUsageDescription NSScreenCaptureUsageDescrip
         fail "Forbidden host privacy key in SheprdVMMenuBar-Info.plist: $forbidden_key"
     fi
 done
-for executable in "$app"/Contents/MacOS/* "$vm/Contents/MacOS/sheprd-vm" "$menubar/Contents/MacOS/sheprd-vm-menubar"; do
+# Shares this Mac with agents, only while its window is open and sharing is on.
+# It runs the app's own Contents/MacOS/sheprd-machine-broker.
+sharing=$app/Contents/Helpers/SheprdHostSharing.app
+mkdir -p "$sharing/Contents/MacOS" "$sharing/Contents/Resources"
+cp "$icns" "$sharing/Contents/Resources/AppIcon.icns"
+lipo -create "$(dirname -- "$2")/SheprdHostSharing" "$(dirname -- "$3")/SheprdHostSharing" -output "$sharing/Contents/MacOS/SheprdHostSharing"
+cp "$release_root/macos/sheprd-host-sharing/Info.plist" "$sharing/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$1" "$sharing/Contents/Info.plist"
+plutil -replace CFBundleVersion -string "$1" "$sharing/Contents/Info.plist"
+plutil -replace LSMinimumSystemVersion -string 14.2 "$sharing/Contents/Info.plist"
+plutil -lint "$sharing/Contents/Info.plist"
+for executable in "$app"/Contents/MacOS/* "$vm/Contents/MacOS/sheprd-vm" "$menubar/Contents/MacOS/sheprd-vm-menubar" "$sharing/Contents/MacOS/SheprdHostSharing"; do
     for arch in arm64 x86_64; do
         lipo "$executable" -verify_arch "$arch"
     done

@@ -160,7 +160,8 @@ fn owned_bundle(prefix: &Path, token: &str, bundle: &Path) -> Option<PathBuf> {
         .filter_map(std::result::Result::ok)
         .flat_map(|entry| {
             let version = entry.path();
-            crate::install::bundle::ROOTS
+            crate::Product::Sheprd
+                .roots()
                 .iter()
                 .map(move |name| version.join(name))
         })
@@ -436,6 +437,8 @@ id=$3
 limit=$4
 stuck=$5
 failed=$6
+# What is left is for the app.
+shift 6
 (
   trap '' HUP
   report() { logger -t herdr-gpui -- "relaunch: $1"; }
@@ -464,7 +467,12 @@ failed=$6
   fi
   # LaunchServices can briefly refuse a bundle that was just replaced.
   for attempt in 1 2 3; do
-    if open $fresh -- "$bundle"; then
+    if [ $# -eq 0 ]; then
+      open $fresh -- "$bundle"
+    else
+      open $fresh -a "$bundle" --args "$@"
+    fi
+    if [ $? -eq 0 ]; then
       report "opened${fresh:+ $fresh}"
       exit 0
     fi
@@ -503,6 +511,7 @@ pub(super) fn relaunch(cask: &Cask) -> Result<()> {
         "/usr/bin:/bin",
         RELAUNCH,
         &UPGRADED,
+        &[],
     )
 }
 
@@ -520,12 +529,13 @@ fn link_legacy(cask: &Cask) {
 /// Fail while this instance can still say so: once it quits, a missing app
 /// would leave the user with nothing running.
 fn runnable(bundle: &Path) -> Result<()> {
-    crate::install::bundle::executable(bundle)
+    crate::install::bundle::executable(crate::Product::Sheprd, bundle)
         .map(|_| ())
         .map_err(|_| Error::RelaunchMissing(bundle.join(EXECUTABLE)))
 }
 
-/// `search_path` is the waiter's whole `PATH`; tests put stand-ins first.
+/// `search_path` is the waiter's whole `PATH`; tests put stand-ins first. The
+/// app starts with `args`, in the root folder, so paths in them are absolute.
 pub(crate) fn schedule_relaunch(
     pid: u32,
     bundle: &Path,
@@ -533,6 +543,7 @@ pub(crate) fn schedule_relaunch(
     search_path: impl AsRef<OsStr>,
     limit: Duration,
     alerts: &Alerts,
+    args: &[OsString],
 ) -> Result<()> {
     let mut command = sheprd_client::new_command("/bin/sh");
     command
@@ -545,6 +556,7 @@ pub(crate) fn schedule_relaunch(
         .arg(limit.as_secs().to_string())
         .arg(alerts.stuck)
         .arg(alerts.failed)
+        .args(args)
         // The app `open` starts inherits this environment and passes it to
         // the Herdr server and its panes, so it must not carry a locale.
         .env_clear()

@@ -68,7 +68,31 @@ impl SheprdWindow {
         line: &str,
         cx: &App,
     ) -> Task<crate::Result<()>> {
-        let connection = &self.endpoints[self.selected_endpoint].connection;
+        self.send_background_script_line_on(
+            self.selected_endpoint,
+            boot,
+            pane,
+            expected_terminal_id,
+            line,
+            cx,
+        )
+    }
+
+    /// Like [`Self::send_background_script_line`], targeting `endpoint_index`
+    /// so a background launch for a non-selected host writes only to that host.
+    pub(crate) fn send_background_script_line_on(
+        &self,
+        endpoint_index: usize,
+        boot: &str,
+        pane: &str,
+        expected_terminal_id: Option<&str>,
+        line: &str,
+        cx: &App,
+    ) -> Task<crate::Result<()>> {
+        let Some(endpoint) = self.endpoints.get(endpoint_index) else {
+            return Task::ready(Err(crate::Error::NotConnected));
+        };
+        let connection = &endpoint.connection;
         let Some(handle) = connection.handle.clone() else {
             return Task::ready(Err(crate::Error::NotConnected));
         };

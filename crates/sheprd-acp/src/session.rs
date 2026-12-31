@@ -383,6 +383,9 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
+    /// An explicit Stop belongs to the conversation, even when a different
+    /// agent takes the next prompt or the current one restarts.
+    stop_note: bool,
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
@@ -584,6 +587,7 @@ impl<R: FnMut(Update)> Session<R> {
             seq: 0,
             shared: library::Shared::default(),
             steering: HashMap::new(),
+            stop_note: false,
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,

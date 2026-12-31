@@ -658,7 +658,10 @@ impl SettingsWindow {
         let theme = &self.theme;
         let connected = Supervisor::connected(cx);
         let note = match (enabled, connected) {
-            (false, _) => fl!("settings-remote-pair-off"),
+            (false, _) | (true, 0) if self.config.remote.relays_undecided() => {
+                fl!("remote-menu-pair-defaults")
+            }
+            (false, _) => fl!("settings-remote-pair-start"),
             (true, 0) => fl!("settings-remote-pair-ready"),
             (true, count) => fl!("settings-remote-pair-connected", count = count),
         };
@@ -667,8 +670,7 @@ impl SettingsWindow {
             .id("remote-pair-button")
             .debug_selector(|| "remote-pair-button".into())
             .role(Role::Button)
-            .aria_label(fl!("settings-remote-pair-card"));
-        let button = crate::accessibility::disabled(button, !enabled)
+            .aria_label(fl!("settings-remote-pair-card"))
             .flex_none()
             .whitespace_nowrap()
             .px(px(12.))
@@ -677,12 +679,8 @@ impl SettingsWindow {
             .bg(rgb(fill))
             .text_color(rgb(theme.text_on(fill)))
             .font_weight(FontWeight::MEDIUM)
-            .when(enabled, |button| {
-                button
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.pair_remote(cx)))
-            })
-            .when(!enabled, |button| button.opacity(0.5))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.pair_remote(cx)))
             .child(fl!("settings-remote-pair-button"));
         div()
             .id("remote-pair-card")

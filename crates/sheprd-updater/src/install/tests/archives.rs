@@ -33,7 +33,7 @@ fn linux_exact_payload_and_cancel() -> anyhow::Result<()> {
     let binary = extract(
         &source,
         out.path(),
-        Mode::Linux,
+        (Product::Sheprd, Mode::Linux),
         "herdr-gpui-test-target",
         &cancel,
     )?;
@@ -41,13 +41,22 @@ fn linux_exact_payload_and_cancel() -> anyhow::Result<()> {
     assert_eq!(fs::metadata(&binary)?.mode() & 0o7777, 0o755);
     assert_eq!(fs::metadata(out.path())?.mode() & 0o7777, 0o700);
     let out = private_directory(root.path())?;
-    assert!(extract(&source, out.path(), Mode::Linux, "wrong", &cancel).is_err());
+    assert!(
+        extract(
+            &source,
+            out.path(),
+            (Product::Sheprd, Mode::Linux),
+            "wrong",
+            &cancel
+        )
+        .is_err()
+    );
     cancel.store(true, Ordering::Relaxed);
     assert!(
         extract(
             &source,
             out.path(),
-            Mode::Linux,
+            (Product::Sheprd, Mode::Linux),
             "herdr-gpui-test-target",
             &cancel
         )
@@ -68,7 +77,13 @@ fn mac_links_and_forbidden_entries() -> anyhow::Result<()> {
         ],
     )?;
     let out = private_directory(root.path())?;
-    extract(&source, out.path(), Mode::Mac, "unused", &cancel)?;
+    extract(
+        &source,
+        out.path(),
+        (Product::Sheprd, Mode::Mac),
+        "unused",
+        &cancel,
+    )?;
     assert_eq!(fs::read(out.path().join("Herdr.app/link"))?, b"ok");
     for entries in [
         vec![("Herdr.app/link", b'2', "../../escape")],
@@ -85,7 +100,14 @@ fn mac_links_and_forbidden_entries() -> anyhow::Result<()> {
         let source = archive(root.path(), &entries)?;
         let out = private_directory(root.path())?;
         assert!(
-            extract(&source, out.path(), Mode::Mac, "unused", &cancel).is_err(),
+            extract(
+                &source,
+                out.path(),
+                (Product::Sheprd, Mode::Mac),
+                "unused",
+                &cancel
+            )
+            .is_err(),
             "{entries:?}"
         );
     }
@@ -127,7 +149,16 @@ fn raw_malformed_archives_fail_before_payload_writes() -> anyhow::Result<()> {
         encoder.write_all(header.as_bytes())?;
         encoder.finish()?;
         let out = private_directory(root.path())?;
-        assert!(extract(&source, out.path(), Mode::Mac, "unused", &cancel).is_err());
+        assert!(
+            extract(
+                &source,
+                out.path(),
+                (Product::Sheprd, Mode::Mac),
+                "unused",
+                &cancel
+            )
+            .is_err()
+        );
         assert_eq!(fs::read_dir(out.path())?.count(), 0);
     }
     Ok(())
@@ -140,6 +171,7 @@ fn digest_is_checked_before_extraction_and_staging_is_private() -> anyhow::Resul
     assert_eq!(fs::metadata(stage.path())?.mode() & 0o777, 0o700);
     fs::write(stage.path().join("archive.tar.gz"), b"bad")?;
     let installation = Installation {
+        product: Product::Sheprd,
         mode: Mode::Linux,
         destination: root.path().join("app"),
         executable: root.path().join("app"),
@@ -221,7 +253,7 @@ fn bundle_distribution_permissions_are_shared_but_staging_stays_private() -> any
     let candidate = extract(
         &source,
         tree.path(),
-        Mode::Mac,
+        (Product::Sheprd, Mode::Mac),
         "unused",
         &AtomicBool::new(false),
     )?;
@@ -252,6 +284,34 @@ fn bundle_distribution_permissions_are_shared_but_staging_stays_private() -> any
     );
     for private in [stage.path(), tree.path()] {
         assert_eq!(fs::metadata(private)?.mode() & 0o7777, 0o700);
+    }
+    Ok(())
+}
+
+#[test]
+fn each_product_unpacks_only_its_own_app() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let cancel = AtomicBool::new(false);
+    for (program, product, other) in [
+        (
+            "Sheprd VM.app/Contents/MacOS/sheprd-vm-menubar",
+            Product::Vm,
+            Product::Sheprd,
+        ),
+        (
+            "Sheprd.app/Contents/MacOS/sheprd",
+            Product::Sheprd,
+            Product::Vm,
+        ),
+    ] {
+        let source = archive(root.path(), &[(program, b'0', "new")])?;
+        let out = private_directory(root.path())?;
+        assert!(extract(&source, out.path(), (other, Mode::Mac), "", &cancel).is_err());
+        let out = private_directory(root.path())?;
+        let app = extract(&source, out.path(), (product, Mode::Mac), "", &cancel)?;
+        let program = bundle::executable(product, &app)?;
+        assert_eq!(mac_bundle(product, &program)?, app);
+        assert!(mac_bundle(other, &program).is_err());
     }
     Ok(())
 }

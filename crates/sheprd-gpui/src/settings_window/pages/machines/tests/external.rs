@@ -39,6 +39,7 @@ fn external_mcp_section_renders_controls_and_copies_stdio_config_immediately(
     {
         assert!(cx.debug_bounds("machine-external-menubar").is_some());
         assert!(cx.debug_bounds("machine-external-menubar-toggle").is_some());
+        assert!(cx.debug_bounds("machine-host-sharing-open").is_some());
     }
 
     // Clicking "Copy stdio config" gives immediate feedback on the next frame.
@@ -130,5 +131,63 @@ fn broker_toggle_does_not_run_when_settings_is_busy_or_save_fails(cx: &mut TestA
             view.machines.external.status_notice.is_none(),
             "stale pending notice must clear when preference save fails"
         );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn opening_host_sharing_shows_at_once_and_a_failure_can_be_retried(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx, vec![], None);
+    view.update(cx, |view, cx| {
+        view.machines.external.probed = true;
+        view.machines.external.status = ExternalStatus {
+            host_sharing: Some(PathBuf::from("/nonexistent/SheprdHostSharing.app")),
+            ..ExternalStatus::default()
+        };
+        // Another control's progress, which opening must leave alone.
+        view.machines.external.busy_broker = true;
+        view.machines.external.status_notice = Some("Installing".to_owned());
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    view.update(cx, |view, cx| {
+        view.open_host_sharing(cx);
+        assert!(view.machines.external.opening_host_sharing);
+        assert!(view.machines.external.status_error.is_none());
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(!view.machines.external.opening_host_sharing);
+        assert!(view.machines.external.status_error.is_some());
+        assert_eq!(
+            view.machines.external.status_notice.as_deref(),
+            Some("Installing")
+        );
+    });
+
+    // The button works again: a click clears the error and tries once more.
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    view.update(cx, |view, _| view.machines.external.status_error = None);
+    let open = cx.debug_bounds("machine-host-sharing-open").unwrap();
+    cx.simulate_click(open.center(), Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.machines.external.status_error.is_some());
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn host_sharing_is_called_missing_only_once_looked_for(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx, vec![], None);
+    view.update(cx, |view, cx| {
+        assert!(!view.host_sharing_missing());
+        view.machines.external.probed = true;
+        assert!(view.host_sharing_missing());
+        view.open_host_sharing(cx);
+        assert!(!view.machines.external.opening_host_sharing);
+        view.machines.external.status.host_sharing =
+            Some(PathBuf::from("/nonexistent/SheprdHostSharing.app"));
+        assert!(!view.host_sharing_missing());
     });
 }

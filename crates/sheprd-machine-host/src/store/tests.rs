@@ -2,6 +2,8 @@
 mod guest_metadata;
 mod locking;
 mod reservation_names;
+#[cfg(target_os = "linux")]
+mod running;
 
 use super::*;
 use crate::Display;
@@ -86,6 +88,8 @@ fn a_fresh_boot_records_the_chosen_settings() {
         ..Settings::default()
     };
     write_json(&folder.join(SETTINGS), &chosen).unwrap();
+    assert_eq!(booted_settings(&folder), chosen);
+    assert!(!folder.join(BOOTED).exists());
     assert_eq!(boot_settings(&folder, true).unwrap(), chosen);
     assert_eq!(read_json::<Settings>(&folder.join(BOOTED)), Some(chosen));
 }
@@ -102,6 +106,7 @@ fn a_saved_machine_keeps_the_settings_it_booted_with() {
         ..booted
     };
     write_json(&folder.join(SETTINGS), &chosen).unwrap();
+    assert_eq!(booted_settings(&folder), booted);
     assert_eq!(boot_settings(&folder, true).unwrap(), booted);
     fs::remove_file(folder.join(STATE)).unwrap();
     assert_eq!(boot_settings(&folder, true).unwrap(), chosen);

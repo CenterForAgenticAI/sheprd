@@ -33,8 +33,22 @@ fn each_prompt_keeps_one_bounded_line_and_the_start_of_its_reply() {
     assert_eq!(turns[0].id, EntryId(2));
     assert_eq!(turns[0].label, "first second line");
     assert_eq!(turns[0].summary, "The reply.");
-    assert_eq!(turns[1].label.chars().count(), LABEL);
+    assert!(turns[1].label.chars().count() <= LABEL);
+    assert!(turns[1].label.ends_with("word…"), "{}", turns[1].label);
     assert_eq!(turns[1].summary, "");
+}
+
+#[test]
+fn a_line_says_when_it_leaves_text_out() {
+    assert_eq!(line("12345\n", 5), "12345");
+    assert_eq!(line("123456", 5), "1234…");
+    assert_eq!(line("123 456", 5), "123…");
+    // Past what is read, though what is left of it is short.
+    let sparse = format!("a{}b", " ".repeat(READ));
+    assert_eq!(line(&sparse, 5), "a…");
+    // Whitespace at the end leaves nothing out, as far as it is read.
+    assert_eq!(line(&format!("a{}", "\n".repeat(READ)), 5), "a");
+    assert_eq!(line(&format!("a{}", "\n".repeat(3 * READ)), 5), "a…");
 }
 
 #[test]

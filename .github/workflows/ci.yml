@@ -377,6 +377,13 @@ jobs:
           python3 -m unittest discover -s scripts/release/tests -v
           python3 scripts/release/test-release-security.py
           python3 assets/icons/test_artwork.py
+      # The Linux job of a pull request cannot build Swift. Elsewhere the step
+      # above already runs this.
+      - name: Test the Mac sharing helper
+        if: github.event_name == 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s scripts/release/tests -p test_host_sharing.py -v
       # The signed update manifests' contract. Releases require this job, so
       # a manifest regression stops a release, not only the Updater workflow.
       - name: Test update manifest contracts
@@ -395,6 +402,9 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v
       - name: Install pinned Rust toolchain
         run: rustup show
+      - name: Check test launcher isolation
+        if: matrix.runner == 'macos-15' && matrix.features == 'default'
+        run: python3 scripts/tests/test_ci_test_home.py
       # Remote shims run on POSIX hosts, including WSL, independently of the desktop.
       - name: Test remote work entrypoint
         if: github.event_name != 'pull_request' && matrix.runner == 'macos-15' && matrix.features == 'default'
@@ -515,6 +525,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - name: Install pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -575,6 +586,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       - name: Install pinned Rust toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -637,6 +649,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/windows-build-env # zizmor: ignore[self-repository]
       # The other jobs that run scripts/release/tests are macOS and Linux,
       # where the shortcut test skips; run it here, before the slow build.
       - name: Test the install script's Start menu shortcut

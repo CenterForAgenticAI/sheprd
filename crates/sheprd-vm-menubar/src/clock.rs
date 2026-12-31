@@ -5,6 +5,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
+/// Whether the environment's locale is one whose clocks say 5:05 PM.
+pub fn locale_is_twelve_hour() -> bool {
+    let set = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+    ["LC_ALL", "LC_TIME", "LANG"]
+        .into_iter()
+        .find_map(set)
+        .is_some_and(|locale| twelve_hour_in(&locale))
+}
+
+fn twelve_hour_in(locale: &str) -> bool {
+    /// Where an English locale has a 12 hour clock.
+    const REGIONS: [&str; 6] = ["AU", "CA", "IN", "NZ", "PH", "US"];
+    let name = locale.split(['.', '@']).next().unwrap_or_default();
+    name.strip_prefix("en_")
+        .is_some_and(|region| REGIONS.contains(&region))
+}
+
 /// Turns the broker's Unix milliseconds into labels.
 #[derive(Clone, Copy, Debug)]
 pub struct Clock<Tz> {
@@ -30,6 +47,30 @@ impl<Tz: TimeZone> Clock<Tz> {
             format!("{hour}:{:02} {half}", at.minute())
         } else {
             format!("{}:{:02}", at.hour(), at.minute())
+        }
+    }
+
+    /// `17:05:09` today, or `Yesterday 17:05:09`.
+    pub fn precise(&self, ms: u64, now_ms: u64) -> String {
+        let (minute, second) = (self.moment(ms, now_ms), self.at(ms).second());
+        match [" AM", " PM"]
+            .into_iter()
+            .find_map(|half| Some((minute.strip_suffix(half)?, half)))
+        {
+            Some((time, half)) => format!("{time}:{second:02}{half}"),
+            None => format!("{minute}:{second:02}"),
+        }
+    }
+
+    /// `Today`, `Yesterday`, or `3 Dec`.
+    pub fn day(&self, ms: u64, now_ms: u64) -> String {
+        let (day, today) = (self.at(ms).date_naive(), self.at(now_ms).date_naive());
+        if day == today {
+            "Today".to_owned()
+        } else if today.pred_opt() == Some(day) {
+            "Yesterday".to_owned()
+        } else {
+            day.format("%-d %b").to_string()
         }
     }
 
@@ -101,10 +142,20 @@ mod tests {
     }
 
     #[test]
+    fn a_locale_says_which_clock() {
+        assert!(twelve_hour_in("en_US.UTF-8") && twelve_hour_in("en_CA"));
+        for other in ["en_GB.UTF-8", "fr_FR.UTF-8", "C.UTF-8", "POSIX", ""] {
+            assert!(!twelve_hour_in(other), "{other}");
+        }
+    }
+
+    #[test]
     fn times_follow_the_persons_zone_and_clock() {
         assert_eq!(clock(false).time(at(21, 17, 5)), "17:05");
         assert_eq!(clock(true).time(at(21, 17, 5)), "5:05 PM");
         assert_eq!(clock(true).time(at(21, 0, 30)), "12:30 AM");
+        let now = at(21, 18, 0);
+        assert_eq!(clock(true).precise(at(21, 17, 5), now), "5:05:09 PM");
     }
 
     #[test]
@@ -121,5 +172,9 @@ mod tests {
         assert_eq!(clock.moment(at(21, 8, 0), now), "8:00");
         assert_eq!(clock.moment(at(20, 8, 0), now), "Yesterday 8:00");
         assert_eq!(clock.moment(at(3, 8, 0), now), "3 Dec 8:00");
+        assert_eq!(clock.day(at(21, 8, 0), now), "Today");
+        assert_eq!(clock.day(at(20, 8, 0), now), "Yesterday");
+        assert_eq!(clock.day(at(3, 8, 0), now), "3 Dec");
+        assert_eq!(clock.precise(at(20, 17, 5), now), "Yesterday 17:05:09");
     }
 }

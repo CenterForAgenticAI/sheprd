@@ -167,9 +167,28 @@ impl super::Chats {
             .find(|pane| pane.target.pane_id == key)
     }
 
+    /// The launching chat in pane `key`, scoped to `route` when known so a
+    /// caller on a background Herdr host finds its own chat without colliding
+    /// with another host's pane of the same ID.
+    pub(crate) fn launching_chat_on(
+        &self,
+        key: &str,
+        route: Option<&crate::chat::Route>,
+    ) -> Option<&ChatPane> {
+        let Some(route) = route else {
+            return self.launching_chat(key);
+        };
+        self.all_panes().chain(self.resting.panes()).find(|pane| {
+            pane.target.pane_id == key
+                && (pane.target.surface != crate::chat::Surface::Herdr
+                    || &pane.target.route == route)
+        })
+    }
+
     /// The thread the chat at `endpoint` holds, once it told this window.
     pub(in crate::chat) fn thread_of(&self, endpoint: &EndpointId) -> Option<ThreadId> {
-        self.origin_candidates()
+        self.all_panes()
+            .chain(self.resting.panes())
             .find(|pane| pane.target.endpoint == *endpoint)
             .and_then(thread)
     }

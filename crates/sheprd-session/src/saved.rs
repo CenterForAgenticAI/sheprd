@@ -64,6 +64,9 @@ pub struct SavedWorkspace {
     pub label: String,
     /// The host it belongs to, as the app names hosts in its saved tabs.
     pub scope: String,
+    /// Whether an agent gave it `label`, as [`crate::spaces::Workspace`] has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub titled: bool,
 }
 
 impl SavedWorkspace {

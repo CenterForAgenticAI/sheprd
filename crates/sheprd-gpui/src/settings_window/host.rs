@@ -43,6 +43,13 @@ pub(crate) enum Place {
     Host(HostPlace),
 }
 
+/// What the window will show once any pending save has finished.
+pub(super) struct NextPlace {
+    pub(super) place: Place,
+    pub(super) section: Section,
+    pub(super) keep_search: bool,
+}
+
 /// A host, with the name its sidebar header shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HostPlace {
@@ -552,11 +559,13 @@ impl SettingsWindow {
     }
 
     /// Shows `section` of `place` in this window, once what this one still
-    /// has to save is saved.
+    /// has to save is saved. When `keep_search` is true, the sidebar search
+    /// query and filter carry over to the new place.
     pub(super) fn request_place(
         &mut self,
         place: Place,
         section: Section,
+        keep_search: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -571,18 +580,24 @@ impl SettingsWindow {
             }
             return;
         }
+        let next = NextPlace {
+            place: place.clone(),
+            section,
+            keep_search,
+        };
         if self.closing.is_some() {
-            self.next = Some((place, section));
+            self.next = Some(next);
         } else if self.should_close(window, cx) {
             let (source, handle) = (self.source.clone(), window.window_handle());
-            self.next = Some((place.clone(), section));
+            let search = keep_search.then(|| self.search_state(cx));
+            self.next = Some(next);
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
-                    super::open::show(source, place, section, window, cx)
+                    super::open::show(source, place, section, search, window, cx)
                 });
             });
         } else if self.closing.is_some() {
-            self.next = Some((place, section));
+            self.next = Some(next);
         }
     }
 

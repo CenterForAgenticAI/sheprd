@@ -14,6 +14,7 @@ pub const MIN_AGENT_LEASE_SECONDS: u64 = 60;
 pub enum OnQuit {
     #[default]
     LeaveRunning,
+    /// Shuts them down on hosts that cannot suspend, as Linux.
     Suspend,
     Ask,
 }

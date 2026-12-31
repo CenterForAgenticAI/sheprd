@@ -41,6 +41,9 @@ class SignStandalone(unittest.TestCase):
         menubar = self.app / "Contents/Helpers/SheprdVMMenuBar.app/Contents/MacOS"
         menubar.mkdir(parents=True)
         (menubar / "sheprd-vm-menubar").write_text("never run")
+        sharing = self.app / "Contents/Helpers/SheprdHostSharing.app/Contents/MacOS"
+        sharing.mkdir(parents=True)
+        (sharing / "SheprdHostSharing").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
             (self.app / f"Contents/MacOS/herdr-{helper}").symlink_to(f"sheprd-{helper}")
         (self.app / "Contents/MacOS/sheprd").chmod(0o755)

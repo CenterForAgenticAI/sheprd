@@ -73,7 +73,7 @@ See the [install guide](website/docs/install.md) for requirements and manual dow
   <img src="website/site/assets/shots/android-github.webp" width="25%" alt="Android showing pull requests filtered by review status">
 </p>
 
-Enable **Settings → Remote control** on your computer and [pair your device](website/docs/remote-control.md).
+Click the phone icon at the top right of Sheprd on your computer and [pair your device](website/docs/remote-control.md).
 The agent and checkout stay on the computer.
 
 - **Keep up with agents.** Share a bug report or screenshot to start a task.

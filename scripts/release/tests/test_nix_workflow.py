@@ -78,9 +78,26 @@ class NixWorkflowTests(unittest.TestCase):
         flake = (ROOT / "flake.nix").read_text()
         embedded = re.findall(r'include_(?:bytes|str)!\("[^"]*(linux/sheprd-machine-agent/[^"]+)"\)', seed)
         self.assertTrue(embedded)
+        tools = (ROOT / "crates/sheprd-machine-host/src/backend/firecracker/tools.rs").read_text()
+        sandbox = re.findall(r'agent_file!\("([^"]+)"\)', tools)
+        self.assertIn("sandbox/init", sandbox)
+        embedded += [f"linux/sheprd-machine-agent/{path}" for path in sandbox]
         for path in embedded:
             with self.subTest(path=path):
-                self.assertIn(f"./{path}", flake)
+                self.assertRegex(flake, rf"(?m)^\s*\./{re.escape(path)}$")
+
+    def test_sandbox_resolver_uses_the_separate_glibc_getent_output(self):
+        flake = (ROOT / "flake.nix").read_text()
+        self.assertIn('SHEPRD_SANDBOX_HOST_GETENT = "${pkgs.glibc.getent}/bin/getent";', flake)
+        self.assertIn('"$SHEPRD_SANDBOX_HOST_GETENT" --version', flake)
+
+    def test_flake_fileset_includes_the_release_files_it_installs(self):
+        flake = (ROOT / "flake.nix").read_text()
+        installed = set(re.findall(r"(?<!\./)\bscripts/release/[\w.-]+", flake))
+        self.assertIn("scripts/release/org.sheprd.SheprdVM.desktop", installed)
+        for path in sorted(installed):
+            with self.subTest(path=path):
+                self.assertRegex(flake, rf"(?m)^\s*\./{re.escape(path)}$")
 
     def test_flake_output_hashes_match_cargo_lock_git_dependencies(self):
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
@@ -93,6 +110,9 @@ class NixWorkflowTests(unittest.TestCase):
         moonframe = next(
             package for package in lock["package"] if package["name"] == "moonframe"
         )
+        moonkit = next(
+            package for package in lock["package"] if package["name"] == "moonkit-luau"
+        )
         flake = (ROOT / "flake.nix").read_text()
         hash_rev = re.search(r'moonframeHashRev\s*=\s*"([0-9a-f]{40})";', flake)
         self.assertIsNotNone(hash_rev, "flake.nix must record moonframeHashRev for moonframeHash")
@@ -101,10 +121,19 @@ class NixWorkflowTests(unittest.TestCase):
             moonframe["source"].rsplit("#", 1)[1],
             "flake.nix moonframeHash/moonframeHashRev is out of date with Cargo.lock",
         )
+        moonkit_rev = re.search(r'moonkitHashRev\s*=\s*"([0-9a-f]{40})";', flake)
+        self.assertIsNotNone(moonkit_rev, "flake.nix must record moonkitHashRev for moonkitHash")
+        self.assertEqual(
+            moonkit_rev[1],
+            moonkit["source"].rsplit("#", 1)[1],
+            "flake.nix moonkitHash/moonkitHashRev is out of date with Cargo.lock",
+        )
         raw_keys = re.findall(r'outputHashes\."([^"]+)"\s*=', flake)
         self.assertTrue(raw_keys)
         resolved = [
-            key.replace("${moonframePackage.version}", moonframe["version"])
+            key.replace("${moonframePackage.version}", moonframe["version"]).replace(
+                "${moonkitPackage.version}", moonkit["version"]
+            )
             for key in raw_keys
         ]
         for key in resolved:

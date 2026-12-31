@@ -119,6 +119,7 @@ pub(crate) struct Prepared {
 }
 
 pub(crate) fn prepare(
+    _product: crate::Product,
     offer: &release::Offer,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, u64),
@@ -263,12 +264,16 @@ pub(crate) fn effective_uid() -> Result<u32> {
     Err(crate::Error::UnsupportedTarget)
 }
 
-pub(crate) fn mac_bundle(_executable: &Path) -> Result<PathBuf> {
-    Err(crate::Error::NotHerdrBundle)
+pub(crate) fn reopen(_product: crate::Product) -> Result<()> {
+    Err(crate::Error::UnsupportedTarget)
+}
+
+pub(crate) fn mac_bundle(product: crate::Product, _executable: &Path) -> Result<PathBuf> {
+    Err(crate::Error::NotAppBundle(product))
 }
 
 /// Setup itself replaces the files, so no helper mode exists here.
-pub(crate) fn run_helper(_args: &[OsString]) -> Option<ExitCode> {
+pub(crate) fn run_helper(_product: crate::Product, _args: &[OsString]) -> Option<ExitCode> {
     None
 }
 

@@ -164,13 +164,25 @@ struct Session {
     _connection: quinn::Connection,
 }
 
-/// Dials the agent as `desktop` and runs the tunnel.
+/// Dials the agent as `desktop` and runs the tunnel. The agent names a newly
+/// admitted key to the relay in its own time, so a key the relay does not know
+/// yet is dialed again for up to five seconds.
 async fn dial(running: &Running, desktop: &Desktop) -> sheprd_tunnel::Result<Session> {
     let connection = client::connect(running.quic, running.pin).await.unwrap();
     let route = running.agent.route();
-    let (send, recv) = client::dial(&connection, route, &desktop.dial)
-        .await
-        .map_err(|_| sheprd_tunnel::Error::Closed)?;
+    let (send, recv) = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match client::dial(&connection, route, &desktop.dial).await {
+                Err(client::Error::Refused(Status::Offline)) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                dialed => return dialed,
+            }
+        }
+    })
+    .await
+    .expect("the relay never let it dial")
+    .map_err(|_| sheprd_tunnel::Error::Closed)?;
     let identity = running.agent.keys.tunnel.identity();
     let identity = Identity::from_bytes(&identity.to_bytes()).unwrap();
     let (initiator, first) = Initiator::session(&desktop.tunnel, &identity, route.as_bytes())?;

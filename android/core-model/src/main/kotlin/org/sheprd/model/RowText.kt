@@ -22,12 +22,6 @@ data class PlacePart(
     val merged: Boolean = false,
 )
 
-/** Whether a list row's metadata footer should show its workspace and/or computer name. */
-data class PlaceVisibility(
-    val showsWorkspace: Boolean,
-    val showsComputer: Boolean,
-)
-
 /**
  * Shared text and status-rail rules for agent list rows (Home and Workspace Detail),
  * mirroring iOS `RowText` and `StatusRail`.
@@ -130,18 +124,11 @@ object RowText {
         return if (item.working) "Working…" else "Terminal"
     }
 
-    /**
-     * Determines whether Home rows need workspace and/or computer labels in their
-     * metadata footer, collapsing labels already shown by the section header or filter.
-     */
-    fun placeVisibility(sort: AgentSort, machineCount: Int, filteredByDevice: Boolean): PlaceVisibility {
-        val showsWorkspace = sort != AgentSort.WORKSPACE
-        val showsComputer = sort != AgentSort.WORKSPACE &&
-            sort != AgentSort.COMPUTER &&
-            !filteredByDevice &&
-            machineCount > 1
-        return PlaceVisibility(showsWorkspace = showsWorkspace, showsComputer = showsComputer)
-    }
+    private val generatedWorktree = Regex("(?:worktree-)?[a-z]+-[a-z]+-[0-9a-f]{4}")
+
+    /** Home hides generated worktree names, but a main checkout can have the same name. */
+    fun showsWorktree(workspace: Home.Workspace): Boolean =
+        workspace.worktree?.linked == false || !generatedWorktree.matches(workspace.label.substringAfterLast('/'))
 
     /** Worktree and host parts for a row's metadata footer (empty when hidden). */
     fun placeParts(

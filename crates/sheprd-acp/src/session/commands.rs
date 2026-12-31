@@ -1,6 +1,7 @@
 //! What clients ask for.
 
 mod queue;
+mod stop;
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
@@ -16,6 +17,7 @@ use crate::session::{ConnId, Pending, Session, Update};
 pub(super) struct Outgoing {
     pub(super) automated: bool,
     pub(super) blocks: Vec<wire::ContentBlock>,
+    command: bool,
     pub(super) files: usize,
     /// Who wrote it, when the person allowed a guest's prompt.
     pub(super) guest: Option<sheprd_chat_protocol::Guest>,
@@ -503,13 +505,6 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        // The transcript keeps what went ahead of the person's words apart
-        // from them, for a client to show when asked.
-        let sent = [note.as_deref(), handoff.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let sent = (!sent.is_empty()).then(|| sent.join("\n\n"));
         if !text.trim().is_empty() {
             let text = match &guest {
                 Some(guest) => self.context.guest_words(guest, text),
@@ -548,13 +543,14 @@ impl<R: FnMut(Update)> Session<R> {
         Some(Outgoing {
             automated,
             blocks,
+            command,
             files: attachments.len(),
             role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
             hook_text: hook_parts.join("\n\n"),
             images,
-            sent,
+            sent: note,
             shown,
         })
     }
@@ -588,7 +584,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
-    pub(super) fn send_outgoing(&mut self, outgoing: Outgoing) {
+    pub(super) fn send_outgoing(&mut self, mut outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
             self.context.unsent(outgoing.sent.as_deref());
@@ -597,9 +593,14 @@ impl<R: FnMut(Update)> Session<R> {
             }
             return;
         };
+        let tell_stop = self.stop_note && !outgoing.command;
+        if tell_stop {
+            outgoing.after_stop();
+        }
         let Outgoing {
             automated,
             blocks,
+            command: _,
             files,
             guest,
             handoff,
@@ -614,6 +615,13 @@ impl<R: FnMut(Update)> Session<R> {
             || (self.briefs.automated
                 && guest.is_none()
                 && sheprd_chat_protocol::Automatic::of(&shown).is_some());
+        // The transcript keeps what went ahead of the person's words apart
+        // from them, for a client to show when asked.
+        let sent = [sent.as_deref(), handoff.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let sent = (!sent.is_empty()).then(|| sent.join("\n\n"));
         let note = sent.clone();
         self.show_prompt(&shown, files, sent, images, guest.clone(), role);
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
@@ -632,6 +640,9 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         if self.request("session/prompt", &request, Pending::Prompt) {
+            if tell_stop {
+                self.stop_note = false;
+            }
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.
             let handed_over = handoff.is_some();
@@ -741,37 +752,6 @@ impl<R: FnMut(Update)> Session<R> {
             .get(&queued.id)
             .cloned()
             .or_else(|| queued.guest.clone().map(Origin::guest))
-    }
-
-    fn cancel(&mut self, receipt: CommandId) -> Result<(), Rejection> {
-        let waiting = self.transcript.queued.iter().any(|queued| !queued.held);
-        if self.turn.is_none() && !waiting {
-            return Err(Rejection::NotWorking);
-        }
-        // A storage fault must never prevent an emergency stop.
-        let saved = self.save_hold(Some(receipt));
-        self.stop_turn()?;
-        saved
-    }
-
-    /// Ends the running turn, declining what it asked.
-    pub(super) fn stop_turn(&mut self) -> Result<(), Rejection> {
-        self.inbox.stopping = self.turn.is_some();
-        self.resolve_all();
-        self.watchdog.clear();
-        if self.cancel_network_wait() {
-            return Ok(());
-        }
-        if self.turn.is_some()
-            && let Some(session) = self.acp_session.clone()
-            && let Err(error) = self
-                .outbox
-                .notify("session/cancel", &wire::CancelNotification::new(session))
-        {
-            self.fail(&error.to_string());
-            return Err(Rejection::AgentUnavailable);
-        }
-        Ok(())
     }
 
     /// Asks the bridge to end an activity. It reports how it ended like any

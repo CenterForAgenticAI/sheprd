@@ -59,6 +59,15 @@ PACKS = {
     "host-chats": (5, HOST_CHAT_MANIFEST, "sheprd-acp", host_chat_archive),
     "host-agents": (6, HOST_AGENT_MANIFEST, "sheprd-relay-agent", host_agent_archive),
 }
+# Sheprd VM, released on its own under vm-menubar-v tags (release/vm.rs).
+VM_TARGET = "aarch64-apple-darwin"
+VM_MANIFEST = "vm-update-manifest.json"
+
+
+def vm_name(release):
+    return f"Sheprd-VM-{version(release)}-arm64-apple-darwin.app.tar.gz"
+
+
 ED25519_SPKI = bytes.fromhex("302a300506032b6570032100")
 
 
@@ -152,29 +161,33 @@ def package(entries, destination, linux=False):
             raise
 
 
-def package_macos(app, destination):
+def package_macos(app, destination, name="Sheprd.app", program="sheprd"):
     app = Path(app)
-    if app.name != "Sheprd.app" or app.is_symlink() or not app.is_dir():
-        raise ValueError("app must be a real Sheprd.app directory")
+    if app.name != name or app.is_symlink() or not app.is_dir():
+        raise ValueError(f"app must be a real {name} directory")
     if Path(destination).resolve().is_relative_to(app.resolve()):
         raise ValueError("archive destination must be outside the app")
-    executable = app / "Contents/MacOS/sheprd"
+    executable = app / "Contents/MacOS" / program
     legacy = app / "Contents/MacOS/Herdr"
     if (executable.is_symlink() or not executable.is_file()
             or not executable.stat().st_mode & 0o111 or legacy.exists() or legacy.is_symlink()):
-        raise ValueError("Sheprd.app must have a sole regular executable Contents/MacOS/sheprd")
+        raise ValueError(f"{name} must have a sole regular executable Contents/MacOS/{program}")
 
     def entries(directory):
         yield directory, directory.relative_to(app.parent).as_posix()
         for child in sorted(directory.iterdir()):
             if child.is_symlink() and not child.resolve(strict=True).is_relative_to(app.resolve()):
-                raise ValueError("symlink chain must stay inside Sheprd.app")
+                raise ValueError(f"symlink chain must stay inside {name}")
             if child.is_dir() and not child.is_symlink():
                 yield from entries(child)
             else:
                 yield child, child.relative_to(app.parent).as_posix()
 
     package(entries(app), destination)
+
+
+def package_vm(app, destination):
+    package_macos(app, destination, "Sheprd VM.app", "sheprd-vm-menubar")
 
 
 def package_linux(binary, target, release, destination):
@@ -186,15 +199,15 @@ def package_linux(binary, target, release, destination):
 
 
 def create(directory, release, require_all_targets=False, packages=False, windows=False, hosts=False,
-           host_chats=False, host_agents=False):
+           host_chats=False, host_agents=False, vm=False):
     """Schema 1 lists the standalone archives, schema 2 the Linux packages,
     schema 3 the Windows installers, schema 4 the host builds, schema 5
-    the host builds' sheprd-acp, and schema 6 sheprd-relay-agent; each family
+    the host builds' sheprd-acp, schema 6 sheprd-relay-agent, and schema 7 Sheprd VM; each family
     has its own manifest so a client never meets a target its schema does
     not know."""
-    if packages + windows + hosts + host_chats + host_agents > 1:
+    if packages + windows + hosts + host_chats + host_agents + vm > 1:
         raise ValueError("a manifest lists one family: packages, Windows installers, host builds, "
-                         "host chats, or host agents")
+                         "host chats, host agents, or Sheprd VM")
     directory = Path(directory)
     assets = []
     version(release)
@@ -218,6 +231,9 @@ def create(directory, release, require_all_targets=False, packages=False, window
     if host_agents:
         names = [(target, host_agent_name(release, target)) for target in HOST_AGENT_TARGETS]
         schema, output = 6, HOST_AGENT_MANIFEST[0]
+    if vm:
+        names = [(VM_TARGET, vm_name(release))]
+        schema, output = 7, VM_MANIFEST
     for target, name in names:
         path = directory / name
         if schema == 1 and not require_all_targets and not path.exists() and not path.is_symlink() and target != TARGETS[0]:
@@ -292,6 +308,9 @@ def main():
     mac = commands.add_parser("package-macos")
     mac.add_argument("app")
     mac.add_argument("archive")
+    vm = commands.add_parser("package-vm")
+    vm.add_argument("app")
+    vm.add_argument("archive")
     linux = commands.add_parser("package-linux")
     linux.add_argument("binary")
     linux.add_argument("target", choices=LINUX_TARGETS)
@@ -307,6 +326,7 @@ def main():
     family.add_argument("--hosts", action="store_true", help="write the separate signed host build manifest; require both sheprd-remote-control builds")
     family.add_argument("--host-chats", action="store_true", help="write the host builds' sheprd-acp manifest (schema 5); require both builds")
     family.add_argument("--host-agents", action="store_true", help="write the sheprd-relay-agent manifest (schema 6); require all four builds")
+    family.add_argument("--vm", action="store_true", help="write the standalone Sheprd VM manifest (schema 7)")
     for name, what in (("pack-host-chats", "both sheprd-acp builds"),
                        ("pack-host-agents", "every sheprd-relay-agent build")):
         packing = commands.add_parser(name, help=f"pack the signed manifest and {what} into one archive")
@@ -320,11 +340,13 @@ def main():
     try:
         if args.command == "package-macos":
             package_macos(args.app, args.archive)
+        elif args.command == "package-vm":
+            package_vm(args.app, args.archive)
         elif args.command == "package-linux":
             package_linux(args.binary, args.target, args.version, args.destination)
         elif args.command == "create":
             create(args.directory, args.version, args.require_all_targets, args.packages, args.windows, args.hosts,
-                   args.host_chats, args.host_agents)
+                   args.host_chats, args.host_agents, args.vm)
         elif args.command == "pack-host-chats":
             pack_host_chats(args.directory, args.version)
         elif args.command == "pack-host-agents":

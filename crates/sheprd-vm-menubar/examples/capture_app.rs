@@ -3,17 +3,17 @@
 //!
 //! `cargo run -p sheprd-vm-menubar --example capture_app -- /tmp/shots`
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("capture_app is only supported on macOS");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../src/app/mod.rs"]
 mod app;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() -> gpui::Result<()> {
     let out = std::env::args_os()
         .nth(1)
@@ -21,12 +21,13 @@ fn main() -> gpui::Result<()> {
     capture::run(&out)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod capture {
     use crate::app::{
+        agent_log_setup::Place,
         assets::Assets,
         settings_page::Pane,
-        sheets::Source,
+        sheets::{Sheet, Source},
         shell::{AppView, Data, Page},
         theme,
     };
@@ -35,16 +36,19 @@ mod capture {
         AppContext as _, Context, HeadlessAppContext, Result, Window, WindowAppearance, px, size,
     };
     use gpui_kit::component::Root;
-    use sheprd_machine_broker::TokenSummary;
+    use sheprd_machine_broker::{KeyScope, TokenSummary};
     use sheprd_machine_broker_client::protocol::{
-        AuditEntry, BrokerSettings, CapacityInfo, GuestOs, History, ImageInfo, InstallInfo,
-        InstallPhase, LeaseRole, LeaseSummary, MachineInfo, MachineState, Owner, OwnerContext,
-        OwnerKind, Turn, TurnEnd,
+        AgentLog, AuditEntry, BrokerSettings, CapacityInfo, GuestOs, History, ImageInfo,
+        InstallInfo, InstallPhase, LeaseRole, LeaseSummary, LogComputer, LogEntry, LogLevel,
+        LogLink, LogNote, LogResult, MachineInfo, MachineState, Owner, OwnerContext, OwnerKind,
+        Turn, TurnEnd,
     };
     use sheprd_vm_menubar::{
+        agent_log::Shown,
         clock::{Clock, now_ms},
         model::BrokerSnapshot,
         overview::timeline::GroupBy,
+        updates::{Hold, Offer, Status},
     };
     use std::{path::Path, sync::Arc};
 
@@ -73,6 +77,20 @@ mod capture {
             ("overview-project", WindowAppearance::Light, |view, _, _| {
                 view.group_by = GroupBy::Project;
                 view.selected_bar = Some(7);
+            }),
+            ("sandbox-narrow", WindowAppearance::Light, |view, _, _| {
+                view.data.snapshot.machines.push(MachineInfo {
+                    sandbox: true,
+                    state: MachineState::Running,
+                    source_image: Some("ci-tools".into()),
+                    ..machine("build", GuestOs::Linux, 2)
+                });
+                view.data.snapshot.socket_display =
+                    "/Users/person/Library/Application Support/Sheprd/machine-broker.sock".into();
+                view.page = Page::Machine("build".into());
+            }),
+            ("new-sandbox", WindowAppearance::Dark, |view, window, cx| {
+                view.ask_new_machine(Some(Source::Sandbox), window, cx);
             }),
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
@@ -116,6 +134,53 @@ mod capture {
             ("activity", WindowAppearance::Dark, |view, _, _| {
                 view.page = Page::Activity;
             }),
+            ("agent-log", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::AgentLog;
+            }),
+            (
+                "agent-log-details",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.page = Page::AgentLog;
+                    view.log.selected = Some(5);
+                },
+            ),
+            ("agent-log-tasks", WindowAppearance::Dark, |view, _, _| {
+                view.page = Page::AgentLog;
+                view.log.by_task = true;
+            }),
+            ("agent-log-cutoff", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::AgentLog;
+                let mut shown = view.data.agent_log.as_deref().cloned().unwrap_or_default();
+                shown.log.truncated = true;
+                shown.reach = view.log.reach;
+                shown.trouble = Some("database is locked".into());
+                view.data.agent_log = Some(Arc::new(shown));
+            }),
+            (
+                "agent-log-welcome",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.page = Page::AgentLog;
+                    view.data.agent_log = Some(Arc::new(Shown::default()));
+                },
+            ),
+            (
+                "agent-log-setup",
+                WindowAppearance::Light,
+                |view, window, cx| {
+                    view.page = Page::AgentLog;
+                    view.ask_log_setup(Place::Elsewhere, window, cx);
+                },
+            ),
+            (
+                "agent-log-details-narrow",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.page = Page::AgentLog;
+                    view.log.selected = Some(5);
+                },
+            ),
             (
                 "new-machine",
                 WindowAppearance::Light,
@@ -188,6 +253,52 @@ mod capture {
             ("panel", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Panel;
             }),
+            ("update", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Available(offer());
+            }),
+            (
+                "update-sheet",
+                WindowAppearance::Light,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-sheet-dark",
+                WindowAppearance::Dark,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-downloading",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.update = Status::Downloading {
+                        received: 7_400_000,
+                        total: 18_100_000,
+                    };
+                },
+            ),
+            ("update-waiting", WindowAppearance::Dark, |view, _, _| {
+                view.update = Status::Waiting {
+                    hold: Hold::Running(vec!["checkout-7f2a".into(), "qa".into()]),
+                    asked: false,
+                };
+            }),
+            ("update-failed", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Failed("The download was interrupted.".into());
+            }),
+            ("settings-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Settings(Pane::General);
+                view.update = Status::Available(offer());
+            }),
+            ("panel-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Panel;
+                view.update = Status::Available(offer());
+            }),
         ];
         for &(name, appearance, arrange) in shots {
             let area = if name.starts_with("settings") {
@@ -221,6 +332,17 @@ mod capture {
         Ok(())
     }
 
+    fn offer() -> Offer {
+        Offer {
+            version: "20261229.12".into(),
+            changes: sheprd_updater::note_changes(
+                "### Added\n\n- Agents hand a machine back when they finish with it\n\n\
+                 ### Fixed\n\n- The live screen no longer goes black after the Mac sleeps\n\
+                 - Suspending a machine that is still starting works\n",
+            ),
+        }
+    }
+
     fn agent(label: &str, place: Option<(&str, &str)>) -> Owner {
         Owner {
             id: match label {
@@ -244,6 +366,7 @@ mod capture {
             id: id.into(),
             label: label.into(),
             owner_kind: OwnerKind::Agent,
+            scope: KeyScope::Machines,
             created_at_unix: 0,
             revoked: false,
             last_used_unix: used.map(|minutes| (now - minutes * MINUTE) / 1000),
@@ -264,6 +387,7 @@ mod capture {
             network: Default::default(),
             name: name.into(),
             guest_os: os,
+            sandbox: false,
             state: MachineState::Stopped,
             saved: false,
             ready: false,
@@ -285,6 +409,82 @@ mod capture {
             expires_in_seconds: 60,
             paused_for_human: need.map(str::to_owned),
         })
+    }
+
+    fn agent_log(now: u64) -> Shown {
+        use LogLevel::{Change, Destructive, Info};
+        let disks = || agent("Claude Code", Some(("infra", "disk-cleanup")));
+        let relay = || agent("Codex", Some(("sheprd", "relay-upgrade")));
+        let week = || agent("Claude Code", Some(("forecast", "week-view")));
+        let free = "Free up disk space on db-01 and studio";
+        let upgrade = "Upgrade the relay to 2.4.1";
+        let build = "Fix the week view build failure";
+        let done = |said: &str| Some((true, Some(0), said.to_owned()));
+        #[rustfmt::skip]
+        let entries = [
+            (0, disks(), free, "db-01", Destructive, "Remove WAL archives older than 30 days", "find /var/lib/postgresql/archive -mtime +30 -delete", None),
+            (1, disks(), free, "db-01", Info, "Check how much space the archives use", "du -sh /var/lib/postgresql/archive", done("214 GB")),
+            (4, relay(), upgrade, "relay-eu", Change, "Restart the relay on the new version", "systemctl restart sheprd-relay", done("")),
+            (5, relay(), upgrade, "relay-eu", Destructive, "Drop the old sessions table after the migration", "psql relay -c 'DROP TABLE sessions_old'", Some((false, Some(1), "The table is still used by the view active_sessions, so nothing was dropped. I will leave it in place and restart the relay.".to_owned()))),
+            (7, relay(), upgrade, "relay-eu", Change, "Install the new relay package", "apt-get install -y sheprd-relay=2.4.1", done("")),
+            (34, disks(), free, "studio", Destructive, "Delete unused container images and volumes", "docker system prune -af --volumes", done("61 GB")),
+            (81, week(), build, "localhost", Destructive, "Reset the build folder", "rm -rf ~/code/forecast/target", None),
+            (82, week(), build, "", Info, "Starting on the week view build failure", "", None),
+            (1300, disks(), free, "studio", Destructive, "Drop unreachable objects from the mirror", "git -C /srv/mirror gc --prune=now --aggressive", done("")),
+        ];
+        let count = entries.len() as i64;
+        let entries = entries
+            .into_iter()
+            .zip((0..count).rev())
+            .map(
+                |((minutes, owner, task, host, level, message, command, result), id)| {
+                    let some = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+                    let at_ms = now - minutes * MINUTE;
+                    LogEntry {
+                        id,
+                        at_ms,
+                        owner,
+                        sent_from: (host == "relay-eu").then(|| "relay-eu".to_owned()),
+                        note: LogNote {
+                            level,
+                            message: message.into(),
+                            command: some(command),
+                            host: some(host),
+                            folder: (host == "relay-eu").then(|| "/srv/relay".to_owned()),
+                            task: some(task),
+                        },
+                        finished_ms: result.is_some().then_some(at_ms + 900),
+                        result: result.map(|(ok, exit_code, said)| LogResult {
+                            ok,
+                            exit_code,
+                            message: some(&said),
+                        }),
+                    }
+                },
+            )
+            .collect();
+        let computer = |host: &str, port, link| LogComputer {
+            host: host.into(),
+            port,
+            link,
+        };
+        Shown {
+            log: AgentLog {
+                entries,
+                ..AgentLog::default()
+            },
+            computers: vec![
+                computer("relay-eu", 20_411, LogLink::Connected),
+                computer(
+                    "me@db-01",
+                    24_117,
+                    LogLink::Failed {
+                        reason: "SSH asked to sign in. Set up a key for it.".into(),
+                    },
+                ),
+            ],
+            ..Shown::default()
+        }
     }
 
     fn sample() -> Data {
@@ -424,14 +624,22 @@ mod capture {
             ],
             images: vec![
                 ImageInfo {
+                    sandbox: false,
                     name: "xcode-27".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 64 * GB,
                 },
                 ImageInfo {
+                    sandbox: false,
                     name: "clean-macos".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 31 * GB,
+                },
+                ImageInfo {
+                    sandbox: true,
+                    name: "ci-tools".into(),
+                    guest_os: GuestOs::Linux,
+                    disk_bytes: 2 * GB,
                 },
             ],
             capacity: Some(CapacityInfo::new(2, 0, 2)),
@@ -453,6 +661,7 @@ mod capture {
                 truncated: false,
                 problem: None,
             })),
+            agent_log: Some(Arc::new(agent_log(now))),
             now_ms: now,
         }
     }

@@ -196,6 +196,61 @@ fn prepare_agent_auth_proxies_keys_and_blocks_guest_oauth_for_tool_capable_agent
 }
 
 #[test]
+fn omp_turns_use_only_the_key_proxy_and_never_the_host_database() {
+    let dir = tempdir().unwrap();
+    let creds = Credentials::isolated(dir.path().join("sheprd-config")).with_env(false);
+    let sb = sandbox::TurnSandbox::create().unwrap();
+    let before = files_under(&sb.home);
+
+    // Without a provider key, owner and guest turns are both refused.
+    for is_guest in [false, true] {
+        for tools_disabled in [false, true] {
+            let refused =
+                acp::prepare_agent_auth(Agent::Omp, &sb, &creds, is_guest, tools_disabled);
+            assert!(matches!(refused, Err(Error::Credentials)));
+        }
+    }
+    let fake_home = tempdir().unwrap();
+    let database = fake_home.path().join(".omp/agent/agent.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "host database").unwrap();
+    for home in [None, Some(fake_home.path())] {
+        let refused = acp::stage_agent_oauth(Agent::Omp, &sb, home);
+        assert!(matches!(refused, Err(Error::Credentials)));
+    }
+    assert_eq!(files_under(&sb.home), before);
+
+    // With one, both get the proxy's token, not the key or any host file.
+    let secret = "sk-ant-test-real-omp-key";
+    creds.set(Backend::Anthropic, secret).unwrap();
+    for is_guest in [false, true] {
+        let auth = acp::prepare_agent_auth(Agent::Omp, &sb, &creds, is_guest, false).unwrap();
+        assert!(auth.proxy.is_some());
+        assert!(auth.env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        assert!(auth.env.iter().all(|(_, v)| !v.contains(secret)));
+        assert_eq!(files_under(&sb.home), before);
+    }
+}
+
+/// Every file below `dir`, sorted.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
 fn stage_agent_oauth_copies_only_target_agent_credentials() {
     let fake_home = tempdir().unwrap();
     fs::create_dir_all(fake_home.path().join(".codex")).unwrap();

@@ -1,7 +1,7 @@
 //! The accepted bundle layout is independent of its installed directory name.
 //! An update keeps that directory, except that a standalone `Herdr.app` given a
 //! `Sheprd.app` payload moves to the new name and leaves a hidden link behind.
-use crate::{Error, Result};
+use crate::{Error, Product, Result};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, symlink},
@@ -11,12 +11,6 @@ use std::{
 
 const LEGACY: &str = "Herdr.app";
 const CURRENT: &str = "Sheprd.app";
-pub(crate) const ROOTS: &[&str] = &[LEGACY, CURRENT];
-const EXECUTABLES: &[&str] = &["Herdr", "sheprd"];
-
-pub(super) fn accepts_executable(name: &str) -> bool {
-    EXECUTABLES.contains(&name)
-}
 
 /// Where a bundle at the legacy name belongs since the rename: beside itself,
 /// under the current name. `None` for any other name.
@@ -41,9 +35,9 @@ pub(crate) fn link_legacy(legacy: &Path) -> Result<()> {
 /// Require exactly one regular, executable entry. Never follow a symlink or
 /// guess which of two binaries the bundle meant to launch. Code-sign validation
 /// also checks CFBundleExecutable against this choice before installation.
-pub(crate) fn executable(bundle: &Path) -> Result<PathBuf> {
+pub(crate) fn executable(product: Product, bundle: &Path) -> Result<PathBuf> {
     let mut found = None;
-    for name in EXECUTABLES {
+    for name in product.executables() {
         let path = bundle.join("Contents/MacOS").join(name);
         match fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() && meta.mode() & 0o111 != 0 => {

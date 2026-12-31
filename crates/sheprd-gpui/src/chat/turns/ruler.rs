@@ -392,10 +392,17 @@ impl Render for Card {
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_clamp(7)
+                    .text_ellipsis()
                     .child(label),
             )
             .when_some(detail, |card, detail| {
-                card.child(div().line_clamp(3).text_color(muted).child(detail))
+                card.child(
+                    div()
+                        .line_clamp(3)
+                        .text_ellipsis()
+                        .text_color(muted)
+                        .child(detail),
+                )
             });
         if let Some(cp) = checkpoint {
             let diff = cp.diff;

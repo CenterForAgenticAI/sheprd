@@ -74,6 +74,7 @@ if-addrs.workspace             = true
 image                          = { features = ["bmp", "tiff"], workspace = true }
 keepawake.workspace            = true
 mdns-sd.workspace              = true
+moonkit-agents.workspace       = true
 moonkit-voice.workspace        = true
 nucleo-matcher.workspace       = true
 percent-encoding.workspace     = true
@@ -275,6 +276,8 @@ gdk.workspace          = true
 gtk.workspace          = true
 nix                    = { features = ["signal"], workspace = true }
 oo7.workspace          = true
+# The screens of virtual machines.
+sheprd-machine-screen.workspace = true
 webkit2gtk.workspace   = true
 x11rb.workspace        = true
 

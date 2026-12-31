@@ -47,11 +47,16 @@ class CancelMergedPr(unittest.TestCase):
             if "?" in path:
                 self.assertIsNone(stderr)
                 listed_runs = True
-                self.assertTrue(path.startswith(f"{BASE}?event=pull_request&status="))
-                self.assertIn("&per_page=100", path)
-                self.assertEqual(command[3:], ["--paginate", "--slurp"])
-                status = path.split("status=", 1)[1].split("&", 1)[0]
-                return json.dumps((pages or {}).get(status, [{"workflow_runs": []}]))
+                self.assertIn("event=pull_request", path)
+                self.assertIn("per_page=100", path)
+                if "status=" in path:
+                    self.assertTrue(path.startswith(f"{BASE}?event=pull_request&status="))
+                    self.assertEqual(command[3:], ["--paginate", "--slurp"])
+                    status = path.split("status=", 1)[1].split("&", 1)[0]
+                    return json.dumps((pages or {}).get(status, [{"workflow_runs": []}]))
+                self.assertEqual(path, f"{BASE}?event=pull_request&per_page=100")
+                self.assertEqual(command[3:], [])
+                return json.dumps((pages or {}).get("recent", {"workflow_runs": []}))
             if path.endswith("/cancel"):
                 self.assertEqual(stderr, subprocess.PIPE)
                 self.assertEqual(command[3:], ["--method", "POST"])
@@ -117,6 +122,17 @@ class CancelMergedPr(unittest.TestCase):
         cancelled, listed, _ = self.execute()
         self.assertEqual(cancelled, [])
         self.assertTrue(listed)
+
+    def test_recent_unfiltered_page_catches_status_transition_races(self):
+        # A run moving between requested/pending/queued between status-filtered
+        # queries is still cancelled via the latest unfiltered PR runs page.
+        pages = {"recent": {"workflow_runs": [
+            run(11, status="queued"), run(12, status="completed"), run(13, number=99, status="queued"),
+        ]}}
+        cancelled, listed, stderr = self.execute(pages)
+        self.assertEqual(cancelled, [11])
+        self.assertTrue(listed)
+        self.assertEqual(stderr, "")
 
     def test_missing_pr_association_is_resolved_from_commit_across_pages(self):
         pages = {"queued": [{"workflow_runs": [

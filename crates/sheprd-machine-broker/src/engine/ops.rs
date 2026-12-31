@@ -2,9 +2,7 @@
 //! per-machine operation gates, capacity reservations, and in-flight shields.
 
 use super::{
-    BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT,
-    claim::KEPT_SLOT,
-    new_lease_id, parse_name,
+    BrokerEngine, Clock, OWNERSHIP_WAIT_TIMEOUT, new_lease_id, parse_name,
     rules::Doing,
     state::{ActiveLease, LeaseLocator},
 };
@@ -45,32 +43,27 @@ impl<B: Backend> Drop for InFlightGuard<'_, B> {
     }
 }
 
-/// RAII guard that releases a reserved start slot when `backend.start()` ends.
-/// It waits for a capacity check under way, which may have read the machine as
-/// not running yet and must still find its slot reserved. Never dropped with
-/// the capacity or state lock held.
-struct StartSlotGuard<'a, B: Backend> {
-    engine: &'a BrokerEngine<B>,
-    machine: String,
-    succeeded: bool,
-}
-
-impl<B: Backend> Drop for StartSlotGuard<'_, B> {
-    fn drop(&mut self) {
-        {
-            let _capacity = self.engine.lock_capacity();
-            self.engine
-                .lock_state()
-                .starting_machines
-                .remove(&self.machine);
-        }
-        if !self.succeeded {
-            self.engine.notify.notify_all();
-        }
-    }
-}
-
 impl<B: Backend> BrokerEngine<B> {
+    /// Refuses every start from now on, whoever asks, for a broker whose
+    /// machines end with it. True while one accepted before is still under
+    /// way: [`Self::wait_for_starts`] sees it end.
+    pub fn refuse_starts(&self) -> bool {
+        let mut state = self.lock_state();
+        state.refuses_starts = true;
+        !state.starting_machines.is_empty()
+    }
+
+    /// Blocks until no machine is starting, so that a list of what runs is
+    /// complete after [`Self::refuse_starts`].
+    pub fn wait_for_starts(&self) {
+        let _none = self
+            .notify
+            .wait_while(self.lock_state(), |state| {
+                !state.starting_machines.is_empty()
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
     fn verify_driver_under_gate<'a>(
         &'a self,
         lease_id: &LeaseId,
@@ -155,35 +148,7 @@ impl<B: Backend> BrokerEngine<B> {
             ));
         }
         if !current.state.is_live() {
-            // Serialize capacity check + slot reservation across concurrent starts.
-            let mut slot_guard = {
-                let _cap_guard = self.lock_capacity();
-                let cap = self.backend.capacity()?;
-                let machines = self.backend.list_machines()?;
-                let mut state = self.lock_state();
-                if state.kept_for_person(owner.kind, Some(&machine), &cap, &machines) {
-                    return Err(Error::CapacityFull(KEPT_SLOT.into()));
-                }
-                let in_flight_starts =
-                    u32::try_from(state.starting_machines.len()).unwrap_or(u32::MAX);
-                if cap.available <= in_flight_starts {
-                    return Err(Error::CapacityFull(format!(
-                        "all {} VM slots are in use ({} managed, {} external)",
-                        cap.limit, cap.in_use, cap.other_vms
-                    )));
-                }
-                state.starting_machines.insert(machine.clone());
-                if owner.kind == OwnerKind::Human {
-                    state.started_by_agents.remove(&machine);
-                } else {
-                    state.started_by_agents.insert(machine.clone());
-                }
-                StartSlotGuard {
-                    engine: self,
-                    machine: machine.clone(),
-                    succeeded: false,
-                }
-            };
+            let _slot = self.reserve_start(&name, owner.kind, false)?;
             if offline {
                 self.lock_state()
                     .find_lease_mut(lease_id)?
@@ -192,7 +157,6 @@ impl<B: Backend> BrokerEngine<B> {
             } else {
                 self.backend.start(&name)?;
             }
-            slot_guard.succeeded = true;
         }
         self.lock_state().audit.record(
             "start",
@@ -668,7 +632,7 @@ impl<B: Backend> BrokerEngine<B> {
             .map(|(machine, _)| machine.clone())
             .collect();
         let mut preempted = Vec::with_capacity(non_human_machines.len());
-        let mut queued_deletes = false;
+        let mut queued_deletes = guard.disable_pool();
         let mut revoked_offline = Vec::new();
         for machine in non_human_machines {
             if let Some(lease) = guard.drivers.remove(&machine) {

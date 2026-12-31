@@ -130,7 +130,9 @@ struct TermRendererDemo: View {
             TermRecorder.shared.record(true)
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            await TermMemoryTest.run()
+            guard let test = TermMemoryTest.start(fleet: model.fleet) else { return }
+            await test.value
+            guard !Task.isCancelled, !test.isCancelled else { return }
             TermRecorder.shared.logSummary()
             measuring = true
         }
@@ -186,7 +188,7 @@ private struct TermDemoSurface: UIViewRepresentable {
     final class Coordinator {
         var feeding: Task<Void, Never>?
         /// Whether the recorder counts it as open.
-        var counted = false
+        var counted: TermMeasurements.Path?
         deinit { feeding?.cancel() }
     }
 
@@ -218,9 +220,10 @@ private struct TermDemoSurface: UIViewRepresentable {
                                   scale: scale, look: look)
         let name = recording.rawValue
         // Frames count for the demo, apart from terminals'.
-        host.terminal.measured = (.demo, nil)
-        TermRecorder.shared.opened(.demo)
-        context.coordinator.counted = true
+        let path: TermMeasurements.Path = recording == .flood ? .flood : .demo
+        host.terminal.measured = (path, nil)
+        TermRecorder.shared.opened(path)
+        context.coordinator.counted = path
         host.terminal.onStats = { summary in
             stats = summary
             // For the spike's measurements: `log stream --predicate 'category == "term-renderer"'`.
@@ -235,9 +238,9 @@ private struct TermDemoSurface: UIViewRepresentable {
         #if DEBUG
         host.debugLaunch()
         #endif
-        let events = loaded.events(speed: speed)
+        let playbackSpeed = speed
         context.coordinator.feeding = Task.detached(priority: .userInitiated) {
-            await emulator.consume(events)
+            await emulator.consume(loaded.events(speed: playbackSpeed))
         }
         return host
     }
@@ -246,7 +249,7 @@ private struct TermDemoSurface: UIViewRepresentable {
 
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
         coordinator.feeding?.cancel()
-        if coordinator.counted { TermRecorder.shared.closed(.demo) }
+        if let path = coordinator.counted { TermRecorder.shared.closed(path) }
     }
 
     private static func load(_ recording: TermRendererDemo.Recording, fitting size: CGSize,
@@ -256,7 +259,7 @@ private struct TermDemoSurface: UIViewRepresentable {
             // As many rows as the room holds, as a pane sized to the phone.
             let columns = 60
             let metrics = TermCellMetrics(fontSize: TermCellMetrics.fontSize(fitting: columns, in: size.width - 4), scale: scale)
-            var flood = TermRecording.flood(lines: 10_000, columns: columns)
+            var flood = TermRecording.sustainedFlood(columns: columns)
             flood.rows = max(5, Int(size.height / metrics.cellSize.height))
             return flood
         case .agent, .top:
