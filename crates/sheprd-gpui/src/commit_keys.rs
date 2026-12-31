@@ -1,6 +1,6 @@
 //! The key the person's agents sign commits with
 //! (`sheprd_remote_control::control::commit_key`,
-//! `docs/remote-signing-plan.md`), made in Settings > Vault. This app keeps
+//! `docs/remote-signing-plan.md`), made in Settings > Commit signing. This app keeps
 //! the original, and gives a copy to this computer's agents and to every
 //! fleet host that protects it as well, one that joins later included.
 //!
@@ -15,6 +15,7 @@
 //! executor.
 
 mod ledger;
+mod mode;
 mod plan;
 
 pub(crate) use crate::control::protocol::signing::{Computer, State};
@@ -28,7 +29,7 @@ use sheprd_client::{
     ConnectTarget, commit_key,
     link::{
         self, LinkExt as _, ShellLink,
-        ops::{CommitKeyHeld, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus},
+        ops::{CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus},
     },
 };
 use sheprd_remote_control::control::commit_key::{Error, Keeper, Store, System};
@@ -134,7 +135,10 @@ impl CommitKeys {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                cx.update(Self::tick);
+                cx.update(|cx| {
+                    Self::follow_here(cx);
+                    Self::tick(cx);
+                });
             }
         })
         .detach();
@@ -189,7 +193,7 @@ impl CommitKeys {
                     }
                     this.ledger = Some(ledger.unwrap_or_else(|error| {
                         tracing::warn!(%error, "Could not read where signing keys are");
-                        this.error = Some(crate::i18n::fl!("settings-vault-commit-lost"));
+                        this.error = Some(crate::i18n::fl!("settings-signing-lost"));
                         Ledger::new()
                     }));
                 });
@@ -427,6 +431,7 @@ impl CommitKeys {
     pub(crate) fn check(cx: &mut App) {
         if cx.has_global::<Self>() {
             cx.update_global::<Self, _>(|this, _| this.error = None);
+            Self::follow_here(cx);
             Self::ask_all(cx);
         }
     }
@@ -567,7 +572,7 @@ impl CommitKeys {
                     return;
                 }
             };
-            let can = standing.can;
+            let (can, confirms) = (standing.can, standing.confirms);
             // While it answered, the fleet may have withdrawn it, it may have
             // moved, or a button may have removed or replaced the key.
             let gone = |cx: &mut App| {
@@ -601,7 +606,7 @@ impl CommitKeys {
                     let (book, number, ledger) = page.ok_or_else(String::new)?;
                     book.write(number, &ledger).map_err(|error| {
                         tracing::warn!(%error, "Could not save where a signing key goes");
-                        crate::i18n::fl!("settings-vault-commit-unsaved")
+                        crate::i18n::fl!("settings-signing-unsaved")
                     })?;
                     Ok::<_, String>(seed)
                 });
@@ -630,6 +635,7 @@ impl CommitKeys {
                         let standing = CommitKeyStanding {
                             held: Some(held),
                             can,
+                            confirms,
                         };
                         match Self::next(cx, &id, &standing).0 {
                             Next::Stay(state) => state,
@@ -648,6 +654,9 @@ impl CommitKeys {
     /// Notes what `id` answered, and what it may be about to hold. Also
     /// what was known before, for [`Self::unsend`].
     fn next(cx: &mut App, id: &str, standing: &CommitKeyStanding) -> (Next, Entry) {
+        if let Some(held) = &standing.held {
+            Self::adopt(cx, held.mode);
+        }
         cx.update_global::<Self, _>(|this, cx| {
             let name = this.name(id);
             let force = this.links.get(id).and_then(|link| link.force);

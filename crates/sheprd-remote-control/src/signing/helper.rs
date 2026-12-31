@@ -6,6 +6,7 @@
 //! Git waits for this process without a limit. It ends when an answer
 //! comes, when the wait is over, or when the `git` that started it does.
 
+mod confirm;
 mod own;
 mod proof;
 
@@ -37,7 +38,7 @@ pub enum Error {
     // keep-sorted start
     #[error("too many commits already wait for a signature; answer those first")]
     Busy,
-    #[error("the signature was denied on a paired device")]
+    #[error("the person denied this signature")]
     Denied,
     #[error(
         "the agents' signing key cannot be used on this computer; ask the person to tag from one that has it"
@@ -143,11 +144,19 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
         fs::write(signature_file(buffer), "")?;
         return Ok(0);
     }
-    // The agents' own key signs at once and asks nobody.
-    let ours = agents_key(&object);
-    if let Agents::Signed(signature) = ours {
-        fs::write(signature_file(buffer), signature)?;
-        return Ok(0);
+    // The key made in Settings signs here, at once or once the person says so.
+    let ours = agents_key(&object, &signable)?;
+    match ours {
+        Agents::Signed(signature) => {
+            fs::write(signature_file(buffer), signature)?;
+            return Ok(0);
+        }
+        Agents::Silence if tag => return Err(Error::Expired),
+        Agents::Silence => {
+            fs::write(signature_file(buffer), "")?;
+            return Ok(0);
+        }
+        Agents::Elsewhere | Agents::Unset => {}
     }
     let submission = Submission {
         object: STANDARD.encode(&object),
@@ -200,30 +209,49 @@ fn endpoint() -> Option<PathBuf> {
     state_dir().map(|dir| control::address(&dir))
 }
 
-/// What the key made for agents in Settings did.
+/// What the key made in Settings did.
 enum Agents {
     Signed(String),
+    /// The person wants to be asked, and nobody answered.
+    Silence,
     /// There is one, but it is not kept here, or did not open.
     Elsewhere,
     Unset,
 }
 
-fn agents_key(object: &[u8]) -> Agents {
+fn agents_key(object: &[u8], signable: &Signable<'_>) -> Result<Agents, Error> {
     let Some(dir) = state_dir().map(|dir| dir.join("signing")) else {
-        return Agents::Unset;
+        return Ok(Agents::Unset);
     };
     let store = Store::new(dir, System::Agents);
-    if !matches!(store.held(), Ok(Some(held)) if held.public.is_some()) {
-        return Agents::Unset;
+    let Ok(Some(held)) = store.held() else {
+        return Ok(Agents::Unset);
+    };
+    if held.public.is_none() {
+        return Ok(Agents::Unset);
     }
-    match store.sign(object) {
+    if held.protection.is_none() {
+        return Ok(Agents::Elsewhere);
+    }
+    if held.mode.confirm {
+        let branch = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        let ask = confirm::describe(signable, repository(), branch);
+        let parent = parent();
+        match confirm::ask(ask, || parent == self::parent()) {
+            confirm::Word::Sign => {}
+            confirm::Word::Deny => return Err(Error::Denied),
+            confirm::Word::Silence if parent != self::parent() => return Err(Error::Orphaned),
+            confirm::Word::Silence => return Ok(Agents::Silence),
+        }
+    }
+    Ok(match store.sign(object) {
         Ok(Some(signature)) => Agents::Signed(signature),
         Ok(None) => Agents::Elsewhere,
         Err(error) => {
             eprintln!("Sheprd: {error}");
             Agents::Elsewhere
         }
-    }
+    })
 }
 
 fn ask(submission: Submission) -> Result<Asked, Error> {

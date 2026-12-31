@@ -307,7 +307,7 @@ async fn a_commit_gets_the_phones_signature() {
     let output = finish(commit).await;
     assert!(!output.status.success());
     let said = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(said.contains("denied on a paired device"), "{said}");
+    assert!(said.contains("the person denied this signature"), "{said}");
     assert_eq!(computer.text(&["log", "--format=%s"]).trim(), "feat: one");
 }
 

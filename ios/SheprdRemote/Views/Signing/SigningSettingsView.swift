@@ -2,90 +2,129 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// Settings > Commit Signing: this device's key, the steps to have GitHub
-/// know it, the computers that ask it, and what was signed.
+/// Settings > Commit Signing: whether commits wait for the person, the one
+/// key every computer signs with, the steps to have GitHub know it, and the
+/// computers that have it.
 struct SigningSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @State private var copied = false
-    @State private var email = ""
-    @State private var problem: String?
     @State private var removing = false
+    @State private var removingOld = false
+    @State private var oldProblem: String?
 
-    private var store: SigningStore { model.signing }
+    private var store: SharedSigningStore { model.sharedSigning }
     private var thisDevice: String { UIDevice.current.model }
+    private var paired: [Computer] {
+        #if DEBUG
+        if SharedSigningStore.demo != nil { return model.shownComputers }
+        #endif
+        return model.computers
+    }
+
+    private var devices: [String] { paired.map(\.device) }
     private static let gitHub = URL(string: "https://github.com/settings/ssh/new")
     private static let gitHubKeys = URL(string: "https://github.com/settings/keys")
 
     var body: some View {
         List {
-            if let problem {
+            if let problem = store.problem {
                 Section { Text(verbatim: problem).foregroundStyle(Tokens.ToneInk.attention) }
             }
-            if let key = store.key {
-                waiting
-                keySection(SSHSignature.publicKey(key), fingerprint: SSHSignature.fingerprint(key))
-                emails
-                computers
-                history
+            choice
+            if let key = store.key { keySection(key) } else { setUp }
+            if !devices.isEmpty { computers }
+            if store.key != nil {
                 Section {
-                    Button("Stop Signing on This \(thisDevice)", role: .destructive) { removing = true }
+                    Button(store.work == .removing ? "Removing…" : "Remove Key", role: .destructive) { removing = true }
+                        .disabled(store.work != nil)
                 }
-            } else {
-                setUp
             }
+            if let old = model.signing.key { oldKey(SSHSignature.fingerprint(old)) }
         }
         .navigationTitle("Commit Signing")
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Stop signing on this \(thisDevice)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Delete Key", role: .destructive) { remove() }
+        .task(id: model.fleet.signals.connections) { await store.load(model.fleet, devices: devices) }
+        .refreshable { await store.load(model.fleet, devices: devices) }
+        .confirmationDialog("Remove the signing key?", isPresented: $removing, titleVisibility: .visible) {
+            Button("Remove From All Computers", role: .destructive) { store.remove(model.fleet, devices: devices) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its key is deleted. Commits it signed stay Verified. Also remove the key on GitHub.")
+            Text("Agents stop signing commits. A computer that is offline keeps its copy until Sheprd reaches it. Also delete the key on GitHub.")
         }
+        .confirmationDialog("Delete this \(thisDevice)’s old key?", isPresented: $removingOld, titleVisibility: .visible) {
+            Button("Delete Old Key", role: .destructive) { removeOld() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Commits it signed stay Verified while the key is on GitHub.")
+        }
+    }
+
+    private var choice: some View {
+        Section {
+            pick(false, "Sign Without Me", "Commits are signed at once, even with your other devices off.")
+            pick(true, "Confirm Every Commit", "Each commit waits in its chat until you approve it, on any of your devices.")
+        } header: {
+            Text("When an Agent Commits")
+        } footer: {
+            if store.mode.confirm {
+                Text("After 10 minutes without an answer, a commit is made unsigned.")
+            }
+        }
+    }
+
+    private func pick(_ confirm: Bool, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
+        let on = store.mode.confirm == confirm
+        return Button { store.choose(confirm: confirm, fleet: model.fleet) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(.primary)
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.tint).opacity(on ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier(confirm ? "signing-confirm" : "signing-auto")
     }
 
     private var setUp: some View {
         Section {
-            Button("Set Up Signing", systemImage: "signature") { make() }
-                .disabled(!SigningKey.canMake)
-        } footer: {
-            if SigningKey.canMake {
-                Text("Approve your agents' commits here with \(VaultKeys.biometryName). The key is made in this \(thisDevice) and never leaves it.")
-            } else {
-                Text("Set up \(VaultKeys.biometryName) in the Settings app first. Signing has no passcode fallback.")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var waiting: some View {
-        if !store.pending.isEmpty {
-            Section("Waiting") {
-                ForEach(store.pending) { one in
-                    Button { store.open(one.id) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: one.object.subject).foregroundStyle(.primary)
-                            Text(verbatim: one.request.computer).font(.footnote).foregroundStyle(.secondary)
-                        }
+            Button { store.make(model.fleet, devices: devices) } label: {
+                HStack {
+                    Label(store.work == .making ? "Making Key…" : "Make Key", systemImage: "signature")
+                    if store.work == .making || (!devices.isEmpty && !store.settled) {
+                        Spacer()
+                        ProgressView()
                     }
                 }
             }
+            .disabled(store.work != nil || !store.settled)
+        } header: {
+            Text("Key")
+        } footer: {
+            if devices.isEmpty {
+                Text("Pair a computer first. Your computers keep the key, and sign with it.")
+            } else {
+                Text("Sheprd makes one key and copies it to each of your computers that can protect it.")
+            }
         }
     }
 
-    private func keySection(_ key: String, fingerprint: String) -> some View {
+    private func keySection(_ key: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Fingerprint")
-                Text(verbatim: fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(verbatim: SharedSigning.fingerprint(key) ?? key)
+                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            Button(copied ? "Copied" : "Copy Public Key", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                UIPasteboard.general.string = key
-                copied = true
-                Feedback.shared.touch(.select)
-            }
-            Button("Add It on GitHub", systemImage: "arrow.up.right.square") {
+            Button(copied ? "Copied" : "Copy Public Key", systemImage: copied ? "checkmark" : "doc.on.doc") { copy(key) }
+            Button("Copy and Open GitHub", systemImage: "arrow.up.right.square") {
+                copy(key)
                 if let url = Self.gitHub { openURL(url) }
             }
         } header: {
@@ -95,100 +134,57 @@ struct SigningSettingsView: View {
         }
     }
 
-    private var emails: some View {
-        Section {
-            ForEach(store.emails, id: \.self) { Text(verbatim: $0) }
-                .onDelete { store.emails.remove(atOffsets: $0) }
-            TextField("Add an email", text: $email)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.emailAddress)
-                .onSubmit(addEmail)
-        } header: {
-            Text("You Commit As")
-        } footer: {
-            Text("A commit by anyone else shows a warning. With none listed, the first commit you sign fills it in.")
-        }
-    }
-
     private var computers: some View {
         Section {
-            ForEach(model.computers, id: \.device) { computer in
+            ForEach(paired, id: \.device) { computer in
                 LabeledContent(computer.name) { Text(verbatim: state(of: computer.device)) }
             }
         } header: {
             Text("Computers")
         } footer: {
-            Text("They ask for commits that Git there is set to sign, in chats started from now on. A chat already open signs as before.")
+            Text("Anything running as you on a computer with the key can sign with it. Chats started from now on use it.")
         }
     }
 
     private func state(of device: String) -> String {
-        switch store.enrollments[device] {
-        case .enrolled: String(localized: "Ready")
-        case .sending: String(localized: "Sending key…")
+        switch store.computers[device] {
+        case nil, .asking: String(localized: "Checking…")
+        case .offline: String(localized: "Offline")
         case .unsupported: String(localized: "Update Sheprd")
-        case let .failed(message): message
-        case nil: String(localized: "Offline")
+        case let .known(shared) where shared.holds && shared.public == store.key: String(localized: "Ready")
+        case let .known(shared) where shared.holds: String(localized: "Another key")
+        case .known: String(localized: "No key")
         }
     }
 
-    @ViewBuilder
-    private var history: some View {
-        if !store.log.entries.isEmpty {
-            Section("History") {
-                ForEach(store.log.entries.prefix(50)) { entry in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: entry.subject).lineLimit(2)
-                        HStack(spacing: 4) {
-                            Text(word(entry.outcome)).foregroundStyle(ink(entry.outcome))
-                            Text(verbatim: "· \(entry.computer)")
-                            Spacer(minLength: 8)
-                            Text(entry.date, format: .relative(presentation: .named))
-                        }
-                        .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
+    /// The key this device made before computers shared one: it signs only
+    /// where there is no shared key.
+    private func oldKey(_ fingerprint: String) -> some View {
+        Section {
+            if let oldProblem { Text(verbatim: oldProblem).foregroundStyle(Tokens.ToneInk.attention) }
+            Text(verbatim: fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            Button("Delete Old Key", role: .destructive) { removingOld = true }
+        } header: {
+            Text("Old Key on This \(thisDevice)")
+        } footer: {
+            Text("It signs only on computers without the key above. Once those are ready, delete it here and on GitHub.")
         }
     }
 
-    private func word(_ outcome: SigningLog.Outcome) -> LocalizedStringKey {
-        switch outcome {
-        case .signed: "Signed"
-        case .denied: "Denied"
-        case .unsigned: "Committed unsigned"
-        }
+    private func copy(_ key: String) {
+        UIPasteboard.general.string = key
+        copied = true
+        Feedback.shared.touch(.select)
     }
 
-    private func ink(_ outcome: SigningLog.Outcome) -> Color {
-        switch outcome {
-        case .signed: Tokens.ToneInk.ready
-        case .denied: Tokens.ToneInk.attention
-        case .unsigned: Tokens.ToneInk.held
-        }
-    }
-
-    private func addEmail() {
-        let text = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.contains("@"), !store.emails.contains(text) else { return }
-        store.emails.append(text)
-        email = ""
-    }
-
-    private func make() {
-        problem = nil
-        do { try store.makeKey() } catch { problem = error.localizedDescription }
-    }
-
-    private func remove() {
-        problem = nil
-        let devices = model.computers.map(\.device)
+    private func removeOld() {
+        oldProblem = nil
         Task {
             do {
-                try await store.removeKey(model.fleet, computers: devices)
+                try await model.signing.removeKey(model.fleet, computers: devices)
                 if let url = Self.gitHubKeys { openURL(url) }
             } catch {
-                problem = error.localizedDescription
+                oldProblem = error.localizedDescription
             }
         }
     }

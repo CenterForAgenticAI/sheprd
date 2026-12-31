@@ -10,6 +10,7 @@ mod automatic;
 pub mod automation;
 pub mod brief;
 mod change;
+mod commit_ask;
 pub mod component;
 pub mod continuation;
 mod delta;
@@ -71,6 +72,7 @@ pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use automatic::{Automatic, Digest, Mark, News, Passing};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
+pub use commit_ask::{COMMIT_DENY, COMMIT_SIGN, CommitAsk, MAX_COMMITS_WAITING};
 pub use delta::{DeltaSnapshot, TranscriptMeta};
 pub use draft::{Draft, DraftSync, EditorId};
 pub use endpoint::{

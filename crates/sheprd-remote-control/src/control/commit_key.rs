@@ -19,7 +19,7 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use secrecy::{ExposeSecret as _, SecretString};
 use sheprd_client::{
     commit_key::{self, RECORD},
-    link::ops::{CommitKeyHeld, CommitKeyOffer, CommitKeyStanding},
+    link::ops::{CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding},
     private_file,
 };
 use std::{fs::File, io, path::PathBuf};
@@ -81,7 +81,11 @@ impl<K: Keeper> Store<K> {
             .as_ref()
             .and_then(|held| held.protection)
             .or_else(|| self.keeper.can(&self.dir));
-        Ok(CommitKeyStanding { held, can })
+        Ok(CommitKeyStanding {
+            held,
+            can,
+            confirms: true,
+        })
     }
 
     /// Makes a new key named `comment`, in place of any before it.
@@ -130,6 +134,9 @@ impl<K: Keeper> Store<K> {
             matching(&seed, public).ok_or(Error::NotAKey)?;
         }
         let _lock = self.lock()?;
+        if let Some(mode) = offer.mode {
+            self.merge(mode)?;
+        }
         let before = self.usable()?;
         let updated_ms = offer.updated_ms.min(self.later(now_ms)?);
         if let Some(before) = before {
@@ -141,6 +148,52 @@ impl<K: Keeper> Store<K> {
         }
         let seed = offer.seed.as_deref().map(SecretString::from);
         self.keep(updated_ms, offer.public.clone(), seed.as_ref())
+    }
+
+    /// Whether commits ask first, from now on. Kept without a key too, for
+    /// the one made next.
+    pub fn set_mode(&self, confirm: bool, now_ms: u64) -> Result<CommitKeyHeld, Error> {
+        let _lock = self.lock()?;
+        let before = self.mode()?;
+        let updated_ms = now_ms.max(before.updated_ms.saturating_add(1));
+        self.merge(CommitKeyMode {
+            confirm,
+            updated_ms,
+        })
+    }
+
+    /// Records `mode`, chosen elsewhere, if it is the latest.
+    pub fn adopt(&self, mode: CommitKeyMode) -> Result<CommitKeyHeld, Error> {
+        let _lock = self.lock()?;
+        self.merge(mode)
+    }
+
+    fn mode(&self) -> Result<CommitKeyMode, Error> {
+        Ok(self.held()?.map(|held| held.mode).unwrap_or_default())
+    }
+
+    /// Records `mode` if it is later than the one here.
+    fn merge(&self, mode: CommitKeyMode) -> Result<CommitKeyHeld, Error> {
+        let mut held = self.held()?.unwrap_or(CommitKeyHeld {
+            updated_ms: 0,
+            public: None,
+            protection: None,
+            mode: CommitKeyMode::default(),
+        });
+        let latest = held.mode.latest(mode);
+        if latest != held.mode {
+            held.mode = latest;
+            self.record(&held)?;
+        }
+        Ok(held)
+    }
+
+    fn record(&self, held: &CommitKeyHeld) -> Result<(), Error> {
+        Ok(keeper::replace(
+            &self.dir,
+            RECORD,
+            &serde_json::to_vec(held)?,
+        )?)
     }
 
     /// `object` signed for Git, or `None` when this computer does not hold
@@ -202,8 +255,9 @@ impl<K: Keeper> Store<K> {
             updated_ms,
             public,
             protection,
+            mode: self.mode()?,
         };
-        keeper::replace(&self.dir, RECORD, &serde_json::to_vec(&held)?)?;
+        self.record(&held)?;
         Ok(held)
     }
 

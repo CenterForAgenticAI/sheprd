@@ -12,6 +12,7 @@ mod carry;
 mod checkpoint;
 mod clock;
 mod commands;
+mod commits;
 mod compact;
 mod component;
 mod delta;
@@ -911,7 +912,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn detach(&mut self, conn: ConnId) {
-        self.guests.detached(conn);
+        self.guest_left(conn);
         self.briefs.children.detached(conn);
         let before = self.remote_clients();
         self.subscribers

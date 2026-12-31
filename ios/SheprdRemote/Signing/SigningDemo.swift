@@ -3,15 +3,30 @@ import CryptoKit
 import Foundation
 import SheprdRemoteCore
 
+/// `-signingDemo key` and `confirm`: a shared key on made-up computers.
+extension SharedSigningStore {
+    static var demo: String? {
+        UserDefaults.standard.string(forKey: "signingDemo").flatMap { ["key", "confirm"].contains($0) ? $0 : nil }
+    }
+
+    func showDemo(_ devices: [String]) {
+        let confirm = Self.demo == "confirm"
+        let line = "ssh-ed25519 " + Data("a key of the demo".utf8).base64EncodedString() + " Sheprd agents"
+        let shared = SharedSigning(public: line, holds: true, mode: SigningMode(confirm: confirm, updatedMs: 1))
+        let demo = devices.enumerated().map { ($1, $0 == 1 ? Computer.unsupported : .known(shared)) }
+        show(demo: Dictionary(uniqueKeysWithValues: demo), confirm: confirm)
+    }
+}
+
 /// Commits to draw without a computer, for the simulator loop:
 /// `-signingDemo checked`, `files` (its files listed), `doubtful`, `merge`
 /// (of someone else's work) and `tag`. They
-/// cannot be signed. `-signingDemo key` has a key and nothing waiting.
+/// cannot be signed.
 extension SigningStore {
     func showDemo() {
         guard let name = UserDefaults.standard.string(forKey: "signingDemo") else { return }
         if emails.isEmpty { emails = ["ada@example.com"] }
-        if name == "key" { return show(demoKey: P256.Signing.PrivateKey().publicKey) }
+        if SharedSigningStore.demo != nil { return }
         let doubtful = name == "doubtful"
         let who = doubtful ? "build-bot <bot@example.com>" : "Ada Example <ada@example.com>"
         let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"

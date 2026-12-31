@@ -675,6 +675,11 @@ impl SettingsWindow {
         } else {
             self.close_vault_page();
         }
+        if section == Section::CommitSigning {
+            self.open_commit_signing(cx);
+        } else {
+            self.close_commit_signing();
+        }
         self.body_scroll.set_offset(Point::default());
         window.focus(&self.focus, cx);
         if section == Section::Integrations {

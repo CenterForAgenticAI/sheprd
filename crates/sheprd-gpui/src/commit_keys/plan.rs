@@ -68,7 +68,10 @@ pub(super) fn next(
 
     let want = ours.public.as_ref().filter(|_| !entry.excluded);
     let later = at > ours.updated_ms;
-    let private = want.is_some() && standing.can.is_some() && entry.allowed;
+    // One that cannot ask the person would sign without them.
+    let asks = standing.confirms || !ours.mode.confirm;
+    let private = want.is_some() && standing.can.is_some() && entry.allowed && asks;
+    let mode = standing.confirms.then_some(ours.mode);
     match (want, public) {
         (None, None) => return Next::Stay(State::Removed),
         (None, Some(_)) => {
@@ -78,8 +81,24 @@ pub(super) fn next(
             }
         }
         (Some(want), Some(public)) if want == public => {
-            if entry.protection.is_some() {
-                return Next::Stay(State::Holds);
+            let current = mode.is_none() || there.is_some_and(|held| held.mode == ours.mode);
+            if entry.protection.is_some() && asks {
+                if current {
+                    return Next::Stay(State::Holds);
+                }
+                // The key stays as it is; only the mode is news.
+                return Next::Offer {
+                    offer: CommitKeyOffer {
+                        updated_ms: at,
+                        public: Some(want.clone()),
+                        seed: None,
+                        mode,
+                    },
+                    private: false,
+                };
+            }
+            if !asks && entry.protection.is_none() {
+                return Next::Stay(State::Old);
             }
             if standing.can.is_none() {
                 return Next::Stay(State::Unprotected);
@@ -105,6 +124,7 @@ pub(super) fn next(
             updated_ms: ours.updated_ms.max(at.saturating_add(1)),
             public: want.cloned(),
             seed: None,
+            mode,
         },
         private,
     }

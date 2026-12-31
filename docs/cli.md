@@ -1786,21 +1786,23 @@ sheprd signing open
 
 - `status` prints the public half of the [key agents sign commits
   with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
-  computer stands to it. With `--json`, `public` is null when there is no key,
+  computer stands to it, and whether each commit waits for the person. With
+  `--json`, `confirm` is that choice, `public` is null when there is no key,
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
   `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
   (`tpm`, `keyring`, `keychain` or null).
 - `create` makes the key when there is none, copies it to the fleet's computers
-  that can protect it, and opens Settings > Vault, where the person adds it to
+  that can protect it, and opens Settings > Commit signing, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents
   are told to run it only once the person agreed, and MCP clients cannot.
   It answers once this computer has the key or cannot; chats started here after
   that sign with it. In a terminal on an SSH host, it only opens that page in the
   Sheprd showing the terminal, and the person makes the key there.
-- `open` opens Settings > Vault, where the person creates, copies, replaces or
-  removes the key, on one computer or all, and adds it to GitHub. No command
-  copies, replaces or removes it for them, and none prints the private key.
+- `open` opens Settings > Commit signing, where the person chooses whether
+  commits wait for them, creates, copies, replaces or removes the key, on one
+  computer or all, and adds it to GitHub. No command changes that choice, or
+  copies, replaces or removes the key for them, and none prints the private key.
 
 ### Computer secrets on a headless host
 

@@ -268,11 +268,6 @@ final class SigningStore {
 
     // MARK: The key
 
-    func makeKey() throws {
-        key = try SigningKey.make()
-        enrollments = [:]
-    }
-
     /// Ends signing from this device: each computer online forgets the key
     /// now, and one that is away once it is back (`follow`).
     func removeKey(_ fleet: Fleet, computers: [String]) async throws {
@@ -286,7 +281,5 @@ final class SigningStore {
     #if DEBUG
     /// Commits to draw without a computer (`-signingDemo`).
     func show(demo: [PendingSignature]) { pending = demo }
-    /// A key that signs nothing, for the Settings page in the simulator.
-    func show(demoKey: P256.Signing.PublicKey) { key = demoKey }
     #endif
 }

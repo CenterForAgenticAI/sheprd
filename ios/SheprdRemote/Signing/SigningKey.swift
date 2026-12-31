@@ -36,19 +36,6 @@ enum SigningKey {
         return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: data).publicKey
     }
 
-    static var canMake: Bool { SecureEnclave.isAvailable && VaultKeys.biometry() == .available }
-
-    /// Makes a key in place of any there was.
-    static func make() throws -> P256.Signing.PublicKey {
-        guard canMake else { throw Failure.unavailable }
-        guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil
-        ) else { throw Failure.unavailable }
-        let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
-        try Keychain.write(key.dataRepresentation, account: account, group: nil)
-        return key.publicKey
-    }
-
     static func delete() throws {
         try Keychain.delete(account, group: nil)
     }

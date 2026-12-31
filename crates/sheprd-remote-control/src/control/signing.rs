@@ -8,6 +8,7 @@ pub mod object;
 pub mod sshsig;
 
 use serde::{Deserialize, Serialize};
+use sheprd_client::link::ops::CommitKeyMode;
 use std::time::Duration;
 
 /// How long a commit waits for a person before it is made unsigned.
@@ -166,6 +167,18 @@ pub struct Decided {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Enrollment {
     pub key: String,
+}
+
+/// How this computer signs its agents' commits with the shared key
+/// (`super::commit_key`), as a phone shows it.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Shared {
+    /// The public key; `None` when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<String>,
+    /// This computer holds the private half too, and signs.
+    pub holds: bool,
+    pub mode: CommitKeyMode,
 }
 
 /// Whether the phone that asks can sign for this computer now.

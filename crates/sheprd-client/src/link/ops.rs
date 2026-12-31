@@ -251,6 +251,10 @@ pub struct CommitKeyStanding {
     pub held: Option<CommitKeyHeld>,
     /// `None` when nothing there protects a key: never send it one.
     pub can: Option<Protection>,
+    /// It asks before signing when told to ([`CommitKeyMode`]). One that
+    /// predates that would sign without asking.
+    #[serde(default)]
+    pub confirms: bool,
 }
 
 impl Operation for CommitKeyStatus {
@@ -269,6 +273,9 @@ pub struct CommitKeyOffer {
     /// The private half, standard base64: only for a computer that
     /// answered it can protect it.
     pub seed: Option<String>,
+    /// Only for a computer that answered `confirms`: others refuse it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<CommitKeyMode>,
 }
 
 /// Wiped from memory once sent or taken.
@@ -287,6 +294,27 @@ impl std::fmt::Debug for CommitKeyOffer {
     }
 }
 
+/// Whether each commit waits for the person before it is signed. It changes
+/// apart from the key, and the latest change wins.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitKeyMode {
+    pub confirm: bool,
+    /// When the person chose it, Unix milliseconds; 0 when they never did.
+    pub updated_ms: u64,
+}
+
+impl CommitKeyMode {
+    /// The later of two choices. Of two made at once, the one that asks.
+    pub fn latest(self, other: Self) -> Self {
+        let rank = |mode: Self| (mode.updated_ms, mode.confirm);
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
+    }
+}
+
 /// The key a computer knows, by its public half.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CommitKeyHeld {
@@ -296,6 +324,8 @@ pub struct CommitKeyHeld {
     /// What protects the private half; `None` where it is not kept, so
     /// commits there go unsigned.
     pub protection: Option<Protection>,
+    #[serde(default)]
+    pub mode: CommitKeyMode,
 }
 
 impl Operation for CommitKeyOffer {

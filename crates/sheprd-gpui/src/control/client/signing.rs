@@ -24,7 +24,7 @@ pub(super) fn signing(op: SigningOp, context: &Context) -> crate::Result<Output>
 }
 
 const KNOWN: &str = "Agents already have a signing key, so none was made. If this computer does \
-                     not sign with it, the person can copy it here in Settings > Vault.";
+                     not sign with it, the person can copy it here in Settings > Commit signing.";
 
 /// Whether the computer this runs on was told of a key. One that cannot be
 /// read may be in use.
@@ -43,10 +43,17 @@ fn known(dir: &Path) -> crate::Result<bool> {
 
 fn text(reply: &Reply) -> String {
     let mut lines = vec![reply.public.clone().unwrap_or_else(|| {
-        "No signing key for agents. The person can create one in Settings > Vault, or have an \
+        "No signing key for agents. The person can create one in Settings > Commit signing, or have an \
          agent run `sheprd signing create`."
             .into()
     })];
+    if reply.public.is_some() {
+        lines.push(if reply.confirm {
+            "Commits wait in their chat until the person approves them.".into()
+        } else {
+            "Commits are signed at once, without asking.".into()
+        });
+    }
     lines.extend(reply.computers.iter().map(|computer| {
         let state = match (computer.state, computer.protection) {
             (State::Holds, Some(Protection::Tpm)) => "has the key, sealed by its TPM",
@@ -55,7 +62,7 @@ fn text(reply: &Reply) -> String {
             (State::Holds, _) => "has the key",
             (State::Left, _) => "left the fleet",
             (State::New, _) => {
-                "joined after the key was made; the person can copy it there in Settings > Vault"
+                "joined after the key was made; the person can copy it there in Settings > Commit signing"
             }
             (State::Old, _) => "needs a newer Sheprd",
             (State::Other, _) => "has a newer key from another computer",

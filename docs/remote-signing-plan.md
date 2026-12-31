@@ -254,7 +254,11 @@ SSH lines already say `no-agent-forwarding`, and stay that way.
 ## A key of the agents' own
 
 Added 2026-12-28, for a person who wants agents to sign with nobody there.
-Settings > Vault makes one Ed25519 SSH key without a passphrase. The person
+Since 2026-12-30 this is the one key: phones no longer make their own. One
+made earlier still signs where there is no shared key, until it is deleted in
+the iOS app's Settings > Commit Signing.
+
+Settings > Commit signing makes one Ed25519 SSH key without a passphrase. The person
 adds it to GitHub as a **signing** key, which cannot log in or push. With no
 passphrase, whoever copies the file has the key, so there is never a file to
 copy.
@@ -292,11 +296,26 @@ copy.
   to disk before it is sent, and not sent if that fails, so a computer that
   never answered, cannot be reached,
   or left the fleet still shows as one that may have it.
-- **Used** by the same helper, in its own memory, before any device is asked,
+- **Used** by the same helper, in its own memory, before any device's own key is asked for,
   in Sheprd's chats. On Linux the TPM takes about a second for each commit.
   Where the person's Git settings do not say whether to sign commits, the
   chat's environment turns it on; a repository that says not to still gets
   unsigned commits. Windows hosts do not sign.
+- **Asks first, if the person wants.** Settings > Commit signing, here or on a
+  phone, has "Sign without me", the default, and "Confirm every commit". The
+  key and its copies are the same either way. To confirm, the helper asks the
+  chat it runs in (`Command::SignCommit`), which shows a permission request on
+  every device that has the chat open and sends the usual push; the first
+  answer counts, and auto accepting never gives one. The computer then signs
+  with its own copy. Without an answer in 10 minutes, or without a chat to ask,
+  a commit goes unsigned and a tag fails. The choice (`CommitKeyMode`) travels
+  with the time it was made, and the latest wins. A computer whose Sheprd is
+  too old to ask is left without the key while commits wait for the person.
+  This is Sheprd's rule, not the key's: a program running as the person can
+  still use the key directly, or answer the chat itself.
+- **On phones:** `/api/v2/signing/shared` reads the public key and the choice,
+  changes the choice, has the computer's open app make the first key, or
+  removes the copy there, which that computer's app then does everywhere.
 - **Where it cannot be kept,** such as a cloud machine with neither, an
   enrolled device is asked as before; without one the commit goes unsigned at
   once, and the chat's instructions have the agent say so and ask whether to

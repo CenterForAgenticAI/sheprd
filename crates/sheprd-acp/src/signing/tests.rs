@@ -103,6 +103,12 @@ fn the_agents_key_signs_unless_the_person_said() {
         .success();
     assert_eq!(every(None), !answered);
 
+    let file = keys.join(sheprd_client::commit_key::RECORD);
+    let asks = std::fs::read_to_string(&file).unwrap();
+    let asks = asks.replace("\"confirm\":false", "\"confirm\":true");
+    std::fs::write(&file, asks).unwrap();
+    assert_eq!(found().unwrap().guide(None), CONFIRM_GUIDE);
+
     record(&keys, true, false);
     let without = found().unwrap();
     assert_eq!(without.guide(None), ELSEWHERE_GUIDE);
@@ -150,6 +156,7 @@ fn record(keys: &Path, known: bool, kept: bool) {
         updated_ms: 1,
         public: known.then(|| "ssh-ed25519 AAAA agents".to_owned()),
         protection: kept.then_some(ops::Protection::Tpm),
+        mode: Default::default(),
     };
     let file = keys.join(RECORD);
     private_file::prepare(&file).unwrap();

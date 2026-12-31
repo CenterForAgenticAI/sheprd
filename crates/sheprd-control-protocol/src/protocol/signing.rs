@@ -10,7 +10,7 @@ pub enum SigningOp {
     /// Makes the first key, never one in place of another, and opens the
     /// page it is on.
     Create,
-    /// Opens Settings > Vault, where the key is.
+    /// Opens Settings > Commit signing, where the key is.
     Open,
 }
 
@@ -57,4 +57,7 @@ pub struct Reply {
     /// The public key; `None` when there is none.
     pub public: Option<String>,
     pub computers: Vec<Computer>,
+    /// Each commit waits for the person before it is signed.
+    #[serde(default)]
+    pub confirm: bool,
 }

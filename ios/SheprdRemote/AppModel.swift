@@ -360,6 +360,8 @@ final class AppModel {
     let vault = VaultStore.shared
     /// Signing agents' commits from this device.
     let signing = SigningStore()
+    /// The key all computers sign agents' commits with.
+    let sharedSigning = SharedSigningStore()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.

@@ -14,6 +14,7 @@ fn a_key_this_computer_was_told_of_is_known() {
             updated_ms: 1,
             public: public.map(Into::into),
             protection: None,
+            mode: Default::default(),
         };
         std::fs::write(&file, serde_json::to_vec(&held).unwrap()).unwrap();
         assert_eq!(known(&keys).unwrap(), expected);
@@ -33,6 +34,7 @@ fn status_reads_plainly() {
         protection,
     };
     let reply = Reply {
+        confirm: false,
         public: Some("ssh-ed25519 AAAA agents".into()),
         computers: vec![
             computer("a", State::Holds, true, Some(Protection::Tpm)),
@@ -42,7 +44,7 @@ fn status_reads_plainly() {
     };
     assert_eq!(
         text(&reply),
-        "ssh-ed25519 AAAA agents\na: has the key, sealed by its TPM\nb: cannot be reached; \
+        "ssh-ed25519 AAAA agents\nCommits are signed at once, without asking.\na: has the key, sealed by its TPM\nb: cannot be reached; \
          may still have a key\nc: cannot protect the key, so commits there are unsigned"
     );
 }

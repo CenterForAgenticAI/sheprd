@@ -439,6 +439,14 @@ pub(crate) fn decide(state: &State, device: &DeviceId, id: &str, decision: &Deci
     outcome
 }
 
+/// This computer's copy of the key its agents sign with.
+pub(crate) fn store(
+    state: &State,
+) -> crate::control::commit_key::Store<crate::control::commit_key::System> {
+    let dir = state.signing.dir.clone();
+    crate::control::commit_key::Store::new(dir, crate::control::commit_key::System::Agents)
+}
+
 /// Keeps `key`, a SEC1 point in base64url, as `device`'s.
 pub(crate) fn enroll(state: &State, device: &DeviceId, key: &str) -> Result<bool, Error> {
     let Some(key) = keys::point(key) else {

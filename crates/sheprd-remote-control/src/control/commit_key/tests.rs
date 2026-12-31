@@ -51,6 +51,7 @@ fn offer(from: &Store<Memory>, with_seed: bool) -> CommitKeyOffer {
         updated_ms: held.updated_ms,
         public: held.public,
         seed: seed.map(|seed| seed.expose_secret().to_owned()),
+        mode: Some(held.mode),
     }
 }
 
@@ -129,6 +130,7 @@ fn the_latest_change_wins_and_a_removal_clears_the_seed() {
         updated_ms: u64::MAX,
         public: one.held().unwrap().unwrap().public,
         seed: offer(&one, true).seed.clone(),
+        mode: None,
     };
     assert_eq!(host.take(&ahead, 100).unwrap().updated_ms, 100);
 }
@@ -170,6 +172,7 @@ fn only_a_matching_key_is_taken() {
         updated_ms: 10,
         public: public.map(str::to_owned),
         seed: seed.map(str::to_owned),
+        mode: None,
     };
     let (public, seed) = (good.public.as_deref(), good.seed.as_deref());
     for bad in [
@@ -219,4 +222,38 @@ fn a_key_is_named_in_plain_characters_only() {
     odd.updated_ms = 15;
     odd.public = Some(format!("{public}\u{202e}"));
     assert!(matches!(host.take(&odd, 20), Err(Error::NotAKey)));
+}
+
+/// The choice changes nothing about the key, outlives it, and the latest one
+/// stands whichever way it came.
+#[test]
+fn the_latest_choice_to_confirm_stands() {
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", true));
+    assert!(
+        app.set_mode(true, 5).unwrap().mode.confirm,
+        "before any key"
+    );
+    let made = app.create("a", 10).unwrap();
+    assert!(made.mode.confirm);
+    host.take(&offer(&app, true), 20).unwrap();
+    assert!(host.held().unwrap().unwrap().mode.confirm);
+    assert!(host.sign(b"x").unwrap().is_some());
+
+    // Changed there, by a clock behind; the app's older choice loses.
+    let there = host.set_mode(false, 1).unwrap();
+    assert_eq!((there.mode.confirm, there.mode.updated_ms), (false, 6));
+    host.take(&offer(&app, false), 30).unwrap();
+    assert!(!host.held().unwrap().unwrap().mode.confirm);
+    assert!(host.sign(b"x").unwrap().is_some(), "the key stays");
+    assert!(!app.adopt(there.mode).unwrap().mode.confirm);
+    assert!(!app.remove(40).unwrap().mode.confirm);
+}
+
+/// A record from before there was a choice does not ask.
+#[test]
+fn an_older_record_still_reads() {
+    let held: CommitKeyHeld =
+        serde_json::from_str(r#"{"updated_ms":1,"public":null,"protection":null}"#).unwrap();
+    assert_eq!(held.mode, CommitKeyMode::default());
 }

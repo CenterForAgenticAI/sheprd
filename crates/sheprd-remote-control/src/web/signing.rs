@@ -1,26 +1,108 @@
 //! Signing routes (`crate::signing`): a phone enrolls its key, reads the
-//! commits waiting for it, and answers them.
+//! commits waiting for it, and answers them. Also the key all computers
+//! share, and whether each commit waits for the person.
 
 use super::{ApiError, Device, Shared};
 use crate::{
-    control::signing::{Decided, Decision, Enrolled, Enrollment, Requests},
+    control::{
+        commit_key::{self, Store, System},
+        signing::{self as wire, Decided, Decision, Enrolled, Enrollment, MAX_BODY, Requests},
+    },
     signing,
 };
 use axum::{
-    Json,
-    extract::{Path, State},
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, State},
+    routing::{get, post, put},
 };
+use sheprd_client::link::ops::{CommitKeyHeld, CommitKeyMode};
 
-pub(super) async fn requests(
+pub(super) fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/v2/signing/key", put(enroll).delete(forget))
+        .route("/api/v2/signing/requests", get(requests))
+        .route("/api/v2/signing/requests/{id}", post(decide))
+        .route(
+            "/api/v2/signing/shared",
+            get(shared).put(choose).post(create).delete(remove),
+        )
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+}
+
+/// The shared key here, by its record: no keychain opens for it.
+async fn shared(State(state): State<Shared>, _: Device) -> Result<Json<wire::Shared>, ApiError> {
+    keep(state, Store::held).await
+}
+
+/// The person chose on their phone whether commits wait for them. The phone
+/// tells each computer, and the app passes it on to those it cannot reach.
+async fn choose(
     State(state): State<Shared>,
-    device: Device,
-) -> Result<Json<Requests>, ApiError> {
+    _: Device,
+    Json(mode): Json<CommitKeyMode>,
+) -> Result<Json<wire::Shared>, ApiError> {
+    keep(state, move |store| store.adopt(mode).map(Some)).await
+}
+
+/// Forgets the key here. This computer's app then removes it everywhere.
+async fn remove(State(state): State<Shared>, _: Device) -> Result<Json<wire::Shared>, ApiError> {
+    keep(state, |store| store.remove(super::now_ms()).map(Some)).await
+}
+
+/// Has this computer's app make the key where there is none: the app keeps
+/// the original and copies it to the fleet.
+async fn create(State(state): State<Shared>, _: Device) -> Result<Json<wire::Shared>, ApiError> {
+    if state.demo {
+        return Err(ApiError::Invalid("the demo makes no key"));
+    }
+    let program = ["sheprd", "herdr-gpui"]
+        .into_iter()
+        .find_map(crate::hub::locate)
+        .ok_or(ApiError::Invalid("Sheprd's app is not on this computer"))?;
+    // It ends by itself within ten seconds, whatever the app does.
+    let made = blocking(move || {
+        sheprd_client::new_command(program)
+            .args(["signing", "create", "--json"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    });
+    if !made.await?.is_ok_and(|status| status.success()) {
+        return Err(ApiError::Invalid(
+            "Sheprd did not make a key: check that it is open on this computer",
+        ));
+    }
+    keep(state, Store::held).await
+}
+
+async fn keep(
+    state: Shared,
+    work: impl FnOnce(&Store<System>) -> Result<Option<CommitKeyHeld>, commit_key::Error>
+    + Send
+    + 'static,
+) -> Result<Json<wire::Shared>, ApiError> {
+    let held = blocking(move || work(&signing::store(&state))).await?;
+    let held = held.map_err(|error| {
+        tracing::warn!(%error, "could not read or change the signing key");
+        ApiError::Invalid("this computer could not read or save its signing key")
+    })?;
+    Ok(Json(held.map_or_else(wire::Shared::default, |held| {
+        wire::Shared {
+            holds: held.public.is_some() && held.protection.is_some(),
+            public: held.public,
+            mode: held.mode,
+        }
+    })))
+}
+
+async fn requests(State(state): State<Shared>, device: Device) -> Result<Json<Requests>, ApiError> {
     blocking(move || signing::pending(&state, &device.0))
         .await
         .map(Json)
 }
 
-pub(super) async fn decide(
+async fn decide(
     State(state): State<Shared>,
     device: Device,
     Path(id): Path<String>,
@@ -30,7 +112,7 @@ pub(super) async fn decide(
     Ok(Json(Decided { outcome }))
 }
 
-pub(super) async fn enroll(
+async fn enroll(
     State(state): State<Shared>,
     device: Device,
     Json(Enrollment { key }): Json<Enrollment>,
@@ -42,10 +124,7 @@ pub(super) async fn enroll(
     }
 }
 
-pub(super) async fn forget(
-    State(state): State<Shared>,
-    device: Device,
-) -> Result<Json<Enrolled>, ApiError> {
+async fn forget(State(state): State<Shared>, device: Device) -> Result<Json<Enrolled>, ApiError> {
     blocking(move || signing::forget(&state, &device.0)).await??;
     Ok(Json(Enrolled { enrolled: false }))
 }

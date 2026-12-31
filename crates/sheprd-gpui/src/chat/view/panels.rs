@@ -69,10 +69,26 @@ impl SheprdWindow {
                         Some(prompt) => self.render_chat_guest_ask(permission.id.0, prompt),
                         None => div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(safe_text(&permission.title, 400)),
+                            .children(permission_lines(permission)),
                     })
                     .child(div().flex().flex_wrap().gap(px(6.)).children(buttons))
             })
             .collect()
     }
+}
+
+/// A request's title as shown. A commit's names what is signed and where,
+/// each on its own line.
+fn permission_lines(permission: &sheprd_chat_protocol::Permission) -> Vec<Div> {
+    let commit = permission
+        .options
+        .iter()
+        .any(|option| option.id == sheprd_chat_protocol::COMMIT_SIGN);
+    if commit {
+        let lines = permission.title.lines();
+        return lines
+            .map(|line| div().child(safe_text(line, 240)))
+            .collect();
+    }
+    vec![div().child(safe_text(&permission.title, 400))]
 }

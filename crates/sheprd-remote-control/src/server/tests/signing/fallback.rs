@@ -1,8 +1,9 @@
 //! Commits no device signs: the person's own signing program does, as it
 //! would without Sheprd.
 
-use super::{Computer, commit_text, finish};
+use super::{Computer, commit_text, finish, post};
 use crate::control::signing::{Answer, Ask};
+use axum::http::StatusCode;
 use sheprd_client::new_command;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -190,6 +191,7 @@ async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
             updated_ms: 1,
             public,
             protection: None,
+            mode: Default::default(),
         };
         std::fs::write(&record, serde_json::to_vec(&held).unwrap()).unwrap();
         let output = git(&["commit", "-q", "--allow-empty", "-m", "feat: one"]);
@@ -225,4 +227,33 @@ async fn a_repository_that_declines_signatures_gets_none() {
     assert!(output.status.success(), "{output:?}");
     let commit = computer.text(&["cat-file", "commit", "HEAD"]);
     assert!(!commit.contains("gpgsig"), "{commit}");
+}
+
+/// A phone reads the shared key and changes the choice, never the key. Only
+/// the record is touched: removing one would reach this computer's keychain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_the_shared_key_and_chooses() {
+    use crate::control::signing::Shared;
+    let computer = Computer::new();
+    let shared = |method, body: Option<serde_json::Value>| {
+        let mut request = post("/api/v2/signing/shared", body.unwrap_or_default());
+        *request.method_mut() = method;
+        computer.call(request)
+    };
+    let read = |(status, body): (StatusCode, String)| {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str::<Shared>(&body).unwrap()
+    };
+    let none = read(shared(axum::http::Method::GET, None).await);
+    assert_eq!(none, Shared::default());
+    let choice = |confirm, at| Some(serde_json::json!({ "confirm": confirm, "updated_ms": at }));
+    let put = axum::http::Method::PUT;
+    assert!(
+        read(shared(put.clone(), choice(true, 9)).await)
+            .mode
+            .confirm
+    );
+    let stale = read(shared(put, choice(false, 8)).await);
+    assert!(stale.mode.confirm, "an earlier choice loses");
+    assert!(!stale.holds);
 }
