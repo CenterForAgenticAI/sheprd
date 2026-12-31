@@ -59,7 +59,7 @@ const PER_MINUTE: u32 = 600;
 const STRANGERS_PER_MINUTE: u32 = 600;
 /// Deliveries handed to one computer at once; the others wait their turn.
 const AT_ONCE: usize = 4;
-/// What bodies may take at once, in KiB: for one computer, and in all.
+/// What deliveries may take at once, in KiB: for one computer, and in all.
 const LANE_KIB: usize = 2 * 1024;
 const TOTAL_KIB: usize = 64 * 1024;
 /// What the smallest delivery counts for, so waiting ones stay few too: 128
@@ -216,7 +216,7 @@ impl Lanes {
         allowed.then_some(lane)
     }
 
-    /// Room for a body of `length` bytes, in `lane` and in all.
+    /// Room for a delivery that holds `length` bytes, in `lane` and in all.
     fn room(&self, lane: &Lane, length: usize) -> Option<[OwnedSemaphorePermit; 2]> {
         let kib = u32::try_from(length.div_ceil(1024).max(LEAST_KIB)).ok()?;
         let own = Arc::clone(&lane.kib).try_acquire_many_owned(kib).ok()?;
@@ -338,10 +338,6 @@ async fn take(
         }
         return Err(StatusCode::PAYLOAD_TOO_LARGE.into());
     }
-    let _room = hub.deliveries.room(&lane, length).ok_or(Refusal(
-        StatusCode::SERVICE_UNAVAILABLE,
-        WebhookEnd::QueueFull,
-    ))?;
     let delivery = Delivery {
         token,
         headers,
@@ -351,6 +347,13 @@ async fn take(
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs()),
     };
+    let _room = hub
+        .deliveries
+        .room(&lane, weight(&delivery, length))
+        .ok_or(Refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            WebhookEnd::QueueFull,
+        ))?;
     let body = tokio::time::timeout(READ, axum::body::to_bytes(request.into_body(), length))
         .await
         .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
@@ -358,7 +361,8 @@ async fn take(
     // Only an outsized query is left to refuse.
     let bytes = super::encode_delivery(&delivery, &body).map_err(|_| StatusCode::URI_TOO_LONG)?;
     let repo_hash = hub.metrics.webhooks.hash_repository(&body, form);
-    drop(body);
+    // Only the encoded copy waits for a turn.
+    drop((body, delivery));
     let turn = Arc::clone(&lane.at_once)
         .acquire_owned()
         .await
@@ -451,6 +455,17 @@ async fn dialed(
     result
 }
 
+/// The bytes `delivery` holds while it waits, with a body of `length`: its
+/// headers and query may outweigh a small one.
+fn weight(delivery: &Delivery, length: usize) -> usize {
+    let headers = delivery
+        .headers
+        .iter()
+        .map(|(name, value)| name.len() + value.len())
+        .sum::<usize>();
+    length + headers + delivery.query.as_ref().map_or(0, String::len)
+}
+
 /// The dial key the address holding `secret` stands for.
 fn derived(secret: &[u8; 32]) -> Key {
     let mut key = [0; crate::wire::KEY_LEN];
@@ -541,4 +556,5 @@ fn headers_of(headers: &HeaderMap) -> Option<Vec<(String, String)>> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;

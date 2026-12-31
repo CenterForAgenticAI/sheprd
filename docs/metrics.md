@@ -325,7 +325,11 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
   `sum by (outcome) (rate(relay_webhooks_total[5m]))` with
   `sum by (reason) (rate(relay_refusals_total[5m]))`: `busy` beside
   `sessions_per_address` or `buffer_full` means a computer's address holds all
-  it may, and `queue_full` that too many waited for one computer. The relay
+  it may, and `queue_full` that too many waited for one computer. Compare the
+  reasons with each other, not their rate with the webhooks': a webhook that
+  waits for room tries up to some 15 times, and each refused try counts in
+  `relay_refusals_total` and as `busy` in `relay_dials_total`.
+  `relay_webhooks_waited_total` counts each such webhook once. The relay
   also logs, at most every 10 seconds, how full each limit was, without
   naming the computer.
 

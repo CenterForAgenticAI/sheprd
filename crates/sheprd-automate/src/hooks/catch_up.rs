@@ -20,7 +20,10 @@ use crate::{
         hooks::{DeliveryRow, HookRow, KEEP_SECONDS, REQUEST_SECONDS},
     },
 };
-use sheprd_chat_protocol::nudge::{self, coverage};
+use sheprd_chat_protocol::{
+    github_calls::{self, Pace},
+    nudge::{self, coverage},
+};
 use sheprd_core_client::agent::Until;
 use std::{
     cell::RefCell,
@@ -53,8 +56,13 @@ const MISSED: [&str; 5] = [
 ];
 /// How far back they are looked for: past it the timers have read them.
 const MISSED_SECONDS: i64 = 180;
-/// Pages one such look reads, and deliveries it asks for.
+/// How far back after looks that failed: the longest wait between two, and
+/// what a look covers anyway.
+const MISSED_LONGEST: i64 = CATCH_UP_EVERY + MISSED_SECONDS;
+/// Pages one such look reads, one that makes up for others, and deliveries
+/// either asks for.
 const MISSED_PAGES: usize = 5;
+const MISSED_LONGEST_PAGES: usize = 20;
 const MISSED_AT_ONCE: usize = 20;
 /// How long a resend has to arrive before it may be asked for again: less
 /// than a look apart.
@@ -142,36 +150,123 @@ const JUST_NOW: Look = Look {
     again: RESEND_SECONDS,
 };
 
+impl Look {
+    /// [`JUST_NOW`], or further back when nothing was read whole since `read`.
+    fn since(read: i64, now: i64) -> Self {
+        let back = now
+            .saturating_sub(read)
+            .saturating_add(LOOK_EVERY.as_secs().cast_signed())
+            .clamp(MISSED_SECONDS, MISSED_LONGEST);
+        Self {
+            back,
+            pages: if back > MISSED_SECONDS {
+                MISSED_LONGEST_PAGES
+            } else {
+                MISSED_PAGES
+            },
+            ..JUST_NOW
+        }
+    }
+}
+
+/// How a look went, the worst last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Went {
+    /// All it goes back to was read, and asked for where lost.
+    Through,
+    /// GitHub answered, but some is left to ask for at the next look.
+    Partly,
+    /// GitHub could not be asked.
+    Failed,
+    /// GitHub refuses the account for now, whatever it asks.
+    Refused,
+}
+
+impl From<&crate::github::Error> for Went {
+    fn from(error: &crate::github::Error) -> Self {
+        if github_calls::is_refusal(&error.to_string()) {
+            Self::Refused
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+/// What a look found.
+struct Found {
+    /// The deliveries to ask for again: GitHub's id and GUID of each.
+    lost: Vec<(u64, String)>,
+    tally: Tally,
+    went: Went,
+}
+
+/// What the repositories' own webhooks missed.
+#[derive(Default)]
+struct Missed {
+    /// By each hook's token.
+    hooks: HashMap<String, Misses>,
+    /// When any may be asked about: later while GitHub refuses the account.
+    refused: Fetches,
+}
+
 /// What one repository's own webhook was asked for lately. In memory: the
 /// store keeps a hundred deliveries, which a busy repository gets in a minute.
 #[derive(Default)]
 struct Misses {
     /// Its own, so one repository that cannot be read holds up no other.
     fetches: Fetches,
+    /// When a look last went through, or the first one began.
+    read: i64,
+    /// The newest delivery in the log's counts: looks overlap.
+    counted: i64,
     /// How often each delivery was asked for, and when last.
     tries: HashMap<String, (u32, i64)>,
 }
 
+impl Misses {
+    fn tried(&mut self, guid: String, now: i64) {
+        let (count, last) = self.tries.entry(guid).or_default();
+        *count += 1;
+        *last = now;
+    }
+}
+
 /// Every delivery a look read, whatever its event, so the log shows when
 /// they get lost and with which answer.
-#[derive(Default)]
 struct Tally {
+    /// Only deliveries later than this count.
+    after: i64,
+    newest: i64,
     all: usize,
     lost: BTreeMap<u16, usize>,
+    /// Every page back to `after` was read.
+    whole: bool,
 }
 
 impl Tally {
-    fn count(&mut self, page: &[webhooks::Sent], since: i64) {
-        for one in page.iter().filter(|one| one.delivered_at >= since) {
+    fn after(after: i64) -> Self {
+        Self {
+            after,
+            newest: after,
+            all: 0,
+            lost: BTreeMap::new(),
+            whole: false,
+        }
+    }
+
+    fn count(&mut self, page: &[webhooks::Sent]) {
+        for one in page.iter().filter(|one| one.delivered_at > self.after) {
             self.all += 1;
+            self.newest = self.newest.max(one.delivered_at);
             if webhooks::lost(one.status_code) {
                 *self.lost.entry(one.status_code).or_default() += 1;
             }
         }
     }
 
-    /// `35 of 100 deliveries lost (502: 1, 503: 34)`; nothing when none was.
-    fn said(&self) -> Option<String> {
+    /// `35 of 100 deliveries lost (502: 1, 503: 34) in 3 minutes`; nothing
+    /// when none was.
+    fn said(&self, now: i64) -> Option<String> {
         let lost = self.lost.values().sum::<usize>();
         let codes = self
             .lost
@@ -179,7 +274,18 @@ impl Tally {
             .map(|(code, count)| format!("{code}: {count}"))
             .collect::<Vec<_>>()
             .join(", ");
-        (lost > 0).then(|| format!("{lost} of {} deliveries lost ({codes})", self.all))
+        let minutes = (now.saturating_sub(self.after) / 60).max(1);
+        let rest = if self.whole {
+            ""
+        } else {
+            "; not all were read"
+        };
+        (lost > 0).then(|| {
+            format!(
+                "{lost} of {} deliveries lost ({codes}) in {minutes} minutes{rest}",
+                self.all
+            )
+        })
     }
 }
 
@@ -227,7 +333,7 @@ impl Keeper {
     fn run(&self) {
         let mut catch_ups = CatchUps::default();
         let mut fetches = Fetches::default();
-        let mut misses = HashMap::new();
+        let mut missed = Missed::default();
         let mut checked = 0;
         while !self.stop.load(Ordering::Relaxed) {
             let now = crate::runner::now();
@@ -248,7 +354,7 @@ impl Keeper {
                 self.catch_up(&due, now);
             }
             if ready {
-                self.fetch_missed(&mut misses, now);
+                self.fetch_missed(&mut missed, github_calls::pace(None), now);
             }
             if now.saturating_sub(checked) >= CATCH_UP_EVERY {
                 checked = now;
@@ -365,7 +471,7 @@ impl Keeper {
 
     /// The deliveries of webhook `id` on `slug` to ask for again, read page by
     /// page as far back as `look` goes, or until there are as many as it asks
-    /// for; and whether every page could be read.
+    /// for. Those later than `counted` go into the tally.
     /// A page that fails ends the reading: an attempt that got through is
     /// newer than the one it repeats, so the pages before it are enough to
     /// judge those they list.
@@ -374,9 +480,9 @@ impl Keeper {
         name: &str,
         (slug, id): (&str, u64),
         look: &Look,
-        now: i64,
+        (now, counted): (i64, i64),
         known: impl Fn(&str) -> bool,
-    ) -> (Vec<(u64, String)>, bool) {
+    ) -> Found {
         // Each page judges the ones before it again: the store is read once.
         let seen = RefCell::new(HashMap::<String, bool>::new());
         let known = |guid: &str| {
@@ -388,8 +494,11 @@ impl Keeper {
             known
         };
         let mut sent = Vec::new();
-        let mut lost = Vec::new();
-        let mut tally = Tally::default();
+        let mut found = Found {
+            lost: Vec::new(),
+            tally: Tally::after(counted.max(now - look.back - 1)),
+            went: Went::Through,
+        };
         let mut cursor: Option<String> = None;
         for _ in 0..look.pages {
             let page = webhooks::deliveries(
@@ -403,29 +512,29 @@ impl Keeper {
                 Ok(page) => page,
                 Err(error) => {
                     self.log.warn(format!("webhooks: {name}: {error}"));
-                    return (lost, false);
+                    found.went = Went::from(&error);
+                    return found;
                 }
             };
             let past = page
                 .last()
                 .is_none_or(|oldest| oldest.delivered_at < now - look.back);
-            tally.count(&page, now - look.back);
+            found.tally.count(&page);
             // Every attempt at a delivery has its event, and one that got
             // through is newer than those before it: none is missed here.
             sent.extend(page.into_iter().filter(|one| {
                 one.delivered_at >= now - look.back
                     && (look.events.is_empty() || look.events.contains(&one.event.as_str()))
             }));
-            lost = webhooks::to_redeliver(&sent, now, known);
-            if past || next.is_none() || lost.len() >= look.most {
-                lost.truncate(look.most);
-                if let Some(said) = tally.said() {
-                    self.log.info(format!(
-                        "webhooks: {name}: {said} in {} minutes",
-                        look.back / 60
-                    ));
-                }
-                return (lost, true);
+            found.lost = webhooks::to_redeliver(&sent, now, known);
+            found.tally.whole = past || next.is_none();
+            if found.lost.len() >= look.most {
+                found.lost.truncate(look.most);
+                found.went = Went::Partly;
+                return found;
+            }
+            if found.tally.whole {
+                return found;
             }
             cursor = next;
         }
@@ -434,12 +543,16 @@ impl Keeper {
             look.pages,
             look.back / 60
         ));
-        (lost, true)
+        found
     }
 
     /// Asks again for what a repository's own webhook just lost of
-    /// [`MISSED`]. `misses` holds what each was asked for, by its token.
-    fn fetch_missed(&self, misses: &mut HashMap<String, Misses>, now: i64) {
+    /// [`MISSED`], unless GitHub refuses the account at this `pace` or did so
+    /// here. What is skipped then, a later look makes up for.
+    fn fetch_missed(&self, missed: &mut Missed, pace: Pace, now: i64) {
+        if pace.refused.is_some() || !missed.refused.due(now) {
+            return;
+        }
         let recorded = Store::open(&self.paths.database())
             .and_then(|store| store.hooks().map(|hooks| (store, hooks)));
         let (store, hooks) = match recorded {
@@ -449,7 +562,9 @@ impl Keeper {
                 return;
             }
         };
-        misses.retain(|token, _| hooks.iter().any(|hook| hook.token == *token));
+        missed
+            .hooks
+            .retain(|token, _| hooks.iter().any(|hook| hook.token == *token));
         for hook in &hooks {
             if hook.repository().is_none()
                 || hook.github_pending
@@ -457,40 +572,68 @@ impl Keeper {
             {
                 continue;
             }
-            let missed = misses.entry(hook.token.clone()).or_default();
-            if !missed.fetches.due(now) {
+            let misses = missed
+                .hooks
+                .entry(hook.token.clone())
+                .or_insert_with(|| Misses {
+                    read: now,
+                    ..Misses::default()
+                });
+            if !misses.fetches.due(now) {
                 continue;
             }
-            missed
+            misses
                 .tries
-                .retain(|_, (_, last)| now.saturating_sub(*last) <= 2 * MISSED_SECONDS);
-            let asked = self.ask_again(&store, hook, &JUST_NOW, &mut missed.tries, now);
-            missed.fetches.done_until(asked, now, 0);
+                .retain(|_, (_, last)| now.saturating_sub(*last) <= MISSED_LONGEST);
+            let look = Look::since(misses.read, now);
+            let went = self.ask_again(&store, hook, &look, misses, now);
+            if went == Went::Refused {
+                missed.refused.done_until(false, now, 0);
+                return;
+            }
+            if went == Went::Through {
+                misses.read = now;
+            }
+            let answered = went < Went::Failed;
+            misses.fetches.done_until(answered, now, 0);
+            if answered {
+                missed.refused = Fetches::default();
+            }
         }
     }
 
-    /// Asks GitHub to deliver again what `hook` lost, as far as `look` goes;
-    /// whether GitHub could be asked.
+    /// Asks GitHub to deliver again what `hook` lost, as far as `look` goes.
+    /// One that GitHub refuses to send again holds up no other.
     fn ask_again(
         &self,
         store: &Store,
         hook: &HookRow,
         look: &Look,
-        tries: &mut HashMap<String, (u32, i64)>,
+        misses: &mut Misses,
         now: i64,
-    ) -> bool {
+    ) -> Went {
         let Some((slug, id)) = &hook.github else {
-            return true;
+            return Went::Through;
         };
         let known = |guid: &str| {
-            tries
+            misses
+                .tries
                 .get(guid)
                 .is_some_and(|(count, _)| *count >= MOST_TRIES)
                 || store
                     .delivery_known(&hook.path, &hook.name, guid, now - look.again)
                     .unwrap_or(true)
         };
-        let (lost, mut asked) = self.lost(&hook.name, (slug, *id), look, now, known);
+        let Found {
+            lost,
+            tally,
+            mut went,
+        } = self.lost(&hook.name, (slug, *id), look, (now, misses.counted), known);
+        misses.counted = tally.newest;
+        if let Some(said) = tally.said(now) {
+            self.log.info(format!("webhooks: {}: {said}", hook.name));
+        }
+        let mut asked = 0;
         for (delivery, guid) in &lost {
             let guid = guid.chars().take(64).collect::<String>();
             // Written first: GitHub may deliver before it answers, and
@@ -506,6 +649,7 @@ impl Keeper {
             };
             if let Err(error) = store.record_delivery(&hook.path, &hook.name, &row) {
                 self.log.warn(format!("webhooks: {}: {error}", hook.name));
+                went = went.max(Went::Failed);
                 break;
             }
             if let Err(error) =
@@ -513,21 +657,23 @@ impl Keeper {
             {
                 self.log.warn(format!("webhooks: {}: {error}", hook.name));
                 let _ = store.forget_requested(&hook.path, &hook.name, &guid);
-                asked = false;
-                break;
+                if !webhooks::refused_alone(&error) {
+                    went = went.max(Went::from(&error));
+                    break;
+                }
+                went = went.max(Went::Partly);
+            } else {
+                asked += 1;
             }
-            let (count, last) = tries.entry(guid).or_default();
-            *count += 1;
-            *last = now;
+            misses.tried(guid, now);
         }
-        if !lost.is_empty() {
+        if asked > 0 {
             self.log.info(format!(
-                "webhooks: {}: asked GitHub for {} missed deliveries",
-                hook.name,
-                lost.len()
+                "webhooks: {}: asked GitHub for {asked} missed deliveries",
+                hook.name
             ));
         }
-        asked
+        went
     }
 
     fn catch_up(&self, due: &HashSet<String>, now: i64) {
@@ -548,7 +694,10 @@ impl Keeper {
             if !due.contains(&hook.token) || self.stop.load(Ordering::Relaxed) {
                 continue;
             }
-            self.ask_again(&store, &hook, &DAY, &mut HashMap::new(), now);
+            let went = self.ask_again(&store, &hook, &DAY, &mut Misses::default(), now);
+            if went == Went::Refused {
+                return;
+            }
         }
     }
 }

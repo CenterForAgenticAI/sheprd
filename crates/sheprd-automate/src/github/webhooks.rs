@@ -6,6 +6,7 @@
 
 use super::{Error, Keep, Result, check_until, drain, find_gh};
 use serde_json::{Value, json};
+use sheprd_chat_protocol::github_calls;
 use sheprd_core_client::agent::Until;
 #[cfg(any(unix, test))]
 use std::collections::HashSet;
@@ -36,8 +37,29 @@ pub fn api(
     Ok(serde_json::from_slice(&stdout)?)
 }
 
-/// What `gh api` printed, given `options` too.
+/// What `gh api` printed, given `options` too. Logged beside every other call
+/// this computer's programs make, as they share the account's allowance.
 fn call(
+    gh: Option<&Path>,
+    method: &str,
+    path: &str,
+    options: &[&str],
+    body: Option<&Value>,
+    until: Until<'_>,
+) -> Result<Vec<u8>> {
+    let answer = run(gh, method, path, options, body, until);
+    match &answer {
+        Ok(_) => github_calls::record_gh_rest("webhooks", None),
+        Err(Error::Command { message, .. }) => {
+            github_calls::record_gh_rest("webhooks", Some(message));
+        }
+        // GitHub was not asked, or nobody knows.
+        Err(_) => {}
+    }
+    answer
+}
+
+fn run(
     gh: Option<&Path>,
     method: &str,
     path: &str,
@@ -409,6 +431,19 @@ pub fn redeliver(
         until,
     )
     .map(|_| ())
+}
+
+/// Whether GitHub answered `error` about the one delivery it was asked for,
+/// so that another may still go: not about the account, and not for want of
+/// a connection.
+#[cfg(any(unix, test))]
+pub fn refused_alone(error: &Error) -> bool {
+    matches!(error, Error::Command { message, .. }
+        if message.contains("(HTTP ")
+            && !["(HTTP 401)", "(HTTP 403)", "(HTTP 429)"]
+                .iter()
+                .any(|account| message.contains(account))
+            && !github_calls::is_refusal(message))
 }
 
 /// Whether an answer of `code` means the delivery never reached this computer

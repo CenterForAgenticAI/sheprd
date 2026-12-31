@@ -22,7 +22,7 @@ fn keeper(dir: &Path, repos: &[&str]) -> Keeper {
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in *attempts*) exit 0 ;; esac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ncase \"$*\" in\n  *attempts*)\n    args=\"$*\"\n    id=${{args%/attempts}}\n    id=${{id##*/}}\n    test ! -e \"{0}/refuse-$id\" || {{ cat \"{0}/refuse-$id\" >&2; exit 1; }}\n    exit 0 ;;\nesac\nargs=\"$*\"\nname=${{args#*repos/o/}}\ncat \"{0}/${{name%%/*}}.json\"\n",
             dir.display()
         ),
     )
@@ -77,10 +77,10 @@ fn a_repository_asks_at_once_for_the_comments_it_missed_and_not_for_checks() {
             sent(12, "old", "issue_comment", NOW - MISSED_SECONDS - 1, 503),
         ],
     );
-    let mut misses = HashMap::new();
-    keeper.fetch_missed(&mut misses, NOW);
+    let mut missed = Missed::default();
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
     // Too soon for the resends to have come.
-    keeper.fetch_missed(&mut misses, NOW + RESEND_SECONDS - 1);
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + RESEND_SECONDS - 1);
     assert_eq!(
         calls(dir.path(), "attempts"),
         [
@@ -97,13 +97,13 @@ fn a_repository_asks_at_once_for_the_comments_it_missed_and_not_for_checks() {
 fn a_resend_that_is_lost_too_is_asked_for_again_but_not_forever() {
     let dir = tempfile::tempdir().unwrap();
     let keeper = keeper(dir.path(), &["r"]);
-    let mut misses = HashMap::new();
+    let mut missed = Missed::default();
     let mut attempts = vec![sent(20, "comment", "issue_comment", NOW - 10, 503)];
     for minute in 0..8 {
         let now = NOW + minute * 60;
         list(dir.path(), "r", &attempts);
         let before = calls_or_none(dir.path());
-        keeper.fetch_missed(&mut misses, now);
+        keeper.fetch_missed(&mut missed, Pace::default(), now);
         if calls(dir.path(), "attempts").len() > before {
             // The relay refuses that one as well.
             let id = 21 + u64::try_from(minute).unwrap();
@@ -130,11 +130,129 @@ fn a_repository_that_cannot_be_read_holds_up_no_other() {
     let dir = tempfile::tempdir().unwrap();
     let keeper = keeper(dir.path(), &["bad", "good"]);
     list(dir.path(), "good", &[]);
-    let mut misses = HashMap::new();
+    let mut missed = Missed::default();
     for minute in 0..6 {
-        keeper.fetch_missed(&mut misses, NOW + minute * 60);
+        keeper.fetch_missed(&mut missed, Pace::default(), NOW + minute * 60);
     }
     assert_eq!(calls(dir.path(), "repos/o/good/").len(), 6);
     // At once, then after one minute and two more.
     assert_eq!(calls(dir.path(), "repos/o/bad/").len(), 3);
+}
+
+/// A `gh` that fails says `why`.
+fn refuse(dir: &Path, id: u64, why: &str) {
+    std::fs::write(dir.join(format!("refuse-{id}")), why).unwrap();
+}
+
+#[test]
+fn a_look_after_failed_ones_goes_back_to_the_last_that_went_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["r"]);
+    let mut missed = Missed::default();
+    // Reads fail until each wait is far longer than a usual look goes back.
+    for minute in 0..33 {
+        keeper.fetch_missed(&mut missed, Pace::default(), NOW + minute * 60);
+    }
+    let lost = NOW + 32 * 60;
+    list(
+        dir.path(),
+        "r",
+        &[sent(16, "comment", "issue_comment", lost, 503)],
+    );
+    for minute in 33..70 {
+        keeper.fetch_missed(&mut missed, Pace::default(), NOW + minute * 60);
+    }
+    assert_eq!(calls(dir.path(), "deliveries/16/attempts").len(), 1);
+    // Back to usual: not an hour each time.
+    let read = missed.hooks.values().next().unwrap().read;
+    assert_eq!(read, NOW + 69 * 60);
+    assert_eq!(Look::since(read, read + 60).back, MISSED_SECONDS);
+    assert_eq!(Look::since(read, read + 86_400).back, MISSED_LONGEST);
+}
+
+#[test]
+fn a_delivery_github_will_not_resend_holds_up_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["r"]);
+    list(
+        dir.path(),
+        "r",
+        &[
+            sent(16, "newer", "issue_comment", NOW - 10, 503),
+            sent(15, "never", "issue_comment", NOW - 20, 503),
+        ],
+    );
+    refuse(dir.path(), 15, "gh: Not Found (HTTP 404)");
+    let mut missed = Missed::default();
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
+    assert_eq!(calls(dir.path(), "deliveries/16/attempts").len(), 1);
+    let said = std::fs::read_to_string(keeper.paths.log()).unwrap();
+    assert!(
+        said.contains("asked GitHub for 1 missed deliveries"),
+        "{said}"
+    );
+    // The refused one is tried again, but not forever.
+    for minute in 1..6 {
+        keeper.fetch_missed(&mut missed, Pace::default(), NOW + minute * 60);
+    }
+    assert_eq!(calls(dir.path(), "deliveries/15/attempts").len(), 3);
+}
+
+#[test]
+fn nothing_is_asked_for_while_github_refuses_the_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["a", "b"]);
+    for (repo, id) in [("a", 15), ("b", 25)] {
+        list(
+            dir.path(),
+            repo,
+            &[
+                sent(id + 1, "newer", "issue_comment", NOW - 10, 503),
+                sent(id, "older", "issue_comment", NOW - 20, 503),
+            ],
+        );
+        refuse(dir.path(), id, "gh: API rate limit exceeded (HTTP 403)");
+    }
+    let mut missed = Missed::default();
+    // Another program was refused.
+    let refused = Pace {
+        refused: Some(Duration::from_secs(60)),
+        ..Pace::default()
+    };
+    keeper.fetch_missed(&mut missed, refused, NOW);
+    assert!(!dir.path().join("gh.log").exists());
+    // This one is: neither the next delivery nor the next repository goes.
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 59);
+    assert_eq!(calls(dir.path(), "api").len(), 2);
+    // Once it is over, all of them do.
+    std::fs::remove_file(dir.path().join("refuse-15")).unwrap();
+    std::fs::remove_file(dir.path().join("refuse-25")).unwrap();
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 60);
+    assert_eq!(calls(dir.path(), "attempts").len(), 1 + 4);
+}
+
+#[test]
+fn each_loss_is_logged_once_and_a_partial_count_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeper = keeper(dir.path(), &["r"]);
+    let mut missed = Missed::default();
+    let first = sent(1, "check", "check_run", NOW - 5, 503);
+    list(dir.path(), "r", std::slice::from_ref(&first));
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW);
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 60);
+    let second = sent(2, "check-2", "check_run", NOW + 70, 502);
+    list(dir.path(), "r", &[second, first]);
+    keeper.fetch_missed(&mut missed, Pace::default(), NOW + 120);
+    let said = std::fs::read_to_string(keeper.paths.log()).unwrap();
+    assert_eq!(said.matches("deliveries lost").count(), 2, "{said}");
+    assert!(said.contains("1 of 1 deliveries lost (502: 1) in 2 minutes"));
+
+    let mut tally = Tally::after(NOW - 60);
+    tally.lost.insert(503, 2);
+    tally.all = 3;
+    assert_eq!(
+        tally.said(NOW).unwrap(),
+        "2 of 3 deliveries lost (503: 2) in 1 minutes; not all were read"
+    );
 }
