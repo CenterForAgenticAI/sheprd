@@ -12,6 +12,8 @@ mod recovery;
 #[derive(Default)]
 pub(super) struct Local {
     pub(super) stopping: bool,
+    /// An explicit Stop the next prompt still needs to mention.
+    pub(super) stop_note: bool,
     /// The person prompted the chat since it was last stopped or its prompts
     /// held: those still held no longer mean it is stopped.
     resumed: bool,
