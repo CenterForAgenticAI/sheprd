@@ -212,4 +212,11 @@ fn a_creator_resumed_at_another_endpoint_is_found_by_its_thread() {
     assert_eq!(chats.creator_of(&child).unwrap().target.pane_id, "resumed");
     let endpoint = chats.panes[1].target.endpoint.clone();
     assert_eq!(chats.thread_of(&endpoint), Some(id));
+    assert_eq!(chats.by_thread(id).unwrap().target.endpoint, endpoint);
+
+    // A second copy on another host must not win by iteration order.
+    let mut duplicate = pane("resumed", holding(id));
+    duplicate.target.route = Route::Ssh("studio".into());
+    chats.panes.push(duplicate);
+    assert!(chats.by_thread(id).is_none());
 }

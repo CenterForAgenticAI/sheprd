@@ -94,6 +94,8 @@ import org.sheprd.model.matchesSearch
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.chat.chatReference
+import org.sheprd.remote.ui.chat.copyChatLink
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.account.LocalTabChrome
@@ -821,6 +823,7 @@ fun HomeScreen(
                                             offline = entry.item.computer.device in offlineDevices,
                                             onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, entry.item.key) },
                                             onSummarize = { fleet.summarizeChat(entry.item.key) },
+                                            onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(entry.item)) },
                                             onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(entry.item.computer.device, entry.item.workspace.id)) },
                                             onClick = { onOpenChat(entry.item.key, entry.item.chat.title) },
                                             onManageLabels = { manageLabels(HomeRow.Chat(entry.item)) },
@@ -856,6 +859,7 @@ fun HomeScreen(
                                                     AnswerCard(
                                                         item = row.item,
                                                         question = question,
+                                                        onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(row.item)) },
                                                         onFilterLabel = filterLabel,
                                                         onManageLabels = { manageLabels(row) },
                                                         activity = activity,
@@ -884,6 +888,7 @@ fun HomeScreen(
                                                     onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
                                                     onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                     onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                    onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(row.item)) },
                                                     onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, row.item.key) },
                                                     onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                                     onRestart = { fleet.restartAgent(row.item.key) },

@@ -472,3 +472,54 @@ fn write_brief_links_parent_on_callers_host_not_selected_host(cx: &mut gpui::Tes
     );
     brief.discard();
 }
+
+#[gpui::test]
+fn links_require_the_callers_session_token_even_on_the_same_route(cx: &mut gpui::TestAppContext) {
+    let local = MockPeer::advertising(&[]);
+    let other = MockPeer::advertising(&[]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, _| {
+        let mut first = snapshot_for("w1", "p1", "/a");
+        let mut second = snapshot_for("w2", "p1", "/b");
+        let token = attach_chat(view, "p1", Route::Local, Agent::Gemini);
+        for (snapshot, id) in [(&mut first, token), (&mut second, EndpointId::random())] {
+            snapshot.agents[0].pane_id = "p1".into();
+            snapshot.agents[0].tokens = vec![(sheprd_chat_protocol::TOKEN.into(), id.to_string())];
+        }
+        // The selected host has the loaded chat. Neither a different session
+        // on the same route nor a vanished caller may inherit it.
+        setup_local_and_studio(view, &local, &other, second, first);
+        view.endpoints[1].connection.target = ConnectTarget::Local;
+        view.live.local_daemon_peer = true;
+        view.chats.set_selected_route(Some(Route::Local));
+    });
+    let window = cx.update(|window, _| window.window_handle().window_id().as_u64());
+    cx.cx.update(|cx| {
+        let link = |workspace: &str| Call {
+            caller: Caller {
+                workspace_id: Some(workspace.into()),
+                pane_id: Some("p1".into()),
+                ..Caller::default()
+            },
+            op: ChatOp::Link {
+                pane: None,
+                thread: None,
+            },
+        };
+        assert_eq!(code(&serve(link("w2"), cx)), Some(ErrorCode::NotFound));
+        let mut gone = link("gone");
+        gone.caller.window = Some(window);
+        assert_eq!(code(&serve(gone, cx)), Some(ErrorCode::NotFound));
+        let Response::Chat {
+            reply: Reply::Link(info),
+        } = serve(link("w1"), cx)
+        else {
+            panic!("expected the caller's chat");
+        };
+        assert_eq!(info.thread_id, None);
+        assert!(
+            info.reference
+                .starts_with("[Sheprd chat](sheprd://chat/p1?on=")
+        );
+    });
+}

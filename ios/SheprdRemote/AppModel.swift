@@ -14,6 +14,7 @@ private let log = Logger(subsystem: "so.pen.herdr.remote", category: "app")
 
 enum Route: Codable, Hashable {
     case chat(PaneKey, title: String)
+    case linkedChat(PaneKey, thread: UUID)
     case term(PaneKey, title: String)
     case workspace(WorkspaceKey)
     /// Every worktree of a workspace's repository (`WorktreesScreen`).
@@ -28,6 +29,7 @@ enum Route: Codable, Hashable {
     /// a renamed chat, or a tab opened before its name arrived, is still it.
     func opensSameTab(as other: Route) -> Bool {
         switch (self, other) {
+        case let (.linkedChat(one, left), .linkedChat(two, right)): one == two && left == right
         case let (.chat(one, _), .chat(two, _)), let (.term(one, _), .term(two, _)): one == two
         case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
              let (.changes(one), .changes(two)): one == two
@@ -42,6 +44,9 @@ enum Route: Codable, Hashable {
     func showsSamePane(as other: Route) -> Bool {
         switch (self, other) {
         case let (.chat(one, _), .chat(two, _)),
+             let (.linkedChat(one, _), .linkedChat(two, _)),
+             let (.linkedChat(one, _), .chat(two, _)), let (.chat(one, _), .linkedChat(two, _)),
+             let (.linkedChat(one, _), .term(two, _)), let (.term(one, _), .linkedChat(two, _)),
              let (.term(one, _), .term(two, _)),
              let (.chat(one, _), .term(two, _)),
              let (.term(one, _), .chat(two, _)):

@@ -32,6 +32,7 @@ internal data class ChatScreenMeta(
     val activeMachine: Home.Machine? = null,
     val title: String = "",
     val link: MachineLinkState? = null,
+    val homeLive: Boolean = false,
     val pin: String? = null,
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
@@ -53,6 +54,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
         // The raw link, not presentedStatus: a stale "needs update" must
         // never hide that the computer went offline or unpaired.
         link = computer?.status.takeUnless { st.demoMode },
+        homeLive = computer?.homeLive == true && computer.status == MachineLinkState.ONLINE,
         pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
         computerName = computer?.computer?.name.orEmpty(),
         hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
