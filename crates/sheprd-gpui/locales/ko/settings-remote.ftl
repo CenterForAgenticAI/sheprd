@@ -106,7 +106,7 @@ settings-remote-device-revoke = 권한 취소
 settings-remote-device-revoke-open = 권한 취소…
 settings-remote-device-revoke-confirm = 권한 취소 확인
 
-settings-remote-pair-off = 원격 제어를 켠 뒤 휴대폰 카메라로 코드를 스캔하세요.
+settings-remote-pair-start = 페어링하면 원격 제어가 켜지고 QR 코드가 표시됩니다.
 settings-remote-pair-ready = 휴대폰 카메라로 코드를 스캔한 뒤, 여기에서 휴대폰을 승인하세요.
 settings-remote-pair-connected = 휴대폰 { $count }대가 연결되어 있습니다. 다른 휴대폰을 더하려면 그 휴대폰 카메라로 코드를 스캔하세요.
 settings-remote-pair-button = 기기 페어링…

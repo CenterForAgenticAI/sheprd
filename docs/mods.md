@@ -4,8 +4,11 @@ A mod adds to Sheprd without changing its code: a status bar item, a
 sidebar section, a section of the panel on the window's right, palette
 commands, or an app with its own icon in the activity bar. It is a folder of sandboxed Luau that
 describes what to draw as plain tables; the app draws it in your theme.
-Saving a file reloads the mod. The design and what comes next are in
-[the plan](mods-plan.md).
+Saving a file reloads the mod. The design is in [the plan](mods-plan.md).
+
+Mods are legacy: they keep working, but get no new places or elements.
+[Plugins](plugins-plan.md), in the format Moonframe's apps share, are planned to
+take over. Until they ship, a mod is still the way to add to Sheprd.
 
 ## A mod's folder
 

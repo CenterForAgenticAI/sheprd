@@ -69,9 +69,8 @@ final class ChatStore {
     let effects = ChatEffectsModel()
     /// The Luau components its messages show.
     @ObservationIgnored let components = ChatComponents()
-    /// Caches flattened `LazyVStack` rows and parsed agent replies across
-    /// scroll and filter updates.
-    @ObservationIgnored let rowCache = ChatRowCache()
+    /// Cached rows include slices of the entire displayed history.
+    @ObservationIgnored private(set) var rowCache = ChatRowCache()
 
     init(key: PaneKey, cached: Cache.CachedChat?) {
         self.key = key
@@ -157,7 +156,11 @@ final class ChatStore {
     /// A screen shows the chat, or stopped showing it. Shown, the effects
     /// of a reply that came while it was not play now.
     func shown(_ onScreen: Bool) {
-        if !onScreen { history = ChatHistory() }
+        if !onScreen {
+            history = ChatHistory()
+            // A warm subscription can outlive the last viewer indefinitely.
+            rowCache = ChatRowCache()
+        }
         effects.onScreen = onScreen
         if let transcript { effects.catchUp(transcript) }
     }

@@ -407,6 +407,7 @@ impl SheprdWindow {
             .children(self.render_origin_button(window, cx))
             .children(self.render_git_button(window, cx))
             .children(self.render_remote_pull_request(cx))
+            .children(self.computer_pair_button(cx))
             .children(self.remote_indicator(cx))
             .child(
                 div()

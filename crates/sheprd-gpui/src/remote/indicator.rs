@@ -1,7 +1,5 @@
-//! Remote control in the title bar, before the GitHub account. With no
-//! phone paired it is a "Pair device" button; once one is, it is a phone
-//! with the number connected now, and opens a list of the phones: each can
-//! be disconnected (revoked, after asking), and another paired.
+//! The title bar phone starts pairing even when remote control is off.
+//! Once paired, it shows the connected count and opens the device list.
 
 use super::supervisor::{Health, Supervisor};
 use crate::{SheprdWindow, i18n::fl, menu::Page};
@@ -12,35 +10,33 @@ use sheprd_remote_control::control::Device;
 pub(crate) const MENU_WIDTH: f32 = 320.;
 
 impl SheprdWindow {
-    /// The title bar's remote control button, while remote control runs.
-    pub(crate) fn remote_indicator(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.config.remote.enabled || !matches!(Supervisor::health(cx), Health::Running(_)) {
-            return None;
-        }
+    fn pairing_button(
+        &self,
+        id: &'static str,
+        label: SharedString,
+        tooltip: bool,
+    ) -> Stateful<Div> {
         let theme = &self.theme;
-        let paired = Supervisor::devices(cx).is_none_or(|devices| !devices.is_empty());
-        let connected = Supervisor::connected(cx);
-        let message = Supervisor::firewall_warning(cx);
-        let warned = message.is_some();
-        let warning = theme.ink(theme.palette[3]);
-        let label: SharedString = match paired {
-            false => fl!("remote-menu-pair-label").into(),
-            true => fl!("remote-menu-phones-label", count = connected).into(),
-        };
+        let foreground = theme.foreground;
+        let surface = theme.surface;
         let background = rgb(theme.surface).blend(rgba(0xffffff1a));
-        // Where the button painted, so its list hangs under it wherever the
-        // title bar sits: lower on Linux, under the window's own frame.
-        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-        let painted = bounds.clone();
-        let button = div()
-            .id("titlebar-remote")
+        div()
+            .id(id)
             .map(crate::titlebar::in_bar)
-            .debug_selector(|| "titlebar-remote".into())
+            .debug_selector(move || id.into())
             .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
             .role(Role::Button)
-            .aria_label(label)
-            // The badge is only a color; a screen reader hears the warning.
-            .when_some(message, |button, message| button.aria_description(message))
+            .aria_label(label.clone())
+            .when(tooltip, |button| {
+                button.tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: label.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+            })
             .flex()
             .relative()
             .flex_none()
@@ -54,6 +50,65 @@ impl SheprdWindow {
             .cursor_pointer()
             .hover(|link| link.bg(background.blend(rgba((theme.foreground << 8) | 0x14))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// The connecting computer only scans. No local remote-control service
+    /// or relay subscription is needed to add another computer.
+    pub(crate) fn computer_pair_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !cx.has_global::<Supervisor>() || self.device_setup_unavailable().is_some() {
+            return None;
+        }
+        Some(
+            self.pairing_button(
+                "titlebar-pair-computer",
+                fl!("commands-pair-computer").into(),
+                true,
+            )
+            .child(
+                svg()
+                    .path("icons/computer.svg")
+                    .size(px(15.))
+                    .text_color(rgb(self.theme.foreground)),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_computer_pairing(false, window, cx);
+            })),
+        )
+    }
+
+    /// Demo and secondary windows have no supervisor to start remote control.
+    pub(crate) fn remote_indicator(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !cx.has_global::<Supervisor>() {
+            return None;
+        }
+        let theme = &self.theme;
+        let (running, paired) = match Supervisor::health(cx) {
+            Health::Running(status) if self.config.remote.enabled => (
+                true,
+                Supervisor::devices(cx).map_or(status.devices > 0, |devices| !devices.is_empty()),
+            ),
+            _ => (false, false),
+        };
+        let connected = Supervisor::connected(cx);
+        let message = running.then(|| Supervisor::firewall_warning(cx)).flatten();
+        let warned = message.is_some();
+        let warning = theme.ink(theme.palette[3]);
+        let label: SharedString = match paired {
+            false if self.config.remote.relays_undecided() => {
+                fl!("remote-menu-pair-defaults").into()
+            }
+            false => fl!("remote-menu-pair-label").into(),
+            true => fl!("remote-menu-phones-label", count = connected).into(),
+        };
+        // Where the button painted, so its list hangs under it wherever the
+        // title bar sits: lower on Linux, under the window's own frame.
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+        let painted = bounds.clone();
+        let button = self
+            .pairing_button("titlebar-remote", label, !paired)
+            // The badge is only a color; a screen reader hears the warning.
+            .when_some(message, |button, message| button.aria_description(message))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if paired || warned {
@@ -116,6 +171,8 @@ impl SheprdWindow {
                             .child(connected.to_string()),
                     )
                 })
+        } else if !running {
+            button.child(phone)
         } else {
             button
                 .border_1()

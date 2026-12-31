@@ -13,11 +13,13 @@ use sheprd_chat_protocol::{
     Transcript,
     proof::{Proof, Verdict},
 };
+use sheprd_client::protocol::AgentStatus;
 
-use super::chats::ChatPane;
+use super::{Surface, chats::ChatPane};
 use crate::{
     SheprdWindow,
     agent_answers::Request,
+    core_terminals::Host,
     i18n::fl,
     motion::Toggle,
     notifications::safe_text,
@@ -51,6 +53,10 @@ pub(crate) enum Standing {
 impl Standing {
     /// Where it stands whatever its checks say, or `None` when they decide.
     fn unchecked(transcript: &Transcript, merged: bool) -> Option<Self> {
+        // The sidebar says so too, whether the agent then rests or quits.
+        if transcript.standing() == sheprd_chat_protocol::Standing::SignIn {
+            return Some(Self::Asks);
+        }
         match transcript.status {
             Status::Failed { .. }
             | Status::Exited {
@@ -61,6 +67,34 @@ impl Standing {
             _ => {}
         }
         merged.then_some(Self::Merged)
+    }
+
+    /// [`Self::unchecked`] for a chat this window has no connection to: its
+    /// `transcript` stopped at some point, and the daemon still says `status`.
+    fn reported(status: AgentStatus, transcript: &Transcript, merged: bool) -> Option<Self> {
+        let known = Self::unchecked(transcript, merged);
+        let failed = matches!(transcript.status, Status::Failed { .. });
+        match status {
+            AgentStatus::Working => Some(Self::Working),
+            // The daemon calls a failed chat blocked as well.
+            AgentStatus::Blocked => known
+                .filter(|known| *known == Self::Failed && failed)
+                .or(Some(Self::Asks)),
+            AgentStatus::Done => merged.then_some(Self::Merged),
+            AgentStatus::Idle => match known {
+                Some(Self::Asks | Self::Working) => merged.then_some(Self::Merged),
+                // A failed chat reports blocked, so idle means it recovered;
+                // an exited one still reports idle.
+                Some(Self::Failed) if failed => merged.then_some(Self::Merged),
+                known => known,
+            },
+            AgentStatus::Unknown => known,
+        }
+    }
+
+    /// Whether nothing is left to do: the Board folds these away.
+    pub(crate) fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Merged)
     }
 
     fn checked(verdict: Verdict) -> Self {
@@ -89,6 +123,11 @@ pub(crate) struct Member<'a> {
     pub(crate) chat: &'a ChatPane,
     /// What it runs now, while it works.
     pub(crate) doing: Option<String>,
+    /// Whether `standing` is current, from its own connection or else the
+    /// daemon, rather than where it stood when both were lost.
+    pub(crate) known: bool,
+    /// Whether its transcript is up to date, so the times in it count.
+    pub(crate) live: bool,
     /// Whether `pull` is its own checkout's, the only one its checks speak
     /// for, rather than the last one it worked on.
     pub(crate) own_pull: bool,
@@ -96,6 +135,8 @@ pub(crate) struct Member<'a> {
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
+    /// How much it left running past its turn, unless it failed or asks.
+    pub(crate) running: usize,
     pub(crate) standing: Standing,
     pub(crate) title: String,
 }
@@ -209,6 +250,16 @@ fn doing(transcript: &Transcript) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// The first thing the agent left running past its turn.
+fn left_running(transcript: &Transcript) -> Option<String> {
+    let activity = transcript
+        .activities
+        .iter()
+        .find(|activity| activity.is_running())?;
+    let text = safe_text(&activity.label, DOING);
+    (!text.trim().is_empty()).then_some(text)
+}
+
 impl SheprdWindow {
     /// The chats `chat` started, most urgent first and merged ones last.
     pub(in crate::chat) fn chat_team(&self, chat: &ChatPane, cx: &App) -> Vec<Member<'_>> {
@@ -230,29 +281,74 @@ impl SheprdWindow {
         let merged = pull
             .as_ref()
             .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let unchecked = Standing::unchecked(transcript, merged);
+        let live = chat.attached();
+        let reported = (!live)
+            .then(|| self.chat_reported_status(chat))
+            .flatten()
+            .filter(|status| *status != AgentStatus::Unknown);
+        let unchecked = match reported {
+            Some(status) => Standing::reported(status, transcript, merged),
+            None => Standing::unchecked(transcript, merged),
+        };
         // Reading the checks of a long chat takes longer than a frame, and one
         // that works changes with every word: they are read once they count.
         let proof = match unchecked {
             None | Some(Standing::Failed) => chat.proof(),
             Some(_) => Proof::default(),
         };
-        let standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
+        let mut standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
+        let mut running = 0;
+        let rests = matches!(standing, Standing::Ready | Standing::NotReady);
+        if live && (rests || standing.is_over()) {
+            running = transcript.still_running();
+            // One to merge or send back stays with its buttons: that work
+            // may be a server that never ends.
+            if running > 0 && standing.is_over() {
+                standing = Standing::Working;
+            }
+        }
+        let doing = match standing {
+            Standing::Working if running > 0 => left_running(transcript),
+            Standing::Working if live => doing(transcript),
+            _ => None,
+        };
         Member {
             chat,
-            doing: (standing == Standing::Working)
-                .then(|| doing(transcript))
-                .flatten(),
+            doing,
+            known: live || reported.is_some(),
+            live,
             own_pull,
             proof,
             pull,
-            request: (standing == Standing::Asks)
+            request: (live && standing == Standing::Asks)
                 .then(|| Request::of(chat))
                 .flatten(),
+            running,
             standing,
             title: task(transcript)
                 .or_else(|| self.creator_title(chat, cx))
                 .unwrap_or_else(|| safe_text(chat.session.agent(), 24)),
+        }
+    }
+
+    /// What the daemon says of the agent `chat` belongs to, if it lists one.
+    fn chat_reported_status(&self, chat: &ChatPane) -> Option<AgentStatus> {
+        let core = |host: &Host, terminal| {
+            self.core_terminals
+                .reported(host, terminal)
+                .map(|info| info.agent)
+        };
+        match &chat.target.surface {
+            Surface::Herdr => self
+                .live
+                .snapshot
+                .as_deref()?
+                .agents
+                .iter()
+                .find(|agent| agent.pane_id == chat.target.pane_id)
+                .map(|agent| agent.agent_status),
+            Surface::Core(terminal) => core(&Host::Local, terminal),
+            Surface::RemoteCore { host, terminal } => core(host, terminal),
         }
     }
 

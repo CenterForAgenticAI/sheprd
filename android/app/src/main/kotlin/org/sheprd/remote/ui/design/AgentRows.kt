@@ -104,14 +104,10 @@ fun PlaceText(
     )
 }
 
-/**
- * Quiet metadata footer below an agent row's preview: worktree and host
- * (collapsed when grouped), optional pull request badge, and optional tags.
- * Takes zero space when nothing needs to be shown.
- */
+/** The workspace shares its line with the PR, the host with the agent's status. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AgentRowFooter(
+private fun AgentRowFooter(
     computerName: String,
     workspace: Home.Workspace,
     tags: List<String>,
@@ -119,67 +115,75 @@ fun AgentRowFooter(
     offline: Boolean,
     showsWorkspace: Boolean,
     showsPullRequest: Boolean,
-    chat: Home.ChatRow? = null,
-    /** How many agents the chat manages still work while it rests. */
-    waitsOn: Int = 0,
-    onManageLabels: (() -> Unit)? = null,
-    onFilterLabel: ((String) -> Unit)? = null,
+    onManageLabels: (() -> Unit)?,
+    onFilterLabel: ((String) -> Unit)?,
+    status: (@Composable () -> Unit)?,
 ) {
-    val placeParts = RowText.placeParts(computerName, workspace, showsWorkspace, showsComputer)
+    val showName = showsWorkspace && workspace.label.isNotBlank() && RowText.showsWorktree(workspace)
+    val showHost = showsComputer && computerName.isNotBlank()
     val pr = if (showsPullRequest) workspace.pullRequest else null
     val unopened = if (showsPullRequest && pr == null) workspace.unopenedCommits?.takeIf { it > 0 } else null
-    val hasBadge = pr != null || unopened != null
 
-    if (placeParts.isNotEmpty() || offline || hasBadge || chat != null) {
-        val labelSize = MaterialTheme.typography.labelSmall.fontSize
+    if (showName || pr != null || unopened != null || showHost || offline || status != null) {
+        val caption = MaterialTheme.typography.labelSmall
         Layout(
             modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xxs),
             content = {
-                Box { PlaceText(parts = placeParts.take(1)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (placeParts.size == 2) {
+                Box {
+                    if (showName) {
                         Text(
-                            modifier = Modifier.weight(1f, fill = false),
-                            text = " · ${placeParts.last().text}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = workspace.label,
+                            style = caption,
+                            fontWeight = FontWeight.Normal,
+                            color = if (workspace.merged) Tokens.ToneInk.merged.current else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    if (offline) {
-                        Box(Modifier.padding(start = if (placeParts.isEmpty()) 0.dp else Tokens.Space.s)) {
-                            MachineStatusBadge(MachineLinkState.OFFLINE)
-                        }
                     }
                 }
                 Box {
                     if (pr != null) PullRequestPill(pr)
                     else if (unopened != null) UnopenedPrPill(unopened)
                 }
-                Box {
-                    if (chat != null && waitsOn > 0) StatusLine(chat) { _, _ -> ChatRowStatus.waiting(waitsOn) }
-                    else if (chat != null) StatusLine(chat)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                ) {
+                    if (showHost) {
+                        Text(
+                            modifier = Modifier.weight(1f, fill = false),
+                            text = computerName,
+                            style = caption,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (offline) MachineStatusBadge(MachineLinkState.OFFLINE)
                 }
+                Box { status?.invoke() }
             },
         ) { children, constraints ->
             val loose = constraints.copy(minWidth = 0, minHeight = 0)
-            val gap = Tokens.Space.s.roundToPx()
             val width = constraints.maxWidth
-            val status = children[3].measure(loose)
-            val badge = children[2].measure(loose)
-            val badgeSpace = badge.width + if (hasBadge && (placeParts.isNotEmpty() || offline)) gap else 0
-            val host = children[1].measure(loose.copy(maxWidth = (width - badgeSpace).coerceAtLeast(0)))
-            val minimumName = if (placeParts.isEmpty()) 0 else (labelSize * 3).roundToPx()
-            val room = footerRoom(width, status.width, badgeSpace, host.width, minimumName, gap)
-            val name = children[0].measure(loose.copy(maxWidth = room.name))
-            val top = maxOf(name.height, host.height, badge.height, if (room.stacked) 0 else status.height)
-            val height = if (room.stacked) top + Tokens.Space.xxs.roundToPx() + status.height else top
-            layout(width, height) {
-                name.placeRelative(0, (top - name.height) / 2)
-                host.placeRelative(name.width, (top - host.height) / 2)
-                badge.placeRelative(room.end - badge.width, (top - badge.height) / 2)
-                status.placeRelative(width - status.width, if (room.stacked) height - status.height else (top - status.height) / 2)
+            val gap = Tokens.Space.s.roundToPx()
+            val lineGap = Tokens.Space.xxs.roundToPx()
+            val badge = children[1].measure(loose)
+            val room = if (badge.width > 0) width - badge.width - gap else width
+            // Avoid wrapping the title a letter at a time beside a large badge.
+            val stackBadge = showName && badge.width > 0 && room < caption.fontSize.toPx() * 4
+            val name = children[0].measure(loose.copy(maxWidth = if (stackBadge) width else room.coerceAtLeast(0)))
+            val host = children[2].measure(loose)
+            val activity = children[3].measure(loose)
+            val stackStatus = host.width > 0 && activity.width > 0 && host.width + gap + activity.width > width
+            val titleHeight = if (stackBadge) name.height + lineGap + badge.height else maxOf(name.height, badge.height)
+            val statusHeight = if (stackStatus) host.height + lineGap + activity.height else maxOf(host.height, activity.height)
+            val statusTop = if (titleHeight > 0 && statusHeight > 0) titleHeight + lineGap else titleHeight
+            layout(width, statusTop + statusHeight) {
+                name.placeRelative(0, if (stackBadge) 0 else (titleHeight - name.height) / 2)
+                val badgeY = if (stackBadge) name.height + lineGap else (titleHeight - badge.height) / 2
+                badge.placeRelative(width - badge.width, badgeY)
+                host.placeRelative(0, statusTop + if (stackStatus) 0 else (statusHeight - host.height) / 2)
+                val activityY = if (stackStatus) host.height + lineGap else (statusHeight - activity.height) / 2
+                activity.placeRelative(width - activity.width, statusTop + activityY)
             }
         }
     }
@@ -195,16 +199,6 @@ fun AgentRowFooter(
     }
 }
 
-internal data class FooterRoom(val end: Int, val name: Int, val stacked: Boolean)
-
-/** Protect the host and badge. Only the workspace gives up width to the clock. */
-internal fun footerRoom(width: Int, status: Int, badge: Int, host: Int, minimumName: Int, gap: Int): FooterRoom {
-    val metadata = badge + host + minimumName
-    val stacked = status > 0 && metadata > 0 && metadata + gap + status > width
-    val end = if (stacked || status == 0) width else (width - status - gap).coerceAtLeast(0)
-    return FooterRoom(end, (end - badge - host).coerceAtLeast(0), stacked)
-}
-
 /** Full-width preview line with an optional leading inline icon so wrapped lines use the full row width. */
 @Composable
 private fun IconPrefixedPreview(
@@ -217,7 +211,9 @@ private fun IconPrefixedPreview(
     /** Words before the text in a color of their own, such as the agent's role. */
     lead: Pair<String, Color>? = null,
 ) {
-    val words = if (markdown) rememberRowMarkdown(text) else AnnotatedString(text)
+    val words = if (markdown) {
+        rememberRowMarkdown(text, codeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+    } else AnnotatedString(text)
     val shown = if (lead == null) words else buildAnnotatedString {
         withStyle(SpanStyle(color = lead.second, fontWeight = FontWeight.SemiBold)) { append(lead.first) }
         if (words.isNotEmpty()) append(" · ")
@@ -363,7 +359,7 @@ internal fun AgentRowCard(
 /**
  * Compact chat row without a leading LLM logo: slim leading unread rail,
  * trailing chevron, title + timestamp, full-width preview, and a footer
- * ending in [StatusLine]. Grouping by workspace hides the place labels. A
+ * ending in [StatusLine]. Grouping by workspace hides only its name. A
  * chat that waits for a sign-in, or whose agent can be restarted, has the
  * button for it: signing in is done in the chat, and [onRestart] restarts.
  */
@@ -482,9 +478,11 @@ fun ChatAgentRow(
                 offline = offline,
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
-                chat = item.chat,
-                waitsOn = item.waitsOn,
-            )
+            ) {
+                val waitsOn = item.waitsOn
+                if (waitsOn > 0) StatusLine(item.chat) { _, _ -> ChatRowStatus.waiting(waitsOn) }
+                else StatusLine(item.chat, reserveClockWidth = showsComputer || offline)
+            }
 
             val below = Modifier.padding(top = Tokens.Space.s)
             when {
@@ -580,8 +578,8 @@ internal fun ChatRowMenu(
 
 /**
  * Compact terminal-agent row without a leading LLM logo: slim leading status
- * rail, trailing chevron, timestamp, terminal-prefixed full-width preview,
- * and a quiet metadata footer that collapses when grouped by workspace.
+ * rail, trailing chevron, terminal-prefixed full-width preview, and a footer
+ * with the host opposite the status or timestamp.
  */
 @Composable
 fun TerminalAgentRow(
@@ -618,44 +616,14 @@ fun TerminalAgentRow(
             containerColor = containerColor,
             modifier = cardModifier,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                    maxLines = titleLines,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                val status = item.agent?.status
-                if (status != null && (item.needsYou || item.working)) {
-                    Text(
-                        text = status.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = status.ink().current,
-                        maxLines = 1,
-                    )
-                } else {
-                    val time = relativeTimeLabel(item.changedMs)
-                    if (time.isNotEmpty()) {
-                        Text(
-                            text = time,
-                            modifier = Modifier.padding(top = Tokens.Space.xxs),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                maxLines = titleLines,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             IconPrefixedPreview(
                 icon = Icons.Rounded.Terminal,
@@ -665,6 +633,8 @@ fun TerminalAgentRow(
                 spokenPrefix = "Terminal",
             )
 
+            val status = item.agent?.status?.takeIf { item.needsYou || item.working }
+            val label = status?.label ?: relativeTimeLabel(item.changedMs)
             AgentRowFooter(
                 computerName = item.computer.name,
                 workspace = item.workspace,
@@ -675,6 +645,23 @@ fun TerminalAgentRow(
                 offline = offline,
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
+                status = if (label.isEmpty()) null else ({
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = when {
+                            status != null -> FontWeight.Medium
+                            item.unread -> FontWeight.SemiBold
+                            else -> FontWeight.Normal
+                        },
+                        color = when {
+                            status != null -> status.ink().current
+                            item.unread -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }),
             )
         }
 

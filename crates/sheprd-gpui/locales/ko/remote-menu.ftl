@@ -1,5 +1,6 @@
 # 제목 표시줄의 원격 제어: 버튼과, 버튼이 여는 페어링한 휴대폰 목록입니다.
 remote-menu-pair-label = 원격 제어용 휴대전화 또는 컴퓨터 페어링
+remote-menu-pair-defaults = 기기를 페어링하고 Sheprd 공개 릴레이를 통해 원격 제어를 켭니다.
 # [0]은 숫자가 정확히 0일 때의 갈래입니다.
 remote-menu-phones-label =
     { $count ->
