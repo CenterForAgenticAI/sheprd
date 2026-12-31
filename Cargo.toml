@@ -181,12 +181,12 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
 moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e219e9d66159c23808113e399d603bceb59eae3f" }
 # Keep the shared Moonkit crates at one revision. flake.nix uses one source hash.
-moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
-moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
-moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
-moonkit-machine      = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
-moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
-moonkit-voice        = { git = "https://github.com/moonframehq/moonkit", rev = "d73efe78bf65e41f043a793d63c364c403dbee91" }
+moonkit-agents       = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
+moonkit-host         = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
+moonkit-luau         = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
+moonkit-machine      = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
+moonkit-memory       = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
+moonkit-voice        = { git = "https://github.com/moonframehq/moonkit", rev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

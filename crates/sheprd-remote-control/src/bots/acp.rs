@@ -262,6 +262,11 @@ pub(super) fn stage_agent_oauth(
     sandbox: &TurnSandbox,
     real_home: Option<&Path>,
 ) -> Result<Vec<(String, String)>> {
+    // OMP's database contains more than auth. Use only the key proxy, and
+    // refuse even when no home is found to stage from.
+    if agent == Agent::Omp {
+        return Err(Error::Credentials);
+    }
     let Some(home) = real_home else {
         return Ok(Vec::new());
     };
@@ -317,7 +322,6 @@ pub(super) fn stage_agent_oauth(
                 ));
             }
         }
-        // OMP's database contains more than auth. Use only the key proxy.
         Agent::Omp => return Err(Error::Credentials),
         Agent::Pi => {
             let _ = sandbox.stage_auth_file(
