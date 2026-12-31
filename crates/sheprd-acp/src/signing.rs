@@ -38,6 +38,17 @@ the commit is made unsigned: push it as usual and say so. If it fails because th
 denied, stop and ask the person. This replaces any other note about signing and hardware keys; \
 pushes still go over HTTPS.\n";
 
+/// What the agent is told when only the person's phone signs.
+const PHONE_GUIDE: &str = "\
+Commits and tags you make here are signed by the person on their phone, and there is no commit \
+without that signature. Run plain `git commit` (not `-a`, which locks the index while it waits) \
+in the background or with a limit over 10 minutes, one at a time. Never turn signing off or \
+commit unsigned: the person chose to have none of those. If nobody signs in 10 minutes, or the \
+signature is denied, the commit fails and your changes stay staged: do not try again by \
+yourself, but stop, say which commit is missing, and ask the person. This replaces any other \
+note about signing and hardware keys, one that says to commit unsigned included; pushes still \
+go over HTTPS.\n";
+
 /// What the agent is told where that key is not kept.
 const ELSEWHERE_GUIDE: &str = "\
 The person's agents sign commits with a key of their own, which this computer does not have: it \
@@ -96,6 +107,8 @@ enum By {
     Key {
         approval: Approval,
     },
+    /// The person's phone alone, or there is no commit.
+    Phone,
     /// Nothing: the key is not kept here.
     Elsewhere,
 }
@@ -111,12 +124,13 @@ impl Signing {
     fn at(beside: &Path, state: PathBuf) -> Option<Self> {
         let helper = beside.join(HELPER);
         // The daemon keeps this file only while a device can sign.
-        let enrolled = state.join("signing").join("keys.json").is_file();
+        let enrolled = sheprd_client::commit_key::phone_signs(&state.join("signing"));
         let key = sheprd_client::commit_key::held(&state.join("signing"))
             .ok()
             .flatten()
             .map(|held| (held.key, held.mode.approval));
         let by = match key {
+            Some((_, Approval::Phone)) => By::Phone,
             Some((HeldKey::Holds { .. }, approval)) => By::Key { approval },
             // The helper asks the device before it leaves a commit unsigned.
             _ if enrolled => By::Device,
@@ -138,13 +152,15 @@ impl Signing {
             (By::Key { approval }, _) => match approval {
                 Approval::AtOnce => KEY_GUIDE.into(),
                 Approval::Ask => CONFIRM_GUIDE.into(),
+                Approval::Phone => PHONE_GUIDE.into(),
             },
+            (By::Phone, _) => PHONE_GUIDE.into(),
             (By::Elsewhere, None) => ELSEWHERE_GUIDE.into(),
             (By::Elsewhere, Some(sheprd)) => format!("{ELSEWHERE_GUIDE}{}", elsewhere(sheprd)),
         }
     }
 
-    /// Has every commit signed with the agents' key, unless the person's
+    /// Has every commit signed with the agents' key or by the phone, unless the person's
     /// Git settings, as read in `cwd`, already say whether to. A new host
     /// has none, and its commits would otherwise go unsigned. In another
     /// repository the chat enters, the helper heeds a setting against it.
@@ -158,7 +174,7 @@ impl Signing {
             None => git.env_remove("GIT_CONFIG_PARAMETERS"),
         };
         // 1 is Git's answer for a setting nobody made.
-        self.every = matches!(self.by, By::Key { .. })
+        self.every = matches!(self.by, By::Key { .. } | By::Phone)
             && git
                 .output()
                 .is_ok_and(|output| output.status.code() == Some(1));

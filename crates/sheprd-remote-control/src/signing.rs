@@ -56,8 +56,9 @@ struct Waiting {
     wire: Request,
     object: Vec<u8>,
     subject: String,
-    /// Only a commit may go unsigned; a tag names a release.
-    commit: bool,
+    /// It may go unsigned if nobody answers: a commit, unless the person
+    /// wants none without a signature. A tag names a release.
+    optional: bool,
     since: Instant,
     heard: Instant,
     answer: Option<Answer>,
@@ -169,20 +170,23 @@ pub(crate) fn answer(state: &State, ask: Ask) -> Answer {
             withdraw(state, |one| one.wire.id == id);
             Answer::Unknown
         }
-        Ask::Status => {
-            let signers = signers(state);
-            let keys = state.signing.keys();
-            Answer::Status {
-                devices: signers
-                    .into_iter()
-                    .filter_map(|(id, name)| {
-                        let key = sshsig::public_key(keys.get(&id)?);
-                        Some(Signer { name, key })
-                    })
-                    .collect(),
-            }
-        }
+        Ask::Status => Answer::Status {
+            devices: devices(state),
+        },
     }
+}
+
+/// The devices that sign here, with the key of each.
+pub(crate) fn devices(state: &State) -> Vec<Signer> {
+    let signers = signers(state);
+    let keys = state.signing.keys();
+    signers
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let key = sshsig::public_key(keys.get(&id)?);
+            Some(Signer { name, key })
+        })
+        .collect()
 }
 
 fn submit(state: &State, submission: Submission) -> Answer {
@@ -199,7 +203,7 @@ fn submit(state: &State, submission: Submission) -> Answer {
     let Some(signable) = Signable::parse(&object) else {
         return Answer::Refused;
     };
-    let commit = matches!(signable.kind, Kind::Commit { .. });
+    let optional = matches!(signable.kind, Kind::Commit { .. }) && !submission.required;
     let subject = signable.subject.to_owned();
     prune(state);
     let size: usize = submission.proof.iter().map(|one| one.data.len()).sum();
@@ -222,6 +226,7 @@ fn submit(state: &State, submission: Submission) -> Answer {
         chat: chat.map(|row| row.title.clone()),
         pane: chat.map(|row| row.pane.clone()),
         remaining_ms: 0,
+        required: submission.required,
         // Base64 is a third longer than what it holds.
         proof: if size <= MAX_PROOF / 3 * 4 + 4096 {
             submission.proof
@@ -237,7 +242,7 @@ fn submit(state: &State, submission: Submission) -> Answer {
         .join(" · ");
     {
         let mut inner = state.signing.inner();
-        if inner.away && commit {
+        if inner.away && optional {
             drop(inner);
             record(state, "unsigned", None, &id, &subject);
             return Answer::Expired;
@@ -249,7 +254,7 @@ fn submit(state: &State, submission: Submission) -> Answer {
             wire,
             object,
             subject: subject.clone(),
-            commit,
+            optional,
             since: now,
             heard: now,
             answer: None,
@@ -289,9 +294,9 @@ fn wait(state: &State, id: &str) -> Answer {
         }
         if now.duration_since(one.since) >= PATIENCE {
             let one = inner.waiting.remove(index);
-            inner.away |= one.commit;
+            inner.away |= one.optional;
             drop(inner);
-            let action = if one.commit { "unsigned" } else { "expired" };
+            let action = if one.optional { "unsigned" } else { "expired" };
             record(state, action, None, id, &one.subject);
             clear(state, id);
             return Answer::Expired;

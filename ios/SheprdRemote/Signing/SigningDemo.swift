@@ -4,16 +4,23 @@ import Foundation
 import SheprdRemoteCore
 
 /// `-signingDemo key` and `confirm`: a shared key on made-up computers.
+/// `phone`: this device signs instead; `setup`: it is about to.
 extension SharedSigningStore {
     static var demo: String? {
-        UserDefaults.standard.string(forKey: "signingDemo").flatMap { ["key", "confirm"].contains($0) ? $0 : nil }
+        UserDefaults.standard.string(forKey: "signingDemo").flatMap { ["key", "confirm", "phone", "setup"].contains($0) ? $0 : nil }
     }
 
     func showDemo(_ devices: [String]) {
         let approval = Self.demo == "confirm" ? SigningApproval.ask : .atOnce
         let line = "ssh-ed25519 " + Data("a key of the demo".utf8).base64EncodedString() + " Sheprd agents"
         let shared = SharedSigning(public: line, holds: true, mode: SigningMode(approval, updatedMs: 1))
-        let demo = devices.enumerated().map { ($1, $0 == 1 ? Computer.unsupported : .known(shared)) }
+        if Self.demo == "phone" {
+            let signers = ["iPhone", "iPad"].map { SigningDevice(name: $0, key: "ecdsa-sha2-nistp256 " + Data($0.utf8).base64EncodedString()) }
+            let asks = SharedSigning(mode: SigningMode(.phone, updatedMs: 1), signers: signers)
+            let demo = devices.enumerated().map { ($1, $0 == 1 ? Computer.known(shared) : .known(asks)) }
+            return show(demo: Dictionary(uniqueKeysWithValues: demo), .phone)
+        }
+        let demo = devices.enumerated().map { ($1, $0 == 1 ? (Self.demo == "setup" ? Computer.offline : .unsupported) : .known(shared)) }
         show(demo: Dictionary(uniqueKeysWithValues: demo), approval)
     }
 }
@@ -26,7 +33,10 @@ extension SigningStore {
     func showDemo() {
         guard let name = UserDefaults.standard.string(forKey: "signingDemo") else { return }
         if emails.isEmpty { emails = ["ada@example.com"] }
-        if SharedSigningStore.demo != nil { return }
+        if let demo = SharedSigningStore.demo {
+            if demo == "phone" || demo == "setup" { show(demoKey: P256.Signing.PrivateKey().publicKey) }
+            return
+        }
         let doubtful = name == "doubtful"
         let who = doubtful ? "build-bot <bot@example.com>" : "Ada Example <ada@example.com>"
         let empty = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"

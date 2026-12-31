@@ -18,7 +18,7 @@ mod ledger;
 mod mode;
 mod plan;
 
-pub(crate) use crate::control::protocol::signing::{Computer, State};
+pub(crate) use crate::control::protocol::signing::{Computer, Device, State};
 
 use crate::relay_sharing::FleetHosts;
 use gpui::{App, BorrowAppContext, Global, Task};
@@ -30,12 +30,16 @@ use sheprd_client::{
     link::{
         self, LinkExt as _, ShellLink,
         ops::{
-            CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus,
-            HeldKey,
+            Approval, CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding,
+            CommitKeyStatus, HeldKey,
         },
     },
 };
-use sheprd_remote_control::control::commit_key::{Error, Keeper, Store, System};
+use sheprd_remote_control::control::{
+    self,
+    commit_key::{Error, Keeper, Store, System},
+    signing::{Answer, Ask, Signer, sshsig},
+};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -61,6 +65,8 @@ pub(crate) trait Carrier: Send + Sync {
         to: Option<&ConnectTarget>,
         offer: &CommitKeyOffer,
     ) -> Result<CommitKeyHeld, link::Error>;
+    /// The devices that sign for this computer; none without its daemon.
+    fn devices(&self) -> Vec<Device>;
 }
 
 type Original = Store<Arc<dyn Keeper + Send + Sync>>;
@@ -88,6 +94,8 @@ pub(crate) enum Busy {
 pub(crate) enum NotFirst {
     /// There is one.
     Exists,
+    /// The person's phone signs, so computers keep none.
+    Phone,
     /// It is being read, made, or removed.
     Busy,
     /// Whether there is one could not be read.
@@ -101,6 +109,8 @@ pub(crate) struct CommitKeys {
     agents: Option<PathBuf>,
     carrier: Arc<dyn Carrier>,
     held: Option<CommitKeyHeld>,
+    /// Those that sign for this computer, as last heard.
+    devices: Vec<Device>,
     /// The key could not be read, so there may be one.
     unread: bool,
     /// `None` until read: nothing is sent before.
@@ -161,6 +171,7 @@ impl CommitKeys {
             agents,
             carrier,
             held: None,
+            devices: Vec::new(),
             unread: false,
             ledger: None,
             book,
@@ -215,7 +226,8 @@ impl CommitKeys {
     /// The public key in use, for a person to register.
     pub(crate) fn public(cx: &App) -> Option<String> {
         let held = cx.try_global::<Self>()?.held.as_ref()?;
-        held.key.public().map(str::to_owned)
+        let used = held.mode.approval != Approval::Phone;
+        held.key.public().filter(|_| used).map(str::to_owned)
     }
 
     pub(crate) fn busy(cx: &App) -> Option<Busy> {
@@ -243,7 +255,8 @@ impl CommitKeys {
     }
 
     /// Every computer the key concerns: this one, the fleet's, then those
-    /// that left it with a copy. Without a key, those that may still have one.
+    /// that left it with a copy. Without a key, those that may still have one,
+    /// or all while the phone signs.
     pub(crate) fn computers(cx: &App) -> Vec<Computer> {
         let Some(this) = cx.try_global::<Self>() else {
             return Vec::new();
@@ -291,7 +304,8 @@ impl CommitKeys {
             .held
             .as_ref()
             .is_some_and(|held| held.key.public().is_some());
-        out.retain(|computer| made || computer.kept);
+        let on_phone = ours.approval == Approval::Phone;
+        out.retain(|computer| made || on_phone || computer.kept);
         out
     }
 
@@ -342,6 +356,7 @@ impl CommitKeys {
                 {
                     Err(NotFirst::Exists)
                 }
+                Ok(Some(held)) if held.mode.approval == Approval::Phone => Err(NotFirst::Phone),
                 Ok(_) => Ok(()),
                 Err(error) => {
                     tracing::warn!(%error, "Could not read this computer's signing key");
@@ -362,6 +377,7 @@ impl CommitKeys {
         }
         match &this.held {
             Some(held) if held.key.public().is_some() => return Err(NotFirst::Exists),
+            Some(held) if held.mode.approval == Approval::Phone => return Err(NotFirst::Phone),
             None if this.unread || this.original.is_none() => return Err(NotFirst::Unread),
             _ => {}
         }
@@ -585,7 +601,7 @@ impl CommitKeys {
                     return;
                 }
             };
-            let (can, confirms) = (standing.can, standing.confirms);
+            let asked = standing.clone();
             // While it answered, the fleet may have withdrawn it, it may have
             // moved, or a button may have removed or replaced the key.
             let gone = |cx: &mut App| {
@@ -647,8 +663,7 @@ impl CommitKeys {
                     Ok(held) => {
                         let standing = CommitKeyStanding {
                             held: Some(held),
-                            can,
-                            confirms,
+                            ..asked
                         };
                         match Self::next(cx, &id, &standing).0 {
                             Next::Stay(state) => state,
@@ -784,6 +799,28 @@ impl Carrier for Shell {
         offer: &CommitKeyOffer,
     ) -> Result<CommitKeyHeld, link::Error> {
         Self::link(to)?.call(offer)
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        let Some(address) = commit_key::dir().and_then(|dir| Some(control::address(dir.parent()?)))
+        else {
+            return Vec::new();
+        };
+        let ask = control::Request::Signing(Ask::Status);
+        match control::request(&address, &ask) {
+            Ok(control::Response::Signing(Answer::Status { devices })) => {
+                devices.into_iter().map(device).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn device(signer: Signer) -> Device {
+    Device {
+        fingerprint: sshsig::fingerprint(&signer.key),
+        name: signer.name,
+        public: signer.key,
     }
 }
 

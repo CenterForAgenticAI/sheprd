@@ -1,13 +1,36 @@
 # Settings > Commit signing: the key agents sign Git commits with
 # (docs/remote-signing-plan.md).
 settings-signing-section = Commit signing
-settings-signing-lead = One key signs the commits and tags your agents make, on every computer.
+settings-signing-lead = How the commits and tags your agents make are signed, on every computer.
 settings-signing-working = Working…
 settings-signing-mode = When an agent commits
 settings-signing-auto = Sign without me
 settings-signing-auto-description = Commits are signed at once, even with your other devices off.
 settings-signing-confirm = Confirm every commit
-settings-signing-confirm-description = Each commit waits in its chat until you approve it, on any of your devices. After 10 minutes without an answer, it is made unsigned.
+settings-signing-confirm-description = Each commit waits in its chat until you approve it, on any of your devices. The computer then signs. After 10 minutes without an answer, it is made unsigned.
+settings-signing-phone = Sign on my phone
+settings-signing-strongest = Strongest
+settings-signing-phone-description = You sign each commit on your iPhone or iPad, with Face ID or Touch ID. No computer can sign without you. If you do not answer within 10 minutes, the commit stops.
+settings-signing-phone-setup = Set up your phone first
+settings-signing-phone-setup-description = On an iPhone or iPad paired with this computer, open Settings > Commit Signing and pick Sign on My Phone. It makes its own key and takes you through the rest.
+settings-signing-phone-confirm = Sign only on your phone?
+settings-signing-phone-confirm-description = This removes the shared key from every computer. { $devices } will sign instead, so add its key to GitHub first. Going back later means making a new shared key.
+settings-signing-phone-switch = Switch and remove key
+settings-signing-phone-cancel = Cancel
+settings-signing-devices = Devices that sign
+settings-signing-devices-description = Each has a key of its own, which GitHub has to know. To add another iPhone or iPad, open Settings > Commit Signing on it.
+settings-signing-no-device = No phone signs for this computer
+settings-signing-no-device-description = Commits here fail until one does. On your iPhone or iPad, open Settings > Commit Signing and set it up.
+settings-signing-computers-phone = Computers
+settings-signing-computers-phone-count = { $count ->
+    [0] They ask your phone, and keep no key.
+    [one] They ask your phone. 1 still has the shared key, or may.
+   *[other] They ask your phone. { $count } still have the shared key, or may.
+}
+settings-signing-asks-phone = Asks your phone.
+settings-signing-phoneless = No phone that signs is paired with it, so commits there fail.
+settings-signing-unasked-phone = Until its key is removed, it can sign without you.
+settings-signing-fingerprint = Fingerprint
 settings-signing-key = Signing key
 settings-signing-description = Lets agents sign commits without your hardware key or passphrase. The key can only sign. Sheprd copies it to the computers in your fleet that can protect it, in the Keychain on a Mac, or with a TPM or the desktop keyring on Linux. A computer that joins later gets it when you copy it there.
 settings-signing-elsewhere = Another Sheprd on this computer manages this key. Open Settings in the one you started first.

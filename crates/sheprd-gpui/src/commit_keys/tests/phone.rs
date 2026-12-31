@@ -1,0 +1,110 @@
+//! The person signs on their phone: no computer keeps the shared key.
+use super::*;
+
+/// As when a phone that signs is paired with `name`.
+fn pair(fake: &Fake, name: &str) {
+    let dir = fake.root.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(commit_key::DEVICES), "{}").unwrap();
+}
+
+#[gpui::test]
+fn the_shared_key_leaves_every_computer(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["dated", "none", "one"]);
+    act(cx, CommitKeys::create);
+    pair(&fake, "me@one");
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Phone));
+    for name in ["app", HERE, "me@dated", "me@none", "me@one"] {
+        assert!(!fake.signs(name), "{name}");
+    }
+    assert_eq!(cx.update(|cx| CommitKeys::public(cx)), None);
+    let rows = [
+        // It cannot ask a phone, so its commits are only unsigned.
+        row("dated", State::Old, false),
+        row("none", State::Phoneless, false),
+        row("one", State::Phone, false),
+    ];
+    assert_eq!(listed(cx), rows);
+    // One that joins later is told as well, though it never had a key.
+    fleet(cx, &["new"]);
+    assert_eq!(approval(&fake, "me@new"), Some(Approval::Phone));
+
+    assert_eq!(
+        cx.update(CommitKeys::create_unless_made),
+        Err(NotFirst::Phone)
+    );
+    fake.offered();
+    act(cx, CommitKeys::check);
+    assert!(fake.offered().is_empty(), "said once");
+
+    // Back to a shared key: a new one.
+    act(cx, |cx| CommitKeys::choose(cx, Approval::AtOnce));
+    assert_eq!(approval(&fake, "me@new"), Some(Approval::AtOnce));
+    act(cx, CommitKeys::create);
+    assert!(fake.signs(HERE) && fake.signs("me@new"));
+}
+
+#[gpui::test]
+fn a_computer_out_of_reach_still_shows_that_it_can_sign(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one"]);
+    act(cx, CommitKeys::create);
+    *fake.down.lock().unwrap() = true;
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Phone));
+    let one = |cx: &mut TestAppContext| {
+        let all = cx.update(|cx| CommitKeys::computers(cx));
+        let one = all
+            .into_iter()
+            .find(|computer| computer.id == "one")
+            .unwrap();
+        (one.kept, one.unasked)
+    };
+    assert_eq!(one(cx), (true, true));
+    *fake.down.lock().unwrap() = false;
+    act(cx, CommitKeys::check);
+    assert_eq!(one(cx), (false, false));
+    assert!(!fake.signs("me@one"));
+}
+
+/// Chosen on the phone, it comes through this computer's own copy.
+#[gpui::test]
+fn chosen_on_the_phone_it_goes_everywhere(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one"]);
+    act(cx, CommitKeys::create);
+    let now = crate::chat::now_ms();
+    fake.store(HERE).choose(Approval::Phone, now).unwrap();
+    act(cx, CommitKeys::follow_here);
+    assert_eq!(chosen(cx), Approval::Phone);
+    assert!(!fake.signs("app") && !fake.signs("me@one"));
+}
+
+/// Whatever runs on a host can edit its record. It takes the key from no
+/// other computer, and cannot have them sign without the phone either.
+#[gpui::test]
+fn another_computer_neither_starts_nor_ends_it(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    fleet(cx, &["one", "two"]);
+    act(cx, CommitKeys::create);
+    let later = crate::chat::now_ms() + 60_000;
+    fake.store("me@one").choose(Approval::Phone, later).unwrap();
+    act(cx, CommitKeys::check);
+    assert_eq!(chosen(cx), Approval::AtOnce);
+    assert!(fake.signs(HERE) && fake.signs("me@two"));
+    // Its own phone may have said so, and is heard of here in time.
+    assert_eq!(approval(&fake, "me@one"), Some(Approval::Phone));
+    assert_eq!(listed(cx)[0], row("one", State::Phoneless, false));
+
+    act(cx, |cx| CommitKeys::choose(cx, Approval::Phone));
+    for loose in [Approval::Ask, Approval::AtOnce] {
+        fake.store("me@two").choose(loose, later * 2).unwrap();
+        act(cx, CommitKeys::check);
+        assert_eq!(chosen(cx), Approval::Phone);
+        assert_eq!(approval(&fake, "me@two"), Some(Approval::Phone));
+    }
+}

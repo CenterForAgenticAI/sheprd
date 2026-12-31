@@ -46,6 +46,8 @@ pub enum Error {
     Mismatch,
     #[error("that is not an Ed25519 signing key")]
     NotAKey,
+    #[error("commits are signed on the person's phone, so computers keep no signing key")]
+    OnPhone,
     #[error(transparent)]
     Private(#[from] private_file::Error),
     #[error("could not make a random key")]
@@ -87,12 +89,16 @@ impl<K: Keeper> Store<K> {
             held,
             can,
             confirms: true,
+            phones: commit_key::phone_signs(&self.dir),
         })
     }
 
     /// Makes a new key named `comment`, in place of any before it.
     pub fn create(&self, comment: &str, now_ms: u64) -> Result<CommitKeyHeld, Error> {
         let _lock = self.lock()?;
+        if self.on_phone()? {
+            return Err(Error::OnPhone);
+        }
         if self.keeper.can(&self.dir).is_none() {
             return Err(Error::Unprotected);
         }
@@ -154,7 +160,13 @@ impl<K: Keeper> Store<K> {
         }
         let _lock = self.lock()?;
         if let Some(mode) = offer.mode {
-            self.merge(mode, now_ms)?;
+            let held = self.merge(mode, now_ms)?;
+            if held.mode.approval == Approval::Phone {
+                return Ok(held);
+            }
+        } else if self.on_phone()? {
+            // From a Sheprd that knows nothing of phones.
+            return Err(Error::OnPhone);
         }
         let before = self.usable()?;
         let updated_ms = offer.updated_ms.min(self.later(now_ms)?);
@@ -192,7 +204,8 @@ impl<K: Keeper> Store<K> {
     }
 
     /// Records `mode` if it is later than the one here. A time ahead of this
-    /// clock counts as now, whichever of the two has it.
+    /// clock counts as now, whichever of the two has it. Once the phone
+    /// signs, the key goes: nothing here could then sign without it.
     fn merge(&self, mode: CommitKeyMode, now_ms: u64) -> Result<CommitKeyHeld, Error> {
         let mut held = self.held()?.unwrap_or(CommitKeyHeld {
             updated_ms: 0,
@@ -205,9 +218,20 @@ impl<K: Keeper> Store<K> {
             .latest(mode.made_by(now_ms.saturating_add(1)));
         if latest != held.mode {
             held.mode = latest;
+            // First: the key is not used from here on, even if it stays.
             self.record(&held)?;
         }
+        if held.mode.approval == Approval::Phone && held.key.public().is_some() {
+            // Just past the key it ends, not by this clock: one ahead would
+            // have a key the person makes later look older than this.
+            return self.forget(held.updated_ms.saturating_add(1), None);
+        }
         Ok(held)
+    }
+
+    fn on_phone(&self) -> Result<bool, Error> {
+        let held = self.held()?;
+        Ok(held.is_some_and(|held| held.mode.approval == Approval::Phone))
     }
 
     fn record(&self, held: &CommitKeyHeld) -> Result<(), Error> {

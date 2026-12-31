@@ -39,27 +39,35 @@ impl Entry {
     /// Whether it may still sign without the person, who chose `ours`.
     pub(super) fn unasked(&self, ours: CommitKeyMode) -> bool {
         let there = self.mode.unwrap_or_default().approval;
-        self.kept() && ours.approval == Approval::Ask && there == Approval::AtOnce
+        self.kept()
+            && match ours.approval {
+                Approval::AtOnce => false,
+                Approval::Ask => there == Approval::AtOnce,
+                // It is to have no key at all.
+                Approval::Phone => true,
+            }
     }
 
     /// Whether the choice `there`, on another computer, is one to follow
     /// everywhere. Anything on that computer can change it, so it may make
     /// the others ask, never stop them; and only when it is news, or what the
-    /// person chose here since would never reach it.
+    /// person chose here since would never reach it. That a phone signs takes
+    /// the key from every computer, which none of them may ask for.
     pub(super) fn tightens(&self, ours: CommitKeyMode, there: CommitKeyMode) -> bool {
-        there.approval > ours.approval
+        (ours.approval, there.approval) == (Approval::AtOnce, Approval::Ask)
             && there.updated_ms > ours.updated_ms
             && self.mode.is_none_or(|before| before != there)
     }
 }
 
-/// `ours`, dated to stand over the choice `there`. Over one that does not
-/// ask, the same time will do: a phone that made that choice, and has yet to
+/// `ours`, dated to stand over the choice `there`. Over a less strict one,
+/// the same time will do: a phone that made that choice, and has yet to
 /// reach this computer, then still knows it for its own.
 fn over(ours: CommitKeyMode, there: CommitKeyMode) -> CommitKeyMode {
-    let past = match ours.approval {
-        Approval::Ask => there.updated_ms,
-        Approval::AtOnce => there.updated_ms.saturating_add(1),
+    let past = if ours.approval > there.approval {
+        there.updated_ms
+    } else {
+        there.updated_ms.saturating_add(1)
     };
     CommitKeyMode {
         updated_ms: ours.updated_ms.max(past),
@@ -110,17 +118,47 @@ pub(super) fn next(
     let followed = there.map(|held| held.mode).unwrap_or_default();
     entry.mode = standing.confirms.then_some(followed);
 
-    let want = ours.key.public().filter(|_| !entry.excluded);
+    let phone = if standing.phones {
+        State::Phone
+    } else {
+        State::Phoneless
+    };
+    let on_phone = ours.mode.approval == Approval::Phone;
+    // The person's phone told that computer first: this one hears of it from
+    // them too, and takes nothing back meanwhile.
+    if !on_phone
+        && followed.approval == Approval::Phone
+        && followed.updated_ms > ours.mode.updated_ms
+    {
+        return Next::Stay(phone);
+    }
+
+    let want = ours.key.public().filter(|_| !entry.excluded && !on_phone);
     let later = at > ours.updated_ms;
     // One that cannot ask the person would sign without them.
     let asks = standing.confirms || ours.mode.approval == Approval::AtOnce;
     let private = want.is_some() && standing.can.is_some() && entry.allowed && asks;
     let mode = standing.confirms.then(|| over(ours.mode, followed));
     match (want, public) {
-        (None, None) => return Next::Stay(State::Removed),
+        (None, None) if on_phone && mode.is_none() => return Next::Stay(State::Old),
+        (None, None) if mode.is_none() || followed.approval == ours.mode.approval => {
+            return Next::Stay(if on_phone { phone } else { State::Removed });
+        }
+        // Without a key too, it has to know who signs.
+        (None, None) => {
+            return Next::Offer {
+                offer: CommitKeyOffer {
+                    updated_ms: at,
+                    public: None,
+                    seed: None,
+                    mode,
+                },
+                private: false,
+            };
+        }
         (None, Some(_)) => {
             let earlier = !entry.excluded && !later;
-            if !(mine || earlier || force == Some(Force::Remove)) {
+            if !(mine || earlier || on_phone || force == Some(Force::Remove)) {
                 return Next::Stay(State::Other);
             }
         }

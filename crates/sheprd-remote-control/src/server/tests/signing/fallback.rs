@@ -237,6 +237,7 @@ async fn a_repository_that_declines_signatures_gets_none() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_reads_the_shared_key_and_chooses() {
     use crate::control::signing::Shared;
+    use sheprd_client::link::ops::Approval;
     let computer = Computer::new();
     let shared = |method, body: Option<serde_json::Value>| {
         let mut request = post("/api/v2/signing/shared", body.unwrap_or_default());
@@ -249,13 +250,26 @@ async fn a_phone_reads_the_shared_key_and_chooses() {
     };
     let none = read(shared(axum::http::Method::GET, None).await);
     assert_eq!(none, Shared::default());
-    let choice = |confirm, at| Some(serde_json::json!({ "confirm": confirm, "updated_ms": at }));
+    let choice = |approval, at| Some(serde_json::json!({ "approval": approval, "updated_ms": at }));
     let put = axum::http::Method::PUT;
-    let chosen = read(shared(put.clone(), choice(true, 9)).await);
-    assert!(bool::from(chosen.mode.approval));
-    let stale = read(shared(put, choice(false, 8)).await);
-    assert!(bool::from(stale.mode.approval), "an earlier choice loses");
+    let chosen = read(shared(put.clone(), choice("ask", 9)).await);
+    assert_eq!(chosen.mode.approval, Approval::Ask);
+    let stale = read(shared(put, choice("at_once", 8)).await);
+    assert_eq!(
+        stale.mode.approval,
+        Approval::Ask,
+        "an earlier choice loses"
+    );
     assert!(!stale.holds);
+
+    let phone = read(shared(axum::http::Method::PUT, choice("phone", 10)).await);
+    assert_eq!(
+        (phone.mode.approval, phone.signers),
+        (Approval::Phone, vec![])
+    );
+    computer.enroll().await;
+    let signs = read(shared(axum::http::Method::GET, None).await);
+    assert_eq!(signs.signers.len(), 1);
 
     // A removal says which key it means.
     let delete = axum::http::Method::DELETE;

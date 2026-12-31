@@ -250,6 +250,32 @@ fn the_latest_choice_to_confirm_stands() {
     assert_eq!(approval(&app), AtOnce);
 }
 
+/// Once the person's phone signs, no computer keeps a key, gets one, or
+/// makes one, whichever way the choice came.
+#[test]
+fn a_computer_whose_phone_signs_keeps_no_key() {
+    use Approval::{AtOnce, Phone};
+    let root = tempfile::tempdir().unwrap();
+    let (app, host) = (store(&root, "app", true), store(&root, "host", true));
+    app.create("a", 10).unwrap();
+    let before = offer(&app, true);
+    host.take(&before, 20).unwrap();
+    let held = host.choose(Phone, 30).unwrap();
+    assert_eq!((held.key, held.mode.approval), (HeldKey::NONE, Phone));
+    assert!(host.seed().unwrap().is_none() && host.sign(b"x").unwrap().is_none());
+
+    // Neither with an older choice, nor from a Sheprd that knows of none.
+    assert_eq!(host.take(&before, 40).unwrap().key, HeldKey::NONE);
+    let mut unaware = before.clone();
+    unaware.mode = None;
+    assert!(matches!(host.take(&unaware, 40), Err(Error::OnPhone)));
+    assert!(matches!(host.create("b", 40), Err(Error::OnPhone)));
+    assert!(host.keeper.seed.borrow().is_none());
+
+    host.choose(AtOnce, 50).unwrap();
+    assert!(host.create("b", 50).unwrap().key.protection().is_some());
+}
+
 /// Made up, or from a clock ahead, a time never outlasts later choices.
 #[test]
 fn a_choice_from_the_future_counts_as_made_now() {
@@ -303,7 +329,7 @@ fn an_older_record_still_reads() {
         (held.key, held.mode),
         (HeldKey::NONE, CommitKeyMode::default())
     );
-    let text = r#"{"updated_ms":1,"public":"a","protection":"tpm","mode":{"confirm":true,"updated_ms":2}}"#;
+    let text = r#"{"updated_ms":1,"public":"a","protection":"tpm","mode":{"approval":"ask","updated_ms":2}}"#;
     let held: CommitKeyHeld = serde_json::from_str(text).unwrap();
     assert_eq!(held.mode.approval, Approval::Ask);
     assert_eq!(serde_json::to_string(&held).unwrap(), text);

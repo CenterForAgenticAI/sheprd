@@ -43,7 +43,11 @@ pub(in crate::settings_window) fn tag(theme: &Theme, source: Source) -> Div {
         Source::Herdr => fl!("settings-source-herdr"),
         Source::Sheprd => fl!("settings-source-herdr-ui"),
     };
-    let color = source_color(theme, source);
+    mark(theme, label, source_color(theme, source))
+}
+
+/// A short word beside a title, in `color`.
+fn mark(theme: &Theme, label: impl Into<SharedString>, color: u32) -> Div {
     div()
         .text_size(px(9.))
         .line_height(px(13.))
@@ -53,7 +57,7 @@ pub(in crate::settings_window) fn tag(theme: &Theme, source: Source) -> Div {
         .border_color(rgb(theme.active))
         .text_color(rgb(color))
         .font_weight(FontWeight::MEDIUM)
-        .child(label)
+        .child(label.into())
 }
 
 pub(in crate::settings_window) fn section(
@@ -344,6 +348,7 @@ pub(in crate::settings_window) struct Row {
     title: SharedString,
     description: Option<SharedString>,
     tag: Option<Source>,
+    mark: Option<(SharedString, u32)>,
     disabled: Option<SharedString>,
     controls: Vec<AnyElement>,
     /// The color of a status dot before the title.
@@ -368,6 +373,7 @@ pub(in crate::settings_window) fn row(
         title: title.into(),
         description: None,
         tag: None,
+        mark: None,
         disabled: None,
         controls: Vec::new(),
         dot: None,
@@ -390,6 +396,15 @@ impl Row {
     }
     pub(in crate::settings_window) fn tag(mut self, source: Source) -> Self {
         self.tag = Some(source);
+        self
+    }
+    /// A word beside the title that sets the row apart, in `color`.
+    pub(in crate::settings_window) fn mark(
+        mut self,
+        label: impl Into<SharedString>,
+        color: u32,
+    ) -> Self {
+        self.mark = Some((label.into(), color));
         self
     }
     /// Dims the row's text and shows `reason` in place of the description.
@@ -492,6 +507,7 @@ impl Row {
                                 .bg(rgb(color))
                         }))
                         .child(self.title)
+                        .children(self.mark.map(|(label, color)| mark(theme, label, color)))
                         .children(self.tag.map(|source| {
                             tag(theme, source).debug_selector(move || tag_id.clone())
                         })),

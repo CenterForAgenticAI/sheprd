@@ -255,6 +255,9 @@ pub struct CommitKeyStanding {
     /// predates that would sign without asking.
     #[serde(default)]
     pub confirms: bool,
+    /// A paired phone signs for it, which [`Approval::Phone`] needs.
+    #[serde(default)]
+    pub phones: bool,
 }
 
 impl Operation for CommitKeyStatus {
@@ -294,41 +297,31 @@ impl std::fmt::Debug for CommitKeyOffer {
     }
 }
 
-/// How a commit gets its signature. On the wire, whether it is confirmed.
+/// How a commit gets its signature, the least strict first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(from = "bool", into = "bool")]
+#[serde(rename_all = "snake_case")]
 pub enum Approval {
     /// Signed at once.
     #[default]
     AtOnce,
     /// Waits for the person's word.
     Ask,
-}
-
-impl From<bool> for Approval {
-    fn from(confirm: bool) -> Self {
-        if confirm { Self::Ask } else { Self::AtOnce }
-    }
-}
-
-impl From<Approval> for bool {
-    fn from(approval: Approval) -> Self {
-        approval == Approval::Ask
-    }
+    /// Signed on the person's phone, with a key of its own: no computer
+    /// keeps one, and without the phone there is no commit.
+    Phone,
 }
 
 /// The person's choice of [`Approval`]. It changes apart from the key, and
 /// the latest change wins.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CommitKeyMode {
-    #[serde(rename = "confirm")]
     pub approval: Approval,
     /// When the person chose it, Unix milliseconds; 0 when they never did.
     pub updated_ms: u64,
 }
 
 impl CommitKeyMode {
-    /// The later of two choices. Of two made at once, the one that asks.
+    /// The later of two choices. Of two made at once, the stricter.
     pub fn latest(self, other: Self) -> Self {
         std::cmp::max_by_key(other, self, |mode| (mode.updated_ms, mode.approval))
     }

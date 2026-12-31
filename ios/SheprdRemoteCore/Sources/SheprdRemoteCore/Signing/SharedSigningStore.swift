@@ -25,7 +25,7 @@ public enum SharedSigningFailure: Error, Equatable {
 }
 
 /// The one key agents sign commits with, on every computer, and whether each
-/// commit waits for the person (`docs/remote-signing-plan.md`). The computers
+/// commit waits for the person, or for their phone to sign it (`docs/remote-signing-plan.md`). The computers
 /// keep the key; this device only shows it and tells them what was chosen.
 @MainActor
 @Observable
@@ -75,7 +75,25 @@ public final class SharedSigningStore {
 
     // MARK: What is known
 
-    public var approval: SigningApproval { saved.choice.mode.approval }
+    /// How commits are signed: as chosen here, or on a computer or another
+    /// phone that has a phone sign since.
+    public var approval: SigningApproval { elsewhere ? .phone : saved.choice.mode.approval }
+
+    /// The choice that the phone signs was not made here, though a computer
+    /// follows a later one.
+    private var elsewhere: Bool {
+        let mine = saved.choice.mode
+        return mine.approval != .phone && computers.values.contains { state in
+            guard let theirs = state.shared?.mode else { return false }
+            return theirs.approval == .phone && theirs.latest(mine) == theirs
+        }
+    }
+
+    /// The devices that sign, each with the computers it signs for.
+    public var signers: [SigningDevice: [String]] {
+        let all = computers.flatMap { device, state in (state.shared?.signers ?? []).map { (signer: $0, device: device) } }
+        return Dictionary(grouping: all, by: \.signer).mapValues { $0.map(\.device).sorted() }
+    }
 
     /// The keys computers name, each with those that name it. More than one
     /// is for the person to settle: any host can name a key of its own, and
@@ -119,11 +137,11 @@ public final class SharedSigningStore {
     /// Whether `device` still has to hear that the key is to be removed.
     public func awaitsRemoval(_ device: String) -> Bool { saved.removals[device] != nil }
 
-    /// Whether commits wait for the person, except on `device`: it was not
-    /// told yet, or its record says otherwise.
+    /// Whether `device` has the key and signs without the person, who chose
+    /// otherwise: it was not told yet, or its record says so.
     public func signsUnasked(_ device: String) -> Bool {
-        guard approval == .ask else { return false }
-        if let shared = computers[device]?.shared { return shared.public != nil && shared.mode.approval == .atOnce }
+        guard approval > .atOnce else { return false }
+        if let shared = computers[device]?.shared { return shared.public != nil && shared.mode.approval < approval }
         return saved.choice.owed[device] != nil
     }
 
@@ -188,8 +206,10 @@ public final class SharedSigningStore {
     // MARK: Choosing
 
     public func choose(_ approval: SigningApproval, devices: [String]) async {
-        guard approval != self.approval else { return }
+        guard approval != saved.choice.mode.approval || elsewhere else { return }
         problem = nil
+        // It goes from every computer, so none is the person's any more.
+        if approval == .phone { saved.picked = nil }
         let heard = computers.values.compactMap(\.shared?.mode)
         saved.choice.choose(approval, now: now, devices: devices, heard: heard)
         await each(devices) { device in

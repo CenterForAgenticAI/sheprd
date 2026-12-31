@@ -1,23 +1,26 @@
 import CryptoKit
 import Foundation
 
-/// What a computer does with a commit an agent makes.
-public enum SigningApproval: Hashable, Sendable {
+/// What a computer does with a commit an agent makes, the least strict first.
+public enum SigningApproval: String, Codable, Comparable, CaseIterable, Sendable {
     /// Signs it at once.
-    case atOnce
+    case atOnce = "at_once"
     /// Waits for the person.
     case ask
-}
+    /// Has the person's phone sign it: no computer keeps a key, and without
+    /// the phone there is no commit.
+    case phone
 
-/// On the wire it is whether to confirm.
-extension SigningApproval: Codable {
-    public init(from decoder: any Decoder) throws {
-        self = try decoder.singleValueContainer().decode(Bool.self) ? .ask : .atOnce
+    private var strictness: Int {
+        switch self {
+        case .atOnce: 0
+        case .ask: 1
+        case .phone: 2
+        }
     }
 
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(self == .ask)
+    public static func < (one: SigningApproval, other: SigningApproval) -> Bool {
+        one.strictness < other.strictness
     }
 }
 
@@ -34,14 +37,20 @@ public struct SigningMode: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case approval = "confirm"
+        case approval
         case updatedMs = "updated_ms"
     }
 
-    /// The later of two. Of two made at once, the one that asks.
+    /// The later of two. Of two made at once, the stricter.
     public func latest(_ other: SigningMode) -> SigningMode {
         if updatedMs != other.updatedMs { return updatedMs > other.updatedMs ? self : other }
-        return approval == .ask ? self : other
+        return approval > other.approval ? self : other
+    }
+
+    /// The same choice, made when `other` was: of two made at once, the
+    /// stricter stands.
+    func dated(as other: SigningMode) -> SigningMode {
+        SigningMode(approval, updatedMs: other.updatedMs)
     }
 
     /// A choice from the future counts as made at `now`, so later ones win.
@@ -57,6 +66,18 @@ public struct SharedSigningRemoval: Codable, Sendable {
     public init(key: String) { self.key = key }
 }
 
+/// A phone or tablet that signs for a computer with a key of its own.
+public struct SigningDevice: Codable, Hashable, Sendable {
+    public var name: String
+    /// `ecdsa-sha2-nistp256 AAAA…`.
+    public var key: String
+
+    public init(name: String, key: String) {
+        self.name = name
+        self.key = key
+    }
+}
+
 /// The key every computer signs its agents' commits with, as one computer
 /// tells it (`control/signing.rs`, `Shared`).
 public struct SharedSigning: Codable, Hashable, Sendable {
@@ -65,8 +86,13 @@ public struct SharedSigning: Codable, Hashable, Sendable {
     /// That computer has the private half, so it signs.
     public var holds: Bool
     public var mode: SigningMode
+    /// The devices that sign for that computer; `nil` when there are none.
+    public var signers: [SigningDevice]?
 
-    public init(public: String? = nil, holds: Bool = false, mode: SigningMode = SigningMode()) {
+    public init(
+        public: String? = nil, holds: Bool = false, mode: SigningMode = SigningMode(), signers: [SigningDevice]? = nil
+    ) {
+        self.signers = signers
         self.public = `public`
         self.holds = holds
         self.mode = mode

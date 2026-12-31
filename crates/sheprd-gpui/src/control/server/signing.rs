@@ -7,10 +7,11 @@ use crate::{
     commit_keys::{CommitKeys, NotFirst, State},
     control::protocol::{
         Call, Caller, ErrorCode, Response,
-        signing::{Reply, SigningOp},
+        signing::{Approval, Reply, SigningOp},
     },
 };
 use gpui::{App, Context};
+use sheprd_remote_control::control::signing::sshsig;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Less than the caller waits. A TPM takes a second or two.
@@ -38,6 +39,8 @@ pub(super) fn serve(
     if op == SigningOp::Status {
         return incoming.respond(Response::Signing {
             reply: Reply {
+                fingerprint: CommitKeys::public(cx).and_then(|key| sshsig::fingerprint(&key)),
+                devices: CommitKeys::devices(cx),
                 public: CommitKeys::public(cx),
                 computers: CommitKeys::computers(cx),
                 approval: CommitKeys::approval(cx),
@@ -83,6 +86,9 @@ pub(super) fn open_from_host(cx: &mut Context<SheprdWindow>) -> Response {
     crate::settings_window::open_commit_signing(view, cx);
     let next = if !CommitKeys::managed(cx) {
         "It says which Sheprd manages the signing key."
+    } else if CommitKeys::approval(cx) == Approval::Phone {
+        "The person's phone signs commits, so no computer has a key; the page says which \
+         computers a phone signs for."
     } else if CommitKeys::public(cx).is_some() {
         "There is a signing key; the person can copy it to a computer that does not have it there."
     } else {
@@ -126,6 +132,11 @@ fn refusal(why: NotFirst) -> Response {
         NotFirst::Exists => Response::done(
             "Agents already have a signing key, so none was made. `sheprd signing status` shows \
              which computers have it; the person copies or replaces it in Settings > Commit signing.",
+        ),
+        NotFirst::Phone => Response::error(
+            ErrorCode::Failed,
+            "The person signs commits on their phone, so no key was made; only they can change \
+             that, in Settings > Commit signing",
         ),
         NotFirst::Busy => Response::error(
             ErrorCode::Busy,

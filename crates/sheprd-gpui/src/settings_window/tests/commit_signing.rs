@@ -87,6 +87,46 @@ fn the_commit_signing_key_is_made_copied_and_removed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("signing-computers").is_none());
 }
 
+/// Picking the phone changes nothing until the person confirms it, and asks
+/// for a phone first where none signs yet.
+#[cfg(unix)]
+#[gpui::test]
+fn signing_on_the_phone_takes_a_phone_and_a_second_click(cx: &mut TestAppContext) {
+    use super::remote_control::click;
+    use crate::commit_keys::{CommitKeys, tests};
+    use crate::control::protocol::signing::Approval;
+    let dir = tempfile::tempdir().unwrap();
+    let _carrier = tests::install(cx, &dir.path().join("a"));
+    let (_view, cx) = page(cx);
+    let approval = |cx: &mut VisualTestContext| cx.update(|_, cx| CommitKeys::approval(cx));
+    let press = |cx: &mut VisualTestContext, id: &'static str| {
+        click(cx, id);
+        cx.run_until_parked();
+        draw(cx);
+    };
+    press(cx, "signing-create");
+    assert!(cx.debug_bounds("signing-fingerprint").is_some());
+    press(cx, "signing-mode-phone-title");
+    assert!(cx.debug_bounds("signing-phone-setup").is_some());
+    assert!(cx.debug_bounds("signing-phone-switch").is_none());
+    press(cx, "signing-phone-cancel");
+    assert!(cx.debug_bounds("signing-phone-setup").is_none());
+
+    let _carrier = tests::install_with_phone(cx, &dir.path().join("a"), "iPhone");
+    press(cx, "signing-mode-phone-title");
+    assert_eq!(approval(cx), Approval::AtOnce);
+    press(cx, "signing-phone-switch");
+    assert_eq!(approval(cx), Approval::Phone);
+    assert!(cx.update(|_, cx| CommitKeys::public(cx)).is_none());
+    assert!(cx.debug_bounds("signing-device-0").is_some());
+    assert!(cx.debug_bounds("signing-computers").is_some());
+    assert!(cx.debug_bounds("signing-create").is_none());
+
+    press(cx, "signing-mode-auto-title");
+    assert_eq!(approval(cx), Approval::AtOnce);
+    assert!(cx.debug_bounds("signing-create").is_some());
+}
+
 /// A second app beside the one that keeps the key offers no button.
 #[gpui::test]
 fn an_app_that_does_not_manage_the_key_says_so(cx: &mut TestAppContext) {
@@ -99,18 +139,19 @@ fn an_app_that_does_not_manage_the_key_says_so(cx: &mut TestAppContext) {
 fn a_computers_row_says_whether_it_may_have_the_key() {
     use crate::{
         commit_keys::{Computer, State},
-        control::protocol::signing::Protection,
+        control::protocol::signing::{Approval, Protection},
         settings_window::pages::commit_signing::state_line,
     };
     let line = |state, kept, protection| {
-        state_line(&Computer {
+        let computer = Computer {
             id: "a".into(),
             name: "a".into(),
             state,
             kept,
             protection,
             unasked: false,
-        })
+        };
+        state_line(&computer, Approval::AtOnce)
     };
     let holds = line(State::Holds, true, Some(Protection::Tpm));
     assert_eq!(holds, "Has the key, sealed by its TPM.");

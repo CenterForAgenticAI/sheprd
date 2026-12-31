@@ -30,6 +30,10 @@ private actor Computers: SharedSigningService {
     func choose(_ mode: SigningMode, on device: String) async throws(SharedSigningFailure) -> SharedSigning {
         var shared = try await shared(on: device)
         shared.mode = shared.mode.latest(mode)
+        if shared.mode.approval == .phone {
+            shared.public = nil
+            shared.holds = false
+        }
         kept[device] = shared
         return shared
     }
@@ -260,4 +264,54 @@ private let signs = SharedSigning(public: line("key"), holds: true)
     for bad in [two, line("key") + "\t", "ssh-rsa AAAA a", "ssh-ed25519 AAAA a", "ssh-ed25519  AAAA"] {
         #expect(!SharedSigning.isKey(bad))
     }
+}
+
+/// Each computer drops its key as it hears, one that was away later.
+@MainActor
+@Test func signingOnThePhoneTakesTheKeyFromEveryComputer() async {
+    let phone = Phone(["mac": signs, "host": signs])
+    await phone.computers.disconnect("host")
+    await phone.store.load(["mac", "host"])
+    await phone.store.choose(.phone, devices: ["mac", "host"])
+    #expect(phone.store.approval == .phone && phone.store.keys.isEmpty)
+    #expect(phone.store.signsUnasked("host") && !phone.store.signsUnasked("mac"))
+
+    await phone.computers.connect("host")
+    let later = phone.again()
+    await later.follow(online: ["host"])
+    #expect(await phone.computers.approval("host") == .phone)
+    #expect(!later.signsUnasked("host"))
+
+    // Not even a made-up time ends it on a host.
+    for loose in [SigningApproval.ask, .atOnce] {
+        await phone.computers.set(SigningMode(loose, updatedMs: .max - 1), on: "host")
+        await later.load(["mac", "host"])
+        #expect(await phone.computers.approval("host") == .phone)
+        #expect(later.approval == .phone)
+    }
+    // Back to a key they share: a new one, which nothing here disputes.
+    await later.choose(.atOnce, devices: ["mac"])
+    await later.make(["mac"])
+    #expect(later.key == line("key of mac") && !later.disputed)
+}
+
+/// Set up on a computer or another phone: shown here, and passed on to no
+/// computer, which would lose its key by a host's word.
+@MainActor
+@Test func signingOnThePhoneChosenElsewhereIsOnlyShown() async {
+    let phone = Phone(["mac": signs, "host": signs])
+    await phone.store.load(["mac", "host"])
+    await phone.computers.set(SigningMode(.phone, updatedMs: 900), on: "host")
+    await phone.store.load(["mac", "host"])
+    #expect(phone.store.approval == .phone && phone.store.signsUnasked("mac"))
+    #expect(await phone.computers.approval("mac") == .atOnce)
+
+    // The person has the last word, both ways.
+    await phone.store.choose(.atOnce, devices: ["mac", "host"])
+    #expect(phone.store.approval == .atOnce)
+    #expect(await phone.computers.approval("host") == .atOnce)
+    await phone.computers.set(SigningMode(.phone, updatedMs: 5000), on: "host")
+    await phone.store.load(["mac", "host"])
+    await phone.store.choose(.phone, devices: ["mac", "host"])
+    #expect(await phone.computers.approval("mac") == .phone)
 }

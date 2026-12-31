@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use sheprd_client::link::ops::CommitKeyMode;
 use std::time::Duration;
 
-/// How long a commit waits for a person before it is made unsigned.
+/// How long a commit waits for a person before it is made unsigned, or fails
+/// where it is [`Submission::required`].
 pub const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// The largest commit or tag object a device is asked to sign.
 pub const MAX_OBJECT: usize = 1024 * 1024;
@@ -45,6 +46,9 @@ pub struct Submission {
     /// The chat it was asked from (`AGENT_CHAT_ENV`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// Without a signature there is to be no commit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
     /// A commit's first parent and the trees that differ from it, or the
     /// commit a tag names. Empty when they are more than [`MAX_PROOF`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -121,6 +125,9 @@ pub struct Request {
     pub pane: Option<String>,
     /// How long it still waits: the two clocks may differ.
     pub remaining_ms: u64,
+    /// What [`Submission::required`] said: silence stops the commit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
     /// What [`Submission::proof`] held.
     pub proof: Vec<GitObject>,
 }
@@ -179,6 +186,9 @@ pub struct Shared {
     /// This computer holds the private half too, and signs.
     pub holds: bool,
     pub mode: CommitKeyMode,
+    /// The devices that sign for this computer with keys of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signers: Vec<Signer>,
 }
 
 /// The key a person has removed from every computer, by its public half.

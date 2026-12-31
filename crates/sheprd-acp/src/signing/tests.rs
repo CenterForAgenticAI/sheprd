@@ -105,9 +105,16 @@ fn the_agents_key_signs_unless_the_person_said() {
 
     let file = keys.join(sheprd_client::commit_key::RECORD);
     let asks = std::fs::read_to_string(&file).unwrap();
-    let asks = asks.replace("\"confirm\":false", "\"confirm\":true");
-    std::fs::write(&file, asks).unwrap();
+    let asks = asks.replace("at_once", "ask");
+    std::fs::write(&file, &asks).unwrap();
     assert_eq!(found().unwrap().guide(None), CONFIRM_GUIDE);
+
+    // The phone signs, whatever key the record still names, and is to be
+    // asked for every commit.
+    std::fs::write(&file, asks.replace("\"ask\"", "\"phone\"")).unwrap();
+    let phone = found().unwrap();
+    assert_eq!(phone.guide(None), PHONE_GUIDE);
+    assert_eq!(phone.every_commit(dir.path(), None).every, !answered);
 
     record(&keys, true, false);
     let without = found().unwrap();

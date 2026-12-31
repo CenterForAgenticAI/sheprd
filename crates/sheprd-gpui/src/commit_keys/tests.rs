@@ -5,6 +5,8 @@ use sheprd_client::link::ops::{Approval, Protection};
 use sheprd_remote_control::control::commit_key::KeeperError;
 use std::sync::Mutex;
 
+mod phone;
+
 /// Keeps seeds in memory by folder; a folder named `plain` protects none.
 #[derive(Default)]
 struct Memory(Mutex<HashMap<PathBuf, String>>);
@@ -35,6 +37,7 @@ struct Fake {
     /// Those that take an offer and never answer.
     silent: Mutex<bool>,
     down: Mutex<bool>,
+    devices: Mutex<Vec<Device>>,
 }
 
 impl Fake {
@@ -82,11 +85,29 @@ impl Carrier for Fake {
         }
         Ok(held)
     }
+    fn devices(&self) -> Vec<Device> {
+        self.devices.lock().unwrap().clone()
+    }
 }
 
 /// Starts sharing with every computer kept under `root`.
 pub(crate) fn install(cx: &mut TestAppContext, root: &Path) -> Arc<impl Carrier + use<>> {
     sharing(cx, root)
+}
+
+/// As [`install`], with a phone called `name` that signs for this computer.
+pub(crate) fn install_with_phone(
+    cx: &mut TestAppContext,
+    root: &Path,
+    name: &str,
+) -> Arc<impl Carrier + use<>> {
+    let fake = sharing(cx, root);
+    *fake.devices.lock().unwrap() = vec![Device {
+        name: name.into(),
+        public: "ecdsa-sha2-nistp256 AAAA".into(),
+        fingerprint: Some("SHA256:x".into()),
+    }];
+    fake
 }
 
 fn sharing(cx: &mut TestAppContext, root: &Path) -> Arc<Fake> {
@@ -105,6 +126,7 @@ fn started(
         offers: Mutex::default(),
         silent: Mutex::default(),
         down: Mutex::default(),
+        devices: Mutex::default(),
     });
     cx.executor().allow_parking();
     cx.update(|cx| {

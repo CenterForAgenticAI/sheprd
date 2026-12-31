@@ -2,9 +2,12 @@
 //! object, and the armored signature Git keeps, for a device's P-256 key and
 //! the agents' own Ed25519 one.
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
-use sha2::{Digest as _, Sha512};
+use sha2::{Digest as _, Sha256, Sha512};
 
 const ALGORITHM: &[u8] = b"ecdsa-sha2-nistp256";
 const ED25519: &[u8] = b"ssh-ed25519";
@@ -43,6 +46,13 @@ fn key_blob(key: &VerifyingKey) -> Vec<u8> {
 /// `ecdsa-sha2-nistp256 AAAA…`, as GitHub and `allowed_signers` take it.
 pub fn public_key(key: &VerifyingKey) -> String {
     format!("ecdsa-sha2-nistp256 {}", STANDARD.encode(key_blob(key)))
+}
+
+/// `SHA256:…` of a public key line, as GitHub lists it.
+pub fn fingerprint(line: &str) -> Option<String> {
+    let blob = STANDARD.decode(line.split(' ').nth(1)?).ok()?;
+    let digest = STANDARD_NO_PAD.encode(Sha256::digest(blob));
+    Some(format!("SHA256:{digest}"))
 }
 
 /// What a device signs to sign `object` for Git.

@@ -1,5 +1,5 @@
 //! The key agents sign commits with: its public half, and which computers
-//! hold it. A person copies, replaces, and removes it in Settings.
+//! hold it, or the phones that sign instead. A person copies, replaces, and removes it in Settings.
 use serde::{Deserialize, Serialize};
 pub use sheprd_client::link::ops::{Approval, Protection};
 
@@ -30,6 +30,11 @@ pub enum State {
     Old,
     /// It holds a later key, made on another computer.
     Other,
+    /// It keeps no key, and asks the person's phone to sign.
+    Phone,
+    /// As [`Self::Phone`], but no phone that signs is paired with it, so
+    /// commits there fail.
+    Phoneless,
     /// The key was removed from it.
     Removed,
     /// Nothing there protects a key, so it was not given this one.
@@ -50,10 +55,20 @@ pub struct Computer {
     pub kept: bool,
     /// What protects it there.
     pub protection: Option<Protection>,
-    /// The person chose to approve each commit, and this computer, which may
-    /// have the key, did not hear of it yet: it still signs without them.
+    /// The person chose to approve or sign each commit, and this computer,
+    /// which may have the key, did not hear of it yet: it still signs
+    /// without them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unasked: bool,
+}
+
+/// A paired device with a signing key of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    /// `ecdsa-sha2-nistp256 AAAA…`, as GitHub takes it.
+    pub public: String,
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +76,13 @@ pub struct Reply {
     /// The public key; `None` when there is none.
     pub public: Option<String>,
     pub computers: Vec<Computer>,
-    /// Whether each commit waits for the person before it is signed.
-    #[serde(default, rename = "confirm")]
+    /// How a commit gets its signature.
+    #[serde(default)]
     pub approval: Approval,
+    /// The public key's `SHA256:…`, as GitHub lists it.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    /// The phones and tablets that sign for this computer.
+    #[serde(default)]
+    pub devices: Vec<Device>,
 }

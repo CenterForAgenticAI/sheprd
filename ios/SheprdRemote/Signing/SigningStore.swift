@@ -16,6 +16,8 @@ struct PendingSignature: Identifiable, Equatable {
 
     var id: String { request.id }
     var isTag: Bool { if case .tag = object.kind { true } else { false } }
+    /// Silence stops it, rather than leaving it unsigned.
+    var failsUnsigned: Bool { isTag || request.required == true }
 
     init?(device: String, request: SigningRequest, now: Date = .now) {
         guard let bytes = Data(base64Encoded: request.object), let object = SigningObject(bytes) else { return nil }
@@ -184,7 +186,7 @@ final class SigningStore {
         let now = Date.now
         for gone in pending where gone.device == device && !requests.contains(where: { $0.id == gone.id }) {
             // Answered requests were logged as they were answered.
-            if gone.deadline.timeIntervalSince(now) < 5, !gone.isTag { record(gone, .unsigned) }
+            if gone.deadline.timeIntervalSince(now) < 5 { record(gone, gone.failsUnsigned ? .expired : .unsigned) }
         }
         let kept = pending.filter { $0.device != device }
         // Read once: the same request keeps its deadline and its checks.
@@ -246,7 +248,7 @@ final class SigningStore {
             case .gone:
                 fail(String(localized: "\(one.request.computer) no longer waits for this one: it was answered elsewhere, or its time ran out."))
             case .unverified:
-                fail(String(localized: "\(one.request.computer) did not accept the signature. Delete this device’s old key in Settings > Commit Signing, where your computers share one key."))
+                fail(String(localized: "\(one.request.computer) did not accept the signature. Delete this device’s key in Settings > Commit Signing, then set it up again."))
             }
         } catch {
             fail(error.localizedDescription)
@@ -268,6 +270,12 @@ final class SigningStore {
 
     // MARK: The key
 
+    /// Makes this device's key. `follow` then gives it to each computer.
+    func makeKey() throws {
+        key = try SigningKey.make()
+        enrollments = [:]
+    }
+
     /// Ends signing from this device: each computer online forgets the key
     /// now, and one that is away once it is back (`follow`).
     func removeKey(_ fleet: Fleet, computers: [String]) async throws {
@@ -281,5 +289,8 @@ final class SigningStore {
     #if DEBUG
     /// Commits to draw without a computer (`-signingDemo`).
     func show(demo: [PendingSignature]) { pending = demo }
+
+    /// A key that signs nothing, for Settings > Commit Signing.
+    func show(demoKey: P256.Signing.PublicKey) { key = demoKey }
     #endif
 }

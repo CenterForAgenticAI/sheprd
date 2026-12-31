@@ -42,7 +42,7 @@ async fn shared(State(state): State<Shared>, _: Device) -> Result<Json<wire::Sha
     keep(state, Store::held).await
 }
 
-/// The person chose on their phone whether commits wait for them. The phone
+/// The person chose on their phone how commits are signed. The phone
 /// tells each computer, and the app passes it on to those it cannot reach.
 async fn choose(
     State(state): State<Shared>,
@@ -124,18 +124,19 @@ async fn keep(
     + Send
     + 'static,
 ) -> Result<Json<wire::Shared>, ApiError> {
-    let held = blocking(move || work(&signing::store(&state))).await?;
+    let (held, signers) =
+        blocking(move || (work(&signing::store(&state)), signing::devices(&state))).await?;
     let held = held.map_err(|error| {
         tracing::warn!(%error, "could not read or change the signing key");
         ApiError::Invalid("this computer could not read or save its signing key")
     })?;
-    Ok(Json(held.map_or_else(wire::Shared::default, |held| {
-        wire::Shared {
-            holds: held.key.protection().is_some(),
-            public: held.key.public().map(str::to_owned),
-            mode: held.mode,
-        }
-    })))
+    let shared = held.map_or_else(wire::Shared::default, |held| wire::Shared {
+        holds: held.key.protection().is_some(),
+        public: held.key.public().map(str::to_owned),
+        mode: held.mode,
+        signers: Vec::new(),
+    });
+    Ok(Json(wire::Shared { signers, ..shared }))
 }
 
 async fn requests(State(state): State<Shared>, device: Device) -> Result<Json<Requests>, ApiError> {

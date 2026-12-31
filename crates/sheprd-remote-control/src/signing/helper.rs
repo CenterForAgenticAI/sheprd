@@ -60,8 +60,16 @@ pub enum Error {
         "commits wait for the person's approval, and this chat runs an older Sheprd that cannot ask for it; ask the person to restart the chat"
     )]
     Outdated,
+    #[error(
+        "commits are signed on the person's phone, and none that signs is paired with this computer, or its Sheprd remote control is not running; no commit was made and your changes are still staged, so stop and ask the person"
+    )]
+    Phoneless,
     #[error("only commits and tags are signed on a paired device")]
     Refused,
+    #[error(
+        "nobody signed this on their phone in 10 minutes, so nothing was committed and your changes are still staged; stop and tell the person, who can have you commit again"
+    )]
+    Unanswered,
     #[error("the remote control daemon gave an answer of the wrong kind")]
     Unexpected,
     // keep-sorted end
@@ -164,17 +172,23 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
             fs::write(signature_file(buffer), "")?;
             return Ok(0);
         }
-        Agents::Elsewhere | Agents::Unset => {}
+        Agents::Phone | Agents::Elsewhere | Agents::Unset => {}
     }
+    let required = matches!(ours, Agents::Phone);
     let submission = Submission {
         object: STANDARD.encode(&object),
         folder: std::env::current_dir()?.to_string_lossy().into_owned(),
         repository: repository(),
         branch: git(&["symbolic-ref", "--quiet", "--short", "HEAD"]),
         chat: std::env::var(sheprd_chat_protocol::AGENT_CHAT_ENV).ok(),
+        required,
         proof: proof::collect(&signable).unwrap_or_default(),
     };
     let signature = match ask(submission)? {
+        // Never the person's own program, nor an unsigned commit: they chose
+        // to have none that their phone did not sign.
+        Asked::Nobody if required => return Err(Error::Phoneless),
+        Asked::Unsigned if required => return Err(Error::Unanswered),
         // The person chose the agents' key, which this computer has no safe
         // place for, over their own; a commit goes without a signature.
         Asked::Nobody if matches!(ours, Agents::Elsewhere) => {
@@ -222,6 +236,8 @@ enum Agents {
     Signed(String),
     /// The person wants to be asked, and nobody answered.
     Silence,
+    /// The person signs on their phone, so no computer has one.
+    Phone,
     /// There is one, but it is not kept here, or did not open.
     Elsewhere,
     Unset,
@@ -235,6 +251,9 @@ fn agents_key(object: &[u8], signable: &Signable<'_>) -> Result<Agents, Error> {
     let Ok(Some(held)) = store.held() else {
         return Ok(Agents::Unset);
     };
+    if held.mode.approval == Approval::Phone {
+        return Ok(Agents::Phone);
+    }
     match held.key {
         HeldKey::Removed { .. } => return Ok(Agents::Unset),
         HeldKey::Known { .. } => return Ok(Agents::Elsewhere),

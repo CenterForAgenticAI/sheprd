@@ -4,7 +4,8 @@
 /// A computer here may be any host of the fleet, whose record whatever runs
 /// there can edit. So what one says is shown, and passed on only when it has
 /// the others ask; a choice to stop asking goes no further than from the
-/// device the person made it on.
+/// device the person made it on. That the phone signs is only ever chosen here:
+/// it takes the shared key from every computer.
 struct SigningChoice: Codable, Equatable {
     /// The latest one known: made here, or heard from a computer.
     private(set) var mode = SigningMode()
@@ -23,30 +24,28 @@ struct SigningChoice: Codable, Equatable {
 
     /// Takes in what `device` said, and answers what to tell it, if anything.
     mutating func hear(_ theirs: SigningMode, from device: String, now: UInt64) -> SigningMode? {
-        // Not to ask, from the future: made up, or by a clock ahead whose
-        // time then comes. It never stands over a choice to ask.
-        let early = theirs.approval == .atOnce && theirs.updatedMs > now
+        // Less strict, from the future: made up, or by a clock ahead whose
+        // time then comes. It never stands over a stricter choice.
+        let early = theirs.updatedMs > now
         if let mine = owed[device] {
-            if mine.approval == .ask, early { return over(theirs) }
+            if theirs.approval < mine.approval, early { return mine.dated(as: theirs) }
             if mine.approval != theirs.approval, mine.latest(theirs) == mine { return mine }
             // It has the same, or a later one of its own.
             owed[device] = nil
         }
         mode = mode.made(by: now)
-        if mode.approval == .ask, theirs.approval == .atOnce {
-            if early { return over(theirs) }
+        if theirs.approval < mode.approval {
+            if early { return mode.dated(as: theirs) }
             if theirs.updatedMs < mode.updatedMs { return mode }
         }
+        // Another device had it set up; this one shows that, and passes
+        // nothing on.
+        if theirs.approval == .phone { return nil }
         // To ask, from the future: that computer asks, which harms nothing.
         // Taken as made now, it would beat the person's choice at each
         // answer, so it is followed once its time came.
         if theirs.updatedMs <= now { mode = mode.latest(theirs) }
         return nil
-    }
-
-    /// To ask, dated as `theirs`: of two made at once, that one stands.
-    private func over(_ theirs: SigningMode) -> SigningMode {
-        SigningMode(.ask, updatedMs: theirs.updatedMs)
     }
 
     /// `device` was told `told`. A choice made meanwhile is still owed.

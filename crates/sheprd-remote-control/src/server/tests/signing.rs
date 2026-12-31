@@ -29,6 +29,7 @@ use std::{
 };
 
 mod fallback;
+mod phone;
 
 const ARGS: &str = "SHEPRD_TEST_SIGN_ARGS";
 
