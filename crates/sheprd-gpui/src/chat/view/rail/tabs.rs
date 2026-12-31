@@ -34,6 +34,7 @@ impl SheprdWindow {
         chat: &ChatPane,
         visible_count: usize,
         team: &[Member<'_>],
+        on_context: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -43,14 +44,6 @@ impl SheprdWindow {
         let pane = chat.target.pane_id.clone();
         let board = self.render_chat_rail_board_chip(chat, team, cx);
         let pull = self.render_rail_description_chip(chat, cx);
-        // Without a chat left on it, the Board gives way to the Context, as
-        // the pull request does without one.
-        let on_context = match ui.front {
-            Front::Context => true,
-            Front::Board => board.is_none(),
-            Front::PullRequest => pull.is_none(),
-            Front::Blank | Front::Tab(_) => false,
-        };
         let context = self
             .rail_tab_chip("chat-rail-tab-context", on_context, cx)
             .child(fl!("chat-rail-context"))

@@ -39,6 +39,7 @@ const GAP: f32 = 6.;
 struct Groups<'a, 'b> {
     needs: Vec<&'b Member<'a>>,
     working: Vec<&'b Member<'a>>,
+    unknown: Vec<&'b Member<'a>>,
     over: Vec<&'b Member<'a>>,
 }
 
@@ -47,13 +48,19 @@ impl<'a, 'b> Groups<'a, 'b> {
         let mut groups = Self {
             needs: Vec::new(),
             working: Vec::new(),
+            unknown: Vec::new(),
             over: Vec::new(),
         };
         for member in team {
             match member.standing {
-                Standing::Asks | Standing::Failed | Standing::Ready | Standing::NotReady => {
+                Standing::Asks
+                | Standing::SignIn
+                | Standing::Failed
+                | Standing::Ready
+                | Standing::NotReady => {
                     groups.needs.push(member);
                 }
+                Standing::Unknown => groups.unknown.push(member),
                 Standing::Working => groups.working.push(member),
                 Standing::Done | Standing::Merged => groups.over.push(member),
             }
@@ -81,7 +88,7 @@ impl SheprdWindow {
             .count();
         let ink = if team
             .first()
-            .is_some_and(|first| first.standing == Standing::Asks)
+            .is_some_and(|first| matches!(first.standing, Standing::Asks | Standing::SignIn))
         {
             color(Standing::Asks, theme, self.chat_indicators(cx))
         } else {
@@ -140,6 +147,13 @@ impl SheprdWindow {
                 board = board.child(self.board_row(member, detailed, cx));
             }
         }
+        if !groups.unknown.is_empty() {
+            board = board
+                .child(self.board_section(fl!("chat-board-section-unknown"), groups.unknown.len()));
+            for member in &groups.unknown {
+                board = board.child(self.board_row(member, false, cx));
+            }
+        }
         if !groups.over.is_empty() {
             board = board.child(self.board_fold(chat, groups.over.len(), cx));
             if shown > 0. {
@@ -181,7 +195,6 @@ impl SheprdWindow {
             div().flex_1().h_full().rounded(px(BAR / 2.)).bg(rgb(ink))
         });
         let counts = team::counts(team)
-            .into_iter()
             .filter(|(standing, _)| *standing != Standing::Merged)
             .map(|(standing, words)| (color(standing, theme, indicators), words))
             .chain((over > 0).then(|| (theme.muted, fl!("chat-board-count-done", count = over))))
@@ -280,6 +293,9 @@ impl SheprdWindow {
         if let Some(live) = self.chat_standing_mark(member.standing, cx) {
             return slot.child(live.debug_selector(move || format!("chat-board-live-{pane}")));
         }
+        if member.standing == Standing::Unknown {
+            return slot;
+        }
         let path = match member.standing {
             Standing::Failed | Standing::NotReady => "icons/error.svg",
             _ => "icons/status-solid-done.svg",
@@ -291,6 +307,9 @@ impl SheprdWindow {
     /// How long `member`'s turn runs, or how long ago it ended, as the
     /// sidebar says it.
     fn board_time(member: &Member<'_>) -> Option<String> {
+        if !member.chat.session.live() {
+            return None;
+        }
         let transcript = member.chat.session.transcript();
         let now = crate::chat::now_ms();
         match transcript.turn {
@@ -316,10 +335,11 @@ impl SheprdWindow {
         let asks = member.standing == Standing::Asks;
         let over = matches!(member.standing, Standing::Done | Standing::Merged);
         // The section or the mark says it for the others.
-        let word = matches!(
-            member.standing,
-            Standing::Failed | Standing::Ready | Standing::NotReady
-        );
+        let word = match member.standing {
+            Standing::SignIn | Standing::Unknown => !detailed,
+            Standing::Failed | Standing::Ready | Standing::NotReady => true,
+            Standing::Asks | Standing::Working | Standing::Done | Standing::Merged => false,
+        };
         let pull = member
             .pull
             .as_ref()

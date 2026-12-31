@@ -300,6 +300,7 @@ fn the_board_gives_way_to_the_context_without_chats(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-context").is_some());
+    assert!(cx.debug_bounds("chat-rail-customize").is_some());
 }
 
 /// A chat that edited code and tested it, then opened `url`.

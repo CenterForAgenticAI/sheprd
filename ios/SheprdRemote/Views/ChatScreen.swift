@@ -19,7 +19,6 @@ struct ChatScreen: View {
     @State private var roleAfterSession = false
     @State private var showingPanel = false
     @State private var workerAfterPanel: Route?
-    @State private var openedWorker: Route?
     @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
@@ -34,6 +33,7 @@ struct ChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.windowRoutes) private var windowRoutes
     @Environment(\.routeOpener) private var routeOpener
 
     init(key: PaneKey, title: String) {
@@ -180,13 +180,10 @@ struct ChatScreen: View {
                 .presentationDetents([.medium, .large])
             }
         }
-        .navigationDestination(item: $openedWorker) { $0.screen.offStackPath() }
         .sheet(isPresented: $showingPanel, onDismiss: {
             guard let route = workerAfterPanel else { return }
             workerAfterPanel = nil
-            if let routeOpener { routeOpener.open(route) }
-            else if let stackPush { stackPush.push(route) }
-            else { openedWorker = route }
+            LibraryNavigation.open(route, window: windowRoutes, opener: routeOpener, stack: stackPush, model: model)
         }) {
             if let store {
                 AgentPanel(

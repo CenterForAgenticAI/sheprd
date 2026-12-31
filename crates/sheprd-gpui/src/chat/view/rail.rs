@@ -700,7 +700,8 @@ impl SheprdWindow {
 
         let now = motion::now();
         let moving = chat.rail_folds.moving(now) || chat.team.over.moving(now);
-        let topbar = self.render_chat_rail_topbar(chat, visible_count, &team, cx);
+        let topbar =
+            self.render_chat_rail_topbar(chat, visible_count, &team, tab_body.is_none(), cx);
         let tab_footer = self.render_rail_description_footer(chat, cx);
         let customize = (chat.rail_state.customize_open && tab_body.is_none())
             .then(|| self.render_chat_rail_customize(chat, cx));
