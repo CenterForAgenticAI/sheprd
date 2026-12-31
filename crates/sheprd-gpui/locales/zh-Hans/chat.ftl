@@ -33,6 +33,7 @@ chat-jump-to-end = 滚动到最新消息
 chat-jump-waiting = 下方有新内容
 chat-pinned-prompt = 跳转到此提示词
 chat-first-prompt = 首个提示词
+chat-first-prompt-automated = 自动触发
 chat-first-prompt-go = 跳转到首个提示词
 chat-first-prompt-copied = 已复制首个提示词
 chat-empty-starting-title = 正在启动智能体

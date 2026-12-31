@@ -253,7 +253,7 @@ fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
 }
 
 #[test]
-fn only_personal_prompts_get_ticks_and_numbers() {
+fn non_personal_prompts_after_the_first_are_hidden_while_the_first_stays() {
     let update = format!(
         "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
         sheprd_chat_protocol::Automatic::PullRequests.header()
@@ -270,14 +270,41 @@ fn only_personal_prompts_get_ticks_and_numbers() {
         let (rows, total) = rows(older.iter(), &entries[split..], None);
         assert_eq!((rows.len(), total), (2, 2));
         assert_eq!(rows[0].entry, EntryId(1));
+        assert!(rows[0].personal);
         assert_eq!((rows[1].entry, rows[1].number), (EntryId(4), 2));
+        assert!(rows[1].personal);
         assert_eq!(reading(&rows, 0, true), Some(&rows[1]));
     }
-    assert!(turns(&entries[1..3]).is_empty());
+    // When the conversation itself starts with an automated prompt, keep it at
+    // the top as a non-personal tick and keep personal numbering separate.
+    let (only_auto, total) = rows(std::iter::empty(), &entries[1..3], None);
+    assert_eq!((only_auto.len(), total), (1, 0));
+    assert_eq!(only_auto[0].entry, EntryId(2));
+    assert!(!only_auto[0].personal);
+    assert_eq!(only_auto[0].number, 0);
+
+    let (auto_then_me, total) = rows(std::iter::empty(), &entries[1..], None);
+    assert_eq!((auto_then_me.len(), total), (2, 1));
+    assert_eq!(
+        (
+            auto_then_me[0].entry,
+            auto_then_me[0].personal,
+            auto_then_me[0].number
+        ),
+        (EntryId(2), false, 0)
+    );
+    assert_eq!(
+        (
+            auto_then_me[1].entry,
+            auto_then_me[1].personal,
+            auto_then_me[1].number
+        ),
+        (EntryId(4), true, 1)
+    );
 }
 
 #[test]
-fn a_hidden_first_prompt_leaves_the_gap_before_personal_prompts() {
+fn a_non_personal_first_prompt_stays_above_the_gap_marker() {
     let first = OutlineTurn {
         id: EntryId(1),
         label: "guest".into(),
@@ -291,18 +318,25 @@ fn a_hidden_first_prompt_leaves_the_gap_before_personal_prompts() {
     });
     let (ticks, total) = rows([&first].into_iter(), &[user(20, "mine")], gap);
     assert_eq!(total, 6);
-    assert_eq!(ticks.len(), 2);
-    assert_eq!(ticks[0].entry, EntryId(2));
-    assert_eq!(ticks[0].hidden.unwrap().prompts, Some(5));
-    assert_eq!(ticks[1].number, 6);
-    assert_eq!(ticks[1].entry, EntryId(20));
+    assert_eq!(ticks.len(), 3);
+    assert_eq!(
+        (ticks[0].entry, ticks[0].personal, ticks[0].number),
+        (EntryId(1), false, 0)
+    );
+    assert_eq!(ticks[1].entry, EntryId(2));
+    assert_eq!(ticks[1].hidden.unwrap().prompts, Some(5));
+    assert_eq!(
+        (ticks[2].entry, ticks[2].personal, ticks[2].number),
+        (EntryId(20), true, 6)
+    );
     let (ticks, total) = rows([&first].into_iter(), &[], gap);
-    assert_eq!((ticks.len(), total), (1, 5));
-    assert!(ticks[0].hidden.is_some());
+    assert_eq!((ticks.len(), total), (2, 5));
+    assert_eq!((ticks[0].entry, ticks[0].personal), (EntryId(1), false));
+    assert!(ticks[1].hidden.is_some());
 }
 
 #[test]
-fn a_plain_parent_brief_stays_hidden_when_paged_back() {
+fn a_plain_parent_brief_stays_marked_non_personal_when_paged_back() {
     use crate::chat::outline::Outline;
     use sheprd_chat_protocol::{Brief, Transcript};
     let mut transcript = Transcript::new("Claude");
@@ -326,7 +360,14 @@ fn a_plain_parent_brief_stays_hidden_when_paged_back() {
         }
         let loaded = history.loaded(&transcript, &transcript.entries);
         let (ticks, total) = super::turns(loaded.iter(), &transcript.entries, None);
-        assert_eq!((ticks.len(), total), (1, 1));
-        assert_eq!(ticks[0].entry, EntryId(3));
+        assert_eq!((ticks.len(), total), (2, 1));
+        assert_eq!(
+            (ticks[0].entry, ticks[0].personal, ticks[0].number),
+            (EntryId(1), false, 0)
+        );
+        assert_eq!(
+            (ticks[1].entry, ticks[1].personal, ticks[1].number),
+            (EntryId(3), true, 1)
+        );
     }
 }
