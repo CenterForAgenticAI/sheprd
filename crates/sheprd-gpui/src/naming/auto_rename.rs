@@ -771,16 +771,11 @@ impl SheprdWindow {
                 scope,
                 workspace_id,
             } => {
-                if !Store::update(cx, |store| store.rename_kept(scope, workspace_id, label)) {
+                if !Store::update(cx, |store| store.title_kept(scope, workspace_id, label)) {
                     return Ok(());
                 }
-                // As the store keeps it, which may have cleaned it.
-                let kept = self.shown_space(key, cx).map(|shown| shown.label);
                 self.refresh_core_session(cx);
                 cx.notify();
-                if let Some(kept) = kept {
-                    self.note_agent_name(key, kept, cx);
-                }
             }
             SpaceKey::Herdr {
                 endpoint_id,

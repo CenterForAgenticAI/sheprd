@@ -48,6 +48,7 @@ impl AgentKind {
             return Some(match agent {
                 Agent::Claude => Self::Claude,
                 Agent::Codex => Self::Codex,
+                Agent::Omp => Self::Omp,
                 Agent::Opencode => Self::Opencode,
                 Agent::Pi => Self::Pi,
                 Agent::Copilot => Self::Copilot,
@@ -57,7 +58,6 @@ impl AgentKind {
             });
         }
         Some(match stem.to_ascii_lowercase().as_str() {
-            "omp" => Self::Omp,
             "devin" | "devin-cli" => Self::Devin,
             "droid" => Self::Droid,
             "mastracode" | "mastra-code" => Self::Mastracode,
