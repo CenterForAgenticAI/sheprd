@@ -42,4 +42,19 @@ final class SigningOnPhoneTests: XCTestCase {
         XCTAssertFalse(app.buttons["Make Key"].exists)
         keep("lower")
     }
+
+    /// A request swiped away can still be answered before it runs out.
+    @MainActor
+    func testARequestSwipedAwayOpensAgain() {
+        let app = launch("checked")
+        let sheet = app.staticTexts["Sign this commit?"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        let waiting = app.buttons["signing-waiting"]
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        keep("waiting")
+        waiting.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+    }
 }

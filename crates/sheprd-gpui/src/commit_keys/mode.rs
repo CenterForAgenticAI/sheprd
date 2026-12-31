@@ -1,6 +1,7 @@
 //! Whether each commit waits for the person, or for their phone to sign it:
-//! chosen here or on a phone, and passed on to every computer. The latest choice wins, but another computer
-//! alone may only have the rest ask more ([`Entry::tightens`]).
+//! chosen here or on a phone, and passed on to every computer. The latest
+//! choice wins, but another computer alone may only have the rest ask more
+//! ([`Entry::tightens`]).
 
 use super::*;
 use crate::control::protocol::signing::Approval;
@@ -76,7 +77,7 @@ impl CommitKeys {
         if (ours.latest(mode) == ours && !lingers) || this.unread {
             return;
         }
-        cx.update_global::<Self, _>(|this, _| {
+        let saving = cx.update_global::<Self, _>(|this, _| {
             // Shown at once; the disk follows.
             this.held
                 .get_or_insert(CommitKeyHeld {
@@ -85,30 +86,59 @@ impl CommitKeys {
                     mode,
                 })
                 .mode = ours.latest(mode);
+            std::mem::replace(&mut this.saving, true)
         });
-        let write = cx
-            .background_executor()
-            .spawn(async move { original.adopt(mode, now) });
+        // Whoever saves one already goes on until the latest is saved.
+        if !saving {
+            Self::save_mode(cx, original);
+        }
+    }
+
+    /// Saves the choice, and any made meanwhile, one after the other: an
+    /// earlier one that came last would count as the latest, and may take the
+    /// key with it.
+    fn save_mode(cx: &mut App, original: Arc<Original>) {
         cx.spawn(async move |cx| {
-            let answer = write.await;
-            cx.update(|cx| {
-                cx.update_global::<Self, _>(|this, _| match answer {
-                    // The key may have been made or removed as this began.
-                    Ok(held) => {
-                        if let Some(ours) = &mut this.held {
-                            ours.mode = ours.mode.latest(held.mode);
-                            if held.mode.approval == Approval::Phone {
-                                ours.key = held.key;
-                                ours.updated_ms = held.updated_ms;
-                            }
-                        }
-                    }
-                    Err(error) => this.error = Some(error.to_string()),
+            loop {
+                let mode = cx.update(|cx| cx.global::<Self>().mode());
+                let write = cx.background_executor().spawn({
+                    let original = original.clone();
+                    async move { original.adopt(mode, crate::chat::now_ms()) }
                 });
-                Self::ask_all(cx);
-            });
+                let answer = write.await;
+                let saved = cx.update(|cx| {
+                    cx.update_global::<Self, _>(|this, _| {
+                        this.saved(answer);
+                        this.saving = this.mode() != mode;
+                        !this.saving
+                    })
+                });
+                if saved {
+                    break;
+                }
+            }
+            cx.update(Self::ask_all);
         })
         .detach();
+    }
+
+    fn saved(&mut self, answer: Result<CommitKeyHeld, Error>) {
+        let held = match answer {
+            Ok(held) => held,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return;
+            }
+        };
+        // The key may have been made or removed as this began.
+        let Some(ours) = &mut self.held else {
+            return;
+        };
+        ours.mode = ours.mode.latest(held.mode);
+        if held.mode.approval == Approval::Phone {
+            ours.key = held.key;
+            ours.updated_ms = held.updated_ms;
+        }
     }
 
     /// Hears what a phone changed through this computer: the choice, or the

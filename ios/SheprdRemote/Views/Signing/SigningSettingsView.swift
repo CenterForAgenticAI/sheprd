@@ -34,6 +34,7 @@ struct SigningSettingsView: View {
             if let problem = store.problem {
                 Section { Text(verbatim: problem).foregroundStyle(Tokens.ToneInk.attention) }
             }
+            waiting
             choice
             if store.approval == .phone {
                 signers
@@ -78,6 +79,25 @@ struct SigningSettingsView: View {
                 Text("Commits then fail unless another device signs them, until you set this one up again or pick another choice. Commits it signed stay Verified.")
             } else {
                 Text("Commits it signed stay Verified.")
+            }
+        }
+    }
+
+    /// What waits for this device's signature, also after its sheet was
+    /// swiped away.
+    @ViewBuilder
+    private var waiting: some View {
+        if !model.signing.pending.isEmpty {
+            Section("Waiting") {
+                ForEach(model.signing.pending) { one in
+                    Button { model.signing.open(one.id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: one.object.subject).foregroundStyle(.primary)
+                            Text(verbatim: one.request.computer).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("signing-waiting")
+                }
             }
         }
     }

@@ -122,6 +122,8 @@ pub(crate) struct CommitKeys {
     hosts: Option<BTreeMap<String, (String, Option<ConnectTarget>)>>,
     links: HashMap<String, Link>,
     busy: Option<Busy>,
+    /// A choice of how commits are signed is on its way to the disk.
+    saving: bool,
     error: Option<String>,
 }
 
@@ -179,6 +181,7 @@ impl CommitKeys {
             hosts: None,
             links: HashMap::new(),
             busy: None,
+            saving: false,
             error: None,
         }
     }

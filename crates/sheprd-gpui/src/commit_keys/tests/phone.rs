@@ -120,3 +120,18 @@ fn another_computer_neither_starts_nor_ends_it(cx: &mut TestAppContext) {
         assert_eq!(approval(&fake, "me@two"), Some(Approval::Phone));
     }
 }
+
+/// Whichever write the system would have run first.
+#[gpui::test(iterations = 20)]
+fn of_two_quick_choices_the_later_one_is_saved(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    act(cx, |cx| {
+        CommitKeys::choose(cx, Approval::Phone);
+        CommitKeys::choose(cx, Approval::AtOnce);
+    });
+    assert_eq!(chosen(cx), Approval::AtOnce);
+    assert_eq!(approval(&fake, "app"), Some(Approval::AtOnce));
+    act(cx, CommitKeys::create);
+    assert!(fake.signs(HERE));
+}
