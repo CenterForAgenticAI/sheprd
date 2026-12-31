@@ -87,15 +87,19 @@ pub(super) async fn post(
     let estimate = tokio::task::spawn_blocking(estimate)
         .await
         .map_err(|_| Error::Stopped)??;
-    Ok(Json(chat::credit(&chat, &estimate, &request.draft).filter(
-        |credit| {
-            credit.basis != chat::Basis::Unsupported
-                && (credit.prompt.is_some()
-                    || credit.chat.is_some()
-                    || !credit.hour.is_empty()
-                    || credit.pace.is_some())
-        },
-    )))
+    Ok(Json(
+        chat::credit(&chat, &estimate, &request.draft).filter(has_usage),
+    ))
+}
+
+fn has_usage(credit: &ChatCredit) -> bool {
+    credit.basis != chat::Basis::Unsupported
+        && (credit.prompt.is_some()
+            || credit.chat.is_some()
+            || !credit.hour.is_empty()
+            || credit.pace.is_some()
+            // A plan may cover earlier hours but lack a read anchoring the last hour.
+            || credit.day.as_ref().is_some_and(|day| day.hours.iter().any(|hour| hour.used > 0.)))
 }
 
 /// The chat's settings, session, and state as the credit takes them.
@@ -155,3 +159,6 @@ fn learn() -> Result<Estimate, Error> {
         now,
     )?)
 }
+
+#[cfg(test)]
+mod tests;

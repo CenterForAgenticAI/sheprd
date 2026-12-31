@@ -147,6 +147,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (OpenMachine, &[]),
         (NewMachine, &[]),
         (RemotePair, &[]),
+        (PairComputer, &[]),
         (ToggleFullScreen, &["ctrl-cmd-f"]),
         (CycleWindows, &["cmd-`"]),
         (CloseWindow, &["cmd-alt-shift-w"]),

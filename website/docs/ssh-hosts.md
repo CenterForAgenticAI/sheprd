@@ -63,12 +63,13 @@ Accepting the setup opens a new workspace on your local Herdr and runs the setup
 
 ## Another computer running Sheprd, on another network
 
-Two computers that both run Sheprd, with no network path between them (no shared Wi-Fi, no Tailscale, no public address), can still reach each other through a [relay](relays.md). The computer you add must have remote control on and listen on a relay; yours only dials it. Pairing is the one step that needs a trusted way in, and there are two:
+You can pair two computers sitting next to each other even if they use different Wi-Fi networks. Bluetooth finds the other computer. A [relay](relays.md) carries the connection over the internet. The computer you add needs SSH listening on port 22 (**Remote Login** on macOS). Windows can connect to another computer but cannot be added this way.
 
-- **Bluetooth, when the two are side by side.** On the computer to add, open **Remote control > Pair device**. On yours, open **Add Device… > Nearby Sheprd**, and pick the computer from the list.
-- **A pairing link, from anywhere.** On the computer to add, open **Remote control > Pair device** and choose **Copy link**. Send the link to yourself, then paste it on your computer in **Add Device… > Nearby Sheprd** and choose **Pair**. From a script, `sheprd remote add-link < link.txt` fills in that field; you still choose **Pair**.
+1. On the computer you want to add, click the **phone icon** at the top right. If a menu opens, choose **Pair device…**. Leave the window open. On a fresh install this turns on remote control and Sheprd’s public relays. If you already chose your relay settings, make sure at least one relay is listening.
+2. On your computer, click the **computer icon** next to the phone. Click the name shown on the other screen. You can also open the list with **Pair with Another Computer** in the command palette or `sheprd run pair_computer`.
+3. Compare the six digits on both screens. If they match, choose **Allow** on the computer you’re adding. Sheprd checks Herdr through the relay and saves the computer as a device. If either computer is in a fleet, you can also bring the other into it.
 
-Either way, both screens then show the same six-digit code. Check that they match and choose **Allow** on the computer you are adding. Sheprd then checks Herdr there through the relay and saves it as a device. If either computer is in a fleet, the page also offers to bring the other into it.
+**Out of Bluetooth range?** Choose **Copy link** under the QR code on the computer you want to add. Send the link to yourself privately. On your computer, click the **computer icon**, paste the link and choose **Pair**. Compare the codes and approve as above. From a script, `sheprd remote add-link < link.txt` fills in the field for you.
 
 ### How safe a pairing link is
 

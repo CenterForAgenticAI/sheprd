@@ -139,6 +139,7 @@ impl Store {
                 id: space.id.clone(),
                 label: kept::clean_label(&space.label),
                 scope: scope.as_str().to_owned(),
+                titled: false,
             })
             .filter(SavedWorkspace::valid)
             .collect();

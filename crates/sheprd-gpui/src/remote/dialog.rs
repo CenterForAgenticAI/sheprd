@@ -87,12 +87,10 @@ pub(crate) struct PairingDialog {
     /// advertising this computer for pairing.
     _nearby: Option<NearbyAdvert>,
     _task: Option<Task<()>>,
-    /// Whether to use Sheprd's relays, asked before the first QR while
-    /// `[remote] relays` is unset (`relays`).
-    relays: relays::RelayAsk,
+    setup: relays::Setup,
     _relays_task: Option<Task<()>>,
     #[cfg(test)]
-    pub(crate) saved_relays: Vec<Vec<crate::config::remote::Relay>>,
+    saved_setup: Vec<crate::config::preferences::Preference>,
 }
 
 impl PairingDialog {
@@ -123,10 +121,11 @@ impl Drop for PairingDialog {
 /// in, which follows the app's.
 pub(crate) struct PairingWindow {
     dialog: PairingDialog,
+    /// Show the same name the other computer discovers over Bluetooth.
+    advertised_name: String,
     config: Config,
     theme: Theme,
-    /// The window it was opened from, which saves the relay answer and
-    /// opens Settings; the pairing goes on without it.
+    /// The window that opens Settings. Pairing goes on without it.
     owner: WeakEntity<SheprdWindow>,
     focus: FocusHandle,
     /// The affirmative button F6 focuses (`explicit_confirmation`).
@@ -134,23 +133,34 @@ pub(crate) struct PairingWindow {
     _appearance: Subscription,
 }
 
+/// A command may present the dialog, but only a desktop gesture can
+/// enable remote control and public relays without another prompt.
+enum Start {
+    Desktop,
+    Command(Option<String>),
+}
+
 impl SheprdWindow {
     /// Opens the pairing window, or brings the open one forward.
     pub(crate) fn open_remote_pairing(&mut self, cx: &mut Context<Self>) {
-        self.open_remote_pairing_at(None, cx);
+        self.open_pairing_window(Start::Desktop, cx);
     }
 
-    /// [`Self::open_remote_pairing`], preferring `address` for the QR.
+    /// The CLI may prefer an address for the QR.
     pub(crate) fn open_remote_pairing_at(
         &mut self,
         address: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.open_pairing_window(Start::Command(address), cx);
+    }
+
+    fn open_pairing_window(&mut self, start: Start, cx: &mut Context<Self>) {
         let owner = cx.entity().downgrade();
         let appearance = (self.config.clone(), self.theme.clone());
         // Opening a window while this one updates: once the update is done.
         cx.defer(move |cx| {
-            crate::opening::settled(move |cx| open(owner, appearance, address, cx), cx);
+            crate::opening::settled(move |cx| open(owner, appearance, start, cx), cx);
         });
     }
 }
@@ -158,12 +168,25 @@ impl SheprdWindow {
 fn open(
     owner: WeakEntity<SheprdWindow>,
     (config, theme): (Config, Theme),
-    address: Option<String>,
+    start: Start,
     cx: &mut App,
 ) {
     if let Some(handle) = cx.default_global::<PairingWindowHandle>().0
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |view, window, cx| {
+                // A script may have opened the window before the user clicked
+                // Pair device. Only a desktop gesture can take over setup.
+                // Leave pending starts, offers and approvals alone.
+                if matches!(start, Start::Desktop)
+                    && (matches!(view.dialog.pairing.phase(), Phase::Off)
+                        || view.dialog.setup == relays::Setup::Asking)
+                {
+                    view.config.remote = config.remote.clone();
+                    view.dialog.pairing = Pairing::new(true);
+                    view.prepare_pairing(true, cx);
+                }
+                window.activate_window();
+            })
             .is_ok()
     {
         return;
@@ -177,7 +200,7 @@ fn open(
         ),
         move |window, cx| {
             crate::taskbar::mark(window, cx);
-            cx.new(|cx| PairingWindow::new(owner, config, theme, address, window, cx))
+            cx.new(|cx| PairingWindow::new(owner, config, theme, start, window, cx))
         },
         |opened, cx| match opened {
             Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
@@ -196,29 +219,24 @@ pub(crate) fn is_open(cx: &mut App) -> bool {
 }
 
 impl PairingWindow {
-    pub(crate) fn new(
+    fn new(
         owner: WeakEntity<SheprdWindow>,
         config: Config,
         theme: Theme,
-        address: Option<String>,
+        start: Start,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let client = Supervisor::client(cx);
-        let pairing = match (&client, config.remote.enabled) {
-            (_, false) => Pairing::new(false),
-            (Some(_), true) => Pairing::new(true),
-            (None, true) => Pairing::failed(fl!("remote-pair-unavailable-here")),
+        let (desktop, address) = match start {
+            Start::Desktop => (true, None),
+            Start::Command(address) => (false, address),
         };
-        let ask = relays::RelayAsk::when(
-            config.remote.relays_undecided(),
-            client.is_some() && config.remote.enabled,
-        );
-        // Asking first: the QR waits for the answer.
-        let task = client
-            .clone()
-            .filter(|_| config.remote.enabled && ask == relays::RelayAsk::Settled)
-            .map(|client| Self::drive_pairing(client, cx));
+        let pairing = if client.is_none() {
+            Pairing::failed(fl!("remote-pair-unavailable-here"))
+        } else {
+            Pairing::new(desktop || config.remote.enabled)
+        };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Theme and font changes reach every window through this global.
@@ -229,7 +247,8 @@ impl PairingWindow {
                 cx.notify();
             }
         });
-        Self {
+        let mut view = Self {
+            advertised_name: crate::notifications::safe_text(&nearby::host_name(), 64),
             dialog: PairingDialog {
                 pairing: pairing.with_address(address),
                 hosts: hosts::choices(Supervisor::hosts(cx)),
@@ -241,11 +260,11 @@ impl PairingWindow {
                 _addresses_task: None,
                 _lease: Supervisor::lease(cx),
                 _nearby: None,
-                _task: task,
-                relays: ask,
+                _task: None,
+                setup: relays::Setup::Ready,
                 _relays_task: None,
                 #[cfg(test)]
-                saved_relays: Vec::new(),
+                saved_setup: Vec::new(),
             },
             config,
             theme,
@@ -253,7 +272,11 @@ impl PairingWindow {
             focus,
             confirm_focus: cx.focus_handle(),
             _appearance: appearance,
+        };
+        if matches!(view.dialog.pairing.phase(), Phase::Requesting) {
+            view.prepare_pairing(desktop, cx);
         }
+        view
     }
 
     /// Sends what the pairing asks for, one request at a time, until the
@@ -303,7 +326,8 @@ impl PairingWindow {
                     match dialog.pairing.phase() {
                         Phase::Showing { offer, .. } if dialog._nearby.is_none() => {
                             let offer = (offer.fingerprint.clone(), offer.url.clone());
-                            dialog._nearby = Self::advertise_nearby(offer, cx);
+                            dialog._nearby =
+                                Self::advertise_nearby(&view.advertised_name, offer, cx);
                         }
                         Phase::Showing { .. } | Phase::Claimed { .. } => {}
                         _ => dialog._nearby = None,
@@ -328,10 +352,11 @@ impl PairingWindow {
     /// phone's frame to the daemon. Nothing starts when the helper is not
     /// beside the executable.
     fn advertise_nearby(
+        name: &str,
         (fingerprint, url): (String, String),
         cx: &mut Context<Self>,
     ) -> Option<NearbyAdvert> {
-        let line = nearby::advertise(&nearby::host_name(), &fingerprint, nearby::port(&url));
+        let line = nearby::advertise(name, &fingerprint, nearby::port(&url));
         nearby::Station::advertise_pairing(cx, line)
     }
 
@@ -356,6 +381,9 @@ impl PairingWindow {
 
     fn restart_pairing(&mut self, cx: &mut Context<Self>) {
         self.dialog.pairing.restart();
+        if let relays::Setup::Failed(choice) = self.dialog.setup {
+            self.apply_setup(choice, cx);
+        }
         cx.notify();
     }
 
@@ -393,11 +421,13 @@ impl PairingWindow {
         if key == "enter" {
             cx.stop_propagation();
             window.prevent_default();
-            match self.dialog.relays {
-                relays::RelayAsk::Asking | relays::RelayAsk::Enabling => {}
-                relays::RelayAsk::Settled => match self.dialog.pairing.phase() {
+            match self.dialog.setup {
+                relays::Setup::Asking | relays::Setup::Starting => {}
+                relays::Setup::Failed(_) => self.restart_pairing(cx),
+                relays::Setup::Ready => match self.dialog.pairing.phase() {
                     Phase::Off => self.open_settings(window, cx),
                     Phase::Approved { .. } | Phase::Denied => window.remove_window(),
+                    Phase::Failed { .. } if self.dialog.client.is_none() => window.remove_window(),
                     Phase::Expired { .. } | Phase::Failed { .. } => self.restart_pairing(cx),
                     Phase::Showing {
                         nearby_code: None, ..
@@ -418,7 +448,7 @@ impl PairingWindow {
         if key == "a" {
             cx.stop_propagation();
             window.prevent_default();
-            if !event.is_held && matches!(self.dialog.relays, relays::RelayAsk::Settled) {
+            if !event.is_held {
                 cx.open_url(MobileApp::Android.url());
             }
             return;
@@ -479,7 +509,7 @@ impl PairingWindow {
     fn render_pairing(&self, cx: &mut Context<Self>) -> Div {
         let dialog = &self.dialog;
         let body = match dialog.pairing.phase() {
-            _ if let Some(question) = self.pairing_relays(cx) => question,
+            _ if let Some(setup) = self.pairing_setup(cx) => setup,
             Phase::Off => self.pairing_message(
                 &fl!("remote-pair-off"),
                 &fl!("remote-pair-off-detail"),
@@ -545,11 +575,19 @@ impl PairingWindow {
             Phase::Failed { message } => self.pairing_message(
                 &fl!("remote-pair-failed"),
                 &crate::notifications::safe_text(message, 300),
-                Some((
-                    "remote-pair-retry",
-                    fl!("remote-pair-try-again"),
-                    body::Action::Restart,
-                )),
+                Some(if dialog.client.is_some() {
+                    (
+                        "remote-pair-retry",
+                        fl!("remote-pair-try-again"),
+                        body::Action::Restart,
+                    )
+                } else {
+                    (
+                        "remote-pair-close",
+                        fl!("remote-pair-close"),
+                        body::Action::Close,
+                    )
+                }),
                 cx,
             ),
         };

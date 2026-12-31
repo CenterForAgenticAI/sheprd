@@ -2,9 +2,6 @@ package org.sheprd.model
 
 /** Which chats list under the chat whose agent runs them, by the rules of iOS's `AgentNesting`. */
 object AgentNesting {
-    /** The most workers listed under their caller before the rest fold into a line of their own. */
-    const val SHOWN = 3
-
     /**
      * The pane each managed chat of [rows] lists under. The rows are one
      * computer's, those a list shows: a chat whose caller is not among them

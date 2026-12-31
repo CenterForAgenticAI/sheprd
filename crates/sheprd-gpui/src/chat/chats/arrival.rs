@@ -95,6 +95,12 @@ impl Arrival {
 }
 
 impl ChatPane {
+    /// Counts as connected, or not, without a program to connect to.
+    #[cfg(test)]
+    pub(crate) fn connected_for_test(&mut self, connected: bool) {
+        self.preview = connected;
+    }
+
     /// Whether this chat's first transcript is still on its way.
     /// Visual only: input stays with the original pane until `available`.
     /// Local `herdr-acp` chats wait out [`LOCAL_LOADING_GRACE`] so instant

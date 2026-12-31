@@ -50,6 +50,30 @@ impl<Tz: TimeZone> Clock<Tz> {
         }
     }
 
+    /// `17:05:09` today, or `Yesterday 17:05:09`.
+    pub fn precise(&self, ms: u64, now_ms: u64) -> String {
+        let (minute, second) = (self.moment(ms, now_ms), self.at(ms).second());
+        match [" AM", " PM"]
+            .into_iter()
+            .find_map(|half| Some((minute.strip_suffix(half)?, half)))
+        {
+            Some((time, half)) => format!("{time}:{second:02}{half}"),
+            None => format!("{minute}:{second:02}"),
+        }
+    }
+
+    /// `Today`, `Yesterday`, or `3 Dec`.
+    pub fn day(&self, ms: u64, now_ms: u64) -> String {
+        let (day, today) = (self.at(ms).date_naive(), self.at(now_ms).date_naive());
+        if day == today {
+            "Today".to_owned()
+        } else if today.pred_opt() == Some(day) {
+            "Yesterday".to_owned()
+        } else {
+            day.format("%-d %b").to_string()
+        }
+    }
+
     /// Midnight at the start of the day `ms` falls in. Where the clocks change
     /// at midnight, the first moment of that day.
     pub fn day_start(&self, ms: u64) -> u64 {
@@ -130,6 +154,8 @@ mod tests {
         assert_eq!(clock(false).time(at(21, 17, 5)), "17:05");
         assert_eq!(clock(true).time(at(21, 17, 5)), "5:05 PM");
         assert_eq!(clock(true).time(at(21, 0, 30)), "12:30 AM");
+        let now = at(21, 18, 0);
+        assert_eq!(clock(true).precise(at(21, 17, 5), now), "5:05:09 PM");
     }
 
     #[test]
@@ -146,5 +172,9 @@ mod tests {
         assert_eq!(clock.moment(at(21, 8, 0), now), "8:00");
         assert_eq!(clock.moment(at(20, 8, 0), now), "Yesterday 8:00");
         assert_eq!(clock.moment(at(3, 8, 0), now), "3 Dec 8:00");
+        assert_eq!(clock.day(at(21, 8, 0), now), "Today");
+        assert_eq!(clock.day(at(20, 8, 0), now), "Yesterday");
+        assert_eq!(clock.day(at(3, 8, 0), now), "3 Dec");
+        assert_eq!(clock.precise(at(20, 17, 5), now), "Yesterday 17:05:09");
     }
 }

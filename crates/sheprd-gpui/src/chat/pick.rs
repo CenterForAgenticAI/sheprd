@@ -8,9 +8,18 @@
 
 use std::time::SystemTime;
 
+use super::Chats;
 use crate::{SheprdWindow, i18n::fl, usage};
+use moonkit_agents::{Selection, select_agent};
 use sheprd_chat_protocol::Agent;
 use sheprd_usage::pick::{Pick, Room, pick};
+
+impl Chats {
+    /// Resolve the last choice on this host without applying usage suggestions.
+    pub(crate) fn default_agent(&self, agents: &[Agent]) -> Option<Agent> {
+        select_agent(self.last_started, agents.iter().copied()).map(Selection::agent)
+    }
+}
 
 impl SheprdWindow {
     /// How much room each of `agents` has on the selected host, from the
@@ -78,17 +87,13 @@ impl SheprdWindow {
         agents: &[Agent],
         now: SystemTime,
     ) -> Option<Pick<Agent>> {
-        let preferred = self.chats.last_started;
         if !self.config.chat.usage_suggestions {
-            let chosen = preferred
-                .filter(|agent| agents.contains(agent))
-                .or_else(|| agents.first().copied())?;
             return Some(Pick {
-                chosen,
+                chosen: self.chats.default_agent(agents)?,
                 instead_of: None,
             });
         }
-        pick(&self.chat_agent_rooms(agents, now), preferred)
+        pick(&self.chat_agent_rooms(agents, now), self.chats.last_started)
     }
 }
 
