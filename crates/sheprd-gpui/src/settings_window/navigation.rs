@@ -545,7 +545,7 @@ impl SettingsWindow {
     ) {
         if !self.offers(section) {
             // The page is about this computer.
-            return self.request_place(Place::Here, section, window, cx);
+            return self.request_place(Place::Here, section, false, window, cx);
         }
         let previous = self.section;
         if self.switch_section(section, window, cx) && previous != section {

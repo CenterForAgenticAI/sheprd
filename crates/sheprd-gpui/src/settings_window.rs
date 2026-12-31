@@ -109,7 +109,7 @@ struct SettingsWindow {
     /// The places the open list after the tabs has, in its order.
     places_listed: Vec<Place>,
     /// What to show instead of closing, once `closing` has saved.
-    next: Option<(Place, Section)>,
+    next: Option<host::NextPlace>,
     _guidance: Option<Subscription>,
     config: Config,
     /// The config as the last successful load read it, which sidebar saves
@@ -617,10 +617,15 @@ impl SettingsWindow {
             && let Some(handle) = self.closing.take()
         {
             let source = self.source.clone();
-            let next = self.next.take();
+            let next = self.next.take().map(|next| {
+                let search = next.keep_search.then(|| self.search_state(cx));
+                (next.place, next.section, search)
+            });
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| match next {
-                    Some((place, section)) => open::show(source, place, section, window, cx),
+                    Some((place, section, search)) => {
+                        open::show(source, place, section, search, window, cx)
+                    }
                     None => window.remove_window(),
                 });
             });
