@@ -134,6 +134,9 @@ settings-remote-relay-linked = Добавить приватный relay по с
 settings-remote-relay-linked-note = { $relay }. Его токен прослушивания пришёл вместе со ссылкой; Sheprd хранит его на этом компьютере. Добавляйте его только если вы развернули этот relay или доверяете тому, кто прислал ссылку.
 settings-remote-relay-linked-dismiss = Закрыть
 
+settings-remote-lan-blocked = Брандмауэр может блокировать локальные подключения к TCP-порту { $port }
+settings-remote-lan-note = Разрешить устройствам в сети { $subnet } подключаться напрямую до перезагрузки брандмауэра NixOS. Требуются права администратора.
+settings-remote-lan-allow = Разрешить доступ по LAN
 settings-remote-firewalld = Правило межсетевого экрана нужно изменить
 settings-remote-firewalld-declined = Вы решили не одобрять изменение межсетевого экрана. Повторите, чтобы вас спросили снова.
 settings-remote-firewalld-applying = Изменение правила межсетевого экрана для удалённого управления…

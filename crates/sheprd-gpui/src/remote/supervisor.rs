@@ -147,6 +147,7 @@ pub(crate) struct Supervisor {
     failure: Option<Arc<crate::Error>>,
     /// Whether a firewalld apply is running now.
     firewall_applying: bool,
+    firewall_checked: Option<Instant>,
     /// Why the firewalld port is not open, until the next service change.
     firewall_notice: Option<Notice>,
     /// The change waiting for the person's approval in its dialog.
@@ -232,6 +233,7 @@ impl Default for Supervisor {
             displays_sent: None,
             failure: None,
             firewall_applying: false,
+            firewall_checked: None,
             firewall_notice: None,
             firewall_pending: None,
             firewall_planned: false,
@@ -471,6 +473,7 @@ impl Supervisor {
             Self::start_restart(cx, true);
             return;
         }
+        Self::refresh_lan_firewall(cx);
         Self::poll_changes(cx);
         Self::poll_github_leases(cx);
         Self::poll_voice(cx);

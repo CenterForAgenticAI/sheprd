@@ -15,6 +15,9 @@ settings-remote-retry = 再試行
 # macOS firewall is on.
 settings-remote-firewall = このビルドが変わるとスマートフォンがブロックされます
 settings-remote-firewall-note = macOS のファイアウォールがオンで、このデーモンのビルドは Developer ID で署名されていないため、macOS はこのビルドだけを許可します。再ビルドすると、次に Mac またはデーモンを再起動したとき、このコンピュータで誰かが「許可」をクリックするまでスマートフォンがブロックされます。許可を維持するには、署名済みのリリース版でリモートコントロールを実行してください。
+settings-remote-lan-blocked = ファイアウォールが TCP ポート { $port } へのローカル接続を遮断している可能性があります
+settings-remote-lan-note = NixOS ファイアウォールが再読み込みされるまで、{ $subnet } のデバイスからの直接接続を許可します。管理者の承認が必要です。
+settings-remote-lan-allow = LAN 接続を許可
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = ファイアウォールルールの変更が必要です

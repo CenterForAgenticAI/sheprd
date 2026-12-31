@@ -4,15 +4,21 @@
 //! this is everything around the confirmation, so the system password dialog
 //! never arrives unannounced.
 
-use super::Supervisor;
+use crate::remote::Supervisor;
 use crate::{
     config::RemoteConfig,
     i18n::fl,
     remote::firewall_dialog::{FirewallDialog, FirewallDialogHandle},
 };
 use gpui::{App, AppContext};
-use sheprd_remote_control::app::firewalld::{Change, Error, Plan};
-use std::sync::Arc;
+use sheprd_remote_control::app::firewalld::{
+    Change, Error, Plan,
+    nixos::{self, LanRule},
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// The change a service change's plan left for the person's approval, and
 /// the settings it was planned for: the dialog takes the change's words,
@@ -33,6 +39,7 @@ pub(crate) enum Notice {
     Failed(Arc<Error>),
     /// The person chose Not now, or closed the dialog before answering.
     Declined,
+    Blocked(LanRule, Option<Arc<Error>>),
 }
 
 impl Supervisor {
@@ -49,6 +56,7 @@ impl Supervisor {
         config: &RemoteConfig,
         plan: Result<Plan, Error>,
     ) {
+        self.firewall_checked = Some(Instant::now());
         let starting = !self.firewall_planned;
         self.firewall_planned = true;
         match plan {
@@ -67,6 +75,10 @@ impl Supervisor {
                     change,
                 });
                 self.firewall_notice = None;
+            }
+            Ok(Plan::Blocked(rule)) => {
+                self.firewall_pending = None;
+                self.firewall_notice = Some(Notice::Blocked(rule, None));
             }
             Ok(other) => {
                 tracing::debug!(?other, "firewalld needs no change for remote control");
@@ -209,11 +221,122 @@ impl Supervisor {
         cx.refresh_windows();
     }
 
+    /// The LAN or the firewall may change without any change in Settings.
+    /// Keep this check separate from service reconciliation and never raise
+    /// an approval dialog from a background refresh.
+    pub(super) fn refresh_lan_firewall(cx: &mut App) {
+        if !cfg!(target_os = "linux") || cfg!(test) {
+            return;
+        }
+        let supervisor = cx.global_mut::<Self>();
+        let interval = if supervisor.watchers.get() > 0 {
+            15
+        } else {
+            120
+        };
+        if supervisor.firewall_applying
+            || supervisor.reconciling
+            || !matches!(supervisor.health, crate::remote::Health::Running(_))
+            || supervisor
+                .firewall_checked
+                .is_some_and(|last| last.elapsed() < Duration::from_secs(interval))
+        {
+            return;
+        }
+        let checked = Instant::now();
+        supervisor.firewall_checked = Some(checked);
+        let config = supervisor.config.clone();
+        let task = cx.background_executor().spawn(async move {
+            let rule = crate::remote::state_dir()
+                .ok()
+                .and_then(|state| nixos::blocked(&state, &config));
+            (config, rule)
+        });
+        cx.spawn(async move |cx| {
+            let (config, rule) = task.await;
+            cx.update(|cx| {
+                let supervisor = cx.global_mut::<Self>();
+                if supervisor.firewall_checked != Some(checked)
+                    || supervisor.config != config
+                    || supervisor.firewall_applying
+                    || supervisor.reconciling
+                    || supervisor.quitting
+                {
+                    return;
+                }
+                match (&supervisor.firewall_notice, rule) {
+                    (Some(Notice::Blocked(current, _)), Some(next)) if *current == next => return,
+                    (Some(Notice::Blocked(..)), None) => supervisor.firewall_notice = None,
+                    (None | Some(Notice::Blocked(..)), Some(next)) => {
+                        supervisor.firewall_notice = Some(Notice::Blocked(next, None))
+                    }
+                    _ => return,
+                }
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+
+    /// Settings shows the exact port and subnet being approved. Do not
+    /// substitute a new network if the host moved between render and click.
+    pub(crate) fn allow_lan(rule: LanRule, cx: &mut App) {
+        let supervisor = cx.global_mut::<Self>();
+        if supervisor.quitting
+            || supervisor.reconciling
+            || supervisor.firewall_applying
+            || !matches!(supervisor.firewall_notice, Some(Notice::Blocked(current, _)) if current == rule)
+            || !supervisor.config.enabled
+            || supervisor.config.port != rule.port()
+        {
+            return;
+        }
+        supervisor.firewall_checked = None;
+        let planned = supervisor.config.clone();
+        supervisor.firewall_applying = true;
+        supervisor.firewall_notice = None;
+        let config = planned.clone();
+        let task = cx.background_executor().spawn(async move {
+            let state = crate::remote::state_dir().map_err(|error| Error::Failed {
+                program: env!("CARGO_PKG_NAME"),
+                message: error.to_string(),
+            })?;
+            nixos::allow(&state, &config, rule)
+        });
+        let waiting = cx.spawn(async move |cx| {
+            let result = task.await;
+            cx.update(|cx| Self::finish_change(result, &planned, Some(rule), cx));
+        });
+        cx.global_mut::<Self>().firewall_task = Some(waiting);
+        cx.refresh_windows();
+    }
+
+    pub(crate) fn firewall_warning(cx: &App) -> Option<String> {
+        match Self::firewall_notice(cx) {
+            Some(Notice::Blocked(rule, _)) => Some(fl!(
+                "settings-remote-lan-blocked",
+                port = rule.port().to_string()
+            )),
+            Some(_) => Some(fl!("settings-remote-firewalld")),
+            None if Self::approval_per_build(cx) => Some(fl!("remote-menu-firewall")),
+            None => None,
+        }
+    }
+
     /// The approved change finished: record how it went, and give any plan
     /// that arrived while it ran its dialog, not the next service change.
     pub(super) fn firewall_apply_finished(
         result: Result<(), Error>,
         planned: &RemoteConfig,
+        cx: &mut App,
+    ) {
+        Self::finish_change(result, planned, None, cx);
+    }
+
+    fn finish_change(
+        result: Result<(), Error>,
+        planned: &RemoteConfig,
+        rule: Option<LanRule>,
         cx: &mut App,
     ) {
         let supervisor = cx.global_mut::<Self>();
@@ -234,12 +357,16 @@ impl Supervisor {
             Ok(()) => {
                 // What ran, and whether the port is open now, is the apply's
                 // own to say: a re-plan can find nothing to do.
-                tracing::info!("The firewalld change finished");
+                tracing::info!("The firewall change finished");
                 supervisor.firewall_notice = None;
             }
             Err(error) => {
-                tracing::warn!(%error, "Cannot change firewalld for remote control");
-                supervisor.firewall_notice = Some(Notice::Failed(Arc::new(error)));
+                tracing::warn!(%error, "Cannot change the firewall for remote control");
+                let error = Arc::new(error);
+                supervisor.firewall_notice = Some(match rule {
+                    Some(rule) => Notice::Blocked(rule, Some(error)),
+                    None => Notice::Failed(error),
+                });
             }
         }
         Self::settle_firewall_dialog(cx);

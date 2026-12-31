@@ -12,6 +12,9 @@ settings-remote-revoke-failed = 기기 권한을 취소하지 못했습니다: {
 settings-remote-retry = 다시 시도
 settings-remote-firewall = 이 빌드가 바뀌면 휴대폰 연결이 막힙니다
 settings-remote-firewall-note = macOS 방화벽이 켜져 있고, 이 데몬 빌드는 Developer ID로 서명되지 않아서 macOS가 정확히 이 빌드만 승인합니다. 다시 빌드한 뒤 Mac이나 데몬을 다시 시작하면, 누군가 이 컴퓨터에서 허용을 클릭할 때까지 휴대폰 연결이 막힙니다. 승인을 유지하려면 서명된 릴리스로 원격 제어를 실행하세요.
+settings-remote-lan-blocked = 방화벽이 TCP 포트 { $port }의 로컬 연결을 차단할 수 있습니다
+settings-remote-lan-note = NixOS 방화벽을 다시 불러올 때까지 { $subnet }의 기기가 직접 연결하도록 허용합니다. 관리자 승인이 필요합니다.
+settings-remote-lan-allow = LAN 접근 허용
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = 방화벽 규칙을 변경해야 합니다

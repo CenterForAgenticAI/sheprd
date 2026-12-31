@@ -125,6 +125,12 @@ pub(super) fn serve(
         ));
     };
     let task = match op {
+        RemoteOp::Firewall => {
+            return incoming.respond(Response::done(
+                Supervisor::firewall_warning(cx)
+                    .unwrap_or_else(|| "No firewall warning reported".to_owned()),
+            ));
+        }
         RemoteOp::Status if !enabled => {
             return incoming.respond(Response::Remote {
                 reply: Reply::Status {

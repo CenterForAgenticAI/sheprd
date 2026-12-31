@@ -391,9 +391,32 @@ impl SettingsWindow {
                 ))
             })
             .when(firewall_notice.is_some(), |card| {
+                let mut action = fl!("settings-remote-retry");
+                let mut lan = None;
                 // A failed change says what firewalld answered; a declined
                 // one says what is missing and how to ask again.
                 let row = match firewall_notice.as_ref() {
+                    Some(Notice::Blocked(rule, error)) => {
+                        action = fl!("settings-remote-lan-allow");
+                        lan = Some(*rule);
+                        let mut detail = fl!("settings-remote-lan-note", subnet = rule.subnet());
+                        if let Some(error) = error {
+                            detail.push(' ');
+                            detail.push_str(&crate::notifications::safe_text(
+                                &error.to_string(),
+                                300,
+                            ));
+                        }
+                        ui::row(
+                            theme,
+                            "remote-lan-blocked",
+                            fl!(
+                                "settings-remote-lan-blocked",
+                                port = rule.port().to_string()
+                            ),
+                        )
+                        .description(detail)
+                    }
                     Some(Notice::Failed(error)) => {
                         let error = crate::notifications::safe_text(&error.to_string(), 300);
                         ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
@@ -408,21 +431,17 @@ impl SettingsWindow {
                             .description(fl!("settings-remote-firewalld-declined"))
                     }
                 };
-                card.child(
-                    row.control(
-                        ui::button(
-                            theme,
-                            "remote-firewalld-retry",
-                            fl!("settings-remote-retry"),
-                            !busy,
-                        )
-                        .when(!busy, |button| {
-                            button.on_click(cx.listener(|_, _, _, cx| {
-                                Supervisor::retry(cx);
+                card.child(row.control(
+                    ui::button(theme, "remote-firewalld-retry", action, !busy).when(
+                        !busy,
+                        |button| {
+                            button.on_click(cx.listener(move |_, _, _, cx| match lan {
+                                Some(rule) => Supervisor::allow_lan(rule, cx),
+                                None => Supervisor::retry(cx),
                             }))
-                        }),
+                        },
                     ),
-                )
+                ))
             })
             .child(
                 ui::row(

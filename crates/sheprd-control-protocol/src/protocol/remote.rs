@@ -39,6 +39,8 @@ pub enum RemoteOp {
     /// relay) and how the last of each kind went. Read-only: the push
     /// relay is turned on in Settings.
     PushStatus,
+    /// Show the local firewall warning without requesting privileges.
+    Firewall,
     /// Has the daemon send each paired iPhone registered for alerts one
     /// test alert now, through the push relay, and answers what came of
     /// each. It only notifies the user's own phones.
@@ -81,7 +83,11 @@ impl RemoteOp {
             | Self::RelayToken { .. }
             | Self::Shares
             | Self::TestPush => DAEMON_WAIT_SECONDS,
-            Self::AddLink { .. } | Self::Pair { .. } | Self::Restart | Self::Share { .. } => 0,
+            Self::Firewall
+            | Self::AddLink { .. }
+            | Self::Pair { .. }
+            | Self::Restart
+            | Self::Share { .. } => 0,
         }
     }
 }

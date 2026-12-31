@@ -71,6 +71,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 mod error;
+pub mod nixos;
 mod record;
 mod undo;
 
@@ -125,6 +126,8 @@ pub enum Plan {
     Unchanged,
     /// A change is needed, and needs the person's approval before it runs.
     Approval(Change),
+    /// A NixOS firewall that needs a scoped runtime exception.
+    Blocked(nixos::LanRule),
 }
 
 /// The change an approval grants.
@@ -157,7 +160,7 @@ pub fn plan(state_dir: &Path, config: &RemoteConfig) -> Result<Plan> {
     #[cfg(target_os = "linux")]
     {
         if !Path::new(FIREWALL_CMD).is_file() {
-            return Ok(Plan::NotApplicable);
+            return Ok(nixos::blocked(state_dir, config).map_or(Plan::NotApplicable, Plan::Blocked));
         }
         plan_with(state_dir, config, &arrival_interfaces(config.bind), state)
     }
