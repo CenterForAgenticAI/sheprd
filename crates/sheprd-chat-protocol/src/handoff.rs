@@ -229,14 +229,16 @@ fn choose(lines: &[String], kinds: &[Kind], scope: Scope<'_>, budget: usize) -> 
             used += quoted_len(&lines[at]);
         }
     }
-    // Keep the most recent withdrawal visible even if a long run of
-    // tools would otherwise push it out of the quote.
-    if let Some(at) = kinds.iter().rposition(|kind| *kind == Kind::Withdrawn)
-        && !chosen[at]
-        && used + quoted_len(&lines[at]) <= budget
-    {
-        chosen[at] = true;
-        used += quoted_len(&lines[at]);
+    // Keep withdrawals visible ahead of ordinary history, newest first.
+    for (at, kind) in kinds.iter().enumerate().rev() {
+        if *kind != Kind::Withdrawn || chosen[at] {
+            continue;
+        }
+        let size = quoted_len(&lines[at]);
+        if used + size <= budget {
+            chosen[at] = true;
+            used += size;
+        }
     }
     for at in (0..lines.len()).rev() {
         if chosen[at] {
@@ -289,8 +291,11 @@ fn header(
              last took part is quoted below, oldest first."
         ),
     };
-    if reading.withdrawals.is_some_and(|state| state.has_history()) {
+    if let Some(state) = reading.withdrawals.filter(|state| state.has_history()) {
         text.push_str(" Unless the person explicitly resumed a request marked [withdrawn by Stop], do not continue it, mention it in commit messages or commit changes made solely for it.");
+        if state.omitted {
+            text.push_str(" Some withdrawn requests are missing from this history. Their edits may still be present. Unless explicitly resumed, exclude those edits and requests from commits too. Ask the person before committing if you cannot identify or separate them safely.");
+        }
     }
     if omitted > 0 {
         let _ = write!(text, " {omitted} earlier entries are left out for length.");

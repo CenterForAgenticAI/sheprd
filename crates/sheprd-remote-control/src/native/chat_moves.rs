@@ -176,7 +176,8 @@ async fn capture(
             return Err(Error::Changed);
         }
         let entries = thread::file::Contents::read(&thread::transcript_path(&dir, &id))?;
-        let (total, history) = continuation::excerpt(&entries.entries);
+        let withdrawals = record.thread.withdrawals.unwrap_or_default();
+        let (total, history) = continuation::excerpt_for_move(&entries.entries, &withdrawals);
         if history.is_empty() {
             return Err(Error::Session);
         }
@@ -193,11 +194,7 @@ async fn capture(
                 last,
                 agent,
                 snapshot,
-                withdrawals: record
-                    .thread
-                    .withdrawals
-                    .unwrap_or_default()
-                    .remap(history.iter().map(|entry| (entry.id, entry.id))),
+                withdrawals: withdrawals.remap(history.iter().map(|entry| (entry.id, entry.id))),
                 history,
                 total,
                 bytes,

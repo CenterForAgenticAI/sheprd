@@ -328,3 +328,45 @@ fn a_moved_request_stays_withdrawn_on_destination_restart() {
     assert!(blocks[0].contains("cancelled request"));
     assert!(blocks[1].contains("[withdrawn by Stop] User: old request"));
 }
+
+#[test]
+fn a_move_keeps_the_commit_restriction_when_the_stopped_prompt_cannot_be_quoted() {
+    use sheprd_chat_protocol::{
+        continuation::{self, Fence},
+        handoff,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut withdrawals = thread::Withdrawals::default();
+    withdrawals.record(Some(EntryId(2)));
+    withdrawals.pending = false;
+    let entries = [
+        user_entry(1, "initial task"),
+        user_entry(2, &"oversized".repeat(handoff::ENTRY_CAP)),
+        sheprd_chat_protocol::Entry {
+            id: EntryId(3),
+            kind: EntryKind::Agent {
+                text: "I changed the toolbar".into(),
+            },
+        },
+        user_entry(4, "What time is it?"),
+    ];
+    let (_, history) = continuation::excerpt_for_move(&entries, &withdrawals);
+    assert_eq!(history.len(), 3);
+    let withdrawals = withdrawals.remap(history.iter().map(|e| (e.id, e.id)));
+    assert!(!withdrawals.contains(EntryId(2)));
+    let arrival = Fence::Arrived {
+        job: Uuid::new_v4(),
+        history,
+        withdrawals,
+    };
+    continuation::store(dir.path(), id, Some(&arrival)).unwrap();
+    drop(kept(dir.path(), id, None));
+    let mut h = kept(dir.path(), id, None);
+    let outbox = h.agent.clone();
+    let (_, blocks) = sent_prompt(&mut h, &outbox, "Commit");
+    assert!(blocks[0].contains("I changed the toolbar"));
+    assert!(!blocks[0].contains("oversized"));
+    assert!(blocks[0].contains("Some withdrawn requests are missing"));
+    assert!(blocks[0].contains("Ask the person before committing"));
+}

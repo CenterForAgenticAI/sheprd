@@ -40,6 +40,8 @@ pub(super) struct Thread {
     pub(super) withdrawals: Withdrawals,
     /// A failed delivery must leave the withdrawal pending, just like a handoff.
     withdrawal_sent: bool,
+    /// Several cancelled turns can precede the next ordinary prompt.
+    first_unheard: Option<EntryId>,
     /// The incoming move whose quoted context still needs an acknowledgement.
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
@@ -77,6 +79,8 @@ pub(super) struct Thread {
 pub(super) struct Carried {
     #[serde(flatten)]
     withdrawals: Withdrawals,
+    #[serde(default)]
+    first_unheard: Option<EntryId>,
     before: Option<Agent>,
     first_prompt: Option<String>,
     first_guest: Option<Guest>,
@@ -199,6 +203,7 @@ impl Thread {
     pub(super) fn carried(&self, saved: impl Fn(EntryId) -> EntryId) -> Carried {
         Carried {
             withdrawals: self.withdrawals.clone(),
+            first_unheard: self.first_unheard,
             before: self.before,
             first_prompt: self.first_prompt.clone(),
             first_guest: self.first_guest.clone(),
@@ -219,6 +224,7 @@ impl Thread {
 
     pub(super) fn carry(&mut self, carried: Carried) {
         self.withdrawals = carried.withdrawals;
+        self.first_unheard = carried.first_unheard;
         self.before = carried.before;
         self.first_prompt = carried.first_prompt;
         self.first_guest = carried.first_guest;
@@ -276,6 +282,13 @@ impl Thread {
         if let (Some((agent, session)), Some(seen)) = (from, seen)
             && sheprd_chat_protocol::restore::session_id_is_plain(&session)
         {
+            // Provider commands such as /review advance the transcript
+            // without delivering the withdrawal. Remember the gap now,
+            // before another provider can acknowledge the instruction.
+            let seen = match self.first_unheard.or_else(|| self.withdrawals.latest()) {
+                Some(id) if self.withdrawals.pending => seen.min(EntryId(id.0.saturating_sub(1))),
+                _ => seen,
+            };
             self.left.insert(agent, Left { seen, session });
         }
         if !self.held.contains(&to) {
@@ -357,17 +370,7 @@ impl Thread {
                 },
             ),
             Joining::Resume { seen } => {
-                let mut since = entries.partition_point(|entry| entry.id <= seen);
-                // A provider switched out immediately after Stop never saw
-                // the withdrawal delivered to its successor.
-                if self.withdrawals.has_history()
-                    && let Some(last) = entries[..since]
-                        .iter()
-                        .rposition(|entry| matches!(entry.kind, EntryKind::User { .. }))
-                    && self.withdrawals.contains(entries[last].id)
-                {
-                    since = last;
-                }
+                let since = entries.partition_point(|entry| entry.id <= seen);
                 // What it saw before it left, it still holds: only what was
                 // trimmed since is gone for it.
                 let reading = handoff::Reading {
@@ -416,11 +419,13 @@ impl Thread {
             && matches!(end, TurnEnd::Done | TurnEnd::Limit)
         {
             self.withdrawals.pending = false;
+            self.first_unheard = None;
         }
         if let Some((requested, prompt)) = self.stop_requested.take()
             && requested == id
             && end == TurnEnd::Cancelled
         {
+            self.first_unheard = self.first_unheard.or(prompt);
             self.withdrawals.record(prompt);
         }
         let in_flight = self.in_flight.take();

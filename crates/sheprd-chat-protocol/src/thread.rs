@@ -119,6 +119,14 @@ pub struct Withdrawals {
     // one-shot flag written by earlier versions.
     #[serde(default, rename = "withdrawn")]
     pub pending: bool,
+    /// Some stopped requests could not travel with this history. Keep
+    /// their commit restriction without sharing private or oversized text.
+    #[serde(
+        default,
+        rename = "withdrawn_omitted",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) omitted: bool,
     #[serde(
         default,
         rename = "withdrawn_prompts",
@@ -132,8 +140,10 @@ impl Withdrawals {
 
     pub fn record(&mut self, prompt: Option<EntryId>) {
         self.pending = true;
+        self.omitted |= prompt.is_none();
         self.prompts.extend(prompt);
         if self.prompts.len() > Self::LIMIT {
+            self.omitted = true;
             self.prompts.pop_first();
         }
     }
@@ -143,7 +153,11 @@ impl Withdrawals {
     }
 
     pub fn has_history(&self) -> bool {
-        !self.prompts.is_empty()
+        self.omitted || !self.prompts.is_empty()
+    }
+
+    pub fn latest(&self) -> Option<EntryId> {
+        self.prompts.last().copied()
     }
 
     pub fn validate(&self) -> Result<(), Error> {
@@ -159,12 +173,14 @@ impl Withdrawals {
         if self.prompts.is_empty() {
             return self.clone();
         }
+        let prompts: std::collections::BTreeSet<_> = ids
+            .filter_map(|(old, new)| self.contains(old).then_some(new))
+            .take(Self::LIMIT)
+            .collect();
         Self {
             pending: self.pending,
-            prompts: ids
-                .filter_map(|(old, new)| self.contains(old).then_some(new))
-                .take(Self::LIMIT)
-                .collect(),
+            omitted: self.omitted || prompts.len() < self.prompts.len(),
+            prompts,
         }
     }
 }

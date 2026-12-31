@@ -387,3 +387,39 @@ fn a_new_agent_learns_which_request_was_withdrawn_even_after_a_successful_turn()
         assert_eq!(blocks.last().unwrap(), "Commit");
     }
 }
+
+#[test]
+fn a_returning_agent_still_hears_stop_after_a_provider_command_and_a_switch() {
+    let mut h = choosing();
+    h.update(json!({"sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": "review", "description": "Review"}]}));
+    let turn = prompt(&mut h, 1, "replace the logo");
+    h.agent_says("I changed the toolbar");
+    h.command(1, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    let agent = h.agent.clone();
+    let (review, blocks) = sent_prompt(&mut h, &agent, "/review");
+    assert_eq!(blocks, ["/review"]);
+    h.respond(review, json!({"stopReason":"end_turn"}));
+
+    set_agent(&mut h, Agent::Codex);
+    let (codex, open) = start(&mut h, 1, json!({}));
+    respond_as(
+        &mut h,
+        1,
+        open["id"].as_i64().unwrap(),
+        json!({"sessionId":"c1"}),
+    );
+    let (turn, blocks) = sent_prompt(&mut h, &codex, "What time is it?");
+    assert!(blocks[0].contains("cancelled request"));
+    respond_as(&mut h, 1, turn, json!({"stopReason":"end_turn"}));
+
+    set_agent(&mut h, Agent::Claude);
+    let (claude, open) = start(&mut h, 2, json!({"loadSession":true}));
+    assert_eq!(open["method"], "session/load");
+    respond_as(&mut h, 2, open["id"].as_i64().unwrap(), json!({}));
+    let (_, blocks) = sent_prompt(&mut h, &claude, "Commit");
+    assert!(blocks[0].contains("[withdrawn by Stop] User: replace the logo"));
+    assert!(blocks[0].contains("commit changes made solely for it"));
+    assert_eq!(blocks[1], "Commit");
+}
