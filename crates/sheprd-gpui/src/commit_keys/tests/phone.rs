@@ -158,3 +158,39 @@ fn a_key_left_where_the_phone_signs_goes_and_the_phone_stays(cx: &mut TestAppCon
     assert_eq!(chosen(cx), Approval::AtOnce);
     assert!(fake.signs(HERE));
 }
+
+/// The person chose otherwise there, and made a key, before the offer came.
+/// This app's clock is ahead.
+#[gpui::test]
+fn a_late_removal_leaves_a_key_made_since(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let fake = sharing(cx, root.path());
+    let there = fake.store("me@one");
+    let now = crate::chat::now_ms();
+    let mut held = there.create("old", now).unwrap();
+    held.mode = CommitKeyMode {
+        approval: Approval::Phone,
+        updated_ms: now,
+    };
+    let ours = CommitKeyHeld {
+        updated_ms: now + 60_000,
+        key: held.key.clone(),
+        mode: CommitKeyMode::default(),
+    };
+    let standing = CommitKeyStanding {
+        held: Some(held),
+        can: Some(Protection::Keychain),
+        confirms: true,
+        phones: false,
+    };
+    let Next::Offer { offer, private } = plan::next(&ours, &mut Entry::default(), None, &standing)
+    else {
+        panic!("the key is to go");
+    };
+    assert!(!private);
+    there.choose(Approval::AtOnce, now + 10).unwrap();
+    let made = there.create("new", now + 20).unwrap();
+    let after = there.take(&offer, now + 120_000).unwrap();
+    assert_eq!(after.key, made.key);
+    assert_eq!(after.mode.approval, Approval::AtOnce);
+}

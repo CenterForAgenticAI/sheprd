@@ -126,7 +126,9 @@ pub(super) fn next(
     let on_phone = ours.mode.approval == Approval::Phone;
     // The person's phone told that computer first: this one hears of it from
     // them too, and loosens nothing there meanwhile, unless the person acts
-    // on it here. A key it still has, as when deleting it failed, is to go.
+    // on it here. A key it still has, as when deleting it failed, is to go,
+    // which the choice alone has it do: dated as that key, the offer takes
+    // no later one, made there since the person chose otherwise.
     if !on_phone
         && force.is_none()
         && followed.approval == Approval::Phone
@@ -136,7 +138,7 @@ pub(super) fn next(
             None => Next::Stay(phone),
             Some(_) => Next::Offer {
                 offer: CommitKeyOffer {
-                    updated_ms: ours.updated_ms.max(at.saturating_add(1)),
+                    updated_ms: at,
                     public: None,
                     seed: None,
                     mode: Some(followed),
