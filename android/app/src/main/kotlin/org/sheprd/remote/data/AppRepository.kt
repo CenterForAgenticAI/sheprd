@@ -43,6 +43,7 @@ import org.sheprd.model.ReviewPrompt
 import org.sheprd.model.RowLines
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TextShortcuts
+import org.sheprd.model.WorktreeSort
 import org.sheprd.relay.SavedRelay
 import org.sheprd.terminal.TermKeysLayout
 import org.sheprd.terminal.TermPinch
@@ -65,6 +66,7 @@ data class UserSettings(
     val titleLines: Int = RowLines.TITLE_DEFAULT,
     val detailLines: Int = RowLines.DETAIL_DEFAULT,
     val agentSort: AgentSort = AgentSort.PRIORITY,
+    val worktreeSort: WorktreeSort = WorktreeSort.STANDARD,
     val unreadOnly: Boolean = false,
     val onlineOnly: Boolean = false,
     val effectSounds: Boolean = true,
@@ -171,6 +173,7 @@ class AppRepository(private val context: Context) {
             titleLines = p[KEY_TITLE_LINES] ?: RowLines.TITLE_DEFAULT,
             detailLines = p[KEY_DETAIL_LINES] ?: RowLines.DETAIL_DEFAULT,
             agentSort = p[KEY_SORT]?.let { runCatching { AgentSort.valueOf(it) }.getOrNull() } ?: AgentSort.PRIORITY,
+            worktreeSort = WorktreeSort.entries.firstOrNull { it.name == p[KEY_WORKTREE_SORT] } ?: WorktreeSort.STANDARD,
             unreadOnly = p[KEY_UNREAD_ONLY] ?: false,
             onlineOnly = p[KEY_ONLINE_ONLY] ?: false,
             effectSounds = p[KEY_SOUNDS] ?: true,
@@ -214,6 +217,7 @@ class AppRepository(private val context: Context) {
                 titleLines = p[KEY_TITLE_LINES] ?: RowLines.TITLE_DEFAULT,
                 detailLines = p[KEY_DETAIL_LINES] ?: RowLines.DETAIL_DEFAULT,
                 agentSort = p[KEY_SORT]?.let { runCatching { AgentSort.valueOf(it) }.getOrNull() } ?: AgentSort.PRIORITY,
+                worktreeSort = WorktreeSort.entries.firstOrNull { it.name == p[KEY_WORKTREE_SORT] } ?: WorktreeSort.STANDARD,
                 unreadOnly = p[KEY_UNREAD_ONLY] ?: false,
                 onlineOnly = p[KEY_ONLINE_ONLY] ?: false,
                 effectSounds = p[KEY_SOUNDS] ?: true,
@@ -253,6 +257,7 @@ class AppRepository(private val context: Context) {
             p[KEY_TITLE_LINES] = next.titleLines
             p[KEY_DETAIL_LINES] = next.detailLines
             p[KEY_SORT] = next.agentSort.name
+            p[KEY_WORKTREE_SORT] = next.worktreeSort.name
             p[KEY_UNREAD_ONLY] = next.unreadOnly
             p[KEY_ONLINE_ONLY] = next.onlineOnly
             p[KEY_SOUNDS] = next.effectSounds
@@ -420,6 +425,7 @@ class AppRepository(private val context: Context) {
         private val KEY_TITLE_LINES = intPreferencesKey("title_lines")
         private val KEY_DETAIL_LINES = intPreferencesKey("detail_lines")
         private val KEY_SORT = stringPreferencesKey("agent_sort")
+        private val KEY_WORKTREE_SORT = stringPreferencesKey("worktree_sort")
         private val KEY_UNREAD_ONLY = booleanPreferencesKey("unread_only")
         private val KEY_ONLINE_ONLY = booleanPreferencesKey("home_online_only")
         private val KEY_SOUNDS = booleanPreferencesKey("effect_sounds")

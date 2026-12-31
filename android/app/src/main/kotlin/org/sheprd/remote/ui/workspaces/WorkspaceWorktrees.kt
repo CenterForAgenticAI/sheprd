@@ -1,13 +1,21 @@
 package org.sheprd.remote.ui.workspaces
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -16,12 +24,49 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.sheprd.model.Home
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.model.WorktreeSort
 import org.sheprd.remote.data.FleetController
+
+@Composable
+internal fun WorktreeSortMenu(fleet: FleetController, current: WorktreeSort) {
+    val scope = rememberCoroutineScope()
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(Icons.Rounded.SwapVert, contentDescription = "Sort worktrees, ${current.label}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            WorktreeSort.entries.forEach { sort ->
+                DropdownMenuItem(
+                    text = { Text(sort.label) },
+                    trailingIcon = { if (sort == current) Icon(Icons.Default.Check, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        scope.launch {
+                            // Finish saving even if the sheet closes right after the tap.
+                            withContext(NonCancellable) {
+                                fleet.repository.updateSettings { it.copy(worktreeSort = sort) }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
 
 /** Worktree keys are local paths. Only a matching remote joins checkouts across computers. */
 internal fun Home.Workspace.checkouts(candidates: List<Home.Workspace>, local: Boolean): List<Home.Workspace> {
@@ -55,6 +100,7 @@ internal fun WorkspaceWorktrees(
     dismiss: () -> Unit,
 ) {
     val state by fleet.state.collectAsState()
+    val settings by fleet.settings.collectAsState()
     val groups = remember(state.machines, workspace, key) {
         state.machines.sortedBy { it.computer.device != key.device }.mapNotNull { machine ->
             val rows = workspace.checkouts(machine.home?.workspaces.orEmpty(), machine.computer.device == key.device)
@@ -66,7 +112,10 @@ internal fun WorkspaceWorktrees(
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                Text(repository, style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(repository, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    WorktreeSortMenu(fleet, settings.worktreeSort)
+                }
                 workspace.github?.let { Text("${it.host}/${it.fullName}", style = MaterialTheme.typography.bodyMedium) }
                 Text(workspace.cwd, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
@@ -80,11 +129,13 @@ internal fun WorkspaceWorktrees(
             }
             groups.forEach { (computer, rows) ->
                 item { Text(computer.name, style = MaterialTheme.typography.titleMedium) }
-                items(rows) { row ->
+                items(settings.worktreeSort.ordered(rows), key = { "${computer.device}/${it.id}" }) { row ->
                     val target = WorkspaceKey(computer.device, row.id)
-                    WorkspaceRowItem(row, repository, selected = target == key) {
-                        dismiss()
-                        if (target != key) open(target)
+                    Box(Modifier.animateItem()) {
+                        WorkspaceRowItem(row, repository, selected = target == key) {
+                            dismiss()
+                            if (target != key) open(target)
+                        }
                     }
                 }
             }

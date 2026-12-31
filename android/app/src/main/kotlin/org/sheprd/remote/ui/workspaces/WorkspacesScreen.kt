@@ -278,7 +278,7 @@ internal fun WorkspacesScreen(
 
     // Flatten computer -> session -> repo -> workspace (+ vouched hosts) hierarchy so LazyColumn
     // virtualizes every single row instead of composing all 50+ workspaces in one giant Card.
-    val flatItems = remember(machines, collapsed, query, state.hostLinksByDevice, state.postingHosts) {
+    val flatItems = remember(machines, collapsed, query, settings.worktreeSort, state.hostLinksByDevice, state.postingHosts) {
         val q = query.trim().lowercase()
         buildList {
             for (machine in machines) {
@@ -317,7 +317,7 @@ internal fun WorkspacesScreen(
                                 ownCwd = repo.ownCheckout?.cwd,
                             ),
                         )
-                        for (ws in matchingWs) {
+                        for (ws in settings.worktreeSort.ordered(matchingWs)) {
                             body.add(
                                 WorkspaceListItem.WorkspaceRow(
                                     device = device,
@@ -384,6 +384,7 @@ internal fun WorkspacesScreen(
         // Search pill (with Collapse/Expand All), then the account (or New Workspace, beside the rail)
         TabHeader {
             if (query.isEmpty() && machines.isNotEmpty()) {
+                WorktreeSortMenu(fleet, settings.worktreeSort)
                 IconButton(onClick = { attentionDevice = null; attention = true }) {
                     Icon(Icons.Rounded.FilterList, contentDescription = "Needs you")
                 }
@@ -734,6 +735,7 @@ internal fun WorkspacesScreen(
                             val shape = if (row.isLastInCard) CardBottomShape else RectangleShape
                             Box(
                                 modifier = Modifier
+                                    .animateItem()
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(cardBg)
