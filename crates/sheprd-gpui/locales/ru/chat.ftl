@@ -502,3 +502,6 @@ chat-text-edit-limit = Редактирование пропущено. Текс
 chat-text-close = Отменить несохранённые изменения?
 chat-text-cancel = Продолжить редактирование
 chat-text-discard = Отменить
+
+chat-copy-link = Копировать ссылку на чат
+chat-copy-link-done = Ссылка на чат скопирована

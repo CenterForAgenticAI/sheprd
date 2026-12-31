@@ -21,9 +21,12 @@ struct RouteLink<Label: View>: View {
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     let route: Route
     let label: Label
+    let copyChatLink: (@MainActor () -> Void)?
     let manageLabels: (@MainActor @Sendable () -> Void)?
 
-    init(_ route: Route, manageLabels: (@MainActor @Sendable () -> Void)? = nil, @ViewBuilder label: () -> Label) {
+    init(_ route: Route, manageLabels: (@MainActor @Sendable () -> Void)? = nil,
+         copyChatLink: (@MainActor () -> Void)? = nil, @ViewBuilder label: () -> Label) {
+        self.copyChatLink = copyChatLink
         self.manageLabels = manageLabels
         self.route = route
         self.label = label()
@@ -33,6 +36,9 @@ struct RouteLink<Label: View>: View {
         link.contextMenu {
             if let manageLabels {
                 Button("Manage labels", systemImage: "tag", action: manageLabels)
+            }
+            if let copyChatLink {
+                Button("Copy chat link", systemImage: "link", action: copyChatLink)
             }
             // As the sidebar's own rows offer, for a tab found by search.
             if multipleWindows, opener != nil {

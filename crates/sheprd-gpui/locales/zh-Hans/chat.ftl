@@ -264,3 +264,6 @@ chat-message-more-lines = 文件中还有 { $count } 行
 chat-queue-steering-note = 智能体将在下一步读取
 chat-queue-waiting-note = 本轮结束后发送
 chat-queue-held-note = 保留到你发送为止
+
+chat-copy-link = 拷贝聊天链接
+chat-copy-link-done = 已拷贝聊天链接

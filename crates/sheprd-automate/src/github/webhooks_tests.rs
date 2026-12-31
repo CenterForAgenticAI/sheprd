@@ -45,6 +45,7 @@ fn only_lost_unseen_recent_deliveries_are_asked_for_again_once_each() {
         guid: guid.into(),
         delivered_at: at,
         status_code: code,
+        event: "push".into(),
     };
     let list = [
         sent(1, "lost", now - 600, 0),

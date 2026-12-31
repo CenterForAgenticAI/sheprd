@@ -6,8 +6,8 @@
 //! leave this module.
 
 use crate::{
-    RouteId,
-    ops::metrics::{family, single},
+    RouteId, labels,
+    ops::metrics::{family, series, single},
 };
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use std::{
@@ -98,6 +98,28 @@ impl Distinct {
     }
 }
 
+labels! {
+    /// What became of a webhook sent to the relay's own name.
+    WebhookEnd {
+        /// The computer took it.
+        Accepted => "accepted",
+        /// The computer hung up, or gave an answer it may not.
+        BadAnswer => "bad_answer",
+        /// The relay had no room for a session, however long it tried.
+        Busy => "busy",
+        /// The relay refused the request itself: its path, type, or size.
+        Malformed => "malformed",
+        /// No listening computer named the address.
+        Offline => "offline",
+        /// Too many already waited for the computer.
+        QueueFull => "queue_full",
+        RateLimited => "rate_limited",
+        /// The computer answered with a refusal.
+        Refused => "refused",
+        Timeout => "timeout",
+    }
+}
+
 #[derive(Default)]
 struct Sets {
     hosts: Distinct,
@@ -106,19 +128,23 @@ struct Sets {
 
 /// Forwarded webhook counters and distinct host/repository trackers.
 pub struct Webhooks {
+    ends: [AtomicU64; WebhookEnd::ALL.len()],
     forwarded: AtomicU64,
     host_hasher: RandomState,
     repo_hasher: RandomState,
     sets: Mutex<Sets>,
+    waited: AtomicU64,
 }
 
 impl Default for Webhooks {
     fn default() -> Self {
         Self {
+            ends: Default::default(),
             forwarded: AtomicU64::default(),
             host_hasher: RandomState::new(),
             repo_hasher: RandomState::new(),
             sets: Mutex::default(),
+            waited: AtomicU64::default(),
         }
     }
 }
@@ -177,6 +203,16 @@ impl Webhooks {
         Some(self.repo_hasher.hash_one(&key))
     }
 
+    /// Counts what became of one webhook.
+    pub fn ended(&self, end: WebhookEnd) {
+        self.ends[end.index()].fetch_add(1, Relaxed);
+    }
+
+    /// Counts one the relay had no room for at first.
+    pub fn waited(&self) {
+        self.waited.fetch_add(1, Relaxed);
+    }
+
     /// Records a forwarded webhook accepted by `route` at `now_s` seconds
     /// since the relay started.
     pub fn record_at(&self, route: &RouteId, repo_hash: Option<u64>, now_s: u64) {
@@ -203,6 +239,23 @@ impl Webhooks {
             "counter",
             "Webhooks forwarded to a listening computer.",
             forwarded,
+        );
+        series(
+            out,
+            "sheprd_relay_webhooks_total",
+            "counter",
+            "Webhooks sent to the relay's own name, by what became of them.",
+            "outcome",
+            WebhookEnd::ALL,
+            WebhookEnd::label,
+            |end| self.ends[end.index()].load(Relaxed),
+        );
+        single(
+            out,
+            "sheprd_relay_webhooks_waited_total",
+            "counter",
+            "Webhooks that waited for the relay to have room for a session, whatever became of them.",
+            self.waited.load(Relaxed),
         );
         single(
             out,

@@ -78,6 +78,27 @@ fn request(peer: &mut MockPeer) -> serde_json::Value {
 }
 
 #[gpui::test]
+fn a_focused_core_shell_does_not_link_to_the_background_herdr_pane(cx: &mut TestAppContext) {
+    let (view, cx, _, _peer) = mixed(cx);
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.live
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .focused_pane_id
+                .as_deref(),
+            Some("w1:p1")
+        );
+        assert_eq!(
+            view.focused_link_pane(window, cx).as_deref(),
+            Some("core:t1")
+        );
+    });
+}
+
+#[gpui::test]
 fn core_and_herdr_panes_share_a_toggle_and_preserve_keyboard_focus(cx: &mut TestAppContext) {
     let (view, cx, tab, mut peer) = mixed(cx);
     run(&view, cx, Command::RecentPane);
