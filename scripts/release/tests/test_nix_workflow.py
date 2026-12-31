@@ -110,6 +110,9 @@ class NixWorkflowTests(unittest.TestCase):
         moonframe = next(
             package for package in lock["package"] if package["name"] == "moonframe"
         )
+        moonkit = next(
+            package for package in lock["package"] if package["name"] == "moonkit-luau"
+        )
         flake = (ROOT / "flake.nix").read_text()
         hash_rev = re.search(r'moonframeHashRev\s*=\s*"([0-9a-f]{40})";', flake)
         self.assertIsNotNone(hash_rev, "flake.nix must record moonframeHashRev for moonframeHash")
@@ -118,10 +121,19 @@ class NixWorkflowTests(unittest.TestCase):
             moonframe["source"].rsplit("#", 1)[1],
             "flake.nix moonframeHash/moonframeHashRev is out of date with Cargo.lock",
         )
+        moonkit_rev = re.search(r'moonkitHashRev\s*=\s*"([0-9a-f]{40})";', flake)
+        self.assertIsNotNone(moonkit_rev, "flake.nix must record moonkitHashRev for moonkitHash")
+        self.assertEqual(
+            moonkit_rev[1],
+            moonkit["source"].rsplit("#", 1)[1],
+            "flake.nix moonkitHash/moonkitHashRev is out of date with Cargo.lock",
+        )
         raw_keys = re.findall(r'outputHashes\."([^"]+)"\s*=', flake)
         self.assertTrue(raw_keys)
         resolved = [
-            key.replace("${moonframePackage.version}", moonframe["version"])
+            key.replace("${moonframePackage.version}", moonframe["version"]).replace(
+                "${moonkitPackage.version}", moonkit["version"]
+            )
             for key in raw_keys
         ]
         for key in resolved:

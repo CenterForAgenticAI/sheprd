@@ -911,7 +911,9 @@ in this chat, newest first.
 
 Under the branch's own pull request are the first lines of its description.
 Click them, **Read more**, or its title to read all of it over the chat, with
-its tables and screenshots; Escape closes it. The tab with its number beside
+its tables and screenshots; Escape closes it. It is set as a page, not as a
+message: text runs across the sheet, sections have ruled headings, and only
+links are colored. The tab with its number beside
 **Context** shows the same text in the pane, to read next to the conversation,
 and **Expand** opens it over the chat. To go to GitHub, click the number,
 Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's
@@ -922,7 +924,8 @@ background when a pull request is opened or changes, and keeps it, with its
 GitHub-hosted pictures, in the app's private data folder
 (`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
 hosted anywhere but GitHub shows as a link, because fetching one would tell
-that site your address.
+that site your address. For the same reason of trust, its text links only to web
+pages: a link to a file or to a screen of the app shows its target as text.
 
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
@@ -1187,11 +1190,31 @@ ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
 edits); the default **Review agent** and **Security review** shortcuts start a chat
 that reads those files, and Settings > Text Shortcuts lets you open the folder,
-edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
+edit a top-level file, or draft a shortcut for it. Shortcuts sync as one list. Each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
+
+#### Review prompts by language
+
+Keep shared checks in `review.md`. On the computer running the review agent,
+create a `review/` folder beside it and add one Markdown file per language.
+For example, a change to both `Cargo.toml` and a Swift file calls for
+`review/rust.md` and `review/swift.md`. A Swift-only change skips Rust even
+in a Rust workspace. The agent chooses which files to read from the changes
+under review. Missing files are fine. These files stay on that host and
+do not appear as separate shortcuts.
+
+Sheprd preserves existing prompts. To enable this in an older or customized
+`review.md`, add this instruction after gathering the diff.
+
+> Identify languages only from files changed in this review, including build
+> files. For each language, read and apply the matching `review/<language>.md`
+> beside this prompt in Sheprd's prompts folder, never from the worktree. Use
+> lowercase names like `review/rust.md` for Rust or Cargo changes and
+> `review/swift.md` for Swift. Skip missing files and always apply the shared
+> checklist.
 
 #### Shortcuts that run something
 
