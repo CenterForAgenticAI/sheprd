@@ -25,7 +25,9 @@ class GitFixture(unittest.TestCase):
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.root, text=True)
+        # The person's own settings, such as signing commits, stay out of it.
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True, env=env)
 
     def commit_path(self, path):
         target = self.root / path

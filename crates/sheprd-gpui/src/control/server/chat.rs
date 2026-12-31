@@ -422,10 +422,14 @@ fn start_new(
     };
     let kept = brief.clone();
     let result = handle.update(cx, |view, window, cx| {
+        let caller_index = caller_endpoint(view, caller);
+        let caller_route = caller_index.and_then(|index| view.chat_route_for(index));
         // A chat's agent asking for another chat gets one like its
         // own: the same agent, unless it names another, and then
         // the same settings too.
-        let like = own.as_deref().and_then(|own| view.like_chat(own));
+        let like = own
+            .as_deref()
+            .and_then(|own| view.like_chat_on(own, caller_route.as_ref()));
         let Some(agent) = named.or(like.as_ref().map(|(agent, _)| *agent)) else {
             return Started::Answered(Response::error(
                 ErrorCode::InvalidRequest,
@@ -443,7 +447,7 @@ fn start_new(
         let carry = carry.as_ref();
         let creator = own
             .as_deref()
-            .and_then(|key| view.chats.launching_chat(key))
+            .and_then(|key| view.chats.launching_chat_on(key, caller_route.as_ref()))
             .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
@@ -478,9 +482,10 @@ fn start_new(
                 }));
             }
         };
-        // A command outside a pane may use the core tab in the active group.
-        let core = beside
-            .is_none()
+        // A command outside any workspace or pane may use the core tab in the
+        // active group; a caller inside a Herdr workspace stays on its host.
+        let unaddressed = beside.is_none() && caller_index.is_none();
+        let core = unaddressed
             .then(|| view.core_chat_group_tab(None, cx))
             .flatten();
         view.chats.creator = creator;
@@ -493,10 +498,28 @@ fn start_new(
         } else {
             match core {
                 Some(tab) => view.start_core_chat(agent, tab, carry, cx),
-                None if beside.is_none() && view.kept_in_front().is_some() => {
+                None if unaddressed && view.kept_in_front().is_some() => {
                     view.start_kept_core_chat(agent, carry, None, false, cx)
                 }
-                None => view.start_chat_with_focus(agent, beside.as_deref(), carry, false),
+                None => {
+                    let target_index = caller_index.unwrap_or(view.selected_endpoint);
+                    match (beside.as_deref(), caller.workspace_id.as_deref()) {
+                        (None, Some(workspace)) => view.start_workspace_chat_on(
+                            target_index,
+                            agent,
+                            workspace,
+                            carry,
+                            false,
+                        ),
+                        _ => view.start_chat_on_with_focus(
+                            target_index,
+                            agent,
+                            beside.as_deref(),
+                            carry,
+                            false,
+                        ),
+                    }
+                }
             }
         };
         view.chats.creator = None;
@@ -649,7 +672,9 @@ fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> 
         let handle = window_for(caller, cx).ok()?;
         handle
             .read_with(cx, |view, _| {
-                let pane = view.chats.launching_chat(&key)?;
+                let route =
+                    caller_endpoint(view, caller).and_then(|index| view.chat_route_for(index));
+                let pane = view.chats.launching_chat_on(&key, route.as_ref())?;
                 let transcript = pane.session.transcript();
                 let turn = transcript.turn?;
                 Some(transcript.delegated_brief().map_or_else(
@@ -689,6 +714,28 @@ fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> 
 pub(super) fn callers_pane(caller: &Caller) -> Option<String> {
     crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
         .map(std::borrow::Cow::into_owned)
+}
+
+/// The endpoint holding the caller's own workspace or daemon, when the caller
+/// named one, so a command from a background host stays on that host rather
+/// than leaking onto the window's currently selected host.
+fn caller_endpoint(view: &crate::SheprdWindow, caller: &Caller) -> Option<usize> {
+    let target = super::target(caller);
+    if caller.workspace_id.is_none() && caller.terminal_id.is_some() {
+        return view.control_target(&target, false).map(|(index, _)| index);
+    }
+    if caller.workspace_id.is_some() {
+        for strict in target.strictness() {
+            if let Some((index, _)) = view.control_target(&target, *strict) {
+                return Some(index);
+            }
+        }
+    }
+    target.daemon.and_then(|daemon| {
+        view.endpoints.iter().position(|endpoint| {
+            endpoint.connection.target.socket_path().ok().as_deref() == Some(daemon)
+        })
+    })
 }
 
 /// How a chat that did not start is reported to the caller.

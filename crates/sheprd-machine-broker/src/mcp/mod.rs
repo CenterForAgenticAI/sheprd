@@ -15,11 +15,23 @@
 mod claims;
 mod desktop;
 pub mod http;
+mod log;
 mod picture;
 mod sandbox;
 mod tools;
 mod transfer;
 mod wait;
+
+/// What the machine tools are called.
+#[cfg(test)]
+pub(crate) fn tool_names() -> Vec<String> {
+    tools::catalog()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect()
+}
+
+pub use log::{LogHandler, serve_log_stdio};
 
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
@@ -335,7 +347,15 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             "vm_key" => Ok(self.tool_key(args)),
             "vm_exec" => Ok(self.tool_exec(args)),
             "vm_wait" => Ok(self.tool_wait(args)),
-            _ => Err(UnknownTool),
+            name => {
+                match tools::opt_context(args) {
+                    Ok(Some(context)) => self.reported = Some(context),
+                    Ok(None) => {}
+                    Err(message) => return Ok(Err(message)),
+                }
+                let owner = self.effective_owner(client_name);
+                log::call(&mut self.transport, owner, None, name, args).ok_or(UnknownTool)
+            }
         }
     }
 
@@ -822,8 +842,8 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
         Some(
             "Controls isolated macOS/Linux virtual machines via sheprd-machine-broker. \
              Host desktop control is impossible by construction. Call vm_list or vm_images first, \
-             acquire an exclusive driver lease with vm_claim (host NAT) or vm_claim_offline (disposable Linux, no NIC), \
-             boot with vm_start if stopped, inspect with vm_screenshot, and release with vm_release when done. \
+             acquire an exclusive driver lease with vm_claim (desktop NAT or headless sandbox) or vm_claim_offline (disposable Linux desktop, no NIC), \
+             boot with vm_start if stopped, use vm_exec for headless sandboxes or vm_screenshot for desktops, and release with vm_release when done. \
              Use vm_frame for incremental observations. Use vm_pause_for_human before login or 2FA. A paused lease cannot observe or control the guest. When a person takes a VM over, calls are refused as paused and the lease is kept: call vm_wait until they hand it back, then take a new screenshot."
                 .into(),
         )
@@ -831,6 +851,7 @@ impl<T: BrokerTransport> Handler for BrokerMcpHandler<T> {
 
     fn tools(&mut self) -> Vec<Tool> {
         let mut tools = tools::catalog();
+        tools.extend(log::catalog());
         if self.project.is_some() {
             tools.push(tools::sandbox());
         }

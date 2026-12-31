@@ -7,6 +7,12 @@ use std::rc::Rc;
 
 pub(crate) const RADIUS: Pixels = px(7.);
 pub(crate) const CARD_RADIUS: Pixels = px(10.);
+/// For commands. Every Mac has the first, and most Linux desktops the other.
+pub(crate) const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "DejaVu Sans Mono"
+};
 
 /// Colors by meaning. Orange is the person, blue an agent, amber an agent that
 /// needs the person; nothing else uses them.

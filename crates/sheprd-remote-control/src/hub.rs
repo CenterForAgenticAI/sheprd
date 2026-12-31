@@ -22,6 +22,7 @@ pub(crate) mod row_summary;
 mod sessions;
 mod sheprd;
 mod space_left;
+mod space_title;
 #[cfg(feature = "tmux")]
 mod tmux;
 mod wake;
@@ -241,6 +242,7 @@ impl Hub {
         let follower = hub.clone();
         tokio::spawn(async move { follower.follow().await });
         tokio::spawn(hub.clone().follow_observed_sessions());
+        tokio::spawn(hub.clone().follow_space_titles());
         Ok(hub)
     }
 

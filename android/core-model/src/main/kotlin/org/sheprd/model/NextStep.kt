@@ -300,6 +300,8 @@ data class NextStep(
          * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
          * and not dictating, and the person has not dismissed this entry's suggestion. They come
          * after [live]'s, unless the reply ends with a question they answer, at most [limit] in all.
+         * After the person stopped a turn, perhaps by a stray tap, or while an agent that took over
+         * waits for a prompt to receive the conversation, it is [CONTINUING] alone, as on the computer.
          */
         fun shown(
             transcript: Transcript?,
@@ -313,10 +315,45 @@ data class NextStep(
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
+            continues(transcript)?.let { (entry, waits) ->
+                return if (waits && entry != dismissedEntry) NextStep(entry, listOf(CONTINUING)) else null
+            }
             val (reply, text) = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
             val steps = live?.merge(agent, agent.isNotEmpty() && asks(text), hidden, shortcuts, limit) ?: agent
             return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
+        }
+
+        /** The prompt to carry on with, the computer's `chat-next-continue`. */
+        const val CONTINUING = "Continue where you left off"
+
+        /**
+         * The stopped turn or handoff since the last message, if any, and whether the chat's agent
+         * waits to continue from it: a handoff to an agent since switched away from is not its own.
+         */
+        private fun continues(transcript: Transcript): Pair<Long, Boolean>? {
+            for (entry in transcript.entries.asReversed()) {
+                when (val kind = entry.kind) {
+                    is EntryKind.User, is EntryKind.Agent -> return null
+                    is EntryKind.Image -> if (kind.author == Author.USER) return null
+                    is EntryKind.TurnEntry -> if (kind.end == TurnEnd.CANCELLED) return entry.id to true
+                    is EntryKind.NoticeEntry -> tookOver(kind)?.let { return entry.id to (it == transcript.agent) }
+                    else -> Unit
+                }
+            }
+            return null
+        }
+
+        /**
+         * The agent [notice] says took over the conversation, which it is handed with the next
+         * prompt. The computer sends phones a handoff as this notice (`HandedOver::notice_text`,
+         * whose test keeps the words).
+         */
+        private fun tookOver(notice: EntryKind.NoticeEntry): String? {
+            val said = " continues this conversation and gets "
+            if (notice.level != NoticeLevel.INFO || said !in notice.text) return null
+            return notice.text.substringBefore(said)
+                .takeIf { " with your next prompt" in notice.text.substringAfter(said) }
         }
 
         /** The most characters a notification action's title shows before it would be cut. */

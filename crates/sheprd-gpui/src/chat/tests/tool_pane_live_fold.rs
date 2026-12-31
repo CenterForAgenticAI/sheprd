@@ -6,7 +6,7 @@ use gpui::{Modifiers, TestAppContext};
 use sheprd_client::ConnectTarget;
 
 #[gpui::test]
-fn live_tools_stay_collapsed_as_new_calls_arrive(cx: &mut TestAppContext) {
+fn live_tools_start_collapsed_and_stay_so_as_new_calls_arrive(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut transcript = Transcript::new("Claude");
@@ -22,10 +22,7 @@ fn live_tools_stay_collapsed_as_new_calls_arrive(cx: &mut TestAppContext) {
         cx,
     );
 
-    assert!(cx.debug_bounds("chat-tools-call-1").is_some());
-    let fold = cx.debug_bounds("chat-tools-live-fold").unwrap();
-    cx.simulate_click(fold.center(), Modifiers::default());
-    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-tools-live-fold").is_some());
     assert!(cx.debug_bounds("chat-tool-pane").is_none());
 
     send(
@@ -65,7 +62,7 @@ fn live_tools_stay_collapsed_as_new_calls_arrive(cx: &mut TestAppContext) {
 // on every platform.
 #[cfg(not(windows))]
 #[gpui::test]
-fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut TestAppContext) {
+fn live_tools_stay_open_across_overflow_reconnect_until_new_epoch(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let working = |entries| {
@@ -84,11 +81,8 @@ fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut 
         cx,
     );
 
+    tool_pane::open_live(cx);
     assert!(cx.debug_bounds("chat-tools-call-1").is_some());
-    let fold = cx.debug_bounds("chat-tools-live-fold").unwrap();
-    cx.simulate_click(fold.center(), Modifiers::default());
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-tool-pane").is_none());
 
     // Overrun the link buffer so the worker ends with Error::Overflow and
     // Session::lost clears the cursor while waiting for a fresh snapshot.
@@ -123,7 +117,7 @@ fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut 
                 .is_none()
         })
     });
-    assert!(cx.debug_bounds("chat-tool-pane").is_none());
+    assert!(cx.debug_bounds("chat-tool-pane").is_some());
     assert!(cx.debug_bounds("chat-tools-live-fold").is_some());
 
     // The next poll immediately dials again without a cursor for a snapshot.
@@ -145,10 +139,10 @@ fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut 
             window.chats.pane("w1:p1").unwrap().session.since() == Some(recovered)
         })
     });
-    assert!(cx.debug_bounds("chat-tool-pane").is_none());
+    assert!(cx.debug_bounds("chat-tool-pane").is_some());
     assert!(cx.debug_bounds("chat-tools-live-fold").is_some());
 
-    // Once a different session epoch is confirmed, the collapsed choice resets.
+    // Once a different session epoch is confirmed, the list starts collapsed again.
     let next_session = cursor(2, 0);
     send(
         &mut reconnected,
@@ -163,6 +157,6 @@ fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut 
             window.chats.pane("w1:p1").unwrap().session.since() == Some(next_session)
         })
     });
-    assert!(cx.debug_bounds("chat-tool-pane").is_some());
-    assert!(cx.debug_bounds("chat-tools-call-3").is_some());
+    assert!(cx.debug_bounds("chat-tool-pane").is_none());
+    assert!(cx.debug_bounds("chat-tools-live-fold").is_some());
 }

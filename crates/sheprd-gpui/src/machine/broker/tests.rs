@@ -299,3 +299,16 @@ fn resolves_bundled_and_standalone_menubar_paths() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn host_sharing_is_found_only_inside_this_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("Sheprd.app/Contents/MacOS/sheprd");
+    assert_eq!(host_sharing::bundled_from(&exe), None);
+    let app = dir
+        .path()
+        .join("Sheprd.app/Contents/Helpers/SheprdHostSharing.app");
+    std::fs::create_dir_all(&app).unwrap();
+    assert_eq!(host_sharing::bundled_from(&exe), Some(app));
+}

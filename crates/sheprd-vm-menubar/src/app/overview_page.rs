@@ -31,17 +31,35 @@ impl AppView {
             )
             .into_any_element();
         }
+        let slots = overview::slots(&self.data.snapshot);
+        let (desktops, sandboxes) = slots
+            .split_at(slots.partition_point(
+                |slot| !matches!(slot, Slot::Machine(machine) if machine.sandbox),
+            ));
+        let mut cards = |slots: &[Slot]| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(14.))
+                .pt(px(8.))
+                .children(slots.iter().map(|slot| self.slot(slot, colors, cx)))
+        };
+        let desktops = cards(desktops);
+        let running = sandboxes.len();
+        let sandboxes = cards(sandboxes);
         div()
             .children(self.outdated_notice(colors, cx))
             .children(self.install_notice(colors, cx))
-            .child(section("In use now"))
-            .child(
-                div().flex().flex_wrap().gap(px(14.)).pt(px(8.)).children(
-                    overview::slots(&self.data.snapshot)
-                        .iter()
-                        .map(|slot| self.slot(slot, colors, cx)),
-                ),
-            )
+            .child(section(if running == 0 {
+                "In use now"
+            } else {
+                "Desktop slots"
+            }))
+            .child(desktops)
+            .when(running > 0, |page| {
+                page.child(section(format!("Sandboxes in use · {running}")).mt(px(18.)))
+                    .child(sandboxes)
+            })
             .child(self.today(colors, cx))
             .into_any_element()
     }
@@ -160,6 +178,19 @@ impl AppView {
             } else {
                 colors.driving(driving).0
             });
+        if machine.sandbox {
+            return frame
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .text_size(px(12.))
+                .text_color(colors.sub)
+                .child(icon("icons/terminal.svg", colors.sub).size(px(22.)))
+                .child("Sandbox")
+                .child(machine.state_label());
+        }
         match self.screens.image(&machine.name) {
             Some(image) => frame.child(img(image).size_full().object_fit(ObjectFit::Cover)),
             None => frame

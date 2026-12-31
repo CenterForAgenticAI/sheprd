@@ -20,11 +20,14 @@ class CleanSelfHosted(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
         git = ["git", "-C", str(self.root)]
-        subprocess.run([*git, "init", "-q"], check=True)
+        # The person's own settings, such as signing commits, stay out of it.
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run([*git, "init", "-q"], check=True, env=env)
         (self.root / ".gitignore").write_text("target/\n")
         (self.root / "tracked").write_text("kept\n")
-        subprocess.run([*git, "add", "."], check=True)
-        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "i"], check=True)
+        subprocess.run([*git, "add", "."], check=True, env=env)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", "i"],
+                       check=True, env=env)
 
     def file(self, path, kb, read_long_ago=False):
         path = self.root / "target" / path

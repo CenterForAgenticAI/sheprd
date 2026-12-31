@@ -28,6 +28,7 @@ pub(crate) enum Agent {
     Generic,
     Grok,
     Muse,
+    Omp,
     OpenCode,
     Pi,
 }
@@ -45,6 +46,7 @@ impl Agent {
                 Self::Generic => include_str!("../../../../../assets/icons/agent-generic.svg"),
                 Self::Grok => include_str!("../../../../../assets/icons/agent-grok.svg"),
                 Self::Muse => include_str!("../../../../../assets/icons/agent-muse.svg"),
+                Self::Omp => include_str!("../../../../../assets/icons/agent-omp.svg"),
                 Self::OpenCode => include_str!("../../../../../assets/icons/agent-opencode.svg"),
                 Self::Pi => include_str!("../../../../../assets/icons/agent-pi.svg"),
             }

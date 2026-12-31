@@ -11,7 +11,7 @@ use sheprd_backend::TerminalId;
 use sheprd_core_client::spaces;
 use sheprd_session::{
     panes::Panes,
-    spaces::{Edit, ID_PREFIX, Tab, Workspace},
+    spaces::{Edit, ID_PREFIX, Spaces, Tab, Workspace},
 };
 use std::{collections::BTreeMap, path::Path};
 
@@ -19,6 +19,16 @@ use std::{collections::BTreeMap, path::Path};
 const TAB_PREFIX: &str = "tab-";
 
 impl Source {
+    /// Makes `change` to the core's shared document ([`spaces::change`]).
+    pub(in crate::hub) fn change_spaces(
+        &self,
+        change: impl FnMut(&mut Spaces) -> sheprd_core_client::Result<()>,
+    ) -> Result<()> {
+        let core = lock(&self.state).core.clone().ok_or(Error::Disconnected)?;
+        spaces::change(&core, change).map_err(Error::from)?;
+        Ok(())
+    }
+
     /// Keeps a workspace in `cwd` in the shared document, named `title` when
     /// the person gave one and for its folder otherwise, unless one there
     /// already has that folder and the workspace is not `separate`, with a
@@ -60,6 +70,7 @@ impl Source {
                         label: label.clone(),
                         custom: title.is_some(),
                         cwd: cwd.to_owned(),
+                        titled: false,
                     }))?;
                     space_id.clone()
                 }

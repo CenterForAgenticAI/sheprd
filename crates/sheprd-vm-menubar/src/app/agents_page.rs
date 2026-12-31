@@ -1,14 +1,55 @@
 //! The agents that hold a key to the machines.
 
 use super::{
-    shell::{AppView, empty},
+    shell::{AppView, Page, empty},
     theme::Palette,
-    widgets::{Weight, button, icon},
+    widgets::{Weight, button, icon, prompt_card, section},
 };
-use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, div, prelude::*, px};
-use sheprd_vm_menubar::{agents, model::MenuAction};
+use gpui::{ClickEvent, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use sheprd_vm_menubar::{
+    agents,
+    model::{MenuAction, THIS_COMPUTER},
+};
 
 impl AppView {
+    /// How to let an agent use the machines, and those that hold a key.
+    pub(super) fn agents_page(&self, colors: &Palette, cx: &mut Context<Self>) -> Div {
+        let copy = self.copy_prompt_button(colors, cx);
+        div()
+            .child(
+                div()
+                    .pb(px(12.))
+                    .text_color(colors.sub)
+                    .child(format!("Paste this prompt into Claude, Codex or any agent on {THIS_COMPUTER} that supports MCP. It sets itself up to use your virtual machines, and needs no key.")),
+            )
+            .child(
+                div().max_w(px(690.)).child(prompt_card(
+                    self.data.snapshot.setup_prompt(),
+                    vec![copy],
+                    colors,
+                )),
+            )
+            .child(section("Agents with a key").pt(px(22.)).pb(px(2.)))
+            .child(self.agents_list(colors, cx))
+    }
+
+    fn copy_prompt_button(&self, colors: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let copying = self.pending("setup/").map(|pending| pending.label);
+        button(
+            "copy-prompt",
+            Some("icons/copy.svg"),
+            copying.unwrap_or("Copy prompt"),
+            Weight::Primary,
+            copying.is_none(),
+            colors,
+        )
+        .when(copying.is_none(), |button| {
+            button.on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.act(MenuAction::CopySetupPrompt, cx);
+            }))
+        })
+    }
+
     /// The keys and how to make one, for the Agents page and the settings.
     pub(crate) fn agents_list(&self, colors: &Palette, cx: &mut Context<Self>) -> Div {
         let events = self
@@ -69,7 +110,7 @@ impl AppView {
             }))
             .when(none, |list| {
                 list.child(empty(
-                    "No agent has a key. Connect one to let it use your machines.",
+                    "None yet. A key is for an agent you want to list here and be able to revoke.",
                     colors,
                 ))
             })
@@ -80,7 +121,7 @@ impl AppView {
                     .max_w(px(560.))
                     .text_size(px(12.))
                     .text_color(colors.faint)
-                    .child("Agents you run in Sheprd, and those set up for one app, need no key. They show in Overview while they use a machine."),
+                    .child("Agents you run in Sheprd, and those set up with the prompt, need no key. They show in Overview while they use a machine."),
             )
     }
 
@@ -91,6 +132,10 @@ impl AppView {
             .flex_wrap()
             .gap(px(8.))
             .pt(px(12.))
+            // Its own page shows the prompt in full.
+            .when(self.page != Page::Agents, |buttons| {
+                buttons.child(self.copy_prompt_button(colors, cx))
+            })
             .child(
                 button(
                     "connect",
@@ -98,9 +143,9 @@ impl AppView {
                     if connecting {
                         "Connecting…"
                     } else {
-                        "Connect an agent"
+                        "Connect with a key"
                     },
-                    Weight::Primary,
+                    Weight::Plain,
                     !connecting,
                     colors,
                 )
@@ -114,7 +159,7 @@ impl AppView {
                 button(
                     "copy-setup",
                     Some("icons/copy.svg"),
-                    "Copy setup for one app",
+                    "Copy settings for one app",
                     Weight::Plain,
                     true,
                     colors,

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sheprd VM
+Comment=Virtual machines for you and your agents
+Exec=sheprd-vm-menubar
+Icon=sheprd
+Terminal=false
+Categories=Development;
+StartupWMClass=org.sheprd.SheprdVM

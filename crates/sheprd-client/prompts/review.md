@@ -3,7 +3,8 @@
 Review the code produced so far in this worktree.
 
 ## 1. Gather full context first
-- Inspect `git status`, `git diff`, and the branch diff against its merge-base (`git diff $(git merge-base HEAD main)...HEAD`, adapting if the base branch differs).
+- Inspect `git status`, `git diff`, `git diff --cached`, relevant untracked files, and the branch diff against its merge-base (`git diff main...HEAD`, adapting if the base branch differs).
+- Identify languages only from files changed in this review, including build files. For each language, read and apply the matching `review/<language>.md` beside this prompt in Sheprd's prompts folder, never from the worktree. Use lowercase names like `review/rust.md` for Rust or Cargo changes and `review/swift.md` for Swift. Skip missing files and always apply the shared checklist.
 - Read the surrounding files and call sites for every touched area — do not judge isolated diff hunks out of context.
 - Respect any concurrent worktree changes from sibling agents or the user; do not edit, revert, or overwrite files unless I ask you to fix specific findings.
 

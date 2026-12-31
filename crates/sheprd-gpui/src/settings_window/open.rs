@@ -125,6 +125,7 @@ pub(super) fn show(
     source: WeakEntity<SheprdWindow>,
     place: Place,
     section: Section,
+    search: Option<super::search::SearchState>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -143,6 +144,9 @@ pub(super) fn show(
         };
         view.select_section(section, window, cx);
         view.nav_back.clear();
+        if let Some(search) = search {
+            view.restore_search(search, cx);
+        }
         view.sync_places(cx);
     });
 }
@@ -182,7 +186,7 @@ fn open_settled(
         && handle
             .update(cx, |view, window, cx| {
                 view.retarget_source(source.clone(), cx);
-                view.request_place(place.clone(), view.section, window, cx);
+                view.request_place(place.clone(), view.section, true, window, cx);
                 window.activate_window();
             })
             .is_ok()

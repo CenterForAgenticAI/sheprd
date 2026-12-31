@@ -175,7 +175,7 @@ impl SettingsWindow {
         self.dropdown = None;
         window.focus(&self.focus, cx);
         if let Some(place) = place {
-            self.request_place(place, self.section, window, cx);
+            self.request_place(place, self.section, true, window, cx);
         }
         cx.notify();
     }
@@ -208,7 +208,7 @@ impl SettingsWindow {
         let target = self
             .next
             .as_ref()
-            .map_or_else(|| self.place(), |(place, _)| place.clone());
+            .map_or_else(|| self.place(), |next| next.place.clone());
         let selected = places
             .iter()
             .position(|(place, _)| place.same(&target))

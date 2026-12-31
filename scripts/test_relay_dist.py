@@ -32,6 +32,10 @@ class Promotion(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/relay-image.yml').read_text()
         self.assertLess(workflow.index('cosign sign --yes'), workflow.index('--tag "$IMAGE:latest"'))
 
+    def test_swift_consumer_does_not_fetch_website_media(self):
+        workflow = (ROOT / '.github/workflows/relay-release.yml').read_text()
+        self.assertIn('GIT_LFS_SKIP_SMUDGE=1 swift build', workflow)
+
     def test_lightweight_tag_for_exact_commit(self):
         tag = 'relay-v' + VERSION
         ref = {'type': 'commit', 'sha': SHA}

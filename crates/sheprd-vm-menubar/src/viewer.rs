@@ -4,6 +4,8 @@
 
 pub mod gate;
 pub mod picture;
+#[cfg(target_os = "linux")]
+pub mod screen;
 pub mod session;
 
 use sheprd_machine_broker_client::protocol::LeaseId;

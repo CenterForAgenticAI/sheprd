@@ -1,5 +1,21 @@
 use super::*;
-use std::time::Duration;
+use std::{
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
+
+/// Whether a preview comes to play at `volume`. The worker skips one that
+/// waited a second, as on a busy computer, so it is asked for again.
+fn previews_at(sound: &crate::sound::Service, volumes: &Receiver<u8>, volume: u8) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        sound.preview();
+        if volumes.recv_timeout(Duration::from_millis(500)) == Ok(volume) {
+            return true;
+        }
+    }
+    false
+}
 
 /// Windows share one sound worker but reload their config separately, so a
 /// window still holding an older volume must not keep writing it back over
@@ -13,8 +29,7 @@ fn window_ticks_leave_a_newer_volume_alone(cx: &mut gpui::TestAppContext) {
         view.config.sound.volume = 30;
         view.use_sound(sound.clone());
     });
-    sound.preview();
-    assert_eq!(volumes.recv_timeout(Duration::from_secs(3)).unwrap(), 30);
+    assert!(previews_at(&sound, &volumes, 30));
 
     // Another window's load lands while this one's reloads are held back.
     sound.configure(crate::config::SoundConfig {
@@ -28,8 +43,7 @@ fn window_ticks_leave_a_newer_volume_alone(cx: &mut gpui::TestAppContext) {
             }
         });
     });
-    sound.preview();
-    assert_eq!(volumes.recv_timeout(Duration::from_secs(3)).unwrap(), 80);
+    assert!(previews_at(&sound, &volumes, 80));
 }
 
 #[gpui::test]

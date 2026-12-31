@@ -6,7 +6,7 @@ import Foundation
 final class Issuer {
     private let saved: URL
 
-    init(saved: URL = URL.applicationSupportDirectory.appendingPathComponent("so.pen.sheprd.host-sharing")) {
+    init(saved: URL = Bundled.keys(for: Bundle.main.bundleIdentifier)) {
         self.saved = saved
     }
 
@@ -44,13 +44,10 @@ final class Issuer {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var store: String { root.appendingPathComponent("grants.json").path }
     func process(_ arguments: [String]) throws -> Process {
-        guard let executable = Bundle.main.url(forAuxiliaryExecutable: "sheprd-machine-broker") else {
+        guard let executable = Bundled.broker(for: Bundle.main.bundleURL) else {
             throw Refusal.failed("Missing bundled broker")
         }
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        return process
+        return try Broker.process(executable, arguments, team: Broker.team.get())
     }
 
     private func output(_ args: [String]) throws -> Data {
@@ -60,6 +57,7 @@ final class Issuer {
         try child.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         child.waitUntilExit()
+        if Broker.refused(child) { throw BrokerRefused.unverified }
         guard child.terminationStatus == 0 else { throw Refusal.failed("Broker request failed") }
         return data
     }

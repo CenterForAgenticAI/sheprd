@@ -23,6 +23,7 @@ mod idle;
 mod inbox;
 mod keep;
 mod known;
+mod launch;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
@@ -383,6 +384,9 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
+    /// An explicit Stop belongs to the conversation, even when a different
+    /// agent takes the next prompt or the current one restarts.
+    stop_note: bool,
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
@@ -584,6 +588,7 @@ impl<R: FnMut(Update)> Session<R> {
             seq: 0,
             shared: library::Shared::default(),
             steering: HashMap::new(),
+            stop_note: false,
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,
@@ -611,47 +616,6 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn notice(&mut self, level: sheprd_chat_protocol::NoticeLevel, text: String) {
         let notice = self.projector.notice(level, text);
         self.emit(notice);
-    }
-
-    pub(crate) fn continue_from(
-        &mut self,
-        launch: sheprd_chat_protocol::thread::continuation::Launch,
-    ) {
-        if let Some(thread) = &mut self.transcript.thread {
-            thread.parent = launch.parent;
-        }
-        if let Some(text) = launch.draft {
-            let editor = sheprd_chat_protocol::EditorId::random();
-            self.thread.launch_editor = Some(editor);
-            self.emit(Change::Draft {
-                draft: Draft { text, editor },
-            });
-        }
-        if launch.quote.is_empty() {
-            self.notice(
-                sheprd_chat_protocol::NoticeLevel::Info,
-                "No earlier messages. Edit your draft and send when ready.".into(),
-            );
-            return;
-        }
-        if launch.fork.is_some() {
-            self.notice(
-                sheprd_chat_protocol::NoticeLevel::Info,
-                format!(
-                    "Codex fork requested · Visible excerpt only · No prompt sent\n{}",
-                    launch.quote
-                ),
-            );
-            return;
-        }
-        self.notice(
-            sheprd_chat_protocol::NoticeLevel::Info,
-            format!(
-                "Quoted context for your first message · No prompt sent\n{}",
-                launch.quote
-            ),
-        );
-        self.thread.restore_handoff(launch.quote);
     }
 
     /// Opens the ACP connection.

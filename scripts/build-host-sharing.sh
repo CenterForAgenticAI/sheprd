@@ -12,6 +12,8 @@ mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
 xcrun swiftc -target arm64-apple-macos14.0 -swift-version 5 "$src"/*.swift \
     "$root/macos/sheprd-machine-agent/Input.swift" -o "$out/Contents/MacOS/SheprdHostSharing"
 cp "$src/Info.plist" "$out/Contents/Info.plist"
+# An ID of its own keeps the installed app's permissions and keys.
+plutil -replace CFBundleIdentifier -string so.pen.sheprd.host-sharing.dev "$out/Contents/Info.plist"
 cp "$root/assets/icons/Sheprd.icns" "$out/Contents/Resources/AppIcon.icns"
 cp "$broker" "$out/Contents/MacOS/sheprd-machine-broker"
 codesign --force --sign - "$out/Contents/MacOS/sheprd-machine-broker"
