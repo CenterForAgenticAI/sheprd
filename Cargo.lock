@@ -8043,7 +8043,7 @@ dependencies = [
 [[package]]
 name = "moonframe"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "anstream",
  "anstyle",
@@ -8090,7 +8090,7 @@ dependencies = [
 [[package]]
 name = "moonframe-acp"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -8105,7 +8105,7 @@ dependencies = [
 [[package]]
 name = "moonframe-activity"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "chrono",
  "moonframe-core",
@@ -8119,7 +8119,7 @@ dependencies = [
 [[package]]
 name = "moonframe-core"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -8141,7 +8141,7 @@ dependencies = [
 [[package]]
 name = "moonframe-diagram"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "gpui-kit",
 ]
@@ -8149,7 +8149,7 @@ dependencies = [
 [[package]]
 name = "moonframe-history"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "tracing",
 ]
@@ -8157,7 +8157,7 @@ dependencies = [
 [[package]]
 name = "moonframe-packages"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8171,7 +8171,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "serde",
  "serde_json",
@@ -8181,7 +8181,7 @@ dependencies = [
 [[package]]
 name = "moonframe-providers"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -8198,7 +8198,7 @@ dependencies = [
 [[package]]
 name = "moonframe-store"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=a27247c0efb8c86b9abf482aef887d49eaf478db#a27247c0efb8c86b9abf482aef887d49eaf478db"
+source = "git+https://github.com/moonframehq/moonframe?rev=e219e9d66159c23808113e399d603bceb59eae3f#e219e9d66159c23808113e399d603bceb59eae3f"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -8208,21 +8208,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-agents"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-host"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "moonkit-machine"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-memory"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
+]
+
+[[package]]
+name = "moonkit-voice"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12363,6 +12398,8 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "image",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "nucleo-matcher",
  "percent-encoding",
@@ -12515,6 +12552,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "flate2",
+ "moonkit-agents",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -12533,6 +12571,8 @@ dependencies = [
  "interprocess",
  "libc",
  "libproc",
+ "moonkit-agents",
+ "moonkit-host",
  "nix 0.32.0",
  "process-wrap",
  "rustix",
@@ -12766,6 +12806,7 @@ dependencies = [
  "mdns-sd",
  "moonframe",
  "moonframe-diagram",
+ "moonkit-voice",
  "nix 0.32.0",
  "nucleo-matcher",
  "objc",
@@ -12814,6 +12855,7 @@ dependencies = [
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
  "sheprd-machine-protocol",
+ "sheprd-machine-screen",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
@@ -12976,6 +13018,7 @@ dependencies = [
  "sheprd-machine-protocol",
  "sheprd-vm",
  "sysinfo 0.39.6",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -12987,9 +13030,9 @@ name = "sheprd-machine-protocol"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "moonkit-machine",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -12997,6 +13040,7 @@ name = "sheprd-machine-screen"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -13244,6 +13288,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "httparse",
+ "moonkit-agents",
  "nix 0.32.0",
  "percent-encoding",
  "rustix",
@@ -13459,6 +13504,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek 2.2.0",
  "getrandom 0.4.3",
+ "moonkit-agents",
  "russh",
  "serde",
  "serde_json",
@@ -13666,6 +13712,8 @@ dependencies = [
  "sheprd-machine-broker",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
+ "sheprd-machine-screen",
+ "sheprd-updater",
  "sheprd-vm",
  "tempfile",
  "tracing",

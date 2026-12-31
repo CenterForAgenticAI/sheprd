@@ -112,6 +112,11 @@ menubar=$app/Contents/Helpers/SheprdVMMenuBar.app
 for arch in arm64 x86_64; do
     lipo "$menubar/Contents/MacOS/sheprd-vm-menubar" -verify_arch "$arch"
 done
+sharing=$app/Contents/Helpers/SheprdHostSharing.app
+[[ -f $sharing/Contents/MacOS/SheprdHostSharing && ! -L $sharing/Contents/MacOS/SheprdHostSharing ]] || fail 'Regular executable required: SheprdHostSharing'
+for arch in arm64 x86_64; do
+    lipo "$sharing/Contents/MacOS/SheprdHostSharing" -verify_arch "$arch"
+done
 # Nested code is signed before the app that seals it. sheprd-acp, a command
 # line program, sheprd-remote-control, the remote control daemon,
 # sheprd-automate, the automation daemon, sheprd-notify, the notification
@@ -140,6 +145,9 @@ done
 sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/SheprdVM.entitlements" --timestamp "$vm"
 # The optional VM menu bar app carries no entitlements (zero host permissions).
 sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$menubar"
+# Nor does the app that shares this Mac: its owner grants Screen Recording and
+# Accessibility to this signature, which stays the same across updates.
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$sharing"
 if [[ -d "$app/Contents/PlugIns/SheprdShare.appex" ]]; then
     for arch in arm64 x86_64; do
         lipo "$app/Contents/PlugIns/SheprdShare.appex/Contents/MacOS/SheprdShare" -verify_arch "$arch"

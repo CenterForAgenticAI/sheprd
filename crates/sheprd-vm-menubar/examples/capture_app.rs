@@ -3,17 +3,17 @@
 //!
 //! `cargo run -p sheprd-vm-menubar --example capture_app -- /tmp/shots`
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn main() {
     eprintln!("capture_app is only supported on macOS");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[allow(dead_code)]
 #[path = "../src/app/mod.rs"]
 mod app;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn main() -> gpui::Result<()> {
     let out = std::env::args_os()
         .nth(1)
@@ -21,12 +21,12 @@ fn main() -> gpui::Result<()> {
     capture::run(&out)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod capture {
     use crate::app::{
         assets::Assets,
         settings_page::Pane,
-        sheets::Source,
+        sheets::{Sheet, Source},
         shell::{AppView, Data, Page},
         theme,
     };
@@ -45,6 +45,7 @@ mod capture {
         clock::{Clock, now_ms},
         model::BrokerSnapshot,
         overview::timeline::GroupBy,
+        updates::{Hold, Offer, Status},
     };
     use std::{path::Path, sync::Arc};
 
@@ -73,6 +74,20 @@ mod capture {
             ("overview-project", WindowAppearance::Light, |view, _, _| {
                 view.group_by = GroupBy::Project;
                 view.selected_bar = Some(7);
+            }),
+            ("sandbox-narrow", WindowAppearance::Light, |view, _, _| {
+                view.data.snapshot.machines.push(MachineInfo {
+                    sandbox: true,
+                    state: MachineState::Running,
+                    source_image: Some("ci-tools".into()),
+                    ..machine("build", GuestOs::Linux, 2)
+                });
+                view.data.snapshot.socket_display =
+                    "/Users/person/Library/Application Support/Sheprd/machine-broker.sock".into();
+                view.page = Page::Machine("build".into());
+            }),
+            ("new-sandbox", WindowAppearance::Dark, |view, window, cx| {
+                view.ask_new_machine(Some(Source::Sandbox), window, cx);
             }),
             ("machine", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Machine("checkout-7f2a".into());
@@ -188,6 +203,52 @@ mod capture {
             ("panel", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Panel;
             }),
+            ("update", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Available(offer());
+            }),
+            (
+                "update-sheet",
+                WindowAppearance::Light,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-sheet-dark",
+                WindowAppearance::Dark,
+                |view, window, cx| {
+                    view.update = Status::Available(offer());
+                    view.show_sheet(Sheet::Update(offer()), window, cx);
+                },
+            ),
+            (
+                "update-downloading",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.update = Status::Downloading {
+                        received: 7_400_000,
+                        total: 18_100_000,
+                    };
+                },
+            ),
+            ("update-waiting", WindowAppearance::Dark, |view, _, _| {
+                view.update = Status::Waiting {
+                    hold: Hold::Running(vec!["checkout-7f2a".into(), "qa".into()]),
+                    asked: false,
+                };
+            }),
+            ("update-failed", WindowAppearance::Light, |view, _, _| {
+                view.update = Status::Failed("The download was interrupted.".into());
+            }),
+            ("settings-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Settings(Pane::General);
+                view.update = Status::Available(offer());
+            }),
+            ("panel-update", WindowAppearance::Light, |view, _, _| {
+                view.page = Page::Panel;
+                view.update = Status::Available(offer());
+            }),
         ];
         for &(name, appearance, arrange) in shots {
             let area = if name.starts_with("settings") {
@@ -219,6 +280,17 @@ mod capture {
             println!("{}", path.display());
         }
         Ok(())
+    }
+
+    fn offer() -> Offer {
+        Offer {
+            version: "20261229.12".into(),
+            changes: sheprd_updater::note_changes(
+                "### Added\n\n- Agents hand a machine back when they finish with it\n\n\
+                 ### Fixed\n\n- The live screen no longer goes black after the Mac sleeps\n\
+                 - Suspending a machine that is still starting works\n",
+            ),
+        }
     }
 
     fn agent(label: &str, place: Option<(&str, &str)>) -> Owner {
@@ -264,6 +336,7 @@ mod capture {
             network: Default::default(),
             name: name.into(),
             guest_os: os,
+            sandbox: false,
             state: MachineState::Stopped,
             saved: false,
             ready: false,
@@ -424,14 +497,22 @@ mod capture {
             ],
             images: vec![
                 ImageInfo {
+                    sandbox: false,
                     name: "xcode-27".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 64 * GB,
                 },
                 ImageInfo {
+                    sandbox: false,
                     name: "clean-macos".into(),
                     guest_os: GuestOs::Macos,
                     disk_bytes: 31 * GB,
+                },
+                ImageInfo {
+                    sandbox: true,
+                    name: "ci-tools".into(),
+                    guest_os: GuestOs::Linux,
+                    disk_bytes: 2 * GB,
                 },
             ],
             capacity: Some(CapacityInfo::new(2, 0, 2)),

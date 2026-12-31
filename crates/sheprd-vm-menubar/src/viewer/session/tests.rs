@@ -14,17 +14,21 @@ fn an_unreachable_broker_is_reported() {
 }
 
 #[test]
-fn only_an_agent_refusing_the_op_falls_back_to_screenshots() {
-    let refused = |refusal| {
+fn only_a_guest_without_frames_falls_back_to_screenshots() {
+    let said = |refusal, message: &str| {
         sheprd_machine_broker_client::Error::Agent(agent::Error::Refused {
             refusal,
-            message: "unknown op".into(),
+            message: message.into(),
         })
     };
-    assert!(is_unknown_op(&refused(agent::Refusal::Invalid)));
-    assert!(is_unknown_op(&refused(agent::Refusal::Unsupported)));
-    assert!(!is_unknown_op(&refused(agent::Refusal::ScreenRecording)));
-    assert!(!is_unknown_op(
+    let refused = |refusal| said(refusal, "unknown op");
+    let ubuntu = "frame capture failed: jpeg support disabled";
+    assert!(cannot_frame(&said(agent::Refusal::Failed, ubuntu)));
+    assert!(!cannot_frame(&refused(agent::Refusal::Failed)));
+    assert!(cannot_frame(&refused(agent::Refusal::Invalid)));
+    assert!(cannot_frame(&refused(agent::Refusal::Unsupported)));
+    assert!(!cannot_frame(&refused(agent::Refusal::ScreenRecording)));
+    assert!(!cannot_frame(
         &sheprd_machine_broker_client::Error::Protocol("x")
     ));
 }

@@ -210,13 +210,11 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 let workers = HomeRowContent.workers(
                     of: item, expanded: expanded.contains(row.id), pullRequest: GitHubDirect.shared.badge(for:), now: now, offline: offline.contains(row.device)
                 )
-                // Joined to their caller, so nothing parts them.
-                if let first = workers.first, first.face.nested != nil { nextUnseparated.insert(content.id) }
                 for worker in workers {
                     ids.append(worker.id)
                     nextWorkers.insert(worker.id)
                     nextItems[worker.id] = .agent(worker)
-                    if worker.face.nested?.continues == true { nextUnseparated.insert(worker.id) }
+                    if worker.face.nested?.joinedBelow == true { nextUnseparated.insert(worker.id) }
                 }
             }
             if let last = ids.last { nextUnseparated.insert(last) }

@@ -6,7 +6,7 @@ const RELEASES_URL: &str = "https://api.github.com/repos/penso/herdr-gpui/releas
 const HISTORY_URL: &str = "https://api.github.com/repos/penso/herdr-gpui/releases?per_page=20";
 
 fn release_url(version: &str, name: &str) -> String {
-    repository::Repository::Herdr.asset(version, name)
+    repository::Repository::Herdr.asset(Product::Sheprd, version, name)
 }
 
 fn response(status: u16, location: Option<&str>) -> ureq::http::Response<()> {

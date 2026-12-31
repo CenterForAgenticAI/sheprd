@@ -834,7 +834,9 @@ fun HomeScreen(
                                 if (entry is HomeEntry.Fold) {
                                     val caller = entry.caller.id
                                     WorkerFoldRow(
-                                        hidden = entry.hidden,
+                                        count = entry.count,
+                                        latest = entry.latest,
+                                        expanded = entry.expanded,
                                         onClick = { expandedCallers = if (caller in expandedCallers) expandedCallers - caller else expandedCallers + caller },
                                         shape = position.shape,
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer,

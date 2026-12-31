@@ -4,7 +4,7 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use gpui::{Modifiers, TestAppContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use sheprd_chat_protocol::{Tool, ToolKind, ToolStatus};
 use sheprd_client::ConnectTarget;
 
@@ -24,6 +24,14 @@ pub(super) fn read(id: u64) -> Entry {
     }
 }
 
+/// Opens the running turn's list, which starts collapsed.
+pub(super) fn open_live(cx: &mut VisualTestContext) {
+    assert!(cx.debug_bounds("chat-tool-pane").is_none());
+    let fold = cx.debug_bounds("chat-tools-live-fold").unwrap();
+    cx.simulate_click(fold.center(), Modifiers::default());
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn repeated_calls_share_one_live_row_and_fold_after_the_reply(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -40,6 +48,7 @@ fn repeated_calls_share_one_live_row_and_fold_after_the_reply(cx: &mut TestAppCo
         },
         cx,
     );
+    open_live(cx);
     assert!(cx.debug_bounds("chat-tool-1").is_none());
     assert!(cx.debug_bounds("chat-tools-group-8").is_none());
     assert!(cx.debug_bounds("chat-tools-call-8").is_some());
@@ -109,6 +118,7 @@ fn reading_earlier_calls_pauses_the_live_timeline(cx: &mut TestAppContext) {
         },
         cx,
     );
+    open_live(cx);
     let position = cx.debug_bounds("chat-tools-call-11").unwrap().center();
     cx.simulate_event(ScrollEvent {
         position,

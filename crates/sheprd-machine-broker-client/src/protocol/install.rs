@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 /// Catalog image a Linux machine is made from when a request names none.
 pub const DEFAULT_LINUX_IMAGE: &str = "ubuntu-wayland";
 
+/// Catalog image that makes a headless sandbox in a Firecracker microVM, on
+/// Linux hosts.
+pub const SANDBOX_IMAGE: &str = "sandbox";
+
 /// What [`InstallInfo::image`] says of a machine made from Apple's newest
 /// macOS, which no catalog image is called.
 pub const MACOS_INSTALL: &str = "macos";

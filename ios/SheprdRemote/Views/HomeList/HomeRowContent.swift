@@ -55,8 +55,12 @@ final class HomeRowContent {
 
     /// How a line under a caller's row joins the ones around it.
     struct Nested: Equatable {
-        /// Another line follows, so the connector runs on.
+        var first: Bool
         var continues: Bool
+        /// Only the report disclosure has an expansion state.
+        var expanded: Bool?
+
+        var joinedBelow: Bool { continues || expanded == true }
     }
 
     enum Trailing: Equatable {
@@ -255,7 +259,7 @@ final class HomeRowContent {
     func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString) {
         if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail, strings.place) }
         if face.nested != nil {
-            let title = RowMarkdownText.attributed(face.title, font: style.detail, color: route == nil ? .secondaryLabel : .label.withAlphaComponent(0.78))
+            let title = RowMarkdownText.attributed(face.title, font: folds == nil ? style.detail : style.cardTitle, color: .label)
             strings = (ObjectIdentifier(style), title, NSAttributedString(), NSAttributedString())
             return (title, NSAttributedString(), NSAttributedString())
         }
@@ -375,7 +379,7 @@ struct HomeRowLayout {
     var button = CGRect.zero
     /// The centered disclosure chevron.
     var accessory = CGRect.zero
-    /// From the caller's row above to the start of a nested line.
+    /// Vertical links to the adjacent status marks.
     var connector = CGRect.zero
     /// Where the separator under the row starts: under the text.
     var separator: CGFloat = 0
@@ -390,8 +394,8 @@ struct HomeRowLayout {
         let right = accessoryX - HomeRowStyle.chevronGap
         let available = max(right - textX, 0)
         separator = textX
-        if face.nested != nil {
-            nest(face, style: style, leading: leading, right: right)
+        if let nested = face.nested {
+            nest(face, nested: nested, style: style, leading: leading, right: width - trailing)
             return
         }
 
@@ -497,33 +501,44 @@ struct HomeRowLayout {
         accessory = CGRect(origin: CGPoint(x: accessoryX, y: (height - chevronSize.height) / 2), size: chevronSize)
     }
 
-    /// One line: the connector, the title, and the status, which keeps to
-    /// `nestedStatusShare` of the width so the title always shows.
+    /// Status marks share a column. Only the report disclosure reserves space for a clock.
     @MainActor
-    private mutating func nest(_ face: HomeRowContent.Face, style: HomeRowStyle, leading: CGFloat, right: CGFloat) {
+    private mutating func nest(_ face: HomeRowContent.Face, nested: HomeRowContent.Nested, style: HomeRowStyle, leading: CGFloat, right: CGFloat) {
+        let side = style.workerGlyphSide
         let lineHeight = ceil(style.detail.lineHeight)
-        height = max(HomeRowStyle.minimumHeight, lineHeight + HomeRowStyle.verticalPadding * 2)
-        let middle = height / 2
-        connector = CGRect(x: leading + Self.connectorInset, y: 0, width: Self.connectorWidth, height: height)
-        let x = connector.maxX + HomeRowStyle.itemGap
+        let gap = HomeRowStyle.itemGap
+        let x = nested.expanded == true ? leading : leading + side + Tokens.Space.l
         var end = right
-        if let line = face.line {
-            let widest = max(right - x, 0) * Self.nestedStatusShare
-            let width = min(HomeRowFooter.wordsWidth(line, style.status), widest)
-            let wordsHeight = ceil(style.status.lineHeight)
-            status = CGRect(x: right - width, y: round(middle - wordsHeight / 2), width: width, height: wordsHeight)
-            glyph = CGRect(
-                x: status.minX - HomeRowStyle.glyphGap - style.glyphSide, y: round(middle - style.glyphSide / 2),
-                width: style.glyphSide, height: style.glyphSide
-            )
-            end = glyph.minX - HomeRowStyle.chevronGap
+        var stacked = false
+        let wordsHeight = ceil(style.status.lineHeight)
+        if let expanded = nested.expanded, let line = face.line {
+            let size = style.foldChevron(expanded: expanded)?.size ?? .zero
+            accessory = CGRect(origin: CGPoint(x: right - size.width, y: 0), size: size)
+            end = accessory.minX - gap
+            let width = HomeRowFooter.wordsWidth(line, style.status)
+            stacked = TextMeasure.width(face.title, font: style.cardTitle) + gap + width > end - x
+            if stacked {
+                status = CGRect(x: x, y: 0, width: max(0, end - x), height: wordsHeight)
+            } else {
+                status = CGRect(x: end - width, y: 0, width: width, height: wordsHeight)
+                end = status.minX - gap
+            }
         }
-        title = CGRect(x: x, y: round(middle - lineHeight / 2), width: max(end - x, 0), height: lineHeight)
+        let body = lineHeight + (stacked ? wordsHeight + HomeRowStyle.lineGap : 0)
+        height = max(HomeRowStyle.minimumHeight, body + HomeRowStyle.verticalPadding * 2)
+        let middle = height / 2
+        title = CGRect(x: x, y: round(middle - body / 2), width: max(end - x, 0), height: lineHeight)
+        if face.offline { offline = style.reserveOfflineIcon(in: &title) }
+        if nested.expanded != true {
+            glyph = CGRect(x: leading, y: round(middle - side / 2), width: side, height: side)
+        }
+        if nested.expanded != nil {
+            accessory.origin.y = round(middle - accessory.height / 2)
+            status.origin.y = stacked ? title.maxY + HomeRowStyle.lineGap : round(middle - wordsHeight / 2)
+        } else {
+            connector = CGRect(x: glyph.midX, y: 0, width: 1, height: height)
+        }
     }
-
-    static let connectorInset: CGFloat = 5
-    static let connectorWidth: CGFloat = 11
-    private static let nestedStatusShare: CGFloat = 0.6
 
     static let pillVertical: CGFloat = 2
 

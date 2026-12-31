@@ -28,7 +28,7 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use sheprd_chat_protocol::{Agent, AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 
-use super::{Error, Result, find_program};
+use crate::agent_manage::{Error, Result, find_program};
 
 const OUTPUT_LINE_LIMIT: usize = 400;
 
@@ -383,49 +383,22 @@ struct LoginSpec {
 }
 
 fn login_command(agent: Agent, method_id: &str) -> Option<LoginSpec> {
-    match (agent, method_id) {
-        (Agent::Claude, "oauth") => Some(LoginSpec {
-            program: "claude",
-            args: &["auth", "login"],
-            expects_code: true,
-        }),
-        (Agent::Codex, "device_auth") => Some(LoginSpec {
-            program: "codex",
-            args: &["login", "--device-auth"],
-            expects_code: false,
-        }),
-        (Agent::Copilot, "device_auth") => Some(LoginSpec {
-            program: "copilot",
-            args: &["login"],
-            expects_code: false,
-        }),
-        (Agent::Gemini, "oauth") => Some(LoginSpec {
-            program: "gemini",
-            args: &[],
-            expects_code: true,
-        }),
-        (Agent::Kimi, "device_auth") => Some(LoginSpec {
-            program: "kimi",
-            args: &["login"],
-            expects_code: false,
-        }),
-        (Agent::Muse, "oauth") => Some(LoginSpec {
-            program: "muse",
-            args: &["login"],
-            expects_code: true,
-        }),
-        (Agent::Antigravity, "oauth") => Some(LoginSpec {
-            program: "agy",
-            args: &["acp", "--login"],
-            expects_code: false,
-        }),
-        (Agent::Opencode, "oauth") => Some(LoginSpec {
-            program: "opencode",
-            args: &["auth", "login"],
-            expects_code: true,
-        }),
-        _ => None,
-    }
+    use moonkit_agents::{Input, Method};
+    let method = agent
+        .entry()?
+        .methods()
+        .iter()
+        .find(|method| method.id() == method_id)?;
+    let (command, expects_code) = match method {
+        Method::OAuth(command, input) => (command, *input == Input::Code),
+        Method::Device(command) => (command, false),
+        _ => return None,
+    };
+    Some(LoginSpec {
+        program: command.program,
+        args: command.args,
+        expects_code,
+    })
 }
 
 /// POSIX shell script that runs `agent`'s headless login command on a remote
@@ -603,82 +576,71 @@ pub fn prompt_for(agent: Agent, message: String) -> AuthPrompt {
 
 /// Returns the supported headless sign-in methods for `agent`.
 pub fn methods_for(agent: Agent) -> Vec<AuthOption> {
-    let api_opt = |env_name: &str, provider: &str| AuthOption {
-        id: "api_key".to_owned(),
-        name: format!("Use {provider} API Key"),
-        description: Some(format!("Saves {env_name} securely on this computer.")),
-        kind: AuthMethodKind::ApiKey,
+    use moonkit_agents::Method;
+    let Some(entry) = agent.entry() else {
+        return Vec::new();
     };
-    match agent {
-        Agent::Claude => vec![
-            AuthOption {
-                id: "oauth".to_owned(),
-                name: "Sign in with Claude".to_owned(),
-                description: Some("Opens Claude sign-in in your browser.".to_owned()),
-                kind: AuthMethodKind::OAuth,
-            },
-            api_opt("ANTHROPIC_API_KEY", "Anthropic"),
-        ],
-        Agent::Codex => vec![
-            AuthOption {
-                id: "device_auth".to_owned(),
-                name: "Sign in with ChatGPT (Device Code)".to_owned(),
-                description: Some("Shows a short code to approve in your browser.".to_owned()),
-                kind: AuthMethodKind::DeviceCode,
-            },
-            api_opt("OPENAI_API_KEY", "OpenAI"),
-        ],
-        Agent::Copilot => vec![
-            AuthOption {
-                id: "device_auth".to_owned(),
-                name: "Sign in with GitHub (Device Code)".to_owned(),
-                description: Some("Shows a one-time GitHub device code.".to_owned()),
-                kind: AuthMethodKind::DeviceCode,
-            },
-            api_opt("GITHUB_TOKEN", "GitHub"),
-        ],
-        Agent::Gemini => vec![
-            AuthOption {
-                id: "oauth".to_owned(),
-                name: "Sign in with Google".to_owned(),
-                description: Some("Opens Google sign-in and accepts the auth code.".to_owned()),
-                kind: AuthMethodKind::OAuth,
-            },
-            api_opt("GEMINI_API_KEY", "Gemini"),
-        ],
-        Agent::Kimi => vec![
-            AuthOption {
-                id: "device_auth".to_owned(),
-                name: "Sign in with Kimi".to_owned(),
-                description: Some("Starts Kimi device-code login.".to_owned()),
-                kind: AuthMethodKind::DeviceCode,
-            },
-            api_opt("KIMI_API_KEY", "Kimi"),
-        ],
-        Agent::Opencode => vec![
-            api_opt("ANTHROPIC_API_KEY", "Anthropic / OpenAI"),
-            AuthOption {
-                id: "oauth".to_owned(),
-                name: "Run OpenCode Login".to_owned(),
-                description: Some("Starts opencode auth login on this computer.".to_owned()),
-                kind: AuthMethodKind::OAuth,
-            },
-        ],
-        Agent::Pi => vec![api_opt("ANTHROPIC_API_KEY", "Anthropic / OpenAI")],
-        Agent::Antigravity => vec![AuthOption {
-            id: "oauth".to_owned(),
-            name: "Sign in with Google".to_owned(),
-            description: Some("Opens Antigravity sign-in.".to_owned()),
-            kind: AuthMethodKind::OAuth,
-        }],
-        Agent::Muse => vec![
-            AuthOption {
-                id: "oauth".to_owned(),
-                name: "Sign in with Muse".to_owned(),
-                description: Some("Starts Muse login on this computer.".to_owned()),
-                kind: AuthMethodKind::OAuth,
-            },
-            api_opt("MUSE_API_KEY", "Muse"),
-        ],
-    }
+    entry
+        .methods()
+        .iter()
+        .filter_map(|method| {
+            let id = method.id().to_owned();
+            if let Method::ApiKey(names) = method {
+                let env_name = names.first()?;
+                let provider = match agent {
+                    Agent::Claude => "Anthropic",
+                    Agent::Codex => "OpenAI",
+                    Agent::Copilot => "GitHub",
+                    Agent::Gemini => "Gemini",
+                    Agent::Kimi => "Kimi",
+                    Agent::Omp | Agent::Opencode | Agent::Pi => "Anthropic / OpenAI",
+                    Agent::Muse => "Muse",
+                    Agent::Antigravity => return None,
+                };
+                return Some(AuthOption {
+                    id,
+                    name: format!("Use {provider} API Key"),
+                    description: Some(format!("Saves {env_name} securely on this computer.")),
+                    kind: AuthMethodKind::ApiKey,
+                });
+            }
+            let kind = match method {
+                Method::OAuth(..) => AuthMethodKind::OAuth,
+                Method::Device(_) => AuthMethodKind::DeviceCode,
+                _ => return None,
+            };
+            let (name, description) = match agent {
+                Agent::Claude => (
+                    "Sign in with Claude",
+                    "Opens Claude sign-in in your browser.",
+                ),
+                Agent::Codex => (
+                    "Sign in with ChatGPT (Device Code)",
+                    "Shows a short code to approve in your browser.",
+                ),
+                Agent::Copilot => (
+                    "Sign in with GitHub (Device Code)",
+                    "Shows a one-time GitHub device code.",
+                ),
+                Agent::Gemini => (
+                    "Sign in with Google",
+                    "Opens Google sign-in and accepts the auth code.",
+                ),
+                Agent::Kimi => ("Sign in with Kimi", "Starts Kimi device-code login."),
+                Agent::Opencode => (
+                    "Run OpenCode Login",
+                    "Starts opencode auth login on this computer.",
+                ),
+                Agent::Antigravity => ("Sign in with Google", "Opens Antigravity sign-in."),
+                Agent::Muse => ("Sign in with Muse", "Starts Muse login on this computer."),
+                Agent::Omp | Agent::Pi => return None,
+            };
+            Some(AuthOption {
+                id,
+                name: name.to_owned(),
+                description: Some(description.to_owned()),
+                kind,
+            })
+        })
+        .collect()
 }

@@ -179,6 +179,13 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(f"/is-{INSTALLER.INNO_VERSION.replace('.', '_')}/", INSTALLER.INNO_URL)
         self.assertTrue(INSTALLER.INNO_URL.startswith("https://github.com/jrsoftware/issrc/releases/download/"))
 
+    def test_inno_setup_enables_multithreaded_lzma2(self):
+        script = INSTALLER.SCRIPT.read_text()
+        for directive in ("Compression=lzma2/max\n", "SolidCompression=yes\n",
+                          "LZMAUseSeparateProcess=yes\n", "CompressionThreads=auto\n",
+                          "LZMANumBlockThreads=4\n"):
+            self.assertIn(directive, script)
+
 
 if __name__ == "__main__":
     unittest.main()

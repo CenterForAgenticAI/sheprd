@@ -29,7 +29,7 @@ pub struct SavedCapture {
 /// Failures when encoding or saving a full-size VM capture.
 #[derive(Debug)]
 pub enum CaptureError {
-    /// The `IOSurface` could not be rendered into pixels.
+    /// The screen could not be rendered into pixels.
     Render,
     /// Pixel buffer dimensions did not match the reported frame size.
     Dimensions,
@@ -204,7 +204,7 @@ fn write_all_and_flush(file: &mut File, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Encodes packed top-down RGB8 pixels as a lossless PNG.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, CaptureError> {
     use image::{ColorType, ImageEncoder as _, codecs::png::PngEncoder};
     let expected = usize::try_from(width)
@@ -222,16 +222,23 @@ pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, Ca
     Ok(png)
 }
 
-/// Renders `frame` to a full-size lossless PNG and writes it to `dir` (or the
+/// A machine's whole screen, packed top-down as RGB8.
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+/// Saves what `read` gives as a full-size lossless PNG in `dir` (or the
 /// user's screenshot folder when `dir` is `None`). Safe to run on a background
 /// thread.
-#[cfg(target_os = "macos")]
-pub fn save_surface_capture(
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn save_capture(
     machine: &str,
-    frame: sheprd_vm::capture::SurfaceFrame,
+    read: impl FnOnce() -> Option<Pixels>,
     dir: Option<&Path>,
 ) -> Result<SavedCapture, CaptureError> {
-    let captured = frame.into_rgb().ok_or(CaptureError::Render)?;
+    let captured = read().ok_or(CaptureError::Render)?;
     let png = encode_rgb_png(captured.width, captured.height, &captured.rgb)?;
     let target_dir = dir.map_or_else(default_directory, Path::to_path_buf);
     let stem = capture_stem(machine, &chrono::Local::now());

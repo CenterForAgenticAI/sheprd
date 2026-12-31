@@ -442,11 +442,30 @@ fn update_in(folder: &Path, change: impl FnOnce(Settings) -> Result<Settings>) -
     Ok(settings)
 }
 
+/// What a running or suspended machine was allocated at boot. Older
+/// machines may have no boot record. Use the same fallback as a resume,
+/// without overwriting the record during a capacity check.
+pub fn booted_settings(folder: &Path) -> Settings {
+    let _held = lock_settings_shared_if_present(folder);
+    read_json(&folder.join(BOOTED))
+        .or_else(|| read_json(&folder.join(SETTINGS)))
+        .unwrap_or_default()
+}
+
 /// What machine `name` must boot with now: a saved state resumes only as it
 /// was saved, so it keeps the settings it booted with until it next shuts
 /// down. Otherwise the user's choice, recorded for a later save.
 pub fn boot_settings(folder: &Path, supports_save_restore: bool) -> Result<Settings> {
     let _held = lock_settings_exclusive(folder)?;
+    // Both Linux launchers read settings before preparing their sockets.
+    // Preserve the live allocation if another process already runs this
+    // machine. Temporary installer folders need not have a machine name.
+    #[cfg(target_os = "linux")]
+    if let Some(name) = folder.file_name().and_then(|s| s.to_str())
+        && let Ok(name) = Name::try_from(name.to_owned())
+    {
+        ensure_stopped(&name, folder)?;
+    }
     let booted = folder.join(BOOTED);
     if supports_save_restore
         && folder.join(STATE).is_file()
@@ -477,9 +496,29 @@ pub fn discard_state(name: &Name) -> Result<()> {
     }
 }
 
-/// Deletes machine `name` and everything it holds.
+/// Refuses with [`Error::Busy`] while any process runs machine `name`, whose
+/// files are in `folder`. On Linux every app runs its own machines and sees
+/// only those, so what takes a machine's files asks here. On a Mac one service
+/// runs them all, and its clients ask it.
+pub(crate) fn ensure_stopped(name: &Name, folder: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    return super::backend::kvm::process::ensure_stopped(name, folder);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, folder);
+        Ok(())
+    }
+}
+
+/// Deletes machine `name` and everything it holds, unless it runs.
 pub fn delete(name: &Name) -> Result<()> {
-    delete_folder(&folder(name)?)
+    delete_in(&root()?, name)
+}
+
+fn delete_in(root: &Path, name: &Name) -> Result<()> {
+    let folder = root.join(name.as_str());
+    ensure_stopped(name, &folder)?;
+    delete_folder(&folder)
 }
 
 pub fn delete_folder(folder: &Path) -> Result<()> {
@@ -493,13 +532,16 @@ pub fn delete_folder(folder: &Path) -> Result<()> {
 }
 
 /// Renames machine `name`, which the caller holds so that nothing starts it
-/// meanwhile. A suspended one is refused: its saved state names its files.
+/// meanwhile. One that runs is refused, and so is a suspended one: its saved
+/// state names its files.
 pub fn rename(name: &Name, new_name: &Name) -> Result<()> {
     rename_in(&root()?, name, new_name)
 }
 
 fn rename_in(root: &Path, name: &Name, new_name: &Name) -> Result<()> {
-    if root.join(name.as_str()).join(STATE).is_file() {
+    let folder = root.join(name.as_str());
+    ensure_stopped(name, &folder)?;
+    if folder.join(STATE).is_file() {
         return Err(Error::Suspended(name.clone()));
     }
     rename_folder(root, name, new_name)

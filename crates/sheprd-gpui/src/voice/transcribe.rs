@@ -11,53 +11,7 @@ pub(crate) use sheprd_remote_control::control::voice::{
 /// The largest answer read from a provider.
 const MAX_RESPONSE: u64 = 1024 * 1024;
 
-/// 16-bit mono PCM audio, written out as a WAV file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Wav {
-    rate: u32,
-    samples: Vec<i16>,
-}
-
-impl Wav {
-    pub(crate) fn new(rate: u32, samples: Vec<i16>) -> Self {
-        Self { rate, samples }
-    }
-
-    /// Little-endian samples, without a header.
-    fn pcm(&self) -> Vec<u8> {
-        self.samples.iter().flat_map(|s| s.to_le_bytes()).collect()
-    }
-
-    /// A RIFF/WAVE file: PCM, mono, 16 bits.
-    pub(crate) fn to_bytes(&self) -> Vec<u8> {
-        let pcm = self.pcm();
-        let size = u32::try_from(pcm.len()).unwrap_or(u32::MAX);
-        let mut data = Vec::with_capacity(44 + pcm.len());
-        data.extend_from_slice(b"RIFF");
-        data.extend_from_slice(&size.saturating_add(36).to_le_bytes());
-        data.extend_from_slice(b"WAVEfmt ");
-        data.extend_from_slice(&16u32.to_le_bytes());
-        data.extend_from_slice(&1u16.to_le_bytes());
-        data.extend_from_slice(&1u16.to_le_bytes());
-        data.extend_from_slice(&self.rate.to_le_bytes());
-        data.extend_from_slice(&self.rate.saturating_mul(2).to_le_bytes());
-        data.extend_from_slice(&2u16.to_le_bytes());
-        data.extend_from_slice(&16u16.to_le_bytes());
-        data.extend_from_slice(b"data");
-        data.extend_from_slice(&size.to_le_bytes());
-        data.extend_from_slice(&pcm);
-        data
-    }
-
-    pub(crate) fn seconds(&self) -> f64 {
-        self.samples.len() as f64 / f64::from(self.rate.max(1))
-    }
-
-    /// Whether the recording holds any audible speech above silence.
-    pub(crate) fn has_audio(&self) -> bool {
-        self.samples.iter().any(|&sample| sample.abs() > 32)
-    }
-}
+pub(crate) use moonkit_voice::Wav;
 
 fn store() -> Result<sheprd_remote_control::app::voice::Transcriptions, Error> {
     Ok(sheprd_remote_control::app::voice::Transcriptions::new(

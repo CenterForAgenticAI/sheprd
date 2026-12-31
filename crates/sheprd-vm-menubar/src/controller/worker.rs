@@ -17,7 +17,7 @@ use sheprd_machine_broker::{
 };
 use sheprd_machine_broker_client::{
     Client, paths,
-    protocol::{History, LeaseId, OnQuit, OwnerKind, Reply, Request},
+    protocol::{History, LeaseId, MACOS_INSTALL, OnQuit, OwnerKind, Reply, Request},
 };
 use std::{
     collections::HashMap,
@@ -253,6 +253,8 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         let mut snapshot = BrokerSnapshot {
             connected: false,
             embedded_broker: self.embedded_engine.is_some(),
+            machines_end_with_app: self.config.machines_end_with_app
+                && self.embedded_engine.is_some(),
             socket_display: self.config.socket_path.display().to_string(),
             broker_bin_path: self.config.broker_bin_path.clone(),
             mcp_http_url,
@@ -493,15 +495,15 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     }
                 }
             }
-            MenuAction::InstallMachine { macos, name } => {
+            MenuAction::InstallMachine { image, name } => {
                 let (owner, name) = (human_owner(), Some(name));
-                let request = if macos {
+                let request = if image == MACOS_INSTALL {
                     Request::CreateMacos { owner, name }
                 } else {
                     Request::CreateLinux {
                         owner,
                         name,
-                        image: None,
+                        image: Some(image),
                     }
                 };
                 match self.call_broker(request) {
@@ -581,29 +583,57 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
-    /// Suspends what quitting should, all at once, and waits for it. A machine
-    /// that cannot be suspended keeps running.
-    fn suspend_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
-        let machines = {
+    /// Where the machines end with this process, lets none start any more and
+    /// sees those that are starting up, so that all are shut down. Agents may
+    /// start them, and reach the broker until it ends.
+    fn settle_starts(&self, shared: &Mutex<SharedState>) {
+        if !self.config.machines_end_with_app {
+            return;
+        }
+        let Some(engine) = &self.embedded_engine else {
+            return;
+        };
+        if engine.refuse_starts() {
+            lock(shared).finishing = true;
+            engine.wait_for_starts();
+        }
+    }
+
+    /// Suspends what quitting should, all at once, and waits for it, or shuts
+    /// it down where nothing suspends. A machine that refuses keeps running.
+    /// Machines that would lose their power with this process are shut down
+    /// whatever was `asked`.
+    fn end_before_quitting(&self, shared: &Mutex<SharedState>, asked: Option<bool>) {
+        let actions = {
             let mut shared = lock(shared);
-            let wanted = asked.unwrap_or_else(|| {
-                let settings = shared.snapshot.settings.as_ref();
-                settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
-            });
-            let machines = shared.snapshot.suspended_by_quitting();
+            let shut_down = shared.snapshot.machines_end_with_app;
+            let wanted = shut_down
+                || asked.unwrap_or_else(|| {
+                    let settings = shared.snapshot.settings.as_ref();
+                    settings.is_some_and(|settings| settings.on_quit == OnQuit::Suspend)
+                });
+            let machines = shared.snapshot.ended_by_quitting();
             if !wanted || machines.is_empty() {
                 return;
             }
             shared.finishing = true;
             machines
+                .into_iter()
+                .map(|name| {
+                    if shared.snapshot.suspends_on_quit(&name) {
+                        MenuAction::SuspendVm(name)
+                    } else {
+                        MenuAction::StopVm { name, force: false }
+                    }
+                })
+                .collect::<Vec<_>>()
         };
         thread::scope(|scope| {
-            for name in machines {
+            for action in actions {
                 let caller = self.caller();
                 scope.spawn(move || {
-                    let suspended = machine_ops::run(&caller, None, MenuAction::SuspendVm(name));
-                    if let Err(error) = suspended {
-                        tracing::warn!(%error, "A machine keeps running after quitting");
+                    if let Err(error) = machine_ops::run(&caller, None, action) {
+                        tracing::warn!(%error, "A machine still ran when quitting");
                     }
                 });
             }
@@ -762,6 +792,7 @@ fn finish<B: Backend + 'static>(
         });
     }
     shared.finished.add(ticket);
+    shared.holding.remove(&ticket);
 }
 
 pub(super) fn run_worker<B: Backend + 'static>(
@@ -817,6 +848,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
+    runtime.settle_starts(shared);
     // As it is now, which decides what is suspended.
     runtime.refresh(shared);
 
@@ -826,7 +858,7 @@ pub(super) fn run_worker<B: Backend + 'static>(
     for lease_id in leases {
         let _ = runtime.call_broker(Request::Release { lease_id });
     }
-    runtime.suspend_before_quitting(shared, suspend);
+    runtime.end_before_quitting(shared, suspend);
     if let Some(handle) = runtime.http_mcp.take() {
         handle.shutdown();
     }

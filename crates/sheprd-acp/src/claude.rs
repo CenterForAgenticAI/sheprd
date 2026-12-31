@@ -24,8 +24,6 @@ use serde_json::{Value, json};
 
 use crate::harness::{Reach, Translated, out};
 
-/// The program this module starts.
-pub(crate) const PROGRAM: &str = "claude";
 /// Offers Claude Code's task tools, which the plan is made from.
 pub(crate) const TODO_TOOLS: &str = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
 

@@ -24,8 +24,8 @@ use std::{
 };
 
 /// The least gutter a host's ruler gets: the reading column narrows to
-/// leave it, so the ruler always shows, its ticks smaller and without a
-/// card while the gutter is this narrow.
+/// leave it, so the ruler always shows, its ticks smaller while the gutter is
+/// this narrow.
 pub(crate) const MIN_GUTTER: f32 = 32.;
 /// The most characters of a prompt on the card.
 const MAX_CHARS: usize = 240;
@@ -47,6 +47,9 @@ const MARGINS: f32 = 40.;
 const MIN_HEIGHT: f32 = 96.;
 /// Lines of prompt on the card under the pointer.
 const CARD_LINES: u8 = 8;
+/// The card's width, over the conversation where the gutter is narrower: wide
+/// enough for [`MAX_CHARS`] of any script in [`CARD_LINES`].
+const CARD_WIDTH: u16 = 320;
 /// The height of the timeline's own box, at least: its card stays inside, and
 /// takes 34 points and 17 for each line, with 4 kept free above and below.
 const CARD_HEIGHT: f32 = 42. + 17. * CARD_LINES as f32;
@@ -113,10 +116,18 @@ pub(crate) struct TurnsStamp {
     width: u16,
 }
 
-/// `text` as a card shows it, within what the timeline takes.
+/// `text` as a card shows it, within what the timeline takes, ending with an
+/// ellipsis when some was left out.
 fn line(text: &str) -> String {
     let mut line = safe_text(text, MAX_CHARS);
-    line.truncate(line.floor_char_boundary(MAX_BYTES));
+    let long = text.chars().nth(MAX_CHARS).is_some();
+    if long || line.len() > MAX_BYTES {
+        if long {
+            line.pop();
+        }
+        line.truncate(line.floor_char_boundary(MAX_BYTES - '…'.len_utf8()));
+        line.push('…');
+    }
     line
 }
 
@@ -235,7 +246,7 @@ pub(crate) struct Stack {
 }
 
 /// The stack of `count` ticks centered in a gutter `height` tall, never
-/// shorter than a card needs nor taller than [`MAX_SHARE`] of the gutter:
+/// shorter than [`MIN_HEIGHT`] nor taller than [`MAX_SHARE`] of the gutter:
 /// more ticks sit closer together, down to [`MIN_SPACING`], and past that
 /// the timeline scrolls.
 pub(crate) fn stack(count: usize, height: f32) -> Stack {
@@ -461,6 +472,7 @@ impl SheprdWindow {
             "height": height,
             "inset": inset,
             "lines": CARD_LINES,
+            "card_width": CARD_WIDTH,
             "spacing": stack.spacing,
             "selected": selected.map(|entry| entry.0.to_string()),
             "total": counted.then_some(total),

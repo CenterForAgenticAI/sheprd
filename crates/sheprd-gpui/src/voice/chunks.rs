@@ -1,324 +1,217 @@
-//! Cuts an answer that is still arriving into pieces to read aloud, so
-//! speech starts with the first sentence instead of the whole answer. The
-//! first piece is one sentence, for a quick start; later ones gather
-//! sentences up to a paragraph, so each request carries enough to sound
-//! natural and the next one is fetched while this one plays. A port of the
-//! phone's `SpeechChunks`.
-use regex::Regex;
-use std::sync::LazyLock;
+//! Speech uses Sheprd's link wording and strict chat button grammar.
+use moonkit_voice::LONGEST;
+use std::borrow::Cow;
 
-/// How much text, in characters, the pieces after the first gather.
-pub(crate) const GATHER: usize = 220;
-/// The longest a piece grows without a sentence end, as a run-on list
-/// would, before it is cut at a space.
-pub(crate) const LONGEST: usize = 600;
+const LINK_WORDS: &str = "the link in the chat";
+pub(super) const MAX_SPEECH_BYTES: usize = 8_000;
 
-#[derive(Debug, Default)]
-pub(crate) struct SpeechChunks {
-    /// How much of the answer was handed out, in characters.
-    taken: usize,
-    given: usize,
-    /// Whether the text taken so far ended inside a code block, which a
-    /// piece cut at a blank line in it leaves open for the next.
-    in_code: bool,
-    /// Whether the text taken so far ended inside a Markdown pipe table, so
-    /// remaining rows of a long table stay unread across piece boundaries.
-    in_table: bool,
+#[derive(Debug)]
+pub(crate) struct SpeechChunks(moonkit_voice::SpeechChunks);
+
+impl Default for SpeechChunks {
+    fn default() -> Self {
+        Self(moonkit_voice::SpeechChunks::default().with_link_words(LINK_WORDS))
+    }
 }
 
 impl SpeechChunks {
-    /// The pieces now complete in `answer`, the whole text so far. Text
-    /// that replaces what was taken rather than following it starts over
-    /// from where it differs.
     pub(crate) fn next(&mut self, answer: &str) -> Vec<String> {
-        let characters: Vec<char> = answer.chars().collect();
-        self.taken = self.taken.min(characters.len());
-        let mut pieces = Vec::new();
-        while let Some(end) = self.cut(&characters, self.taken) {
-            self.push(&characters[self.taken..end], &mut pieces);
-            self.taken = end;
-        }
-        pieces
+        self.collect(answer, false)
     }
 
-    /// The rest of `answer` once it is complete.
     pub(crate) fn finish(&mut self, answer: &str) -> Vec<String> {
-        let mut pieces = self.next(answer);
-        let characters: Vec<char> = answer.chars().collect();
-        if self.taken < characters.len() {
-            self.push(&characters[self.taken..], &mut pieces);
-            self.taken = characters.len();
+        self.collect(answer, true)
+    }
+
+    fn collect(&mut self, answer: &str, complete: bool) -> Vec<String> {
+        let checked = checked_buttons(answer);
+        let text = prepare(&checked, complete);
+        let pieces = if complete {
+            self.0.finish(&text)
+        } else {
+            self.0.next(&text)
+        };
+        let mut spoken = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let piece = if piece.contains([PIPE, BRACKET]) {
+                piece.replace(PIPE, "|").replace(BRACKET, "[")
+            } else {
+                piece
+            };
+            push_bounded(&mut spoken, piece);
         }
-        pieces
-    }
-
-    fn push(&mut self, text: &[char], pieces: &mut Vec<String>) {
-        let text: String = text.iter().collect();
-        let spoken = speakable_in(&text, &mut self.in_code, &mut self.in_table);
-        if !spoken.is_empty() {
-            pieces.push(spoken);
-            self.given += 1;
-        }
-    }
-
-    /// Where the piece starting at `start` ends, when it is complete.
-    fn cut(&self, text: &[char], start: usize) -> Option<usize> {
-        let want = if self.given == 0 { 1 } else { GATHER };
-        let mut last_sentence = None;
-        let mut index = start;
-        let mut table_start: Option<usize> = None;
-        let mut table_rows = 0usize;
-        while index < text.len() {
-            let at_line_start = index == 0 || text[index - 1] == '\n';
-            // A directive line, such as `::button[Yes! Open it](url)`, is
-            // read whole or not at all: no sentence ends inside it.
-            if at_line_start && opens_directive(&text[index..]) {
-                let offset = text[index..].iter().position(|c| *c == '\n')?;
-                index += offset;
-                last_sentence = Some(index);
-                table_start = None;
-                table_rows = 0;
-            } else if at_line_start && slice_is_table_line(&text[index..]) {
-                // Keep table rows whole so sentence punctuation inside cells
-                // cannot split a table across pieces and leak pipe rows.
-                let offset = text[index..].iter().position(|c| *c == '\n')?;
-                let block_start = *table_start.get_or_insert(index);
-                let row_end = index + offset + 1;
-                table_rows += 1;
-                if row_end - start >= LONGEST {
-                    // Flush earlier prose before a long table so its header
-                    // and separator stay together in the next piece.
-                    if block_start > start {
-                        return Some(block_start);
-                    }
-                    if self.in_table || table_rows >= 2 {
-                        return Some(row_end);
-                    }
-                }
-                if text.get(row_end) == Some(&'\n') {
-                    return Some(row_end + 1);
-                }
-                index = row_end;
-                continue;
-            } else if at_line_start {
-                table_start = None;
-                table_rows = 0;
-            }
-            let character = text[index];
-            // A blank line ends a paragraph: always a place to stop.
-            if character == '\n' && text.get(index + 1) == Some(&'\n') {
-                return Some(index + 2);
-            }
-            if matches!(character, '.' | '!' | '?') {
-                let next = index + 1;
-                // A sentence ends where a space or a new line follows, not in
-                // "v1.2" or "e.g.x"; the end of the text may not be the end
-                // of the sentence yet.
-                if matches!(text.get(next), Some(' ' | '\n')) {
-                    last_sentence = Some(next);
-                    if next - start >= want {
-                        return Some(next);
-                    }
-                }
-            }
-            if index - start >= LONGEST {
-                if let Some(end) = last_sentence {
-                    return Some(end);
-                }
-                if let Some(space) = text[start..=index].iter().rposition(|c| *c == ' ')
-                    && space > 0
-                {
-                    return Some(start + space);
-                }
-                return Some(index);
-            }
-            index += 1;
-        }
-        None
+        spoken
     }
 }
 
-/// Whether `line` starts with a directive: `::`, indented by three spaces
-/// at most.
-fn opens_directive(line: &[char]) -> bool {
-    let indent = line.iter().take(4).take_while(|c| **c == ' ').count();
-    indent <= 3 && line[indent..].starts_with(&[':', ':'])
-}
-
-/// Whether the line starting at `rest` is a bounded Markdown pipe-table row.
-/// A single line without a newline past `LONGEST` is treated as normal text so
-/// it cannot stall streaming or grow past provider limits.
-fn slice_is_table_line(rest: &[char]) -> bool {
-    let end = rest.iter().position(|c| *c == '\n').unwrap_or(rest.len());
-    if end == 0 || end >= LONGEST {
-        return false;
+// The provider limits formatted UTF-8 bytes, while Moonkit targets a
+// character count and may keep a whole Markdown construct together.
+fn push_bounded(spoken: &mut Vec<String>, piece: String) {
+    if piece.len() <= MAX_SPEECH_BYTES {
+        spoken.push(piece);
+        return;
     }
-    let line: String = rest[..end].iter().collect();
-    is_table_line(&line)
-}
-
-/// `text` as a voice should read it: Markdown marks, code, links, and
-/// Sheprd's chat markup dropped or replaced by their words.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn speakable(text: &str) -> String {
-    speakable_in(text, &mut false, &mut false)
-}
-
-static LINK: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"!?\[([^\]]*)\]\([^)]*\)").ok());
-static MARKUP: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r":[a-z]+\[([^\]]*)\]").ok());
-static URL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"https?://\S+").ok());
-static EMPHASIS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"(^|\s)[*_]([^*_]+)[*_](\s|$|[.,!?])").ok());
-static SPACE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\s+").ok());
-
-/// Replaces every match of a fixed pattern; a pattern that failed to
-/// compile, which the tests rule out, leaves the text as it is.
-fn replace(text: String, pattern: &Option<Regex>, with: &str) -> String {
-    match pattern {
-        Some(pattern) => pattern.replace_all(&text, with).into_owned(),
-        None => text,
+    let mut rest = piece.as_str();
+    while rest.len() > MAX_SPEECH_BYTES {
+        let end = rest.floor_char_boundary(MAX_SPEECH_BYTES);
+        let at = rest[..end].rfind(' ').filter(|&i| i > 0).unwrap_or(end);
+        spoken.push(rest[..at].to_owned());
+        rest = rest[at..].trim_start();
+    }
+    if !rest.is_empty() {
+        spoken.push(rest.to_owned());
     }
 }
 
-/// Whether `line` looks like a Markdown pipe-table row.
-fn is_table_line(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    trimmed.starts_with('|')
-        || trimmed.chars().filter(|&c| c == '|').count() >= 2
-        || is_table_separator(trimmed)
-}
+// Hide literal punctuation from Moonkit's Markdown scanner. These two
+// nonprinting controls are reserved only while processing a speech snapshot.
+const PIPE: char = '\x01';
+const BRACKET: char = '\x02';
 
-/// Whether `line` is a Markdown table separator row (`|---|---|` or `---+---`).
-fn is_table_separator(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return false;
+fn prepare(answer: &str, complete: bool) -> Cow<'_, str> {
+    if !answer.contains(['|', '[', PIPE, BRACKET]) {
+        return Cow::Borrowed(answer);
     }
-    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
-    let inner = inner.strip_suffix('|').unwrap_or(inner);
-    if !inner.is_empty()
-        && inner.contains('-')
-        && inner.split('|').all(|cell| {
-            let c = cell.trim();
-            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
-        })
-    {
-        return true;
-    }
-    trimmed.contains('+')
-        && trimmed.contains('-')
-        && trimmed.split('+').all(|cell| {
-            let c = cell.trim();
-            !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':')
-        })
-}
-
-/// `speakable` for a piece of a longer text: `in_code` and `in_table` say
-/// whether the text before it left a code block or Markdown pipe table open,
-/// and are left as this one does.
-fn speakable_in(text: &str, in_code: &mut bool, in_table: &mut bool) -> String {
-    let body = text.strip_suffix('\n').unwrap_or(text);
-    let raw_lines: Vec<&str> = body.split('\n').collect();
-    let mut lines = Vec::new();
-    let mut i = 0;
-    while i < raw_lines.len() {
-        let raw = raw_lines[i];
-        let mut line = raw.trim();
-        if line.starts_with("```") {
-            *in_code = !*in_code;
-            *in_table = false;
-            i += 1;
+    let mut out = String::with_capacity(answer.len());
+    let mut lines = answer.split_inclusive('\n').peekable();
+    let mut table = false;
+    let mut code = false;
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let fence = trimmed.starts_with("```");
+        if fence || code || trimmed.starts_with("::") {
+            code ^= fence;
+            table = false;
+            out.push_str(line);
             continue;
         }
-        if *in_code {
-            i += 1;
-            continue;
-        }
-        if *in_table {
-            if is_table_line(raw) {
-                i += 1;
+        let partial = !complete && !line.ends_with('\n');
+        let pipes = line.matches('|').take(2).count();
+        if table {
+            if pipes > 0 {
                 continue;
             }
-            *in_table = false;
-        }
-        // Skip Markdown pipe tables (consecutive pipe rows containing a
-        // separator row) so TTS never reads pipes and alignment dashes aloud.
-        if is_table_line(raw) {
-            let start = i;
-            while i < raw_lines.len() && is_table_line(raw_lines[i]) {
-                i += 1;
+            if partial && line.chars().take(LONGEST).count() < LONGEST {
+                break;
             }
-            let block = &raw_lines[start..i];
-            if block.len() >= 2 && block.iter().any(|row| is_table_separator(row)) {
-                if i == raw_lines.len() {
-                    *in_table = true;
-                }
+            table = false;
+        }
+        // Only the next line can confirm a header. Never feed a whole
+        // unconfirmed run of pipe rows to Moonkit's table formatter.
+        if pipes > 0 && line.chars().take(LONGEST).count() < LONGEST {
+            let next = lines.peek().copied().unwrap_or_default();
+            let possible = next.chars().nth(LONGEST).is_none()
+                && next
+                    .trim()
+                    .chars()
+                    .all(|c| matches!(c, '-' | ':' | '|' | '+' | ' ' | '\t'));
+            if possible
+                && !complete
+                && !next.ends_with('\n')
+                && (!partial || pipes == 2 || trimmed.starts_with('|'))
+            {
+                break;
+            }
+            if possible
+                && next.contains('-')
+                && moonkit_voice::remove_tables(&format!("{line}{next}")).is_empty()
+            {
+                lines.next();
+                table = true;
                 continue;
             }
-            i = start;
         }
-        i += 1;
-        // An action button reads as its label.
-        if let Some(button) = sheprd_chat_protocol::action_button::button_line(raw) {
-            lines.push(button.label);
-            continue;
+        prose(line, &mut out);
+    }
+    Cow::Owned(out)
+}
+
+// Allow a label to span a normal cut, but never wait indefinitely for ']'.
+const MAX_PENDING_LABEL: usize = 2 * LONGEST;
+
+fn prose(line: &str, out: &mut String) {
+    let mut inline = false;
+    let mut escaped = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            PIPE | BRACKET => out.push(' '),
+            '|' => out.push(PIPE),
+            '`' if !escaped => {
+                inline = !inline;
+                out.push(c);
+            }
+            '[' => {
+                // Bound speculation about a still-arriving label. If a long
+                // label later gets a target, keep its offsets and omit the URL.
+                let tail = chars.as_str();
+                let end = tail.find(['[', ']']).unwrap_or(tail.len());
+                let (label, suffix) = tail.split_at(end);
+                if (escaped || inline || suffix.starts_with('[')) && !suffix.starts_with("](") {
+                    out.push(BRACKET);
+                } else if label.chars().nth(MAX_PENDING_LABEL).is_none() {
+                    out.push(c);
+                } else if let Some(target) = suffix.strip_prefix("](") {
+                    out.push(' ');
+                    out.push_str(label);
+                    if let Some((_, rest)) = target.split_once(')') {
+                        chars = rest.chars();
+                    } else {
+                        if line.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        break;
+                    }
+                } else {
+                    out.push(BRACKET);
+                }
+            }
+            _ => out.push(c),
         }
-        // Code is for reading, and markup blocks (:::modal, ::wizz) are for
-        // the screen; a `::next` suggestion is for a phone's button.
-        if line.starts_with("::") {
-            continue;
-        }
-        line = line.trim_start_matches(['#', '>']).trim();
-        for marker in ["- ", "* ", "+ "] {
-            line = line.strip_prefix(marker).unwrap_or(line);
-        }
-        if let Some(dot) = line.find('.')
-            && dot > 0
-            && line[..dot].bytes().all(|b| b.is_ascii_digit())
-            && line[dot + 1..].starts_with(' ')
+        escaped = c == '\\' && !escaped;
+    }
+}
+
+// Moonkit accepts even incomplete button targets. Hide invalid directives
+// without shifting the character offsets used across streaming snapshots.
+fn checked_buttons(answer: &str) -> Cow<'_, str> {
+    let mut checked = Cow::Borrowed(answer);
+    if !answer.contains("::button[") {
+        return checked;
+    }
+    let mut offset = 0;
+    for line in answer.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("::button[")
+            && sheprd_chat_protocol::action_button::button_line(line.trim_end_matches('\n'))
+                .is_none()
         {
-            line = &line[dot + 2..];
+            let start = offset + line.len() - trimmed.len();
+            checked
+                .to_mut()
+                .replace_range(start..start + "::button".len(), "::hidden");
         }
-        if !line.is_empty() {
-            lines.push(line);
-        }
+        offset += line.len();
     }
-    let mut spoken = lines.join(" ");
-    // [words](target) and ![words](target) read as their words.
-    spoken = replace(spoken, &LINK, "$1");
-    // :big[words] and the like read as their words.
-    spoken = replace(spoken, &MARKUP, "$1");
-    spoken = replace(spoken, &URL, "the link in the chat");
-    for mark in ["**", "__", "`", "~~"] {
-        spoken = spoken.replace(mark, "");
-    }
-    // Without look-ahead a match takes the space after it, which the next
-    // emphasis may start from: repeat until nothing changes. Each pass that
-    // changes the text shortens it, so this ends.
-    loop {
-        let next = replace(spoken.clone(), &EMPHASIS, "$1$2$3");
-        if next == spoken {
-            break;
-        }
-        spoken = next;
-    }
-    spoken = replace(spoken, &SPACE, " ");
-    spoken.trim().to_owned()
+    checked
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::voice::chunks::{LINK_WORDS, MAX_SPEECH_BYTES, SpeechChunks, checked_buttons};
+    use moonkit_voice::{GATHER, LONGEST};
+
+    fn speakable(text: &str) -> String {
+        moonkit_voice::speakable_with(&checked_buttons(text), LINK_WORDS)
+    }
 
     #[test]
-    fn patterns_compile() {
-        for pattern in [&LINK, &MARKUP, &URL, &EMPHASIS, &SPACE] {
-            assert!(pattern.is_some());
-        }
+    fn only_complete_chat_buttons_are_spoken() {
+        let mut chunks = SpeechChunks::default();
+        let text = "::button[Broken](bad url)\n::button[Partial](https://a";
+        assert!(chunks.next(text).is_empty());
+        assert_eq!(chunks.finish(&format!("{text})")), ["Partial"]);
+        assert_eq!(speakable("    ::button[Indented](url)"), "");
     }
 
     #[test]
@@ -373,7 +266,7 @@ mod tests {
     #[test]
     fn a_run_on_is_cut_at_a_space() {
         let mut chunks = SpeechChunks::default();
-        chunks.next("Hi. ");
+        let _ = chunks.next("Hi. ");
         let pieces = chunks.next(&("Hi. ".to_owned() + &"word ".repeat(200)));
         assert!(!pieces.is_empty());
         assert!(
@@ -486,6 +379,96 @@ mod tests {
             pieces
                 .iter()
                 .all(|piece| piece.chars().count() <= LONGEST + 1)
+        );
+    }
+
+    #[test]
+    fn pipe_lines_without_a_separator_stream_in_bounded_pieces() {
+        let answer = "| line\n".repeat(12_000);
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        assert!(pieces.len() > 100);
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.chars().count() <= LONGEST + 1));
+        assert_eq!(pieces.join(" "), "| line ".repeat(12_000).trim());
+    }
+
+    fn streamed(answer: &str) -> Vec<String> {
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = Vec::new();
+        for (end, _) in answer.char_indices() {
+            pieces.extend(chunks.next(&answer[..end]));
+        }
+        pieces.extend(chunks.finish(answer));
+        pieces
+    }
+
+    #[test]
+    fn punctuated_table_headers_wait_for_the_separator() {
+        for header in ["Item | Cost | Notes.", "| Item | Cost | Notes. |"] {
+            let answer = format!("{header}\n---|---|---\nA | B | C\n\nDone.");
+            assert_eq!(streamed(&answer), ["Done."]);
+            assert_eq!(SpeechChunks::default().finish(&answer), ["Done."]);
+        }
+        assert_eq!(
+            streamed("Item | Cost | Notes.\nNo table."),
+            ["Item | Cost | Notes.", "No table."]
+        );
+    }
+
+    #[test]
+    fn literal_brackets_do_not_hold_up_speech() {
+        for text in [
+            "Type `[` now. Then select a file.",
+            r"Type \[ now. Then select a file.",
+        ] {
+            let mut chunks = SpeechChunks::default();
+            assert_eq!(chunks.next(text).len(), 1);
+            assert_eq!(chunks.finish(text), ["Then select a file."]);
+        }
+        let answer = format!("[{}", "word ".repeat(1700));
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        assert!(!pieces.is_empty());
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.len() <= MAX_SPEECH_BYTES));
+        assert_eq!(pieces.join(" "), answer.trim());
+    }
+
+    #[test]
+    fn provider_limit_preserves_multibyte_text_and_prefers_word_boundaries() {
+        let mut pieces = Vec::new();
+        let word = "界".repeat(3000);
+        crate::voice::chunks::push_bounded(&mut pieces, format!("Hello {word}"));
+        assert_eq!(pieces[0], "Hello");
+        assert_eq!(pieces[1..].concat(), word);
+        assert!(
+            pieces
+                .iter()
+                .all(|p| !p.is_empty() && p.len() <= MAX_SPEECH_BYTES)
+        );
+    }
+
+    #[test]
+    fn long_links_keep_the_label_and_never_speak_the_target() {
+        let label = "東京".repeat(1500);
+        let answer = format!("[{label}](private/file). Next.");
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&answer);
+        pieces.extend(chunks.finish(&answer));
+        assert!(pieces.iter().all(|p| p.len() <= MAX_SPEECH_BYTES));
+        assert_eq!(pieces.concat().replace(' ', ""), format!("{label}.Next."));
+
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&format!("[{label}"));
+        pieces.extend(chunks.next(&format!("[{label}](private/")));
+        pieces.extend(chunks.finish(&answer));
+        let spoken = pieces.concat();
+        assert_eq!(spoken.matches("東京").count(), 1500);
+        assert!(!spoken.contains("private"), "link target was read");
+        assert_eq!(
+            streamed("Read [One. Two](private/file). Done."),
+            ["Read One. Two.", "Done."]
         );
     }
 }

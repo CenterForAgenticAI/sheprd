@@ -170,6 +170,7 @@ Agents:
   gemini     gemini --acp
   kimi       kimi acp
   muse       muse acp
+  omp        omp acp (Oh My Pi)
   opencode   opencode acp
   pi         pi-family --mode rpc: the one SHEPRD_PI_PROGRAM names
              (Sheprd's Settings > Chat > Pi program picks it, default

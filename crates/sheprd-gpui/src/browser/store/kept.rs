@@ -186,6 +186,7 @@ impl Store {
             id: id.to_owned(),
             label: clean_label(label),
             scope: scope.as_str().to_owned(),
+            titled: false,
         };
         if let Some(refused) = self.room_refusal(scope) {
             return Err(refused);
@@ -269,6 +270,16 @@ impl Store {
     /// Renames a kept workspace; whether its name changed. One of the Herdr
     /// desktop app's spaces is renamed there.
     pub(crate) fn rename_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
+        self.name_kept(scope, id, label, false)
+    }
+
+    /// [`Self::rename_kept`] with a title an agent gave, which another may
+    /// replace.
+    pub(crate) fn title_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
+        self.name_kept(scope, id, label, true)
+    }
+
+    fn name_kept(&mut self, scope: &Scope, id: &str, label: &str, titled: bool) -> bool {
         if super::is_herdr_app(id) {
             return false;
         }
@@ -280,11 +291,13 @@ impl Store {
         else {
             return false;
         };
-        if label.is_empty() || (workspace.custom && workspace.label == label) {
+        let same = workspace.custom && workspace.label == label && workspace.titled == titled;
+        if label.is_empty() || same {
             return false;
         }
         workspace.label = label;
         workspace.custom = true;
+        workspace.titled = titled;
         self.save();
         true
     }
