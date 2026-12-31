@@ -24,6 +24,7 @@ settings-remote-firewall-note = The macOS firewall is on, and this build of the 
 settings-remote-lan-blocked = The firewall may block local connections on TCP port { $port }
 settings-remote-lan-note = Allow devices on { $subnet } to connect directly until the NixOS firewall reloads. Administrator approval is required.
 settings-remote-lan-allow = Allow LAN access
+settings-remote-nixos-failed = The rule Sheprd added to the NixOS firewall could not be changed: { $error }. It may still let devices on the local network through. Try again, or reload the firewall to remove it.
 settings-remote-lan-ufw-note = ufw is on and refuses connections no rule allows. If other devices here cannot connect directly, run: { $command }. This warning ends once one connects.
 settings-remote-lan-rules-note = The { $firewall } rules on this computer drop incoming connections, and none names this port. If other devices here cannot connect directly, allow TCP port { $port } from { $subnet }. This warning ends once one connects.
 settings-remote-lan-macos-all-note = macOS is set to block all incoming connections. Turn that off in System Settings > Network > Firewall > Options.
@@ -34,7 +35,7 @@ settings-remote-lan-windows-note = No Windows Firewall rule lets devices reach s
 settings-remote-firewalld = The firewall rule needs a change
 settings-remote-firewalld-declined = You chose not to approve the firewall change. Retry to be asked again.
 settings-remote-firewalld-applying = Changing the firewall rule for remote control…
-settings-remote-firewalld-note = The firewall rule for the remote control port could not be changed: { $error }. Try again to approve the change, or change the rule for port { $port } yourself.
+settings-remote-firewalld-note = This computer runs firewalld, but the rule for the remote control port could not be changed: { $error }. Try again to approve the change, or change the rule for port { $port } yourself with firewall-cmd.
 
 settings-remote-section-service = Service
 settings-remote-keep-running-note = Phones keep working and notifications keep coming. Pairing a new device still needs Sheprd.

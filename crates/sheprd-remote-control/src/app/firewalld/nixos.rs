@@ -1,45 +1,33 @@
 //! NixOS's iptables service has no firewalld API. Inspect its active
 //! systemd unit's generated rules without requesting elevated privileges.
 //! Never interpret an offline peer or a failed SSH handshake as a firewall.
-mod receipt;
+//!
+//! The exceptions Sheprd added are kept in a record until they are removed
+//! or the firewall reloads, which drops them. One that remote control no
+//! longer uses is planned away through the same approval as firewalld's.
+
+mod change;
+mod record;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+pub use change::{allow, apply};
 
 use crate::app::{
     config::{Bind, RemoteConfig},
     firewall,
     firewalld::{Change, Error, Plan, Result},
 };
-use receipt::Entry;
+use record::Entry;
 use std::{
     ffi::OsStr,
     fs,
     net::{IpAddr, Ipv4Addr},
-    path::{Path, PathBuf},
-    time::Duration,
+    path::Path,
 };
 
 const SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
-const IPTABLES: &str = "/run/current-system/sw/bin/iptables";
-const IP: &str = "/run/current-system/sw/bin/ip";
-const PKEXEC: &str = "/run/wrappers/bin/pkexec";
-/// Checks what was approved and changes the rules, as root. Fixed text: every
-/// value reaches it as an argument, never as part of the script.
-const SCRIPT: &str = include_str!("nixos/change.sh");
-/// [`SCRIPT`]'s exit when the firewall or network is not the approved one.
-const CHANGED: i32 = 75;
-/// `pkexec`'s exits when the person dismissed the dialog or was refused:
-/// nothing ran.
-const REFUSED: [i32; 2] = [126, 127];
-
-/// One start or reload of the firewall. Either replaces the chain, and every
-/// rule inserted into it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Active {
-    invocation: u128,
-    changed: u64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanRule {
@@ -47,7 +35,8 @@ pub struct LanRule {
     network: Ipv4Addr,
     prefix: u32,
     port: u16,
-    active: Active,
+    generation: u128,
+    changed: u64,
 }
 
 impl LanRule {
@@ -59,16 +48,26 @@ impl LanRule {
         self.port
     }
 
-    /// Whether remote control as configured can still be reached through it.
+    /// Whether remote control, as `config` sets it, listens where this
+    /// exception lets traffic through.
     fn serves(self, config: &RemoteConfig) -> bool {
-        config.enabled && self.port == config.port && listens(config.bind, self.address.into())
+        config.enabled && config.port == self.port && listens(config, self.address)
+    }
+
+    fn same_network(self, other: Self) -> bool {
+        (self.address, self.network, self.prefix) == (other.address, other.network, other.prefix)
+    }
+
+    /// Whether both name the same traffic, whenever they were made.
+    fn same_traffic(self, other: Self) -> bool {
+        self.port == other.port && self.same_network(other)
     }
 }
 
-fn listens(bind: Bind, address: IpAddr) -> bool {
-    match bind {
+fn listens(config: &RemoteConfig, address: Ipv4Addr) -> bool {
+    match config.bind {
         Bind::All => true,
-        Bind::Address(bound) => bound.is_unspecified() || bound == address,
+        Bind::Address(bound) => bound.is_unspecified() || bound == IpAddr::V4(address),
     }
 }
 
@@ -151,9 +150,34 @@ fn denied(script: &str, interface: &str, port: u16) -> bool {
     input && refuse
 }
 
-/// The active firewall and its start script; `None` when this is not NixOS
-/// or its firewall is off.
-fn active() -> Result<Option<(Active, PathBuf)>> {
+/// One load of the firewall's rules. A restart gives the unit another
+/// invocation, and a reload another time of change; either replaces the
+/// chain, and every exception in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Loaded {
+    generation: u128,
+    changed: u64,
+}
+
+impl Loaded {
+    fn parse(unit: &str) -> Option<Self> {
+        Some(Self {
+            generation: u128::from_str_radix(property(unit, "InvocationID=")?, 16).ok()?,
+            changed: property(unit, "StateChangeTimestampMonotonic=")?
+                .parse()
+                .ok()?,
+        })
+    }
+
+    fn holds(self, rule: LanRule) -> bool {
+        (rule.generation, rule.changed) == (self.generation, self.changed)
+    }
+}
+
+/// The unit's properties and load while it is NixOS's own active firewall.
+/// An answer that could not be read is an error, never an absent firewall:
+/// exceptions may still stand in it.
+fn unit() -> Result<Option<(String, Loaded)>> {
     if !Path::new(SYSTEMCTL).is_file() {
         return Ok(None);
     }
@@ -167,27 +191,34 @@ fn active() -> Result<Option<(Active, PathBuf)>> {
         .map(OsStr::new),
         firewall::DEADLINE,
     )?;
-    if !status.success() {
-        return Err(failed(SYSTEMCTL, &unit));
-    }
-    Ok(parse_active(&unit))
+    loaded_unit(status.success(), unit)
 }
 
-fn parse_active(unit: &str) -> Option<(Active, PathBuf)> {
-    let script = active_script(unit)?.to_owned();
-    let active = Active {
-        invocation: u128::from_str_radix(property(unit, "InvocationID=")?, 16).ok()?,
-        changed: property(unit, "StateChangeTimestampMonotonic=")?
-            .parse()
-            .ok()?,
+fn loaded_unit(success: bool, unit: String) -> Result<Option<(String, Loaded)>> {
+    let unread = |unit: &str| Error::Failed {
+        program: SYSTEMCTL,
+        message: unit.trim().chars().take(512).collect(),
     };
-    Some((active, script))
+    if !success || property(&unit, "ActiveState=").is_none() {
+        return Err(unread(&unit));
+    }
+    if active_script(&unit).is_none() {
+        return Ok(None);
+    }
+    match Loaded::parse(&unit) {
+        Some(loaded) => Ok(Some((unit, loaded))),
+        None => Err(unread(&unit)),
+    }
 }
 
-/// The exception `config` needs in the active firewall, whether or not it was
-/// inserted already.
-fn needed(config: &RemoteConfig, active: Active, script: &Path) -> Option<LanRule> {
-    if !config.enabled || config.port == 0 || fs::metadata(script).ok()?.len() > 512 * 1024 {
+/// The exception that would let the LAN reach remote control, if the
+/// firewall's own rules refuse it, whether or not Sheprd added it already.
+fn needed(unit: &str, loaded: Loaded, config: &RemoteConfig) -> Option<LanRule> {
+    if !config.enabled || config.port == 0 {
+        return None;
+    }
+    let script = active_script(unit)?;
+    if fs::metadata(script).ok()?.len() > 512 * 1024 {
         return None;
     }
     let routes = fs::read_to_string("/proc/net/route").ok()?;
@@ -196,9 +227,7 @@ fn needed(config: &RemoteConfig, active: Active, script: &Path) -> Option<LanRul
         return None;
     }
     let iface = if_addrs::get_if_addrs().ok()?.into_iter().find(|i| {
-        i.name == name
-            && matches!(i.ip(), IpAddr::V4(v4) if v4.is_private())
-            && listens(config.bind, i.ip())
+        i.name == name && matches!(i.ip(), IpAddr::V4(v4) if v4.is_private() && listens(config, v4))
     })?;
     let if_addrs::IfAddr::V4(v4) = iface.addr else {
         return None;
@@ -212,195 +241,76 @@ fn needed(config: &RemoteConfig, active: Active, script: &Path) -> Option<LanRul
         network: v4.ip & v4.netmask,
         prefix,
         port: config.port,
-        active,
+        generation: loaded.generation,
+        changed: loaded.changed,
     })
 }
 
-/// The recorded rules that may stand in the active firewall.
-fn standing(state: &Path, active: Active) -> Result<Vec<Entry>> {
-    let mut entries = receipt::read(state)?;
-    entries.retain(|entry| entry.rule.active == active);
+/// The recorded exceptions the firewall loaded now may still hold.
+fn standing(state: &Path, loaded: Loaded) -> Result<Vec<Entry>> {
+    let mut entries = record::read(state)?;
+    entries.retain(|entry| loaded.holds(entry.rule));
     Ok(entries)
 }
 
-fn missing(needed: Option<LanRule>, standing: &[Entry]) -> Option<LanRule> {
-    needed.filter(|rule| {
-        !standing
-            .iter()
-            .any(|entry| entry.confirmed && entry.rule == *rule)
-    })
-}
-
-/// The LAN exception that remote control needs and the firewall lacks.
-/// Advisory: what cannot be read warns of nothing.
-pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
-    if !config.enabled {
-        return None;
-    }
-    let (active, script) = active().ok()??;
-    let standing = standing(state, active).ok()?;
-    missing(needed(config, active, &script), &standing)
-}
-
-/// What the settings need. A rule remote control no longer uses, since it was
-/// turned off or listens elsewhere, asks to be removed.
-pub(super) fn plan(state: &Path, config: &RemoteConfig) -> Result<Plan> {
-    // Without a record there is no rule to lose track of, and a firewall
-    // that cannot be read stays an advisory silence.
-    let recorded = !receipt::read(state)?.is_empty();
-    let (active, script) = match active() {
-        Ok(Some(found)) => found,
-        Err(error) if recorded => return Err(error),
-        Ok(None) | Err(_) => return Ok(Plan::NotApplicable),
-    };
-    let standing = standing(state, active)?;
-    Ok(decide(config, needed(config, active, &script), &standing))
-}
-
-fn decide(config: &RemoteConfig, needed: Option<LanRule>, standing: &[Entry]) -> Plan {
-    let missing = missing(needed, standing);
-    let unused = standing.iter().find(|entry| !entry.rule.serves(config));
-    match (unused, missing) {
-        (Some(old), Some(new)) if old.rule.port != new.port => Plan::Approval(Change::Move {
-            from: old.rule.port,
-            to: new.port,
-        }),
-        (Some(old), None) => Plan::Approval(Change::Close {
-            port: old.rule.port,
-        }),
-        // Allowing the new rule removes the recorded ones with it.
-        (_, Some(new)) => Plan::Blocked(new),
-        (None, None) => Plan::NotApplicable,
-    }
-}
-
-/// Carries out an approved move or close, if it is still what is needed.
-pub(super) fn apply(state: &Path, config: &RemoteConfig, approved: &Change) -> Result<()> {
-    let change = match plan(state, config)? {
-        Plan::Approval(change) => change,
-        Plan::NotApplicable | Plan::Unchanged | Plan::Blocked(_) => return Ok(()),
-    };
-    if change != *approved {
-        return Err(moved());
-    }
-    let Some((active, script)) = active()? else {
-        return Ok(());
-    };
-    let standing = standing(state, active)?;
-    let needed = needed(config, active, &script);
-    match change {
-        Change::Move { to, .. } => {
-            let rule = needed.filter(|rule| rule.port == to).ok_or_else(moved)?;
-            replace(state, &[], &standing, Some(rule), elevate)
-        }
-        // A rule still in use stays; only the others go.
-        Change::Close { .. } => {
-            let (kept, unused): (Vec<_>, Vec<_>) = standing
-                .into_iter()
-                .partition(|entry| entry.rule.serves(config));
-            replace(state, &kept, &unused, None, elevate)
-        }
-        Change::Open { .. } | Change::Rezone { .. } => Err(moved()),
-    }
-}
-
-/// Called only from the explicit Settings action. No user-provided
-/// executable, and no privileged write to configuration files.
-pub fn allow(state: &Path, config: &RemoteConfig, rule: LanRule) -> Result<()> {
-    if blocked(state, config) != Some(rule) {
-        return Err(moved());
-    }
-    let old = standing(state, rule.active)?;
-    replace(state, &[], &old, Some(rule), elevate)
-}
-
-/// Removes `old` and inserts `new` in one privileged run, leaving `kept`. The new rule is
-/// recorded before it can exist, so one that lands without an answer is still
-/// removed later.
-fn replace(
-    state: &Path,
-    kept: &[Entry],
-    old: &[Entry],
-    new: Option<LanRule>,
-    run: impl FnOnce(&[String]) -> Result<(Option<i32>, String)>,
-) -> Result<()> {
-    let Some(active) = new
-        .or(old.first().map(|entry| entry.rule))
-        .map(|r| r.active)
-    else {
-        return Ok(());
-    };
-    let record = |old: &[Entry], confirmed: Option<bool>| {
-        let new = new.zip(confirmed);
-        let new = new.map(|(rule, confirmed)| Entry { rule, confirmed });
-        receipt::write(state, &[kept, old, new.as_slice()].concat())
-    };
-    if new.is_some() {
-        record(old, Some(false))?;
-    }
-    let (code, text) = run(&arguments([SYSTEMCTL, IPTABLES, IP], active, old, new))?;
-    match code {
-        Some(0) => record(&[], Some(true)),
-        Some(code) if code == CHANGED || REFUSED.contains(&code) => {
-            // No new rule was left, and the old ones may stand.
-            record(old, None)?;
-            Err(if code == CHANGED {
-                moved()
-            } else {
-                failed(PKEXEC, &text)
+/// What the settings need of the exceptions that stand. One remote control
+/// no longer listens behind is removed, or replaced where the new port needs
+/// one of its own on the same network: the approval of a move does not name
+/// the network, so another one is only ever opened from Settings, which does.
+/// Moving to another network asks nothing by itself: the old
+/// exception names an address this computer gave up, and the next Allow
+/// replaces it.
+fn decide(entries: &[Entry], needed: Option<LanRule>, config: &RemoteConfig) -> Plan {
+    let unused = entries.iter().find(|entry| !entry.rule.serves(config));
+    match (unused, needed) {
+        (Some(old), Some(new)) if old.rule.port != new.port && old.rule.same_network(new) => {
+            Plan::Approval(Change::Move {
+                from: old.rule.port,
+                to: new.port,
             })
         }
-        _ => Err(failed(PKEXEC, &text)),
+        (Some(old), _) => Plan::Approval(Change::Close {
+            port: old.rule.port,
+        }),
+        (None, Some(new))
+            if !entries
+                .iter()
+                .any(|entry| entry.granted && entry.rule.same_traffic(new)) =>
+        {
+            Plan::Blocked(new)
+        }
+        (None, _) => Plan::Unchanged,
     }
 }
 
-/// [`SCRIPT`]'s arguments, in the order it documents.
-fn arguments(tools: [&str; 3], active: Active, old: &[Entry], new: Option<LanRule>) -> Vec<String> {
-    let mut arguments = tools.map(String::from).to_vec();
-    arguments.push(format!("{:032x}", active.invocation));
-    arguments.push(active.changed.to_string());
-    arguments.extend(match new {
-        Some(rule) => [
-            rule.subnet(),
-            rule.address.to_string(),
-            rule.port.to_string(),
-            format!("{}/{}", rule.address, rule.prefix),
-        ],
-        None => Default::default(),
-    });
-    for Entry { rule, .. } in old {
-        arguments.extend([
-            rule.subnet(),
-            rule.address.to_string(),
-            rule.port.to_string(),
-        ]);
-    }
-    arguments
+/// Decides what `config` needs of the NixOS firewall. Elevates nothing.
+pub(super) fn plan(state: &Path, config: &RemoteConfig) -> Result<Plan> {
+    let (unit, loaded) = match unit() {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(Plan::NotApplicable),
+        // Only worth a warning while an exception may still stand.
+        Err(error) if record::read(state)?.is_empty() => {
+            tracing::debug!(%error, "Cannot read the NixOS firewall's state");
+            return Ok(Plan::NotApplicable);
+        }
+        Err(cause) => {
+            return Err(Error::Nixos {
+                cause: Box::new(cause),
+            });
+        }
+    };
+    let entries = standing(state, loaded)?;
+    Ok(decide(&entries, needed(&unit, loaded, config), config))
 }
 
-fn elevate(arguments: &[String]) -> Result<(Option<i32>, String)> {
-    let script = ["/bin/sh", "-c", SCRIPT, "sheprd-firewall"];
-    let (status, text) = firewall::output(
-        PKEXEC,
-        script
-            .into_iter()
-            .chain(arguments.iter().map(String::as_str))
-            .map(OsStr::new),
-        Duration::from_secs(30),
-    )?;
-    Ok((status.code(), text))
-}
-
-fn moved() -> Error {
-    Error::Failed {
-        program: SYSTEMCTL,
-        message: "Firewall or network changed. Check the current settings.".into(),
-    }
-}
-
-fn failed(program: &'static str, text: &str) -> Error {
-    Error::Failed {
-        program,
-        message: text.trim().chars().take(512).collect(),
+/// The exception Settings offers now, if remote control is blocked.
+pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
+    match plan(state, config) {
+        Ok(Plan::Blocked(rule)) => Some(rule),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::debug!(%error, "Cannot read the NixOS firewall exceptions");
+            None
+        }
     }
 }

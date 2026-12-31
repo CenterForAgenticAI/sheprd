@@ -18,6 +18,7 @@ settings-remote-firewall-note = macOS のファイアウォールがオンで、
 settings-remote-lan-blocked = ファイアウォールが TCP ポート { $port } へのローカル接続を遮断している可能性があります
 settings-remote-lan-note = NixOS ファイアウォールが再読み込みされるまで、{ $subnet } のデバイスからの直接接続を許可します。管理者の承認が必要です。
 settings-remote-lan-allow = LAN 接続を許可
+settings-remote-nixos-failed = Sheprd が NixOS ファイアウォールに追加したルールを変更できませんでした: { $error }。ローカルネットワークのデバイスからの接続がまだ許可されている可能性があります。再試行するか、ファイアウォールを再読み込みして削除してください。
 settings-remote-lan-ufw-note = ufw が有効で、ルールで許可されていない接続を拒否しています。このネットワークのほかのデバイスが直接接続できない場合は、次を実行してください: { $command }。デバイスが接続すると、この警告は消えます。
 settings-remote-lan-rules-note = このコンピュータの { $firewall } ルールは受信接続を破棄し、このポートを指定するルールはありません。このネットワークのほかのデバイスが直接接続できない場合は、{ $subnet } からの TCP ポート { $port } を許可してください。デバイスが接続すると、この警告は消えます。
 settings-remote-lan-macos-all-note = macOS がすべての受信接続をブロックする設定になっています。システム設定 > ネットワーク > ファイアウォール > オプションでオフにしてください。
@@ -28,7 +29,7 @@ settings-remote-lan-windows-note = デバイスが sheprd-remote-control に接�
 settings-remote-firewalld = ファイアウォールルールの変更が必要です
 settings-remote-firewalld-declined = ファイアウォールの変更を承認しませんでした。再試行してもう一度確認します。
 settings-remote-firewalld-applying = リモートコントロールのファイアウォールルールを変更しています…
-settings-remote-firewalld-note = リモートコントロールのポートのファイアウォールルールを変更できませんでした: { $error }。再試行して変更を承認するか、ポート { $port } のルールをご自身で変更してください。
+settings-remote-firewalld-note = このコンピュータは firewalld を実行していますが、リモートコントロールのポートのルールを変更できませんでした: { $error }。再試行して変更を承認するか、ポート { $port } のルールを firewall-cmd でご自身で変更してください。
 
 settings-remote-section-service = サービス
 settings-remote-keep-running-note = スマートフォンは引き続き使え、通知も届きます。新しいデバイスのペアリングには引き続き Sheprd が必要です。

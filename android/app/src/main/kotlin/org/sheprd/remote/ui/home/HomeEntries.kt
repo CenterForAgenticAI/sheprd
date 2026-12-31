@@ -5,8 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.sheprd.model.AgentNesting
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ChatRowState
+import org.sheprd.model.ChatRowStatus
 import org.sheprd.model.HomeRow
 
 /** One item of Home's list: an agent's row, or a line under a caller's. */
@@ -18,30 +19,37 @@ internal sealed interface HomeEntry {
         override val key: String get() = row.id
     }
 
-    data class Worker(val item: ChatItem, val caller: ChatItem, val continues: Boolean) : HomeEntry {
+    data class Worker(val item: ChatItem, val caller: ChatItem, val first: Boolean, val continues: Boolean) : HomeEntry {
         // As its own row would have, so one that leaves its caller slides there.
         override val key: String get() = HomeRow.Chat(item).id
     }
 
-    data class Fold(val caller: HomeRow.Chat, val hidden: Int) : HomeEntry {
+    data class Fold(val caller: HomeRow.Chat, val count: Int, val latest: ChatItem, val expanded: Boolean) : HomeEntry {
         override val key: String get() = "workers:${caller.id}"
     }
 }
 
-/**
- * [rows] with each caller's workers under it: the ones past
- * [AgentNesting.SHOWN] folded unless the caller is among [expanded], then
- * those with a question.
- */
+/** Only reported workers fold. Keep questions actionable and all other work visible. */
 internal fun homeEntries(rows: List<HomeRow>, expanded: Set<String> = emptySet()): List<HomeEntry> = buildList {
+    val now = System.currentTimeMillis()
     for (row in rows) {
         add(HomeEntry.Row(row))
         val caller = (row as? HomeRow.Chat)?.item ?: continue
+        if (caller.workers.isEmpty()) continue
         val (asking, lines) = caller.workers.partition { it.question != null }
-        val folds = lines.size > AgentNesting.SHOWN
-        val shown = if (folds && row.id !in expanded) lines.take(AgentNesting.SHOWN) else lines
-        shown.forEachIndexed { i, item -> add(HomeEntry.Worker(item, caller, continues = folds || i < shown.lastIndex)) }
-        if (folds) add(HomeEntry.Fold(row, lines.size - shown.size))
+        val (reported, live) = lines.partition { ChatRowStatus.worker(it.chat, now).state == ChatRowState.REPORTED }
+        fun appendLines(items: List<ChatItem>) {
+            items.forEachIndexed { i, item ->
+                add(HomeEntry.Worker(item, caller, first = i == 0, continues = i < items.lastIndex))
+            }
+        }
+        appendLines(live)
+        val latest = reported.maxByOrNull { it.chat.summary?.lastTurnEndedMs ?: 0L }
+        if (latest != null) {
+            val open = row.id in expanded
+            add(HomeEntry.Fold(row, reported.size, latest, open))
+            if (open) appendLines(reported)
+        }
         asking.forEach { add(HomeEntry.Row(HomeRow.Chat(it), ofCaller = true)) }
     }
 }

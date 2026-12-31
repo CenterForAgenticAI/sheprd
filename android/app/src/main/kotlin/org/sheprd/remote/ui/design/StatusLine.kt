@@ -158,6 +158,7 @@ private fun DrawScope.ring(dashes: PathEffect? = null) = Stroke(width = Tokens.S
 fun StatusLine(
     chat: Home.ChatRow,
     modifier: Modifier = Modifier,
+    showGlyph: Boolean = true,
     read: (Home.ChatRow, Long) -> ChatRowStatus = ChatRowStatus::of,
 ) {
     var nowMs by remember(chat) { mutableLongStateOf(System.currentTimeMillis()) }
@@ -177,7 +178,7 @@ fun StatusLine(
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
     ) {
         // The words beside it say the same.
-        StatusGlyph(status.state, Modifier.clearAndSetSemantics {})
+        if (showGlyph) StatusGlyph(status.state, Modifier.clearAndSetSemantics {})
         Text(
             text = status.text,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),

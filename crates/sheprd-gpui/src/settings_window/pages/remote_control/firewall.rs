@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use gpui::{Context, prelude::*};
+use sheprd_remote_control::app::firewalld::Error;
 
 pub(super) fn row(
     theme: &Theme,
@@ -43,11 +44,14 @@ pub(super) fn row(
             }
             ui::row(theme, "remote-lan-blocked", blocked(rule.port())).description(detail)
         }
-        Notice::Failed(failure) => changed().description(fl!(
-            "settings-remote-firewalld-note",
-            error = error(failure),
-            port = port.to_string(),
-        )),
+        Notice::Failed(failure) => changed().description(match failure.as_ref() {
+            Error::Nixos { .. } => fl!("settings-remote-nixos-failed", error = error(failure)),
+            _ => fl!(
+                "settings-remote-firewalld-note",
+                error = error(failure),
+                port = port.to_string(),
+            ),
+        }),
         Notice::Declined => changed().description(fl!("settings-remote-firewalld-declined")),
     };
     row.control(
