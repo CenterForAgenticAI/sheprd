@@ -31,7 +31,7 @@ async fn ip_connections_without_sni_select_the_destination_certificate() {
             local,
             config,
             resolver.clone(),
-            LocalReached::default(),
+            crate::server::LocalReached::in_memory(),
             None,
         );
         let mut roots = rustls::RootCertStore::empty();
@@ -102,7 +102,7 @@ async fn a_marked_connection_reaches_the_direct_handler_and_tls_still_works() {
             local,
             config,
             resolver.clone(),
-            LocalReached::default(),
+            crate::server::LocalReached::in_memory(),
             Some(direct),
         );
 

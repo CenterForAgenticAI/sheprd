@@ -6,11 +6,10 @@
 
 use super::{CheckApproval, Notice, Outcome, PlanFirewall, Send, service};
 use crate::{config::RemoteConfig, remote};
-use sheprd_remote_control::app::filtered;
+use sheprd_remote_control::app::filtered::{self, Filtered};
 use sheprd_remote_control::app::firewall::{self, Approval};
 use sheprd_remote_control::app::firewalld::{self, Change, Plan, nixos};
-use sheprd_remote_control::control;
-use std::time::SystemTime;
+use sheprd_remote_control::control::{self, LocalReach};
 
 /// The real service change: this user's host, the daemon's address.
 pub(super) fn reconcile_host(config: &RemoteConfig, send: Send) -> crate::Result<Outcome> {
@@ -75,17 +74,22 @@ pub(super) fn apply_firewall_host(
 }
 
 /// The real check for a firewall between the local network and the port, last
-/// reached from there at `reached`. NixOS's comes first: it can be changed
-/// from Settings.
-pub(super) fn check_lan_host(config: &RemoteConfig, reached: Option<SystemTime>) -> Option<Notice> {
-    let nixos = remote::state_dir()
-        .ok()
-        .and_then(|state| nixos::blocked(&state, config));
-    if let Some(rule) = nixos {
+/// reached from each network as `reached` says. NixOS's comes first: it can
+/// be changed from Settings.
+pub(super) fn check_lan_host(config: &RemoteConfig, reached: &[LocalReach]) -> Option<Notice> {
+    let state = remote::state_dir().ok()?;
+    if let Some(rule) = nixos::blocked(&state, config) {
         return Some(Notice::Blocked(rule, None));
     }
     let program = crate::bundled::locate(service::PROGRAM)?;
-    filtered::check(config, &program, reached).map(Notice::Filtered)
+    filtered::check(config, &program, reached)
+        .filter(|found| !filtered::is_dismissed(&state, found))
+        .map(Notice::Filtered)
+}
+
+/// The real dismissal, kept in the same state directory.
+pub(super) fn dismiss_lan_host(found: &Filtered) -> remote::Result<()> {
+    filtered::dismiss(&remote::state_dir()?, found)
 }
 
 /// The firewall check after a service change: only a running service has

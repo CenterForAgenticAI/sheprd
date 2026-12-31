@@ -143,6 +143,13 @@ pub(super) fn serve(
             }
             return incoming.respond(Response::done(text));
         }
+        RemoteOp::DismissFirewall => {
+            return incoming.respond(if Supervisor::dismiss_lan(cx) {
+                Response::done("Dismissed the firewall warning")
+            } else {
+                Response::error(ErrorCode::NotFound, "No firewall warning to dismiss")
+            });
+        }
         RemoteOp::Status if !enabled => {
             return incoming.respond(Response::Remote {
                 reply: Reply::Status {

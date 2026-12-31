@@ -18,8 +18,9 @@ use crate::app::{
     config::{Bind, RemoteConfig},
     firewall,
     firewalld::{Change, Error, Plan, Result},
+    interfaces::Subnet,
 };
-use record::Entry;
+use record::{Entry, Grant};
 use std::{
     ffi::OsStr,
     fs,
@@ -32,16 +33,15 @@ const SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanRule {
     address: Ipv4Addr,
-    network: Ipv4Addr,
-    prefix: u32,
+    subnet: Subnet,
     port: u16,
-    generation: u128,
-    changed: u64,
+    /// The load of the firewall it is for.
+    loaded: Loaded,
 }
 
 impl LanRule {
-    pub fn subnet(self) -> String {
-        format!("{}/{}", self.network, self.prefix)
+    pub fn subnet(self) -> Subnet {
+        self.subnet
     }
 
     pub fn port(self) -> u16 {
@@ -55,7 +55,7 @@ impl LanRule {
     }
 
     fn same_network(self, other: Self) -> bool {
-        (self.address, self.network, self.prefix) == (other.address, other.network, other.prefix)
+        (self.address, self.subnet) == (other.address, other.subnet)
     }
 
     /// Whether both name the same traffic, whenever they were made.
@@ -168,10 +168,6 @@ impl Loaded {
                 .ok()?,
         })
     }
-
-    fn holds(self, rule: LanRule) -> bool {
-        (rule.generation, rule.changed) == (self.generation, self.changed)
-    }
 }
 
 /// The unit's properties and load while it is NixOS's own active firewall.
@@ -232,24 +228,20 @@ fn needed(unit: &str, loaded: Loaded, config: &RemoteConfig) -> Option<LanRule> 
     let if_addrs::IfAddr::V4(v4) = iface.addr else {
         return None;
     };
-    let prefix = v4.netmask.to_bits().leading_ones();
-    if !(16..=30).contains(&prefix) || v4.netmask.to_bits().count_ones() != prefix {
-        return None;
-    }
+    let subnet =
+        Subnet::new(v4.ip, v4.netmask).filter(|subnet| (16..=30).contains(&subnet.prefix()))?;
     Some(LanRule {
         address: v4.ip,
-        network: v4.ip & v4.netmask,
-        prefix,
+        subnet,
         port: config.port,
-        generation: loaded.generation,
-        changed: loaded.changed,
+        loaded,
     })
 }
 
 /// The recorded exceptions the firewall loaded now may still hold.
 fn standing(state: &Path, loaded: Loaded) -> Result<Vec<Entry>> {
     let mut entries = record::read(state)?;
-    entries.retain(|entry| loaded.holds(entry.rule));
+    entries.retain(|entry| entry.rule.loaded == loaded);
     Ok(entries)
 }
 
@@ -275,7 +267,7 @@ fn decide(entries: &[Entry], needed: Option<LanRule>, config: &RemoteConfig) -> 
         (None, Some(new))
             if !entries
                 .iter()
-                .any(|entry| entry.granted && entry.rule.same_traffic(new)) =>
+                .any(|entry| entry.grant == Grant::Confirmed && entry.rule.same_traffic(new)) =>
         {
             Plan::Blocked(new)
         }

@@ -29,15 +29,29 @@ pub(super) fn row(
     // A failed change says what the firewall answered; a declined one says
     // what is missing and how to ask again.
     let row = match notice {
-        // Sheprd cannot change this one, so there is nothing to press.
+        // Sheprd cannot change this one, only stop warning of it.
         Notice::Filtered(found) => {
             return ui::row(theme, "remote-lan-filtered", blocked(found.port))
-                .description(filtered_note(found));
+                .description(filtered_note(found))
+                .control(
+                    ui::button(
+                        theme,
+                        "remote-lan-dismiss",
+                        fl!("settings-remote-lan-dismiss"),
+                        true,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        Supervisor::dismiss_lan(cx);
+                    })),
+                );
         }
         Notice::Blocked(rule, failure) => {
             action = fl!("settings-remote-lan-allow");
             lan = Some(*rule);
-            let mut detail = fl!("settings-remote-lan-note", subnet = rule.subnet());
+            let mut detail = fl!(
+                "settings-remote-lan-note",
+                subnet = rule.subnet().to_string()
+            );
             if let Some(failure) = failure {
                 detail.push(' ');
                 detail.push_str(&error(failure));

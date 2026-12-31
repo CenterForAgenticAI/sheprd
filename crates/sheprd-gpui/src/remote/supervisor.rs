@@ -8,6 +8,7 @@
 use super::service::{self, Outcome};
 use crate::{config::RemoteConfig, i18n::Localize};
 use gpui::{App, BackgroundExecutor, Global, Task};
+use sheprd_remote_control::app::filtered::Filtered;
 use sheprd_remote_control::app::firewall::Approval;
 use sheprd_remote_control::app::firewalld::{Change, Error as FirewallError, Plan};
 use sheprd_remote_control::control::browser_tabs::BrowserTabs;
@@ -15,7 +16,9 @@ use sheprd_remote_control::control::displays::DisplaySessions;
 use sheprd_remote_control::control::machines::MachineSessions;
 use sheprd_remote_control::control::pull_requests::PullRequests;
 use sheprd_remote_control::control::usage::ProviderUsage;
-use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, Status};
+use sheprd_remote_control::control::{
+    self, Device, DeviceId, LocalReach, Request, Response, Status,
+};
 
 #[cfg(target_os = "macos")]
 mod browser_live;
@@ -73,7 +76,9 @@ type CheckApproval = fn() -> Approval;
 /// Blocking.
 type PlanFirewall = fn(&RemoteConfig) -> Result<Plan, FirewallError>;
 /// Finds a firewall that keeps the local network from the port. Blocking.
-type CheckLan = fn(&RemoteConfig, Option<std::time::SystemTime>) -> Option<Notice>;
+type CheckLan = fn(&RemoteConfig, &[LocalReach]) -> Option<Notice>;
+/// Remembers that the person dismissed a firewall's warning. Blocking.
+type DismissLan = fn(&Filtered) -> crate::remote::Result<()>;
 /// Carries out an approved firewalld change. Blocking: it may wait on the
 /// person at the `pkexec` dialog.
 type ApplyFirewall = fn(&RemoteConfig, &Change) -> Result<(), FirewallError>;
@@ -142,6 +147,7 @@ pub(crate) struct Supervisor {
     /// The `[remote]` settings as last loaded.
     config: RemoteConfig,
     devices: Option<Vec<Device>>,
+    dismiss_lan: DismissLan,
     /// On-demand live remote/Android display frame polling for connected phones.
     display_frames: displays::DisplayFrames,
     displays: Option<Arc<DisplaySessions>>,
@@ -157,8 +163,8 @@ pub(crate) struct Supervisor {
     firewall_pending: Option<Pending>,
     /// Whether a firewalld plan has been recorded since the app started.
     firewall_planned: bool,
-    /// When the local network had last reached the port, at that check.
-    firewall_reached: Option<u64>,
+    /// When the local networks had last reached the port, at that check.
+    firewall_reached: Vec<LocalReach>,
     /// In-flight firewalld apply, awaited on quit.
     firewall_task: Option<Task<()>>,
     /// Lending the main GitHub account to phones.
@@ -234,6 +240,7 @@ impl Default for Supervisor {
             check_lan: host::check_lan_host,
             config: RemoteConfig::default(),
             devices: None,
+            dismiss_lan: host::dismiss_lan_host,
             display_frames: displays::DisplayFrames::default(),
             displays: None,
             displays_sent: None,
@@ -243,7 +250,7 @@ impl Default for Supervisor {
             firewall_notice: None,
             firewall_pending: None,
             firewall_planned: false,
-            firewall_reached: None,
+            firewall_reached: Vec::new(),
             firewall_task: None,
             github: github::Lending::default(),
             heal: heal::Watcher::default(),

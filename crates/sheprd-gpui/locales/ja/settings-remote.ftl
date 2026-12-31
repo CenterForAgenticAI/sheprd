@@ -18,6 +18,7 @@ settings-remote-firewall-note = macOS のファイアウォールがオンで、
 settings-remote-lan-blocked = ファイアウォールが TCP ポート { $port } へのローカル接続を遮断している可能性があります
 settings-remote-lan-note = NixOS ファイアウォールが再読み込みされるまで、{ $subnet } のデバイスからの直接接続を許可します。管理者の承認が必要です。
 settings-remote-lan-allow = LAN 接続を許可
+settings-remote-lan-dismiss = 閉じる
 settings-remote-nixos-failed = Sheprd が NixOS ファイアウォールに追加したルールを変更できませんでした: { $error }。ローカルネットワークのデバイスからの接続がまだ許可されている可能性があります。再試行するか、ファイアウォールを再読み込みして削除してください。
 settings-remote-lan-ufw-note = ufw が有効で、ルールで許可されていない接続を拒否しています。このネットワークのほかのデバイスが直接接続できない場合は、次を実行してください: { $command }。デバイスが接続すると、この警告は消えます。
 settings-remote-lan-rules-note = このコンピュータの { $firewall } ルールは受信接続を破棄し、このポートを指定するルールはありません。このネットワークのほかのデバイスが直接接続できない場合は、{ $subnet } からの TCP ポート { $port } を許可してください。デバイスが接続すると、この警告は消えます。

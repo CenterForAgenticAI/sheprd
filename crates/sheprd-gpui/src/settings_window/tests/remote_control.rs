@@ -28,7 +28,7 @@ pub(super) fn status() -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
-        local_reached_ms: None,
+        local_reached: Vec::new(),
         addresses: vec![
             "https://192.168.1.20:7443".into(),
             "https://[fd7a:115c::3]:7443".into(),

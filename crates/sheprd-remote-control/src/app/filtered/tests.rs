@@ -1,29 +1,88 @@
 use super::{
-    Filter, Found, Watched, is_lan, named_vpn,
+    Evidence, Filter, Filtered, Found, Watched, dismiss, is_dismissed, lans,
     rules::{
         Profile, iptables, macos_app_blocked, macos_state, nftables, ufw, windows, windows_decides,
     },
-    subnet,
+};
+use crate::{
+    app::{config::Bind, interfaces::Subnet},
+    control::LocalReach,
 };
 use std::{
     net::Ipv4Addr,
     time::{Duration, SystemTime},
 };
 
+fn home() -> Subnet {
+    Subnet::parse(Ipv4Addr::new(192, 168, 1, 0), 24).unwrap()
+}
+
 #[test]
 fn a_local_connection_after_the_rules_changed_proves_the_port_open() {
-    let changed = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
-    let at = |seconds| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
-    let found = |changed, exact| Found {
-        filter: Filter::Ufw,
-        changed,
-        exact,
+    let changed = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(100));
+    let disproved = |evidence, seconds: &[u64]| {
+        let reached: Vec<_> = seconds
+            .iter()
+            .map(|at| LocalReach {
+                at_ms: at * 1_000,
+                subnet: home(),
+            })
+            .collect();
+        let found = Found {
+            filter: Filter::Ufw,
+            evidence,
+        };
+        found.disproved(&[home()], &reached)
     };
-    assert!(!found(Some(changed), false).disproved(None));
-    assert!(!found(Some(changed), false).disproved(at(99)));
-    assert!(found(Some(changed), false).disproved(at(101)));
-    assert!(found(None, false).disproved(at(1)));
-    assert!(!found(None, true).disproved(at(101)));
+    assert!(!disproved(Evidence::Rules { changed }, &[]));
+    assert!(!disproved(Evidence::Rules { changed }, &[99]));
+    assert!(disproved(Evidence::Rules { changed }, &[101]));
+    assert!(disproved(Evidence::Rules { changed: None }, &[1]));
+    assert!(!disproved(Evidence::Exact, &[101]));
+}
+
+#[test]
+fn a_connection_on_one_network_proves_nothing_of_another() {
+    let office = Subnet::parse(Ipv4Addr::new(10, 0, 0, 0), 24).unwrap();
+    let reached = [LocalReach {
+        at_ms: 1_000,
+        subnet: home(),
+    }];
+    let found = Found {
+        filter: Filter::Ufw,
+        evidence: Evidence::Rules { changed: None },
+    };
+    assert!(!found.disproved(&[office], &reached));
+    // On both at once, as over Wi-Fi and a cable, one is enough.
+    assert!(found.disproved(&[office, home()], &reached));
+}
+
+#[test]
+fn a_dismissed_warning_stays_so_for_its_firewall_and_port() {
+    let state = tempfile::tempdir().unwrap();
+    let found = Filtered {
+        filter: Filter::Ufw,
+        port: 7443,
+        subnet: home(),
+    };
+    assert!(!is_dismissed(state.path(), &found));
+    dismiss(state.path(), &found).unwrap();
+    dismiss(state.path(), &found).unwrap();
+    let elsewhere = Filtered {
+        subnet: Subnet::parse(Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
+        ..found.clone()
+    };
+    assert!(is_dismissed(state.path(), &elsewhere));
+    let other_port = Filtered {
+        port: 9000,
+        ..found.clone()
+    };
+    assert!(!is_dismissed(state.path(), &other_port));
+    let other_firewall = Filtered {
+        filter: Filter::Nftables,
+        ..found
+    };
+    assert!(!is_dismissed(state.path(), &other_firewall));
 }
 
 #[test]
@@ -38,61 +97,8 @@ fn rules_without_a_time_are_dated_when_they_are_seen_to_change() {
 }
 
 #[test]
-fn vpn_interfaces_are_no_local_network() {
-    for name in [
-        "utun4",
-        "tun0",
-        "wg0",
-        "ppp0",
-        "tailscale0",
-        "OpenVPN TAP-Windows6",
-        "NordLynx",
-        "WireGuard Tunnel",
-    ] {
-        assert!(named_vpn(name), "{name}");
-    }
-    for name in [
-        "en0", "eth0", "wlan0", "wlp3s0", "enp5s0", "Ethernet", "Wi-Fi",
-    ] {
-        assert!(!named_vpn(name), "{name}");
-    }
-}
-
-#[test]
-fn a_point_to_point_interface_is_no_local_network_whatever_its_name() {
-    let interface = |is_p2p| if_addrs::Interface {
-        name: "office".into(),
-        addr: if_addrs::IfAddr::V4(if_addrs::Ifv4Addr {
-            ip: Ipv4Addr::new(10, 8, 0, 1),
-            netmask: Ipv4Addr::new(255, 255, 255, 0),
-            prefixlen: 24,
-            broadcast: None,
-        }),
-        index: None,
-        oper_status: if_addrs::IfOperStatus::Up,
-        is_p2p,
-        #[cfg(windows)]
-        adapter_name: String::new(),
-    };
-    assert!(is_lan(&interface(false)));
-    assert!(!is_lan(&interface(true)));
-}
-
-#[test]
-fn a_local_network_has_neighbors() {
-    let subnet = |address: [u8; 4], mask: [u8; 4]| subnet(address.into(), mask.into());
-    assert_eq!(
-        subnet([192, 168, 1, 42], [255, 255, 255, 0]).as_deref(),
-        Some("192.168.1.0/24")
-    );
-    assert_eq!(subnet([10, 0, 0, 2], [255; 4]), None);
-    assert_eq!(super::lan(Ipv4Bind::LOOPBACK), None);
-}
-
-struct Ipv4Bind;
-impl Ipv4Bind {
-    const LOOPBACK: crate::app::config::Bind =
-        crate::app::config::Bind::Address(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+fn a_daemon_on_the_loopback_serves_no_local_network() {
+    assert!(lans(Bind::Address(Ipv4Addr::LOCALHOST.into())).is_empty());
 }
 
 #[test]
@@ -146,6 +152,8 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "tcp dport vmap @open",
         "tcp dport vmap { 22 : accept, 7443 : accept }",
         "tcp dport != 22 accept",
+        "meta l4proto != udp accept",
+        "iifname != \"lo\" accept",
         "include \"/etc/nftables.d/*.nft\"",
         "jump lan",
     ] {
@@ -177,6 +185,7 @@ fn iptables_warns_when_input_drops_and_no_rule_names_the_port() {
         "-A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT",
         "-A INPUT -p icmp -j ACCEPT",
         "-A INPUT -s 192.168.1.0/24 -j DROP",
+        "-A INPUT ! -i lo -d 127.0.0.0/8 -j DROP",
         "-A FORWARD -s 192.168.1.0/24 -j ACCEPT",
     ] {
         assert!(iptables(&file(irrelevant), 7443), "{irrelevant}");
@@ -187,6 +196,10 @@ fn iptables_warns_when_input_drops_and_no_rule_names_the_port() {
         "-A INPUT -i eth0 -p tcp -j ACCEPT",
         "-A INPUT -m state --state NEW,ESTABLISHED -j ACCEPT",
         "-A INPUT -j lan",
+        "-A INPUT -p tcp -m tcp ! --dport 22 -j ACCEPT",
+        "-A INPUT -p tcp -m multiport ! --dports 22,80 -j ACCEPT",
+        "-A INPUT ! -i lo -j ACCEPT",
+        "-A INPUT ! -p udp -j ACCEPT",
     ] {
         assert!(!iptables(&file(quiet), 7443), "{quiet}");
     }
@@ -255,6 +268,25 @@ fn windows_warns_when_no_profile_lets_the_program_in() {
         &rule(&format!("Action=Allow|Profile=Private|{app}")),
         &rule(&format!("Action=Block|Profile=Public|{app}")),
     ]));
+    // Its path may begin with a variable.
+    let variable = r"App=%ProgramFiles%\Sheprd\sheprd-remote-control.exe";
+    assert!(!blocked(&[&rule(&format!("Action=Allow|{variable}"))]));
+    let other = r"App=%ProgramFiles%\Other\sheprd-remote-control.exe";
+    assert!(blocked(&[&rule(&format!("Action=Allow|{other}"))]));
+
+    // A block of some addresses alone is not one of the local network.
+    for limit in [
+        "RA4=203.0.113.7",
+        "RA6=fd12::1",
+        "LA4=10.0.0.5",
+        "IFType=RAS",
+    ] {
+        let block = rule(&format!("Action=Block|{limit}|{app}"));
+        assert!(!blocked(&[&allowed, &block]), "{limit}");
+    }
+    let local = "Action=Block|RA4=LocalSubnet|RA6=LocalSubnet";
+    assert!(blocked(&[&allowed, &rule(&format!("{local}|{app}"))]));
+
     let none = || std::iter::empty();
     assert!(!windows(none(), &profiles(false, false), PROGRAM, 7443));
     assert!(!windows(none(), &profiles(true, true), PROGRAM, 7443));

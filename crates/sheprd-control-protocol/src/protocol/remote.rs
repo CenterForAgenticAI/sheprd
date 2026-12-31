@@ -41,6 +41,8 @@ pub enum RemoteOp {
     PushStatus,
     /// Show the local firewall warning without requesting privileges.
     Firewall,
+    /// Hide the warning of a firewall Sheprd cannot change.
+    DismissFirewall,
     /// Has the daemon send each paired iPhone registered for alerts one
     /// test alert now, through the push relay, and answers what came of
     /// each. It only notifies the user's own phones.
@@ -84,6 +86,7 @@ impl RemoteOp {
             | Self::Shares
             | Self::TestPush => DAEMON_WAIT_SECONDS,
             Self::Firewall
+            | Self::DismissFirewall
             | Self::AddLink { .. }
             | Self::Pair { .. }
             | Self::Restart

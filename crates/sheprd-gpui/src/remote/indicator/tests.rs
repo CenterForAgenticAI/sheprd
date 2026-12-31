@@ -12,7 +12,7 @@ fn status(connected: usize) -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
-        local_reached_ms: None,
+        local_reached: Vec::new(),
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),

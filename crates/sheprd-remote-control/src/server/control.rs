@@ -953,7 +953,7 @@ fn status(state: &State) -> Status {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
-        local_reached_ms: state.local_reached.at_ms(),
+        local_reached: state.local_reached.networks(),
         addresses,
         fingerprint: state.fingerprint.clone(),
         computer: state.computer.clone(),

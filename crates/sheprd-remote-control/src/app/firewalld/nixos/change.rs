@@ -1,7 +1,11 @@
 //! The privileged changes: exceptions added and removed in one run, after
 //! the administrator's approval.
 
-use super::{Loaded, SYSTEMCTL, record, record::Entry, standing, unit};
+use super::{
+    Loaded, SYSTEMCTL, record,
+    record::{Entry, Grant},
+    standing, unit,
+};
 use crate::app::{
     config::RemoteConfig,
     firewall,
@@ -71,7 +75,7 @@ pub(super) enum Stopped {
 /// `entries` while a change runs: none is known to stand, or to be gone.
 fn unsure(entries: &[Entry]) -> impl Iterator<Item = Entry> + '_ {
     entries.iter().map(|entry| Entry {
-        granted: false,
+        grant: Grant::Pending,
         ..*entry
     })
 }
@@ -105,7 +109,7 @@ pub(super) fn arguments(
     for (step, rule) in steps.chain(add.map(|rule| ("add", rule))) {
         args.extend([
             step.to_owned(),
-            rule.subnet(),
+            rule.subnet.to_string(),
             rule.address.to_string(),
             rule.port.to_string(),
         ]);
@@ -168,7 +172,7 @@ pub(super) fn replace(
 ) -> Result<()> {
     let old: Vec<LanRule> = entries.iter().map(|entry| entry.rule).collect();
     let added = Entry {
-        granted: true,
+        grant: Grant::Confirmed,
         rule,
     };
     let during: Vec<Entry> = unsure(entries)
@@ -198,10 +202,7 @@ pub fn allow(state: &Path, config: &RemoteConfig, rule: LanRule) -> Result<()> {
     if super::blocked(state, config) != Some(rule) {
         return Err(changed());
     }
-    let loaded = Loaded {
-        generation: rule.generation,
-        changed: rule.changed,
-    };
+    let loaded = rule.loaded;
     let entries = standing(state, loaded)?;
     replace(state, &entries, rule, |remove, add| {
         elevated(loaded, remove, add)

@@ -19,6 +19,7 @@ pub(super) fn remote(command: RemoteCommand, context: &Context) -> crate::Result
         RemoteCommand::Pair { address } => RemoteOp::Pair { address },
         RemoteCommand::Devices => RemoteOp::Devices,
         RemoteCommand::Firewall => RemoteOp::Firewall,
+        RemoteCommand::DismissFirewall => RemoteOp::DismissFirewall,
         RemoteCommand::PushStatus => RemoteOp::PushStatus,
         RemoteCommand::TestPush => RemoteOp::TestPush,
         RemoteCommand::Revoke { device } => RemoteOp::Revoke { device },

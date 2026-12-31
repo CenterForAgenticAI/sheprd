@@ -19,10 +19,14 @@ fn command(args: &[&str]) -> ControlCommand {
 }
 
 #[test]
-fn remote_firewall_only_reports_the_warning() {
+fn remote_firewall_reports_or_dismisses_the_warning_alone() {
     assert_eq!(
         command(&["remote", "firewall"]),
         ControlCommand::Remote(RemoteCommand::Firewall)
+    );
+    assert_eq!(
+        command(&["remote", "firewall", "dismiss"]),
+        ControlCommand::Remote(RemoteCommand::DismissFirewall)
     );
     assert!(parse(&["remote", "firewall", "allow"]).is_err());
 }

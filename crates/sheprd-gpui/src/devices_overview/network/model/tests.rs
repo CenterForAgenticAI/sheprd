@@ -32,7 +32,7 @@ fn running_status(relays: BTreeMap<String, RelayStatus>) -> Health {
         version: "0.9.0".into(),
         port: 7443,
         port_held_by: None,
-        local_reached_ms: None,
+        local_reached: Vec::new(),
         addresses: vec!["https://192.168.1.10:7443".into()],
         fingerprint: "AA:BB".into(),
         computer: "This Mac".into(),

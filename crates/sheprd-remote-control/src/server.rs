@@ -7,8 +7,9 @@ mod bonjour;
 mod control;
 pub(crate) use control::version;
 mod listener;
-pub(crate) use listener::LocalReached;
 pub(crate) mod live;
+mod local_reached;
+pub(crate) use local_reached::LocalReached;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
@@ -298,7 +299,7 @@ pub async fn run(options: Options) -> Result<()> {
         live_activities: options.live_activities,
         load,
         load_history,
-        local_reached: Default::default(),
+        local_reached: LocalReached::load(&options.state_dir, options.port),
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),

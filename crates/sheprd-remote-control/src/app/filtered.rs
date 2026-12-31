@@ -11,20 +11,30 @@
 // Each platform reads its own firewall; the parsers are tested on all.
 #![allow(dead_code)]
 
+mod dismissed;
 mod rules;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-use crate::app::config::{Bind, RemoteConfig};
+pub use dismissed::{dismiss, is_dismissed};
+
+use crate::{
+    app::{
+        config::{Bind, RemoteConfig},
+        interfaces::{self, Subnet},
+    },
+    control::LocalReach,
+};
+use serde::{Deserialize, Serialize};
 use std::{
-    net::{IpAddr, Ipv4Addr},
     path::Path,
-    time::SystemTime,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// The firewall in the way.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Filter {
     // keep-sorted start
     Iptables,
@@ -43,7 +53,7 @@ pub enum Filter {
 pub struct Filtered {
     pub filter: Filter,
     pub port: u16,
-    pub subnet: String,
+    pub subnet: Subnet,
 }
 
 impl Filtered {
@@ -56,20 +66,33 @@ impl Filtered {
     }
 }
 
-/// What a platform found: the firewall, and when its rules last changed, if
-/// that can be told. `exact` answers are the firewall's own, which no earlier
-/// connection disproves.
+/// What a platform found.
 struct Found {
+    evidence: Evidence,
     filter: Filter,
-    changed: Option<SystemTime>,
-    exact: bool,
+}
+
+/// How sure it is that the firewall is in the way.
+enum Evidence {
+    /// The firewall's own answer, which no earlier connection disproves.
+    Exact,
+    /// Read from its rules, which last changed then, if that can be told.
+    Rules { changed: Option<SystemTime> },
 }
 
 impl Found {
-    /// Whether a local connection at `reached` proves the port open.
-    fn disproved(&self, reached: Option<SystemTime>) -> bool {
-        !self.exact
-            && reached.is_some_and(|reached| self.changed.is_none_or(|changed| reached > changed))
+    /// Whether a connection from one of `lans`, as `reached` lists them,
+    /// proves the port open. One from a network this computer has left does
+    /// not: a rule often names the network it lets in.
+    fn disproved(&self, lans: &[Subnet], reached: &[LocalReach]) -> bool {
+        let Evidence::Rules { changed } = self.evidence else {
+            return false;
+        };
+        reached
+            .iter()
+            .filter(|reach| lans.contains(&reach.subnet))
+            .filter_map(|reach| UNIX_EPOCH.checked_add(Duration::from_millis(reach.at_ms)))
+            .any(|at| changed.is_none_or(|changed| at > changed))
     }
 }
 
@@ -97,144 +120,36 @@ impl<T: PartialEq> Watched<T> {
 }
 
 /// The firewall that keeps the local network from `config`'s port, served by
-/// `program`. `reached` is when a device last connected from there.
-pub fn check(
-    config: &RemoteConfig,
-    program: &Path,
-    reached: Option<SystemTime>,
-) -> Option<Filtered> {
+/// `program`. `reached` is when devices last connected from each network.
+pub fn check(config: &RemoteConfig, program: &Path, reached: &[LocalReach]) -> Option<Filtered> {
     if !config.enabled || config.port == 0 {
         return None;
     }
-    let subnet = lan(config.bind)?;
+    let lans = lans(config.bind);
+    let subnet = *lans.first()?;
     let found = platform::find(program, config.port)?;
-    (!found.disproved(reached)).then_some(Filtered {
+    (!found.disproved(&lans, reached)).then_some(Filtered {
         filter: found.filter,
         port: config.port,
         subnet,
     })
 }
 
-/// The local IPv4 network `bind` serves, if any.
-fn lan(bind: Bind) -> Option<String> {
-    if_addrs::get_if_addrs()
-        .ok()?
+/// The local networks `bind` serves.
+fn lans(bind: Bind) -> Vec<Subnet> {
+    interfaces::lan_addresses()
         .into_iter()
-        .find_map(|interface| {
-            let if_addrs::IfAddr::V4(v4) = &interface.addr else {
-                return None;
-            };
-            let served = match bind {
-                Bind::All => true,
-                Bind::Address(address) => address.is_unspecified() || address == v4.ip,
-            };
-            if !served || !v4.ip.is_private() || !is_lan(&interface) {
-                return None;
-            }
-            subnet(v4.ip, v4.netmask)
+        .filter(|(own, _)| match bind {
+            Bind::All => true,
+            Bind::Address(address) => address.is_unspecified() || address == *own,
         })
-}
-
-fn subnet(address: Ipv4Addr, mask: Ipv4Addr) -> Option<String> {
-    let prefix = mask.to_bits().leading_ones();
-    // A single address has no neighbors: a VPN's, not a local network.
-    (prefix < 31 && mask.to_bits().count_ones() == prefix)
-        .then(|| format!("{}/{prefix}", address & mask))
-}
-
-/// Whether `peer` is another device on one of this computer's local networks.
-/// This computer, its containers and VMs, and VPN peers are not: they pass
-/// where the firewall stops the local network.
-pub(crate) fn local_peer(peer: IpAddr) -> bool {
-    let peer = peer.to_canonical();
-    if peer.is_loopback() {
-        return false;
-    }
-    let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
-    !interfaces.iter().any(|interface| interface.ip() == peer)
-        && interfaces.iter().any(|interface| {
-            let (ip, mask) = match &interface.addr {
-                if_addrs::IfAddr::V4(v4) => (IpAddr::V4(v4.ip), IpAddr::V4(v4.netmask)),
-                if_addrs::IfAddr::V6(v6) => (IpAddr::V6(v6.ip), IpAddr::V6(v6.netmask)),
-            };
-            // IPv6 has rules of its own, so it proves nothing about IPv4.
-            matches!(ip, IpAddr::V4(ip) if ip.is_private())
-                && is_lan(interface)
-                && same_network(peer, ip, mask)
-        })
-}
-
-/// Whether `peer` is on the network of the interface address `ip` with
-/// `mask`, and not that address itself.
-pub(crate) fn same_network(peer: IpAddr, ip: IpAddr, mask: IpAddr) -> bool {
-    match (peer, ip, mask) {
-        (IpAddr::V4(peer), IpAddr::V4(ip), IpAddr::V4(mask)) => {
-            let mask = u32::from(mask);
-            mask != 0 && peer != ip && u32::from(peer) & mask == u32::from(ip) & mask
-        }
-        (IpAddr::V6(peer), IpAddr::V6(ip), IpAddr::V6(mask)) => {
-            let mask = u128::from(mask);
-            mask != 0 && peer != ip && u128::from(peer) & mask == u128::from(ip) & mask
-        }
-        _ => false,
-    }
-}
-
-/// Whether `interface` leads to a local network: not to containers
-/// and VMs, nor into a VPN, which firewalls let through by rules of its own.
-fn is_lan(interface: &if_addrs::Interface) -> bool {
-    !interface.is_p2p() && !is_bridge(&interface.name) && !is_vpn(&interface.name)
-}
-
-/// Whether the interface `name` is a VPN's. Linux says what kind each is,
-/// whatever its name; elsewhere the name has to do, and on Windows, where
-/// adapters are named freely, one may be missed.
-fn is_vpn(name: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let about = Path::new("/sys/class/net").join(name);
-        // Ethernet and Wi-Fi are type 1; so are tap devices, which alone
-        // have `tun_flags`.
-        if let Ok(kind) = std::fs::read_to_string(about.join("type")) {
-            return kind.trim() != "1" || about.join("tun_flags").exists();
-        }
-    }
-    named_vpn(name)
-}
-
-fn named_vpn(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    // Windows adapters carry their product's name.
-    let product = ["vpn", "wireguard", "zerotier", "nordlynx", "tap-windows"]
-        .iter()
-        .any(|product| name.contains(product));
-    product
-        || [
-            "utun",
-            "tun",
-            "tap",
-            "wg",
-            "ppp",
-            "ipsec",
-            "tailscale",
-            "zt",
-        ]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
-}
-
-/// Whether the interface `name` joins only this computer's containers or VMs.
-pub(crate) fn is_bridge(name: &str) -> bool {
-    [
-        "bridge", "br-", "docker", "veth", "vmnet", "vboxnet", "virbr",
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
+        .map(|(_, subnet)| subnet)
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::{Filter, Found, rules};
+    use super::{Evidence, Filter, Found, rules};
     use crate::app::firewall;
     use std::{ffi::OsStr, fs, path::Path, time::SystemTime};
 
@@ -277,15 +192,16 @@ mod platform {
         // Its rules are root's to read, but not when they last changed.
         on.then(|| Found {
             filter: Filter::Ufw,
-            changed: [
-                "/etc/ufw/user.rules",
-                "/etc/ufw/ufw.conf",
-                "/etc/default/ufw",
-            ]
-            .into_iter()
-            .filter_map(changed)
-            .max(),
-            exact: false,
+            evidence: Evidence::Rules {
+                changed: [
+                    "/etc/ufw/user.rules",
+                    "/etc/ufw/ufw.conf",
+                    "/etc/default/ufw",
+                ]
+                .into_iter()
+                .filter_map(changed)
+                .max(),
+            },
         })
     }
 
@@ -304,8 +220,9 @@ mod platform {
             .any(|service| active(service))
             .then(|| Found {
                 filter,
-                changed: changed(file),
-                exact: false,
+                evidence: Evidence::Rules {
+                    changed: changed(file),
+                },
             })
     }
 
@@ -328,7 +245,7 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{Filter, Found, rules};
+    use super::{Evidence, Filter, Found, rules};
     use crate::app::firewall::{DEADLINE, SOCKETFILTERFW, output};
     use std::path::Path;
 
@@ -345,15 +262,14 @@ mod platform {
         };
         Some(Found {
             filter,
-            changed: None,
-            exact: true,
+            evidence: Evidence::Exact,
         })
     }
 }
 
 #[cfg(windows)]
 mod platform {
-    use super::{Filter, Found, Watched, rules};
+    use super::{Evidence, Filter, Found, Watched, rules};
     use std::{
         path::Path,
         sync::{Mutex, PoisonError},
@@ -411,8 +327,7 @@ mod platform {
             .see((texts, profiles), SystemTime::now());
         blocked.then_some(Found {
             filter: Filter::Windows,
-            changed,
-            exact: false,
+            evidence: Evidence::Rules { changed },
         })
     }
 }

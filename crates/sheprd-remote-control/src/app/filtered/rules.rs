@@ -84,6 +84,10 @@ fn nftables_admits(rule: &[&str]) -> bool {
     if !["accept", "jump", "goto", "vmap"].into_iter().any(has) {
         return false;
     }
+    // `!= udp` lets in everything else.
+    if rule.iter().any(|word| word.starts_with('!')) {
+        return true;
+    }
     if let Some(ports) = after("dport") {
         // A map names its ports, unless it is kept elsewhere.
         let ports = if ports == "vmap" {
@@ -91,8 +95,8 @@ fn nftables_admits(rule: &[&str]) -> bool {
         } else {
             ports
         };
-        // So is a comparison, as in `dport != 22`.
-        return ports.starts_with(['@', '$', '!', '<', '>']);
+        // So is a comparison, as in `dport > 1024`.
+        return ports.starts_with(['@', '$', '<', '>']);
     }
     let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
     let answers = has("ct") && has("established") && !has("new");
@@ -121,17 +125,27 @@ fn iptables_admits(line: &str) -> bool {
         let at = words.iter().position(|word| flags.contains(word))?;
         words.get(at + 1).copied()
     };
-    if after(&["-A", "-I"]) != Some("INPUT") || after(&["--dport", "--dports"]).is_some() {
+    if after(&["-A", "-I"]) != Some("INPUT") {
         return false;
     }
     let refuses = match after(&["-j", "-g"]) {
         None => true,
         Some(target) => ["DROP", "REJECT", "LOG", "NFLOG"].contains(&target),
     };
+    if refuses {
+        return false;
+    }
+    // `! --dport 22` lets in every other port.
+    if words.contains(&"!") {
+        return true;
+    }
+    if after(&["--dport", "--dports"]).is_some() {
+        return false;
+    }
     let answers = after(&["--ctstate", "--state"])
         .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
     let other = after(&["-p"]).is_some_and(|protocol| !["tcp", "6", "all"].contains(&protocol));
-    !(refuses || answers || other || after(&["-i"]) == Some("lo"))
+    !(answers || other || after(&["-i"]) == Some("lo"))
 }
 
 fn uncommented(text: &str) -> String {
@@ -221,6 +235,19 @@ pub(super) fn windows_decides(rule: &str, program: &str, port: u16) -> bool {
     WindowsRule::parse(rule, program, port).is_some()
 }
 
+/// Whether a rule's `App` is `program`. It may begin with a variable, as in
+/// `%ProgramFiles%\Sheprd\…`; the rest of the path tells well enough.
+fn names_program(app: &str, program: &str) -> bool {
+    let Some((_, rest)) = app.strip_prefix('%').and_then(|app| app.split_once('%')) else {
+        return app.eq_ignore_ascii_case(program);
+    };
+    program
+        .len()
+        .checked_sub(rest.len())
+        .and_then(|at| program.get(at..))
+        .is_some_and(|end| !rest.is_empty() && end.eq_ignore_ascii_case(rest))
+}
+
 struct WindowsRule<'a> {
     allow: bool,
     /// The profiles it is for; none named means all.
@@ -236,6 +263,9 @@ impl<'a> WindowsRule<'a> {
             profiles: Vec::new(),
         };
         let (mut active, mut inbound) = (false, false);
+        // Whether the rule is for some connections alone, by address or
+        // interface, and whether it says it is for the local network's.
+        let (mut limited, mut limited_v6, mut local) = (false, false, false);
         let mut ports = None;
         for field in rule.split('|') {
             let Some((key, value)) = field.split_once('=') else {
@@ -246,15 +276,28 @@ impl<'a> WindowsRule<'a> {
                 "Active" => active = value.eq_ignore_ascii_case("true"),
                 "Dir" => inbound = value.eq_ignore_ascii_case("in"),
                 "Protocol" if value != "6" => return None,
-                "App" if !value.eq_ignore_ascii_case(program) => return None,
+                "App" if !names_program(value, program) => return None,
                 // For a service or a packaged app, which the daemon is not.
                 "Svc" | "AppPkgId" | "PFN" => return None,
                 "Profile" => found.profiles.push(value),
                 "LPort" | "LPort2_10" => {
                     *ports.get_or_insert(false) |= covers(value, port);
                 }
+                "RA6" => limited_v6 = true,
+                "RA4" if value.eq_ignore_ascii_case("LocalSubnet") => local = true,
+                _ if ["LA4", "LA6", "RA4", "RPort", "IF"]
+                    .iter()
+                    .any(|limit| key.starts_with(limit)) =>
+                {
+                    limited = true;
+                }
                 _ => {}
             }
+        }
+        // A block of some connections may not be of the local network's, and
+        // one of IPv6 addresses alone is not.
+        if (limited || (limited_v6 && !local)) && !found.allow {
+            return None;
         }
         (active && inbound && ports != Some(false)).then_some(found)
     }

@@ -2,11 +2,12 @@ use crate::app::firewalld::nixos::{
     LanRule, Loaded, active_script,
     change::{Stopped, close, replace},
     decide, default_interface, denied, loaded_unit,
-    record::{self, Entry},
+    record::{self, Entry, Grant},
 };
 use crate::app::{
     config::{Bind, RemoteConfig},
     firewalld::{Change, Error, Plan},
+    interfaces::Subnet,
 };
 use std::net::Ipv4Addr;
 
@@ -18,17 +19,19 @@ const LOADED: Loaded = Loaded {
 fn rule(port: u16) -> LanRule {
     LanRule {
         address: Ipv4Addr::new(192, 168, 1, 42),
-        network: Ipv4Addr::new(192, 168, 1, 0),
-        prefix: 24,
+        subnet: Subnet::parse(Ipv4Addr::new(192, 168, 1, 0), 24).unwrap(),
         port,
-        generation: LOADED.generation,
-        changed: LOADED.changed,
+        loaded: LOADED,
     }
 }
 
 fn entry(port: u16, granted: bool) -> Entry {
     Entry {
-        granted,
+        grant: if granted {
+            Grant::Confirmed
+        } else {
+            Grant::Pending
+        },
         rule: rule(port),
     }
 }
@@ -122,7 +125,7 @@ fn an_exception_remote_control_stopped_using_is_planned_away() {
     // opens: only the removal is asked for.
     let elsewhere = LanRule {
         address: Ipv4Addr::new(10, 0, 0, 5),
-        network: Ipv4Addr::new(10, 0, 0, 0),
+        subnet: Subnet::parse(Ipv4Addr::new(10, 0, 0, 0), 24).unwrap(),
         ..rule(9000)
     };
     assert_eq!(

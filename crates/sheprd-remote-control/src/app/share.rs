@@ -214,7 +214,7 @@ mod tests {
             version: "0.1.0".into(),
             port: 7443,
             port_held_by: None,
-            local_reached_ms: None,
+            local_reached: Vec::new(),
             addresses: Vec::new(),
             fingerprint: "AA:BB".into(),
             computer: "m4max".into(),

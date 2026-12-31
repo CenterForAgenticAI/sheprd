@@ -18,7 +18,7 @@ use sheprd_remote_control::app::firewalld::{
 };
 use std::{
     sync::Arc,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// The change a service change's plan left for the person's approval, and
@@ -54,7 +54,8 @@ impl Supervisor {
     /// A plan that would only close a rule waits from the change that turned
     /// remote control off, never from a start that found it off: the first
     /// plan of a start clears instead, so launching Sheprd does not raise the
-    /// dialog over a rule an earlier session left standing.
+    /// dialog over a rule an earlier session left standing. With remote
+    /// control on, the rule is one it stopped using, and is asked about.
     pub(super) fn record_firewall_plan(
         &mut self,
         config: &RemoteConfig,
@@ -65,7 +66,7 @@ impl Supervisor {
         let starting = !self.firewall_planned;
         self.firewall_planned = true;
         match plan {
-            Ok(Plan::Approval(Change::Close { port })) if starting => {
+            Ok(Plan::Approval(Change::Close { port })) if starting && !config.enabled => {
                 tracing::info!(
                     port,
                     "A firewalld rule stands while remote control is off, at a start: not asking"
@@ -234,10 +235,10 @@ impl Supervisor {
         let crate::remote::Health::Running(status) = &supervisor.health else {
             return;
         };
-        let reached_ms = status.local_reached_ms;
+        let reached = status.local_reached.clone();
         // A device that just got through ends the warning without a wait.
         let proven = matches!(supervisor.firewall_notice, Some(Notice::Filtered(_)))
-            && reached_ms != supervisor.firewall_reached;
+            && reached != supervisor.firewall_reached;
         let interval = if supervisor.watchers.get() > 0 {
             15
         } else {
@@ -252,14 +253,13 @@ impl Supervisor {
         {
             return;
         }
-        supervisor.firewall_reached = reached_ms;
-        let reached = reached_ms.and_then(|at| UNIX_EPOCH.checked_add(Duration::from_millis(at)));
+        supervisor.firewall_reached.clone_from(&reached);
         let checked = Instant::now();
         supervisor.firewall_checked = Some(checked);
         let config = supervisor.config.clone();
         let check = supervisor.check_lan;
         let task = cx.background_executor().spawn(async move {
-            let found = check(&config, reached);
+            let found = check(&config, &reached);
             (config, found)
         });
         cx.spawn(async move |cx| {
@@ -328,6 +328,29 @@ impl Supervisor {
         cx.refresh_windows();
     }
 
+    /// The person has no use for the warning of a firewall Sheprd cannot
+    /// change: hides it, for that firewall and port, until either differs.
+    /// Whether there was one.
+    pub(crate) fn dismiss_lan(cx: &mut App) -> bool {
+        let supervisor = cx.global_mut::<Self>();
+        let Some(Notice::Filtered(found)) = supervisor.firewall_notice.clone() else {
+            return false;
+        };
+        supervisor.firewall_notice = None;
+        // A check still running must not bring it back.
+        supervisor.firewall_checked = Some(Instant::now());
+        let dismiss = supervisor.dismiss_lan;
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(error) = dismiss(&found) {
+                    tracing::warn!(%error, "Cannot keep the dismissed firewall warning");
+                }
+            })
+            .detach();
+        cx.refresh_windows();
+        true
+    }
+
     pub(crate) fn firewall_warning(cx: &App) -> Option<String> {
         match Self::firewall_notice(cx) {
             Some(Notice::Blocked(rule, _)) => Some(fl!(
@@ -380,6 +403,8 @@ impl Supervisor {
                 // own to say: a re-plan can find nothing to do.
                 tracing::info!("The firewall change finished");
                 supervisor.firewall_notice = None;
+                // What the old rule left blocked shows without a wait.
+                supervisor.firewall_checked = None;
             }
             Err(error) => {
                 tracing::warn!(%error, "Cannot change the firewall for remote control");
@@ -426,13 +451,13 @@ impl Supervisor {
 /// `sheprd remote firewall`.
 pub(crate) fn filtered_note(found: &Filtered) -> String {
     let port = found.port.to_string();
-    let subnet = found.subnet.as_str();
+    let subnet = found.subnet.to_string();
     let rules = |firewall: &str| {
         fl!(
             "settings-remote-lan-rules-note",
             firewall = firewall,
             port = port.as_str(),
-            subnet = subnet
+            subnet = subnet.as_str()
         )
     };
     match found.filter {

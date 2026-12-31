@@ -2,6 +2,7 @@
 //! kept until the next change, and skipped while off or after a failure.
 
 use super::*;
+use sheprd_remote_control::{app::interfaces::Subnet, control::LocalReach};
 
 static CHECKS: AtomicUsize = AtomicUsize::new(0);
 
@@ -57,9 +58,19 @@ fn a_signed_daemon_raises_no_warning(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(!Supervisor::approval_per_build(cx)));
 }
 
+fn subnet() -> Subnet {
+    Subnet::new([192, 168, 1, 42].into(), [255, 255, 255, 0].into()).unwrap()
+}
+
 fn reached(cx: &mut App, at: Option<u64>) {
     let status = Status {
-        local_reached_ms: at,
+        local_reached: at
+            .map(|at_ms| LocalReach {
+                at_ms,
+                subnet: subnet(),
+            })
+            .into_iter()
+            .collect(),
         ..status(0)
     };
     Supervisor::set_health(cx, Health::Running(Box::new(status)), None);
@@ -73,11 +84,11 @@ fn a_filtered_port_warns_until_a_device_connects(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Supervisor::fixture(cx, on(), silent_daemon);
         cx.global_mut::<Supervisor>().check_lan = |config, reached| {
-            reached.is_none().then(|| {
+            reached.is_empty().then(|| {
                 Notice::Filtered(Filtered {
                     filter: Filter::Ufw,
                     port: config.port,
-                    subnet: "192.168.1.0/24".into(),
+                    subnet: subnet(),
                 })
             })
         };
@@ -116,4 +127,43 @@ fn a_check_leaves_a_declined_change_alone(cx: &mut TestAppContext) {
             Some(Notice::Declined)
         ));
     });
+}
+
+/// Dismissing hides the warning at once and keeps it, and nothing else can
+/// be dismissed.
+#[gpui::test]
+fn a_dismissed_warning_goes_and_is_kept(cx: &mut TestAppContext) {
+    use sheprd_remote_control::app::filtered::{Filter, Filtered};
+    static KEPT: std::sync::Mutex<Vec<Filtered>> = std::sync::Mutex::new(Vec::new());
+    let found = Filtered {
+        filter: Filter::Ufw,
+        port: 7443,
+        subnet: subnet(),
+    };
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), silent_daemon);
+        cx.global_mut::<Supervisor>().dismiss_lan = |found| {
+            KEPT.lock().unwrap().push(found.clone());
+            Ok(())
+        };
+        Supervisor::set_firewall_notice_for_tests(cx, Some(Notice::Declined));
+        assert!(!Supervisor::dismiss_lan(cx));
+        Supervisor::set_firewall_notice_for_tests(cx, Some(Notice::Filtered(found.clone())));
+        assert!(Supervisor::dismiss_lan(cx));
+        assert!(Supervisor::firewall_warning(cx).is_none());
+    });
+    cx.run_until_parked();
+    assert_eq!(*KEPT.lock().unwrap(), [found]);
+}
+
+/// At a start, a rule remote control stopped using is asked about while it
+/// is on; with it off, starting the app raises no dialog.
+#[test]
+fn a_leftover_rule_is_asked_about_at_a_start_only_while_on() {
+    for enabled in [true, false] {
+        let config = RemoteConfig { enabled, ..on() };
+        let mut supervisor = Supervisor::default();
+        supervisor.record_firewall_plan(&config, Ok(Plan::Approval(Change::Close { port: 9000 })));
+        assert_eq!(supervisor.firewall_pending.is_some(), enabled);
+    }
 }

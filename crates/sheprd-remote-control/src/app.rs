@@ -12,6 +12,7 @@ pub mod favorites;
 pub mod filtered;
 pub mod firewall;
 pub mod firewalld;
+pub mod interfaces;
 pub mod labels;
 pub mod pairing;
 pub mod presence;

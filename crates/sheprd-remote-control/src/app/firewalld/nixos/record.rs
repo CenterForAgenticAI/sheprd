@@ -2,45 +2,68 @@
 //! exception is recorded as pending before it is added, so one that lands
 //! after its prompt was given up on is still found and removed.
 
-use crate::app::firewalld::{Error, Result, nixos::LanRule};
+use crate::app::{
+    firewalld::{
+        Error, Result,
+        nixos::{LanRule, Loaded},
+    },
+    interfaces::Subnet,
+};
 use std::{fs, io, path::Path};
 
 const RECORD: &str = "nixos-lan-rule";
 const RECORD_TMP: &str = "nixos-lan-rule.tmp";
 
+/// What is known of an exception's place in the firewall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Grant {
+    /// Adding it worked.
+    Confirmed,
+    /// It may stand, or not.
+    Pending,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
-    /// Whether adding it is known to have worked.
-    pub(super) granted: bool,
+    pub(super) grant: Grant,
     pub(super) rule: LanRule,
 }
 
 impl Entry {
     fn line(self) -> String {
-        let state = if self.granted { "granted" } else { "pending" };
+        let state = match self.grant {
+            Grant::Confirmed => "granted",
+            Grant::Pending => "pending",
+        };
         let rule = self.rule;
         format!(
             "{state} {:032x} {} {} {} {} {}\n",
-            rule.generation, rule.changed, rule.network, rule.prefix, rule.address, rule.port
+            rule.loaded.generation,
+            rule.loaded.changed,
+            rule.subnet.network(),
+            rule.subnet.prefix(),
+            rule.address,
+            rule.port
         )
     }
 
     fn parse(line: &str) -> Option<Self> {
         let mut fields = line.split_whitespace();
-        let granted = match fields.next()? {
-            "granted" => true,
-            "pending" => false,
+        let grant = match fields.next()? {
+            "granted" => Grant::Confirmed,
+            "pending" => Grant::Pending,
             _ => return None,
         };
         let rule = LanRule {
-            generation: u128::from_str_radix(fields.next()?, 16).ok()?,
-            changed: fields.next()?.parse().ok()?,
-            network: fields.next()?.parse().ok()?,
-            prefix: fields.next()?.parse().ok().filter(|prefix| *prefix <= 32)?,
+            loaded: Loaded {
+                generation: u128::from_str_radix(fields.next()?, 16).ok()?,
+                changed: fields.next()?.parse().ok()?,
+            },
+            subnet: Subnet::parse(fields.next()?.parse().ok()?, fields.next()?.parse().ok()?)?,
             address: fields.next()?.parse().ok()?,
             port: fields.next()?.parse().ok()?,
         };
-        fields.next().is_none().then_some(Self { granted, rule })
+        fields.next().is_none().then_some(Self { grant, rule })
     }
 }
 
