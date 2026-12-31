@@ -141,4 +141,35 @@ fn first_launch_shows_the_phone_before_a_daemon_has_run(cx: &mut TestAppContext)
     assert!(cx.update(|_, cx| super::super::dialog::is_open(cx)));
 }
 
+#[gpui::test]
+fn the_computer_button_opens_discovery_without_enabling_local_remote_control(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Supervisor::fixture(cx, RemoteConfig::default(), unreachable));
+    draw(cx);
+    // Explicit sockets have no device catalog.
+    assert!(cx.debug_bounds("titlebar-pair-computer").is_none());
+    view.update(cx, |view, cx| {
+        view.config.remote = RemoteConfig::default();
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
+            name: "default".into(),
+            development: false,
+        };
+        cx.notify();
+    });
+    draw(cx);
+    let computer = cx.debug_bounds("titlebar-pair-computer").unwrap();
+    assert!(computer.right() <= cx.debug_bounds("titlebar-remote").unwrap().left());
+    cx.simulate_click(computer.center(), Modifiers::none());
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    assert!(add.debug_bounds("nearby-setup-computers").is_some());
+    assert!(add.debug_bounds("nearby-setup-link-pair").is_some());
+    assert!(!cx.update(|_, cx| super::super::dialog::is_open(cx)));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.add_device_page(), Some(Page::AddNearby));
+        assert!(!view.config.remote.enabled);
+    });
+}
+
 mod firewall;

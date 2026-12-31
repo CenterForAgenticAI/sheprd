@@ -90,6 +90,15 @@ fn pairing_window(
     cx.update(|cx| {
         cx.set_reduce_motion(true);
         Supervisor::fixture(cx, remote.clone(), send);
+        // The ordinary command fixtures start with a running local daemon.
+        // Desktop startup tests supply the service status themselves.
+        if remote.enabled && matches!(start, Start::Command(_)) {
+            Supervisor::set_health(
+                cx,
+                crate::remote::Health::Running(Box::new(relays::status(false))),
+                None,
+            );
+        }
     });
     let config = Config {
         remote,

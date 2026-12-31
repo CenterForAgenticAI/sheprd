@@ -1156,9 +1156,11 @@ Sheprd A ─ssh─▶ sheprd-remote-control relay-connect ──QUIC──▶ re
                 └──────────── tunnel (IK + ML-KEM-768), then SSH inside ────────────┘
 ```
 
-1. **B** opens Remote control > Pair device (or `sheprd remote pair`). Its
-   Bluetooth helper advertises as it does for phones.
-2. **A** opens Add Device > Nearby Sheprd. Its helper scans as a central
+1. **B** clicks the phone icon and chooses Pair device if a menu opens.
+   The dialog displays the name its Bluetooth helper advertises. On a fresh
+   install, that gesture enables remote control and the public relays.
+2. **A** clicks the computer icon (or runs `sheprd run pair_computer`) to
+   open Add Device > Nearby Sheprd directly. Its helper scans as a central
    (`macos/sheprd-nearby/Central.swift` on macOS; on Linux and Windows
    `crates/sheprd-nearby`'s `central`, over BlueZ's `Adapter1`, `Device1`,
    and `GattCharacteristic1`, or WinRT's `BluetoothLEAdvertisementWatcher`

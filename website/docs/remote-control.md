@@ -78,6 +78,10 @@ sudo firewall-cmd --add-port=7443/tcp --permanent && sudo firewall-cmd --reload
 
 If the change does not go through, Settings > Remote control warns beside the switch, and **Retry** tries again.
 
+## Pairing two computers
+
+On the computer you want to add, click the **phone icon** and choose **Pair device…** if a menu opens. On your other computer, click the **computer icon** beside the phone and select the name shown on the first screen. Compare the codes before choosing **Allow**. [Computer pairing](ssh-hosts.md#another-computer-running-sheprd-on-another-network) works across networks and also supports a private link when Bluetooth is unavailable.
+
 ## Pairing a phone
 
 Click the phone icon in the title bar, choose **Pair device…** in **Settings > Remote control**, or choose **Remote Control: Pair Device** in the command palette. The dialog shows a QR code that is valid for 60 seconds, can be used once, and is replaced while the dialog stays open.

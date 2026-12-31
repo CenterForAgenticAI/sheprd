@@ -63,11 +63,10 @@ impl PairingWindow {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(
-                    div()
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("remote-pair-link-intro")),
-                )
+                .child(div().text_color(rgb(theme.subtext())).child(fl!(
+                    "remote-pair-link-intro",
+                    computer = self.advertised_name.as_str()
+                )))
                 .child(copy.bg(rgb(theme.active)))
                 .children(note.map(|(text, error)| {
                     div()

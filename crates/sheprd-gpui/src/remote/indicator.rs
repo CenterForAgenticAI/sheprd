@@ -10,6 +10,73 @@ use sheprd_remote_control::control::Device;
 pub(crate) const MENU_WIDTH: f32 = 320.;
 
 impl SheprdWindow {
+    fn pairing_button(
+        &self,
+        id: &'static str,
+        label: SharedString,
+        tooltip: bool,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let foreground = theme.foreground;
+        let surface = theme.surface;
+        let background = rgb(theme.surface).blend(rgba(0xffffff1a));
+        div()
+            .id(id)
+            .map(crate::titlebar::in_bar)
+            .debug_selector(move || id.into())
+            .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .when(tooltip, |button| {
+                button.tooltip(move |_, cx| {
+                    cx.new(|_| crate::usage::Hint {
+                        text: label.clone(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+            })
+            .flex()
+            .relative()
+            .flex_none()
+            .items_center()
+            .gap(px(4.))
+            .h(px(24.))
+            .px(px(6.))
+            .mr(px(2.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .text_size(px(self.config.ui.size))
+            .cursor_pointer()
+            .hover(|link| link.bg(background.blend(rgba((theme.foreground << 8) | 0x14))))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// The connecting computer only scans. No local remote-control service
+    /// or relay subscription is needed to add another computer.
+    pub(crate) fn computer_pair_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !cx.has_global::<Supervisor>() || self.device_setup_unavailable().is_some() {
+            return None;
+        }
+        Some(
+            self.pairing_button(
+                "titlebar-pair-computer",
+                fl!("commands-pair-computer").into(),
+                true,
+            )
+            .child(
+                svg()
+                    .path("icons/computer.svg")
+                    .size(px(15.))
+                    .text_color(rgb(self.theme.foreground)),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_computer_pairing(false, window, cx);
+            })),
+        )
+    }
+
     /// Demo and secondary windows have no supervisor to start remote control.
     pub(crate) fn remote_indicator(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if !cx.has_global::<Supervisor>() {
@@ -33,47 +100,16 @@ impl SheprdWindow {
             false => fl!("remote-menu-pair-label").into(),
             true => fl!("remote-menu-phones-label", count = connected).into(),
         };
-        let foreground = theme.foreground;
-        let surface = theme.surface;
-        let background = rgb(theme.surface).blend(rgba(0xffffff1a));
         // Where the button painted, so its list hangs under it wherever the
         // title bar sits: lower on Linux, under the window's own frame.
         let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
         let painted = bounds.clone();
-        let button = div()
-            .id("titlebar-remote")
-            .map(crate::titlebar::in_bar)
-            .debug_selector(|| "titlebar-remote".into())
-            .map(|control| self.chrome_stop(crate::window::chrome_focus::Region::TitleBar, control))
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .when(!paired, |button| {
-                button.tooltip(move |_, cx| {
-                    cx.new(|_| crate::usage::Hint {
-                        text: label.clone(),
-                        foreground,
-                        surface,
-                    })
-                    .into()
-                })
-            })
+        let button = self
+            .pairing_button("titlebar-remote", label, !paired)
             // The badge is only a color; a screen reader hears the warning.
             .when(per_build, |button| {
                 button.aria_description(fl!("remote-menu-firewall"))
             })
-            .flex()
-            .relative()
-            .flex_none()
-            .items_center()
-            .gap(px(4.))
-            .h(px(24.))
-            .px(px(6.))
-            .mr(px(2.))
-            .rounded(px(crate::config::corners::CONTROL))
-            .text_size(px(self.config.ui.size))
-            .cursor_pointer()
-            .hover(|link| link.bg(background.blend(rgba((theme.foreground << 8) | 0x14))))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 if paired {

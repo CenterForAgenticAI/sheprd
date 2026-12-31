@@ -121,6 +121,8 @@ impl Drop for PairingDialog {
 /// in, which follows the app's.
 pub(crate) struct PairingWindow {
     dialog: PairingDialog,
+    /// Show the same name the other computer discovers over Bluetooth.
+    advertised_name: String,
     config: Config,
     theme: Theme,
     /// The window that opens Settings. Pairing goes on without it.
@@ -171,7 +173,20 @@ fn open(
 ) {
     if let Some(handle) = cx.default_global::<PairingWindowHandle>().0
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |view, window, cx| {
+                // A script may have opened the window before the user clicked
+                // Pair device. Only a desktop gesture can take over setup.
+                // Leave pending starts, offers and approvals alone.
+                if matches!(start, Start::Desktop)
+                    && (matches!(view.dialog.pairing.phase(), Phase::Off)
+                        || view.dialog.setup == relays::Setup::Asking)
+                {
+                    view.config.remote = config.remote.clone();
+                    view.dialog.pairing = Pairing::new(true);
+                    view.prepare_pairing(true, cx);
+                }
+                window.activate_window();
+            })
             .is_ok()
     {
         return;
@@ -233,6 +248,7 @@ impl PairingWindow {
             }
         });
         let mut view = Self {
+            advertised_name: crate::notifications::safe_text(&nearby::host_name(), 64),
             dialog: PairingDialog {
                 pairing: pairing.with_address(address),
                 hosts: hosts::choices(Supervisor::hosts(cx)),
@@ -310,7 +326,8 @@ impl PairingWindow {
                     match dialog.pairing.phase() {
                         Phase::Showing { offer, .. } if dialog._nearby.is_none() => {
                             let offer = (offer.fingerprint.clone(), offer.url.clone());
-                            dialog._nearby = Self::advertise_nearby(offer, cx);
+                            dialog._nearby =
+                                Self::advertise_nearby(&view.advertised_name, offer, cx);
                         }
                         Phase::Showing { .. } | Phase::Claimed { .. } => {}
                         _ => dialog._nearby = None,
@@ -335,10 +352,11 @@ impl PairingWindow {
     /// phone's frame to the daemon. Nothing starts when the helper is not
     /// beside the executable.
     fn advertise_nearby(
+        name: &str,
         (fingerprint, url): (String, String),
         cx: &mut Context<Self>,
     ) -> Option<NearbyAdvert> {
-        let line = nearby::advertise(&nearby::host_name(), &fingerprint, nearby::port(&url));
+        let line = nearby::advertise(name, &fingerprint, nearby::port(&url));
         nearby::Station::advertise_pairing(cx, line)
     }
 

@@ -398,7 +398,7 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
             "sheprd wait feedback|window|online|tab-closed ID [--timeout SECONDS]\n    Wait (default 60, at most 600 seconds). Exits 4 when time runs out."
         }
         "run" => {
-            "sheprd run COMMAND\n    Run an app command by its [keybindings] name, as the command palette\n    does, for example toggle_sidebar. See `commands`."
+            "sheprd run COMMAND\n    Run an app command by its [keybindings] name, as the command palette\n    does, for example toggle_sidebar. See `commands`.\nsheprd run pair_computer\n    Open Nearby Sheprd. Choose a computer over Bluetooth or paste a pairing\n    link. Compare the codes and approve on the other computer."
         }
         "commands" => "sheprd commands\n    The commands `run` accepts, with their shortcuts.",
         "logs" => {

@@ -68,6 +68,7 @@ commands-recent-pane = 切换最近使用的窗格
 commands-recent-pane-reverse = 反向切换最近使用的窗格
 commands-reload-config = 重新加载配置
 commands-remote-pair = 远程控制：配对设备
+commands-pair-computer = 与另一台电脑配对
 commands-remove-worktree = 删除本地工作树
 commands-rename-pane = 重命名窗格
 commands-rename-tab = 重命名标签页

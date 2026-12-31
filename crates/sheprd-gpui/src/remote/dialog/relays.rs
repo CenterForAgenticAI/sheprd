@@ -21,6 +21,8 @@ pub(super) enum Setup {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
+    /// The settings are already saved. Reopening or retrying must not write them.
+    Existing,
     Desktop,
     Public,
     Local,
@@ -46,7 +48,7 @@ impl PairingWindow {
         } else if remote.relays_undecided() {
             self.dialog.setup = Setup::Asking;
         } else {
-            self.start_pairing(cx);
+            self.apply_setup(Choice::Existing, cx);
         }
     }
 
@@ -149,14 +151,21 @@ impl PairingWindow {
         if matches!(self.dialog.setup, Setup::Failed(_)) && Supervisor::failure(cx).is_some() {
             Supervisor::retry(cx);
         }
+        // A reopened dialog can see the saved settings before the service
+        // has applied them. Keep the fast path only for a ready daemon.
+        if choice == Choice::Existing && self.advance_setup(choice, false, cx) {
+            return;
+        }
         self.dialog.setup = Setup::Starting;
         cx.notify();
-        let edit = match choice {
-            Choice::Desktop => Preference::PairDevice,
-            Choice::Public => Preference::Remote(Edit::Relays(sheprd_relays())),
-            Choice::Local => Preference::Remote(Edit::Relays(Vec::new())),
+        let saved = match choice {
+            Choice::Existing => Task::ready(Ok(())),
+            Choice::Desktop => self.save_setup(Preference::PairDevice, cx),
+            Choice::Public => {
+                self.save_setup(Preference::Remote(Edit::Relays(sheprd_relays())), cx)
+            }
+            Choice::Local => self.save_setup(Preference::Remote(Edit::Relays(Vec::new())), cx),
         };
-        let saved = self.save_setup(edit, cx);
         self.dialog._relays_task = Some(cx.spawn(async move |this, cx| {
             if let Err(error) = saved.await {
                 let _ = this.update(cx, |view, cx| {
@@ -166,38 +175,36 @@ impl PairingWindow {
             }
             let deadline = cx.background_executor().now() + ENABLE_WAIT;
             loop {
-                let done = this.update(cx, |view, cx| {
-                    // Declining relays changes no service arguments.
-                    if choice == Choice::Local {
-                        view.start_pairing(cx);
-                        return true;
-                    }
-                    let expired = cx.background_executor().now() >= deadline;
-                    if let Some(relays) = Supervisor::applied_relays(cx) {
-                        if let Some(error) = Supervisor::failure(cx) {
-                            view.setup_failed(choice, error.to_string(), cx);
-                            return true;
-                        }
-                        // An older daemon may not report its relay list.
-                        let health = Supervisor::health(cx);
-                        if reported(&health, relays)
-                            || (expired && matches!(health, Health::Running(_)))
-                        {
-                            view.start_pairing(cx);
-                            return true;
-                        }
-                    }
-                    if expired {
-                        view.setup_failed(choice, fl!("remote-pair-start-timeout"), cx);
-                    }
-                    expired
-                });
+                let expired = cx.background_executor().now() >= deadline;
+                let done = this.update(cx, |view, cx| view.advance_setup(choice, expired, cx));
                 if !matches!(done, Ok(false)) {
                     return;
                 }
                 cx.background_executor().timer(STEP).await;
             }
         }));
+    }
+
+    /// Returns true once startup either produced a pairing request or failed.
+    fn advance_setup(&mut self, choice: Choice, expired: bool, cx: &mut Context<Self>) -> bool {
+        if let Some(relays) = Supervisor::applied_relays(cx)
+            && (choice != Choice::Existing || Some(relays) == self.config.remote.relays.as_deref())
+        {
+            if let Some(error) = Supervisor::failure(cx) {
+                self.setup_failed(choice, error.to_string(), cx);
+                return true;
+            }
+            // An older daemon may not report its relay list.
+            let health = Supervisor::health(cx);
+            if reported(&health, relays) || (expired && matches!(health, Health::Running(_))) {
+                self.start_pairing(cx);
+                return true;
+            }
+        }
+        if expired {
+            self.setup_failed(choice, fl!("remote-pair-start-timeout"), cx);
+        }
+        expired
     }
 
     fn setup_failed(&mut self, choice: Choice, message: String, cx: &mut Context<Self>) {

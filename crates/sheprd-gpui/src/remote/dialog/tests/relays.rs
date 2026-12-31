@@ -11,7 +11,7 @@ use sheprd_remote_control::control::{RelayState, Status};
 
 /// The daemon's status, reporting Sheprd's relays standing by once it
 /// runs with them.
-fn status(restarted: bool) -> Status {
+pub(super) fn status(restarted: bool) -> Status {
     let relays = if restarted {
         sheprd_relays()
             .into_iter()
@@ -92,14 +92,16 @@ fn a_command_asks_before_any_qr(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_this_network_saves_none_and_shows_the_qr_at_once(cx: &mut TestAppContext) {
+fn only_this_network_saves_none_and_shows_the_qr_when_applied(cx: &mut TestAppContext) {
     let (view, cx) = undecided(cx);
     click(cx, "remote-pair-relays-off");
     assert_eq!(
         saved(&view, cx),
         [Preference::Remote(Edit::Relays(Vec::new()))]
     );
-    cx.run_until_parked();
+    cx.update(|_, cx| Supervisor::apply_config_for_tests(cx, on()));
+    wait(cx);
+    wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-relays").is_none());
@@ -229,15 +231,79 @@ fn a_daemon_that_never_reports_them_is_asked_for_a_qr_anyway(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_decided_setting_is_never_asked(cx: &mut TestAppContext) {
+fn reopening_during_startup_waits_for_the_saved_relays_without_writing_again(
+    cx: &mut TestAppContext,
+) {
     let remote = RemoteConfig {
         relays: Some(sheprd_relays()),
         ..on()
     };
     let (view, cx) = pairing_window(cx, remote, daemon, Start::Desktop);
-    assert!(saved(&view, cx).is_empty());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-relays").is_none());
+    assert!(cx.debug_bounds("remote-pair-relays-enabling").is_some());
+    assert!(!asked_for_a_qr(&view, cx));
+    cx.update(|_, cx| Supervisor::set_health(cx, Health::Running(Box::new(status(false))), None));
+    wait(cx);
+    assert!(!asked_for_a_qr(&view, cx));
+    cx.update(|_, cx| Supervisor::set_health(cx, Health::Running(Box::new(status(true))), None));
+    wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
+    assert!(saved(&view, cx).is_empty());
+}
+
+#[gpui::test]
+fn desktop_click_takes_over_a_scripted_off_window_only_once(cx: &mut TestAppContext) {
+    let (main, cx) = main_window(cx, false, daemon);
+    for _ in 0..2 {
+        main.update_in(cx, |view, window, cx| {
+            view.command_from_script(crate::controls::Command::RemotePair, window, cx);
+        });
+        cx.run_until_parked();
+    }
+    let handle = cx.update(|_, cx| cx.global::<PairingWindowHandle>().0.unwrap());
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(view.dialog.pairing.phase(), &Phase::Off);
+            assert!(view.dialog.saved_setup.is_empty());
+        })
+        .unwrap();
+    for _ in 0..2 {
+        main.update(cx, |view, cx| view.open_remote_pairing(cx));
+        cx.run_until_parked();
+    }
+    assert_eq!(cx.windows().len(), 2);
+    handle
+        .read_with(cx, |view, _| {
+            assert_eq!(view.dialog.pairing.phase(), &Phase::Requesting);
+            assert_eq!(view.dialog.saved_setup, [Preference::PairDevice]);
+        })
+        .unwrap();
+    cx.update(|_, cx| Supervisor::apply_config_for_tests(cx, on()));
+    wait(cx);
+    wait(cx);
+    main.update(cx, |view, cx| view.open_remote_pairing(cx));
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, _| {
+            assert!(matches!(view.dialog.pairing.phase(), Phase::Showing { .. }));
+            assert_eq!(view.dialog.saved_setup, [Preference::PairDevice]);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn reopening_with_local_only_settings_can_retry_without_changing_them(cx: &mut TestAppContext) {
+    let (view, cx) = pairing_window(cx, on(), daemon, Start::Desktop);
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(31));
+    cx.run_until_parked();
+    assert!(matches!(phase(&view, cx), Phase::Failed { .. }));
+    cx.update(|_, cx| Supervisor::set_health(cx, Health::Running(Box::new(status(false))), None));
+    draw(cx);
+    click(cx, "remote-pair-retry");
+    cx.run_until_parked();
+    assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
+    assert!(saved(&view, cx).is_empty());
 }

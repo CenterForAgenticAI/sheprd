@@ -60,7 +60,7 @@ remote-pair-get-android-app-key = Press A
 ## Copy link: a pairing link for another computer running Sheprd on any
 ## network, pasted there in Add Device > Nearby Sheprd.
 
-remote-pair-link-intro = Adding this computer from another one running Sheprd on a different network? Copy a pairing link and paste it there in Add Device > Nearby Sheprd.
+remote-pair-link-intro = On your other computer, click the computer icon at the top right and choose { $computer }. Out of Bluetooth range? Copy a link instead.
 remote-pair-copy-link = Copy link
 # $minutes is how long the link still works, rounded up.
 remote-pair-link-copied = Copied. It works once, for { $minutes ->
