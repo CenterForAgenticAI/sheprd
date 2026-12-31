@@ -42,6 +42,7 @@ fn seed_network_state(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
                 version: "0.9.0".into(),
                 port: 7443,
                 port_held_by: None,
+                local_reached_ms: None,
                 addresses: vec!["https://192.168.1.10:7443".into()],
                 fingerprint: "AA:BB".into(),
                 computer: "This Mac".into(),

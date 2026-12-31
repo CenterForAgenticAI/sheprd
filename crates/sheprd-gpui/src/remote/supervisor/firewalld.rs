@@ -11,13 +11,14 @@ use crate::{
     remote::firewall_dialog::{FirewallDialog, FirewallDialogHandle},
 };
 use gpui::{App, AppContext};
+use sheprd_remote_control::app::filtered::{Filter, Filtered};
 use sheprd_remote_control::app::firewalld::{
     Change, Error, Plan,
     nixos::{self, LanRule},
 };
 use std::{
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 /// The change a service change's plan left for the person's approval, and
@@ -39,7 +40,10 @@ pub(crate) enum Notice {
     Failed(Arc<Error>),
     /// The person chose Not now, or closed the dialog before answering.
     Declined,
+    /// A NixOS firewall that Settings can open to the local network.
     Blocked(LanRule, Option<Arc<Error>>),
+    /// Another firewall, which the person has to change.
+    Filtered(Filtered),
 }
 
 impl Supervisor {
@@ -56,7 +60,8 @@ impl Supervisor {
         config: &RemoteConfig,
         plan: Result<Plan, Error>,
     ) {
-        self.firewall_checked = Some(Instant::now());
+        // The local network is checked again once the daemon answers.
+        self.firewall_checked = None;
         let starting = !self.firewall_planned;
         self.firewall_planned = true;
         match plan {
@@ -225,10 +230,14 @@ impl Supervisor {
     /// Keep this check separate from service reconciliation and never raise
     /// an approval dialog from a background refresh.
     pub(super) fn refresh_lan_firewall(cx: &mut App) {
-        if !cfg!(target_os = "linux") || cfg!(test) {
-            return;
-        }
         let supervisor = cx.global_mut::<Self>();
+        let crate::remote::Health::Running(status) = &supervisor.health else {
+            return;
+        };
+        let reached_ms = status.local_reached_ms;
+        // A device that just got through ends the warning without a wait.
+        let proven = matches!(supervisor.firewall_notice, Some(Notice::Filtered(_)))
+            && reached_ms != supervisor.firewall_reached;
         let interval = if supervisor.watchers.get() > 0 {
             15
         } else {
@@ -236,24 +245,25 @@ impl Supervisor {
         };
         if supervisor.firewall_applying
             || supervisor.reconciling
-            || !matches!(supervisor.health, crate::remote::Health::Running(_))
-            || supervisor
-                .firewall_checked
-                .is_some_and(|last| last.elapsed() < Duration::from_secs(interval))
+            || !proven
+                && supervisor
+                    .firewall_checked
+                    .is_some_and(|last| last.elapsed() < Duration::from_secs(interval))
         {
             return;
         }
+        supervisor.firewall_reached = reached_ms;
+        let reached = reached_ms.and_then(|at| UNIX_EPOCH.checked_add(Duration::from_millis(at)));
         let checked = Instant::now();
         supervisor.firewall_checked = Some(checked);
         let config = supervisor.config.clone();
+        let check = supervisor.check_lan;
         let task = cx.background_executor().spawn(async move {
-            let rule = crate::remote::state_dir()
-                .ok()
-                .and_then(|state| nixos::blocked(&state, &config));
-            (config, rule)
+            let found = check(&config, reached);
+            (config, found)
         });
         cx.spawn(async move |cx| {
-            let (config, rule) = task.await;
+            let (config, found) = task.await;
             cx.update(|cx| {
                 let supervisor = cx.global_mut::<Self>();
                 if supervisor.firewall_checked != Some(checked)
@@ -264,13 +274,20 @@ impl Supervisor {
                 {
                     return;
                 }
-                match (&supervisor.firewall_notice, rule) {
-                    (Some(Notice::Blocked(current, _)), Some(next)) if *current == next => return,
-                    (Some(Notice::Blocked(..)), None) => supervisor.firewall_notice = None,
-                    (None | Some(Notice::Blocked(..)), Some(next)) => {
-                        supervisor.firewall_notice = Some(Notice::Blocked(next, None))
+                match (&supervisor.firewall_notice, &found) {
+                    (None, None) | (Some(Notice::Failed(_) | Notice::Declined), _) => return,
+                    // The same rule keeps the error its last attempt left.
+                    (Some(Notice::Blocked(current, _)), Some(Notice::Blocked(next, _)))
+                        if current == next =>
+                    {
+                        return;
                     }
-                    _ => return,
+                    (Some(Notice::Filtered(current)), Some(Notice::Filtered(next)))
+                        if current == next =>
+                    {
+                        return;
+                    }
+                    _ => supervisor.firewall_notice = found,
                 }
                 cx.refresh_windows();
             });
@@ -316,6 +333,10 @@ impl Supervisor {
             Some(Notice::Blocked(rule, _)) => Some(fl!(
                 "settings-remote-lan-blocked",
                 port = rule.port().to_string()
+            )),
+            Some(Notice::Filtered(found)) => Some(fl!(
+                "settings-remote-lan-blocked",
+                port = found.port.to_string()
             )),
             Some(_) => Some(fl!("settings-remote-firewalld")),
             None if Self::approval_per_build(cx) => Some(fl!("remote-menu-firewall")),
@@ -398,5 +419,31 @@ impl Supervisor {
     pub(crate) fn firewall_applying(cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|supervisor| supervisor.firewall_applying)
+    }
+}
+
+/// What to change in the firewall `found` names, for Settings and
+/// `sheprd remote firewall`.
+pub(crate) fn filtered_note(found: &Filtered) -> String {
+    let port = found.port.to_string();
+    let subnet = found.subnet.as_str();
+    let rules = |firewall: &str| {
+        fl!(
+            "settings-remote-lan-rules-note",
+            firewall = firewall,
+            port = port.as_str(),
+            subnet = subnet
+        )
+    };
+    match found.filter {
+        Filter::Iptables => rules("iptables"),
+        Filter::MacosAll => fl!("settings-remote-lan-macos-all-note"),
+        Filter::MacosApp => fl!("settings-remote-lan-macos-app-note"),
+        Filter::Nftables => rules("nftables"),
+        Filter::Ufw => fl!(
+            "settings-remote-lan-ufw-note",
+            command = found.ufw_command()
+        ),
+        Filter::Windows => fl!("settings-remote-lan-windows-note"),
     }
 }

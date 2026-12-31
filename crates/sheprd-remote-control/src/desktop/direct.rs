@@ -10,6 +10,7 @@
 //! Addresses are only hints. One that reaches another machine fails the
 //! tunnel's handshake, as that machine does not hold the pinned identity.
 
+use crate::app::filtered::{is_bridge, same_network};
 use crate::desktop::{Error, Keys, Result, connect, record::Record};
 use sheprd_relay::RouteId;
 use std::{
@@ -181,22 +182,6 @@ pub(crate) fn reachable(direct: &[String], local: &[(IpAddr, IpAddr)]) -> Vec<So
     found
 }
 
-/// Whether `peer` is on the network of the interface address `ip` with
-/// `mask`, and not that address itself.
-fn same_network(peer: IpAddr, ip: IpAddr, mask: IpAddr) -> bool {
-    match (peer, ip, mask) {
-        (IpAddr::V4(peer), IpAddr::V4(ip), IpAddr::V4(mask)) => {
-            let mask = u32::from(mask);
-            mask != 0 && peer != ip && u32::from(peer) & mask == u32::from(ip) & mask
-        }
-        (IpAddr::V6(peer), IpAddr::V6(ip), IpAddr::V6(mask)) => {
-            let mask = u128::from(mask);
-            mask != 0 && peer != ip && u128::from(peer) & mask == u128::from(ip) & mask
-        }
-        _ => false,
-    }
-}
-
 /// The addresses this computer publishes for direct tunnels, `HOST:PORT`
 /// with its HTTPS `port`: its private IPv4 and unique local IPv6 addresses
 /// on `interfaces`, by name, leaving out loopback, link-local, Tailscale,
@@ -210,12 +195,7 @@ pub(crate) fn published(interfaces: &[(String, IpAddr)], port: u16) -> Vec<Strin
                 ip.is_unique_local() && ip.segments()[..3] != [0xfd7a, 0x115c, 0xa1e0]
             }
         };
-        let bridge = [
-            "bridge", "br-", "docker", "veth", "vmnet", "vboxnet", "virbr",
-        ]
-        .iter()
-        .any(|prefix| name.starts_with(prefix));
-        if !local || bridge {
+        if !local || is_bridge(name) {
             continue;
         }
         let address = SocketAddr::new(*ip, port).to_string();

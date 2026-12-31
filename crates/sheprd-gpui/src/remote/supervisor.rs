@@ -24,8 +24,8 @@ mod changes;
 mod device_live;
 mod displays;
 mod firewalld;
-pub(crate) use firewalld::Notice;
 use firewalld::Pending;
+pub(crate) use firewalld::{Notice, filtered_note};
 mod github;
 mod heal;
 mod host;
@@ -72,6 +72,8 @@ type CheckApproval = fn() -> Approval;
 /// Plans the firewalld change a config needs, without elevating anything.
 /// Blocking.
 type PlanFirewall = fn(&RemoteConfig) -> Result<Plan, FirewallError>;
+/// Finds a firewall that keeps the local network from the port. Blocking.
+type CheckLan = fn(&RemoteConfig, Option<std::time::SystemTime>) -> Option<Notice>;
 /// Carries out an approved firewalld change. Blocking: it may wait on the
 /// person at the `pkexec` dialog.
 type ApplyFirewall = fn(&RemoteConfig, &Change) -> Result<(), FirewallError>;
@@ -136,6 +138,7 @@ pub(crate) struct Supervisor {
     /// Answering phones' questions about workspaces.
     changes: changes::Changes,
     check_approval: CheckApproval,
+    check_lan: CheckLan,
     /// The `[remote]` settings as last loaded.
     config: RemoteConfig,
     devices: Option<Vec<Device>>,
@@ -154,6 +157,8 @@ pub(crate) struct Supervisor {
     firewall_pending: Option<Pending>,
     /// Whether a firewalld plan has been recorded since the app started.
     firewall_planned: bool,
+    /// When the local network had last reached the port, at that check.
+    firewall_reached: Option<u64>,
     /// In-flight firewalld apply, awaited on quit.
     firewall_task: Option<Task<()>>,
     /// Lending the main GitHub account to phones.
@@ -226,6 +231,7 @@ impl Default for Supervisor {
             browser_tabs_sent: None,
             changes: changes::Changes::default(),
             check_approval: host::check_approval_host,
+            check_lan: host::check_lan_host,
             config: RemoteConfig::default(),
             devices: None,
             display_frames: displays::DisplayFrames::default(),
@@ -237,6 +243,7 @@ impl Default for Supervisor {
             firewall_notice: None,
             firewall_pending: None,
             firewall_planned: false,
+            firewall_reached: None,
             firewall_task: None,
             github: github::Lending::default(),
             heal: heal::Watcher::default(),

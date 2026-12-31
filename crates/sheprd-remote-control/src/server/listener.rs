@@ -11,7 +11,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -36,6 +36,31 @@ const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
 /// Serves a direct tunnel connection, its marker read, until it ends.
 pub(super) type Direct =
     Arc<dyn Fn(TcpStream) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// When a device on the local network last connected, in milliseconds since
+/// the Unix epoch; 0 before one did. The firewall let that one through.
+#[derive(Clone, Default)]
+pub(crate) struct LocalReached(Arc<AtomicU64>);
+
+impl LocalReached {
+    fn note(&self, peer: IpAddr) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            });
+        // Reading the interfaces for every connection is not worth it.
+        if now.saturating_sub(self.0.load(Ordering::Relaxed)) >= 1_000
+            && crate::app::filtered::local_peer(peer)
+        {
+            self.0.store(now, Ordering::Relaxed);
+        }
+    }
+
+    pub(crate) fn at_ms(&self) -> Option<u64> {
+        Some(self.0.load(Ordering::Relaxed)).filter(|at| *at != 0)
+    }
+}
 
 /// Clears the liveness flag when the accept loop returns or unwinds.
 struct AliveGuard(Arc<AtomicBool>);
@@ -88,6 +113,7 @@ impl TlsListener {
         local: SocketAddr,
         config: Arc<rustls::ServerConfig>,
         resolver: Arc<crate::tls::Resolver>,
+        reached: LocalReached,
         direct: Option<Direct>,
     ) -> Self {
         let local = Ok(local);
@@ -110,6 +136,7 @@ impl TlsListener {
                         continue;
                     }
                 };
+                reached.note(peer.ip());
                 let _ = tcp.set_nodelay(true);
                 let Ok(address) = tcp.local_addr() else {
                     continue;

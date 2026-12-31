@@ -41,6 +41,7 @@ fn multi_relay_status() -> Status {
         version: "0.1.0".into(),
         port: 7443,
         port_held_by: None,
+        local_reached_ms: None,
         addresses: vec!["https://127.0.0.1:7443".into()],
         fingerprint: "AA:BB".into(),
         computer: "Studio".into(),

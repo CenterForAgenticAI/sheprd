@@ -9,6 +9,7 @@ pub mod edited;
 pub mod enroll;
 mod error;
 pub mod favorites;
+pub mod filtered;
 pub mod firewall;
 pub mod firewalld;
 pub mod labels;

@@ -18,6 +18,7 @@ impl Supervisor {
             // their own answer.
             plan_firewall: |_| Ok(Plan::Unchanged),
             apply_firewall: |_, _| Ok(()),
+            check_lan: |_, _| None,
             send,
             ..Self::default()
         });
@@ -58,6 +59,7 @@ pub(super) fn status(connected: usize) -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
+        local_reached_ms: None,
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),

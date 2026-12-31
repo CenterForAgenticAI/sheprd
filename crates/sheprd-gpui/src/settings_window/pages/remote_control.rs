@@ -13,10 +13,7 @@ use crate::{
         remote::{ActivityDetail, Bind, Certificate, Edit, Privacy},
     },
     i18n::{Localize, fl},
-    remote::{
-        Health, Supervisor,
-        supervisor::{Lease, Notice},
-    },
+    remote::{Health, Supervisor, supervisor::Lease},
     search_input::SearchInput,
     settings_window::{
         Section,
@@ -27,6 +24,7 @@ use gpui::{prelude::*, *};
 use sheprd_remote_control::control::{Device, DeviceId};
 use std::path::PathBuf;
 
+mod firewall;
 mod mobile_apps;
 mod push_relay;
 mod relays;
@@ -390,58 +388,8 @@ impl SettingsWindow {
                     fl!("settings-remote-firewalld-applying"),
                 ))
             })
-            .when(firewall_notice.is_some(), |card| {
-                let mut action = fl!("settings-remote-retry");
-                let mut lan = None;
-                // A failed change says what firewalld answered; a declined
-                // one says what is missing and how to ask again.
-                let row = match firewall_notice.as_ref() {
-                    Some(Notice::Blocked(rule, error)) => {
-                        action = fl!("settings-remote-lan-allow");
-                        lan = Some(*rule);
-                        let mut detail = fl!("settings-remote-lan-note", subnet = rule.subnet());
-                        if let Some(error) = error {
-                            detail.push(' ');
-                            detail.push_str(&crate::notifications::safe_text(
-                                &error.to_string(),
-                                300,
-                            ));
-                        }
-                        ui::row(
-                            theme,
-                            "remote-lan-blocked",
-                            fl!(
-                                "settings-remote-lan-blocked",
-                                port = rule.port().to_string()
-                            ),
-                        )
-                        .description(detail)
-                    }
-                    Some(Notice::Failed(error)) => {
-                        let error = crate::notifications::safe_text(&error.to_string(), 300);
-                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
-                            .description(fl!(
-                                "settings-remote-firewalld-note",
-                                error = error,
-                                port = remote.port.to_string(),
-                            ))
-                    }
-                    Some(Notice::Declined) | None => {
-                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
-                            .description(fl!("settings-remote-firewalld-declined"))
-                    }
-                };
-                card.child(row.control(
-                    ui::button(theme, "remote-firewalld-retry", action, !busy).when(
-                        !busy,
-                        |button| {
-                            button.on_click(cx.listener(move |_, _, _, cx| match lan {
-                                Some(rule) => Supervisor::allow_lan(rule, cx),
-                                None => Supervisor::retry(cx),
-                            }))
-                        },
-                    ),
-                ))
+            .when_some(firewall_notice, |card, notice| {
+                card.child(firewall::row(theme, &notice, remote.port, busy, cx))
             })
             .child(
                 ui::row(

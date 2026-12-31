@@ -7,6 +7,7 @@ mod bonjour;
 mod control;
 pub(crate) use control::version;
 mod listener;
+pub(crate) use listener::LocalReached;
 pub(crate) mod live;
 mod notifier;
 pub(crate) use notifier::forget;
@@ -297,6 +298,7 @@ pub async fn run(options: Options) -> Result<()> {
         live_activities: options.live_activities,
         load,
         load_history,
+        local_reached: Default::default(),
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),
@@ -461,8 +463,14 @@ pub async fn run(options: Options) -> Result<()> {
             state.port_held.clone(),
         )),
     };
-    let https_listener =
-        listener::TlsListener::new(ready, local, config, resolver, direct(&state, bind));
+    let https_listener = listener::TlsListener::new(
+        ready,
+        local,
+        config,
+        resolver,
+        state.local_reached.clone(),
+        direct(&state, bind),
+    );
     let https_alive = https_listener.alive();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(

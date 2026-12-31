@@ -162,6 +162,8 @@ pub(crate) struct State {
     /// This computer's busy peaks over the last 90 days.
     pub(crate) load_history: Arc<crate::load::history::Store>,
     /// The status marks the lists draw, as Sheprd last sent them.
+    /// When a device on the local network last connected to `port`.
+    pub(crate) local_reached: crate::server::LocalReached,
     pub(crate) look: Look,
     pub(crate) names: RwLock<Names>,
     /// Devices whose owner is at this computer, as Sheprd last said:

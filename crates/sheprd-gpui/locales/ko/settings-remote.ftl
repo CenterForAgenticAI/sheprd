@@ -15,6 +15,11 @@ settings-remote-firewall-note = macOS 방화벽이 켜져 있고, 이 데몬 빌
 settings-remote-lan-blocked = 방화벽이 TCP 포트 { $port }의 로컬 연결을 차단할 수 있습니다
 settings-remote-lan-note = NixOS 방화벽을 다시 불러올 때까지 { $subnet }의 기기가 직접 연결하도록 허용합니다. 관리자 승인이 필요합니다.
 settings-remote-lan-allow = LAN 접근 허용
+settings-remote-lan-ufw-note = ufw가 켜져 있으며 허용 규칙이 없는 연결을 거부합니다. 이 네트워크의 다른 기기가 직접 연결할 수 없으면 다음을 실행하세요: { $command }. 기기가 연결되면 이 경고가 사라집니다.
+settings-remote-lan-rules-note = 이 컴퓨터의 { $firewall } 규칙은 들어오는 연결을 차단하며, 이 포트를 지정한 규칙이 없습니다. 이 네트워크의 다른 기기가 직접 연결할 수 없으면 { $subnet }에서 TCP 포트 { $port }을(를) 허용하세요. 기기가 연결되면 이 경고가 사라집니다.
+settings-remote-lan-macos-all-note = macOS가 들어오는 모든 연결을 차단하도록 설정되어 있습니다. 시스템 설정 > 네트워크 > 방화벽 > 옵션에서 끄세요.
+settings-remote-lan-macos-app-note = macOS가 sheprd-remote-control로 들어오는 연결을 차단합니다. 시스템 설정 > 네트워크 > 방화벽 > 옵션에서 허용하세요.
+settings-remote-lan-windows-note = 기기가 sheprd-remote-control에 연결하도록 허용하는 Windows 방화벽 규칙이 없습니다. Windows 보안 > 방화벽 및 네트워크 보호 > 방화벽에서 앱 허용에서 허용하세요.
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = 방화벽 규칙을 변경해야 합니다

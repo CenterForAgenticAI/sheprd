@@ -24,6 +24,11 @@ settings-remote-firewall-note = The macOS firewall is on, and this build of the 
 settings-remote-lan-blocked = The firewall may block local connections on TCP port { $port }
 settings-remote-lan-note = Allow devices on { $subnet } to connect directly until the NixOS firewall reloads. Administrator approval is required.
 settings-remote-lan-allow = Allow LAN access
+settings-remote-lan-ufw-note = ufw is on and refuses connections no rule allows. If other devices here cannot connect directly, run: { $command }. This warning ends once one connects.
+settings-remote-lan-rules-note = The { $firewall } rules on this computer drop incoming connections, and none names this port. If other devices here cannot connect directly, allow TCP port { $port } from { $subnet }. This warning ends once one connects.
+settings-remote-lan-macos-all-note = macOS is set to block all incoming connections. Turn that off in System Settings > Network > Firewall > Options.
+settings-remote-lan-macos-app-note = macOS blocks incoming connections to sheprd-remote-control. Allow them in System Settings > Network > Firewall > Options.
+settings-remote-lan-windows-note = No Windows Firewall rule lets devices reach sheprd-remote-control. Allow it in Windows Security > Firewall & network protection > Allow an app through firewall.
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = The firewall rule needs a change

@@ -782,6 +782,11 @@ pub struct Status {
     /// daemon is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_held_by: Option<String>,
+    /// When a device on the local network last connected to the port, in
+    /// milliseconds since the Unix epoch: the firewall lets them in. Absent
+    /// until one did since the daemon started, or when it is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_reached_ms: Option<u64>,
     /// Every `https://` origin the certificate covers, Tailscale first, then LAN.
     pub addresses: Vec<String>,
     /// SHA-256 of the certificate authority, colon-separated hex.

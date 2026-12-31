@@ -143,6 +143,7 @@ pub(crate) fn state_lending(
         live_activities: crate::app::config::ActivityDetail::default(),
         load: tokio::sync::watch::channel(None).1,
         load_history: Arc::new(crate::load::history::Store::in_memory()),
+        local_reached: Default::default(),
         look: Look::load(dir),
         names: RwLock::new(names),
         near: Mutex::default(),

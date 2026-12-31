@@ -56,3 +56,64 @@ fn a_signed_daemon_raises_no_warning(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| assert!(!Supervisor::approval_per_build(cx)));
 }
+
+fn reached(cx: &mut App, at: Option<u64>) {
+    let status = Status {
+        local_reached_ms: at,
+        ..status(0)
+    };
+    Supervisor::set_health(cx, Health::Running(Box::new(status)), None);
+    Supervisor::refresh_lan_firewall(cx);
+}
+
+/// A firewall no rule of which can be read, until a device gets through.
+#[gpui::test]
+fn a_filtered_port_warns_until_a_device_connects(cx: &mut TestAppContext) {
+    use sheprd_remote_control::app::filtered::{Filter, Filtered};
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), silent_daemon);
+        cx.global_mut::<Supervisor>().check_lan = |config, reached| {
+            reached.is_none().then(|| {
+                Notice::Filtered(Filtered {
+                    filter: Filter::Ufw,
+                    port: config.port,
+                    subnet: "192.168.1.0/24".into(),
+                })
+            })
+        };
+        reached(cx, None);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(Supervisor::firewall_warning(cx).is_some());
+        let Some(Notice::Filtered(found)) = Supervisor::firewall_notice(cx) else {
+            panic!("the firewall is not named");
+        };
+        let note = filtered_note(&found);
+        assert!(
+            note.contains("ufw allow proto tcp from 192.168.1.0/24 to any port"),
+            "{note}"
+        );
+        // Without waiting for the next check.
+        reached(cx, Some(1));
+    });
+    cx.run_until_parked();
+    cx.update(|cx| assert!(Supervisor::firewall_warning(cx).is_none()));
+}
+
+/// A refresh never replaces a firewalld change the person was asked about.
+#[gpui::test]
+fn a_check_leaves_a_declined_change_alone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Supervisor::fixture(cx, on(), silent_daemon);
+        Supervisor::set_firewall_notice_for_tests(cx, Some(Notice::Declined));
+        reached(cx, None);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(matches!(
+            Supervisor::firewall_notice(cx),
+            Some(Notice::Declined)
+        ));
+    });
+}

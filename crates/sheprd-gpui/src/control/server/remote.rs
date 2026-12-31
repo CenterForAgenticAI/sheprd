@@ -12,7 +12,10 @@ use crate::{
         remote::{RemoteOp, Reply},
     },
     relay_sharing::RelaySharing,
-    remote::{Supervisor, relay_token},
+    remote::{
+        Supervisor, relay_token,
+        supervisor::{Notice, filtered_note},
+    },
 };
 use gpui::App;
 use sheprd_remote_control::control::{Device, Request};
@@ -126,10 +129,13 @@ pub(super) fn serve(
     };
     let task = match op {
         RemoteOp::Firewall => {
-            return incoming.respond(Response::done(
-                Supervisor::firewall_warning(cx)
-                    .unwrap_or_else(|| "No firewall warning reported".to_owned()),
-            ));
+            let mut text = Supervisor::firewall_warning(cx)
+                .unwrap_or_else(|| "No firewall warning reported".to_owned());
+            if let Some(Notice::Filtered(found)) = Supervisor::firewall_notice(cx) {
+                text.push('\n');
+                text.push_str(&filtered_note(&found));
+            }
+            return incoming.respond(Response::done(text));
         }
         RemoteOp::Status if !enabled => {
             return incoming.respond(Response::Remote {
