@@ -30,6 +30,22 @@ impl Accents {
             link: ink(theme.palette[4]),
         }
     }
+
+    /// A page's: weight and size set its words apart, so only links are
+    /// colored.
+    pub(super) fn page(theme: &Theme) -> Self {
+        Self {
+            emphasis: theme.foreground,
+            heading: theme.foreground,
+            ..Self::on(theme, theme.background)
+        }
+    }
+}
+
+/// The fill behind a page's inline code: enough to see, not to stop at, on
+/// the sheet or the rail.
+pub(super) fn page_chip(theme: &Theme) -> gpui::Rgba {
+    gpui::rgb(theme.foreground).opacity(0.09)
 }
 
 /// Inline code's ink. It owns its background, so it reads the same in every

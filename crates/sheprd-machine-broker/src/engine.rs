@@ -1,6 +1,7 @@
 //! Core broker engine: exclusive driver leases, priority wait queue, human
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
+mod agent_log;
 mod capacity;
 mod claim;
 mod control;
@@ -78,6 +79,7 @@ pub struct BrokerEngine<B: Backend> {
     /// Held while the settings file is written.
     settings_write: Mutex<()>,
     history: OnceLock<Recorder>,
+    agent_log: OnceLock<agent_log::Log>,
 }
 
 impl<B: Backend> BrokerEngine<B> {
@@ -100,6 +102,7 @@ impl<B: Backend> BrokerEngine<B> {
             install: Mutex::default(),
             settings_write: Mutex::default(),
             history: OnceLock::new(),
+            agent_log: OnceLock::new(),
         }
     }
 
@@ -295,6 +298,12 @@ impl<B: Backend> BrokerEngine<B> {
                 };
                 Ok(Reply::History { history })
             }
+            Request::LogWrite { .. }
+            | Request::LogFinish { .. }
+            | Request::LogRead { .. }
+            | Request::LogComputers
+            | Request::LogConnect { .. }
+            | Request::LogDisconnect { .. } => self.agent_log(request),
             Request::Settings => Ok(self.settings()),
             Request::UpdateSettings { owner, change } => {
                 self.update_settings(owner, change, clock.now())

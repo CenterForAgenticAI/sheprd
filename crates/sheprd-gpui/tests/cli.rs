@@ -415,3 +415,20 @@ fn usage_errors_of_a_json_command_are_json() {
         "{error}"
     );
 }
+
+/// Moonframe starts these from this executable for its agents. Without the
+/// rest of their arguments each says what it takes, which only it can.
+#[cfg(feature = "moonframe")]
+#[test]
+fn moonframes_agent_servers_are_reached_through_this_executable() {
+    for server in ["app", "plugin"] {
+        let output = cli(&["mcp", server]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&format!("moonframe mcp {server}: ")),
+            "{stderr}"
+        );
+    }
+}

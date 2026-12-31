@@ -144,6 +144,7 @@ Every command accepts:
 | `ui agent-group [NAME\|all]` | List the agents panel's coordinator groups, marking the one shown, or show one group's sessions with its coordinator first, or `all` of them, for this window and session. Exits 5 for a group no coordinator names and 8 unless `[sidebar] coordinator_suffix` is set and the agents panel is shown |
 | `ui panel workspaces\|overview\|pull-requests\|issues\|tasks\|security\|automations\|webhooks\|bots\|ports\|usage\|traces\|pods\|memory\|library` | Show an activity bar section: Workspaces with the sidebar expanded, Overview of what needs you on every host, the focused workspace's pull requests or issues across the window, Beads tasks across the window's projects, the vulnerability reports and Dependabot alerts of your repositories, every host's automation scripts and runs, the repositories GitHub reports to your computers through webhooks, [Bots](bots.md) on this computer, every port this computer's user listens on, every host's plan usage, local and replicated agent session history and connected-host sync status in [Traces](traces.md), where agents overlap in [Virtual pods](#virtual-pods) (listed only while that Labs experiment is on), repository agent memory, or everything sent in chats in the [Library](library.md) |
 | `run COMMAND` | Any app command by its `[keybindings]` name, as the palette runs it. `run new_tmux_terminal` (tmux-enabled builds) and `run new_core_terminal` open a terminal on that backend regardless of the default |
+| `run pair_computer` | Open Nearby Sheprd and look for computers over Bluetooth. Choose a name or paste a pairing link, then compare the codes and approve on the other computer. Requires a window that supports Add Device. |
 | `commands` | The names `run` accepts (no app needed) |
 | `open DIR` | Open a folder as **Open Project** in the palette does, starting the app if needed (below) |
 
@@ -777,6 +778,13 @@ ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
 the broker's authenticated loopback endpoint and connect to
 `http://127.0.0.1:7475/mcp` with a bearer token.
 
+An agent can do this by itself. Press **Copy prompt** under Agents in Sheprd VM,
+or run `sheprd-machine-broker prompt`, and paste the text into an agent on the
+same computer. It adds the server to its own settings, lists your machines and
+proposes a rule for using them. The prompt holds no key. **Connect with a key**
+in the app copies one that does, for an agent you want to list and revoke on its
+own.
+
 Keep one MCP session per authorized driver. Use `vm_list`, then
 `vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
 guest permissions. Pass the same `name` on each call. Use
@@ -881,6 +889,50 @@ authorized. Retry HTTP 409 after a busy call or another viewer closes.
 Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
+
+#### Agent log
+
+Agents can write down what they run, on any computer, for you to read under
+**Agent log** in Sheprd VM or with `sheprd-machine-broker log`. These are the
+agent's own words: the broker does not run the commands, watch them or check
+that the log is complete. An agent that never calls the tools leaves no trace.
+
+Press **Copy prompt** on the page, or print the prompt here, and paste it into
+an agent. It adds the MCP server, writes a first entry and proposes a rule to
+log destructive commands before running them.
+
+```sh
+sheprd-machine-broker log prompt                      # agents on this computer
+sheprd-machine-broker log prompt --computer me@server # agents on another one
+```
+
+| Command | Result |
+| --- | --- |
+| `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
+| `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
+| `log finish ID` | Adds how it went. A result is final. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
+
+`sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
+
+| Tool | Use |
+| --- | --- |
+| `log_write` | Before the command: `level` (`info`, `change` or `destructive`), `message`, and optionally `command`, `host`, `folder`, `task`, `project` and `worktree`. It returns an `id` once the entry is on disk. |
+| `log_finish` | Afterwards: the `id`, `ok`, and optionally `exit_code` and `message`. |
+
+For another computer, the broker runs the system's `ssh` and opens a port
+there, on that computer's loopback only. SSH must work without a password
+prompt, and its host key must be known already. Logging from there stops while
+this computer sleeps or the broker is off; the rule tells the agent to ask you
+before it goes on. The prompt contains a key that can only write to the log.
+Any user of that computer who has the key can write entries.
+
+Known shapes of passwords and tokens are masked before an entry is stored. That
+is a safety net, not a guarantee, so the rule also asks agents to leave secrets
+out. Up to 10,000 entries of each level are kept in
+`machine-broker-agent-log.sqlite3` beside the access keys. When a level is full,
+whoever wrote the most of it loses their oldest entries first.
 
 <a id="sandboxes-on-linux"></a>
 
@@ -1187,7 +1239,7 @@ sheprd machine key test-1 cmd+s
 | `remote devices` | The paired devices with their IDs, when each was last seen, whether it gets notifications, and the other machines it was paired with from here or is being paired with. JSON includes each device's optional `via` (the computer that vouched for it) and `hosts`, each with a `state` of `offered`, `allowed`, `asking`, `pending`, `paired`, or `failed`. Exits 4 when there are none |
 | `remote push-status` | How the daemon sends iPhone pushes: `off` (push relay off) or `push_relay` (through the Sheprd push relay, `push.sheprd.org`, the only way a computer sends them; a daemon from before this may say `own_key`, shown as a mode this Sheprd does not know), and how the last alert and Live Activity push went since the daemon started (`delivered`, `gone`, `limited`, `refused` with its status, `unreachable`, or `unsent`) and when, then each linked SSH or cloud host's own, asked over SSH by running its `sheprd-remote-control push-status` (nothing is installed to ask; a host without a daemon, or too old to know the verb, shows as unknown). Read-only: the push relay is turned on in Settings > Remote control, after its explanation. JSON has `enabled`, `push_relay` (the setting), `error`, `status` with `mode`, `alert`, and `live_activity` (each `at_ms` and `outcome`, absent until one went out), and `hosts` (at most 32, each `name` with its `status` or `error`, absent when no host is linked); it names no token, handle, or device. A daemon that is down or too old to answer leaves `status` null with an `error`; that alone does not say which, so `remote status` tells whether it runs |
 | `remote test-push` | Sends each paired iPhone registered for alerts one sealed test alert now, through the push relay, as the phone's own Settings > Send Test Push does, and prints one line per phone with what came of it (`delivered` means Apple took it). It only notifies the user's own phones. Exits 4 when nothing was sent (the push relay is off on the daemon, or no phone has registered for alerts) and 1 when a push failed. JSON has `mode` and `pushes`, each `device` (its name as paired) and `outcome` (`refused` adds `status`); it names no token or handle. Settings > Remote control has the same button while the push relay is on |
-| `remote pair [--address HTTPS_ORIGIN]` | Open the pairing window (or bring the open one forward), preferring Tailscale by default. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
+| `remote pair [--address HTTPS_ORIGIN]` | Remote control must already be on. Open the pairing window (or bring the open one forward), preferring Tailscale by default. With no relay settings, a command still asks the user to choose whether to use public relays. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
 | `remote add-link` | Open Add Device > Nearby Sheprd with another computer's pairing link filled in, read from standard input (at most 8 KiB; white space a chat inserted is dropped). The link comes from that computer's Remote control > Pair device > Copy link and lets this computer pair with it through its relays from any network, without Bluetooth. It is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. Nothing is claimed until the user clicks Pair there, and the other computer's user still compares the code and clicks Allow. Works whether or not remote control is on here. Exits 2 for text that is not a pairing link |
 | `remote relays token ENDPOINT [--clear]` | Keep this computer's listen token for a private relay, read from standard input (at most 1 KiB, trimmed; 16 to 255 printable characters without spaces), or with `--clear` forget it. The token is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. ENDPOINT is a relay address such as `relay.example.org`. Works whether or not the relay is in `[remote] relays` and whether remote control is on; a running daemon reconnects with it, and Sheprd offers it again to your other machines. Exits 2 for a bad address or token, or empty standard input |
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |

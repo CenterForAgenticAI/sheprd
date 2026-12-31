@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::chat::visual::{Drawn, MathStyle, Output, Source};
+use crate::{chat::view::layout::Side, config::ChatLayoutMode};
 use core::prelude::v1::test;
 use std::sync::Arc;
 
@@ -34,10 +35,17 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
         }
         let full = view.chat_text_size();
         let width = |size: f32| {
-            view.rich_math(math, "x", &visuals, Some(Scale::ONE), size, cx)
-                .style()
-                .size
-                .width
+            view.rich_math(
+                math,
+                "x",
+                &visuals,
+                Some(Scale::ONE),
+                Voice::message(Side::Agent, size),
+                cx,
+            )
+            .style()
+            .size
+            .width
         };
         // Plus 1px each side for the selection border, which does not scale.
         assert_eq!(width(full), Some(px(42.).into()));
@@ -54,12 +62,19 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
                 "x",
                 &visuals,
                 Some(Scale::of(None, Some(Size::Huge))),
-                full * 2.,
+                Voice::message(Side::Agent, full * 2.),
                 cx,
             )
             .style()
             .size
             .width;
         assert_eq!(huge, Some(px(42.).into()));
+        // A page keeps the sheet's own ground and font in every layout.
+        for layout in [ChatLayoutMode::IMessage, ChatLayoutMode::Terminal] {
+            view.config.chat.layout = layout;
+            let voice = Voice::page(full);
+            let mut formula = view.rich_math(math, "x", &visuals, Some(Scale::ONE), voice, cx);
+            assert!(formula.style().background.is_none(), "{layout:?}");
+        }
     });
 }

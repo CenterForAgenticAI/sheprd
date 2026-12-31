@@ -4,11 +4,17 @@
 //! Request frames are capped at [`MAX_REQUEST_BYTES`] and response frames at
 //! [`MAX_RESPONSE_BYTES`] before any payload buffer is allocated.
 
+mod agent_log;
 mod context;
 mod history;
 mod install;
 mod settings;
 
+pub use agent_log::{
+    AgentLog, LogComputer, LogEntry, LogLevel, LogLink, LogNote, LogQuery, LogResult,
+    MAX_LOG_COMMAND_BYTES, MAX_LOG_LABEL_BYTES, MAX_LOG_LIMIT, MAX_LOG_TEXT_BYTES,
+    validate_ssh_host,
+};
 pub use context::OwnerContext;
 pub use history::{History, MAX_HISTORY_LIMIT, Turn, TurnEnd};
 pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase, MACOS_INSTALL, SANDBOX_IMAGE};
@@ -689,6 +695,33 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    /// Keep what an agent says it is about to do. The reply means it is on
+    /// disk.
+    LogWrite {
+        owner: Owner,
+        note: LogNote,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent_from: Option<String>,
+    },
+    /// Keep how it went. Only who wrote the entry may, and only once.
+    LogFinish {
+        owner: Owner,
+        id: i64,
+        result: LogResult,
+    },
+    /// Read the agent log.
+    LogRead {
+        #[serde(default)]
+        query: LogQuery,
+    },
+    /// List the computers whose agents reach the log over SSH.
+    LogComputers,
+    /// Let agents on another computer log here, over an SSH connection this
+    /// broker keeps open. Repeating it tries that connection again at once
+    /// and makes a new key. Human owners only.
+    LogConnect { owner: Owner, host: String },
+    /// End that, and take the computer's keys back. Human owners only.
+    LogDisconnect { owner: Owner, host: String },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -784,6 +817,22 @@ pub enum Reply {
     },
     History {
         history: History,
+    },
+    /// The entry after a `log_write` or `log_finish` request.
+    Logged {
+        entry: LogEntry,
+    },
+    AgentLog {
+        log: AgentLog,
+    },
+    LogComputers {
+        computers: Vec<LogComputer>,
+    },
+    /// The computer `log_connect` was asked for, and a key that lets agents
+    /// there write to the log and do nothing else. It is shown only here.
+    LogConnected {
+        computer: LogComputer,
+        key: String,
     },
     /// The install after a `create_linux`, `create_macos`, or
     /// `cancel_install` request.

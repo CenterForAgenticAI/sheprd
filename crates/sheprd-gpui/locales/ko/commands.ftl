@@ -75,6 +75,7 @@ commands-recent-pane = 최근 패인
 commands-recent-pane-reverse = 최근 패인(역순)
 commands-reload-config = 구성 다시 불러오기
 commands-remote-pair = 원격 제어: 기기 페어링
+commands-pair-computer = 다른 컴퓨터와 페어링
 commands-remove-merged-worktrees = 병합된 워크트리 제거
 commands-remove-worktree = 워크트리 체크아웃 삭제
 commands-rename-pane = 패인 이름 바꾸기

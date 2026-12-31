@@ -65,6 +65,9 @@ pub(super) struct Lent {
     activities: Vec<Activity>,
     plan: Vec<PlanEntry>,
     usage: Option<Usage>,
+    /// The person stopped the chat's agent, which has not been told: it is
+    /// once it is back, whoever answers in between.
+    stop_note: bool,
     /// The chat's own account of the conversation, put aside.
     thread: Thread,
 }
@@ -239,6 +242,7 @@ impl<R: FnMut(Update)> Session<R> {
             activities: self.transcript.activities.clone(),
             plan: self.transcript.plan.clone(),
             usage: self.transcript.usage.clone(),
+            stop_note: self.stop_note,
             thread: Thread::default(),
         });
         self.switch(by, available, Handover::Lend);
@@ -508,6 +512,7 @@ impl<R: FnMut(Update)> Session<R> {
         };
         lent.phase = Phase::Returning;
         lent.expected = None;
+        self.stop_note |= lent.stop_note;
         let agent = lent.agent();
         self.switch(agent, available, Handover::Return);
     }

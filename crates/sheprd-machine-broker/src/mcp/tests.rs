@@ -30,7 +30,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-struct MockBackend {
+pub(super) struct MockBackend {
     machines: Mutex<BTreeMap<String, BackendMachine>>,
     images: Mutex<BTreeMap<String, ImageInfo>>,
     agent_calls: Mutex<Vec<(String, AgentRequest)>>,
@@ -39,7 +39,7 @@ struct MockBackend {
 }
 
 impl MockBackend {
-    fn new(limit: u32) -> Self {
+    pub(super) fn new(limit: u32) -> Self {
         let mut img = image::RgbImage::new(2560, 1440);
         for (x, y, pixel) in img.enumerate_pixels_mut() {
             *pixel = image::Rgb([(x % 256) as u8, (y % 256) as u8, 64]);
@@ -379,7 +379,10 @@ fn stdio_mcp_claims_scales_clicks_and_releases_on_disconnect() {
     assert!(machines[0].driver.is_none());
 }
 
-fn send_http(addr: std::net::SocketAddr, raw: &str) -> (u16, Vec<(String, String)>, String) {
+pub(super) fn send_http(
+    addr: std::net::SocketAddr,
+    raw: &str,
+) -> (u16, Vec<(String, String)>, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.write_all(raw.as_bytes()).unwrap();
     let mut response = String::new();

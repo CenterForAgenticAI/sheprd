@@ -11,7 +11,7 @@ plan; the relay, its deployment, and the signed list are described in
 | --- | --- |
 | Regions | DigitalOcean `fra1` (Frankfurt) and `sfo3` (San Francisco). Phones pick the relay with the shortest whole path, so Europe and the US west coast are covered and the east coast falls between. |
 | Names | `fra1.relay.sheprd.org` and `sfo3.relay.sheprd.org`, A records on each droplet's own address with a short TTL. The names are in the signed list and on every phone that used them, so a replaced droplet keeps the name and only the record moves; a rebuilt droplet keeps its address. |
-| Asked when pairing, idle until needed | While `[remote] relays` is unset, the pairing dialog asks "Enable relays?" before asking the daemon for a QR (`remote/dialog/relays.rs`), with Enable relays first. Enabling writes Sheprd's relays as the signed list named them when the build was made (`app::config::sheprd_relays`, kept equal to `website/site/relays.json` by a test), with their pins, and waits for the restarted daemon to report them before the QR, so the restart never cuts a pairing short; "Only this network" writes `relays = []`. Either is saved, so it is asked once. The daemon connects to a relay only while someone can dial in: a paired device or fleet computer that gave its relay keys, or an open pairing dial (`relay::Relays::needed`); until then each stands by (`standby` in `sheprd remote status`), and the daemon never contacts sheprd.org. Decided by the maintainer on 2026-12-03, replacing Settings-only opt-in. |
+| Pairing defaults | Desktop pairing turns on remote control and supplies Sheprd's public relays in one write when `[remote] relays` is unset. It keeps an explicit list, including `[]`. Commands still ask about unset relays. The built-in names and pins (`app::config::sheprd_relays`) match the signed list at build time. The dialog waits for the service change before requesting a QR so a restart cannot invalidate it. Only a paired device or fleet computer that gave its relay keys, or an open pairing dial, needs a relay connection (`relay::Relays::needed`). Until then each relay shows `standby` in `sheprd remote status`. |
 | Admission | Open: no listen token, since users have no way to get one. Phones never need one either way. |
 | Trust | Settings saves each relay's signed QUIC pin with it, and the daemon refuses a relay whose `/v1/info` reports another. |
 | Webhooks | On, at each relay's own name (`RELAY_WEBHOOKS=on`), since most people have no relay of their own. The relay can read these deliveries, unlike everything else it carries; it keeps and logs none. A computer uses them only once its **Receive webhooks** switch is on, where Settings says so. Decided by the maintainer on 2026-12-28. |
@@ -23,7 +23,7 @@ Code (this branch):
 - Signed pins reach the daemon (`--relay-pin`) and phones
   (`GET /api/relay`), and a mismatch refuses the relay.
 - The relay plan no longer describes a `"default"` setting or a daemon
-  fetching the list: the list the pairing question writes is compiled in
+  fetching the list: the list desktop pairing writes is compiled in
   instead.
 
 Owed by the maintainer, outside the repository:
@@ -86,7 +86,7 @@ Compare each printed pin with the relay's log line, sign with the
 YubiKey when asked, commit `website/site/relays.json` and
 `relays.json.asc`, and merge: the site deploy adds `relays.json.sig`.
 Settings offers the relays the next time it loads the list; no release is
-needed for that, but the list the pairing question writes (`SHEPRD_RELAYS` in
+needed for that, but the list desktop pairing writes (`SHEPRD_RELAYS` in
 `crates/sheprd-remote-control/src/app/config.rs`) changes only with a
 release: update it in the same change, or the test comparing the two fails. Then update `website/docs/relays.md`, which says no Sheprd relays
 are available, and add what a public relay sees (addresses, timing, and

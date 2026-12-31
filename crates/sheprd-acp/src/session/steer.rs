@@ -206,9 +206,12 @@ enum Fallback {
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
     fn steers_now(&self) -> bool {
+        // Only a new turn can carry the withdrawal, including when a slash
+        // command runs between Stop and the person's next message.
         self.can_steer
             // The agent that answers one prompt takes no other.
             && !self.lent()
+            && !self.stop_note
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
             && self.ready
@@ -308,7 +311,11 @@ impl<R: FnMut(Update)> Session<R> {
             return Ok(());
         }
         if self.turn.is_some() {
-            // The turn's end sends it, first.
+            // The turn's end sends it first. A pending Stop already asked
+            // the agent to end the turn.
+            if self.inbox.stopping {
+                return Ok(());
+            }
             return self.stop_turn();
         }
         self.next_queued();

@@ -646,3 +646,25 @@ fn an_agents_own_words_never_lift_the_persons_stop() {
     );
     assert_eq!(refused, Err(Rejection::StoppedByPerson));
 }
+
+#[test]
+fn both_agents_hear_that_the_person_stopped_the_last_turn() {
+    const STOPPED: &str = "stopped the previous turn";
+    let mut harness = talked();
+    let work = prompt(&mut harness, 1, "work");
+    harness.command(1, Command::Cancel);
+    harness.respond(work, json!({"stopReason": "cancelled"}));
+    ask_once(&mut harness, "small thing", sonnet(OnceContext::Short));
+    let (_outbox, sent) = answers_as(&mut harness, 1);
+    assert!(sent[0].to_string().contains(STOPPED));
+    ends_turn(&mut harness, 1, &sent[0]);
+    let claude = comes_back(&mut harness, 2);
+    ask(&mut harness, "go on");
+    let sent = requests(&claude);
+    let first = sent.last().unwrap();
+    assert!(blocks(first).join("\n").contains(STOPPED));
+    ends_turn(&mut harness, 2, first);
+    ask(&mut harness, "thanks");
+    let sent = requests(&claude);
+    assert!(!sent.last().unwrap().to_string().contains(STOPPED));
+}

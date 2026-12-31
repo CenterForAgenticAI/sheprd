@@ -826,5 +826,6 @@ fn peer_uid(_stream: &UnixStream) -> nix::Result<nix::unistd::Uid> {
     Err(nix::errno::Errno::ENOTSUP)
 }
 
+mod agent_log;
 #[cfg(all(test, unix))]
 mod tests;

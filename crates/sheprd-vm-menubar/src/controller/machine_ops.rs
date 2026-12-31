@@ -7,7 +7,7 @@ use crate::{
 use sheprd_machine_broker::{Backend, BrokerEngine};
 use sheprd_machine_broker_client::{
     Client,
-    protocol::{LeaseId, Owner, OwnerKind, Reply, Request},
+    protocol::{ErrorCode, LeaseId, Owner, OwnerKind, Reply, Request},
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -26,6 +26,15 @@ pub(super) struct Done {
     pub(super) lease: Option<(String, LeaseId)>,
 }
 
+/// Why the broker did not do something.
+#[derive(Debug)]
+pub(super) struct CallError {
+    pub(super) message: String,
+    /// It could not make sense of the request, as one from before the request
+    /// existed cannot.
+    pub(super) invalid: bool,
+}
+
 /// Reaches the embedded broker, or the one behind the socket.
 pub(super) struct Caller<B: Backend + 'static> {
     pub(super) engine: Option<Arc<BrokerEngine<B>>>,
@@ -34,11 +43,22 @@ pub(super) struct Caller<B: Backend + 'static> {
 
 impl<B: Backend + 'static> Caller<B> {
     pub(super) fn call(&self, request: Request) -> Result<Reply, String> {
+        self.try_call(request).map_err(|error| error.message)
+    }
+
+    pub(super) fn try_call(&self, request: Request) -> Result<Reply, CallError> {
         if let Some(engine) = &self.engine {
-            return engine.handle(request).map_err(|error| error.to_string());
+            return engine.handle(request).map_err(|error| CallError {
+                message: error.to_string(),
+                invalid: false,
+            });
         }
-        let mut client = Client::connect(&self.socket_path).map_err(|error| error.to_string())?;
-        client.call(&request).map_err(|error| error.to_string())
+        Client::connect(&self.socket_path)
+            .and_then(|mut client| client.call(&request))
+            .map_err(|error| CallError {
+                message: error.to_string(),
+                invalid: error.broker_code() == Some(ErrorCode::InvalidRequest),
+            })
     }
 }
 

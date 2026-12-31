@@ -20,7 +20,7 @@ pub(super) use math_input::protected_ranges;
 #[cfg(test)]
 pub(super) use parse::parse;
 pub(super) use parse::{Breaks, link_target, parse_with};
-pub(super) use remote::remote_content;
+pub(super) use remote::{remote_content, web_content};
 pub(crate) use size::Size;
 
 use super::visual::{Source, VisualId, Visuals};

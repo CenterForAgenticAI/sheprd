@@ -68,6 +68,7 @@ mod sent_notes;
 mod settings;
 mod sharing;
 mod steering;
+mod stop;
 mod streaming;
 mod switch;
 mod thread_read;
