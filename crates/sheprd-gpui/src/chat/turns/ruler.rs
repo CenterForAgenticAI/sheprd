@@ -1,10 +1,14 @@
-//! The checkpoint ruler follows the turns mod's geometry. Only visible turns
-//! get elements, and the same expanding slots handle clicks and previews.
+//! The native turn ruler follows the turns mod's geometry. Only visible turns
+//! get elements, and the same expanding slots handle clicks, previews,
+//! automated first-prompt styling, and checkpoint links.
 use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        turns::{MARGINS, gutter, history::History, marker, reading, stack},
+        turns::{
+            MARGINS, Turn, chat_turns, first_prompt_automated, gutter, history::History, marker,
+            reading, stack,
+        },
     },
     checkpoint::{Checkout, Checkpoint, direct},
     config::{Theme, corners},
@@ -19,23 +23,93 @@ use std::{rc::Rc, time::Duration};
 mod lens;
 use lens::Lens;
 
+/// Extra separation below an automated first prompt's origin dot when personal
+/// prompts follow it.
+const ORIGIN_GAP: f32 = 6.;
+
+struct RulerData {
+    pane: String,
+    key: SharedString,
+    rows: Vec<Turn>,
+    total: Option<usize>,
+    /// Present only when the conversation has linked Git checkpoints.
+    history: Option<Rc<History>>,
+}
+
+impl RulerData {
+    fn checkpoint(&self, entry: EntryId) -> Option<&Checkpoint> {
+        self.history.as_ref()?.links.get(&entry)
+    }
+}
+
 impl SheprdWindow {
     pub(in crate::chat) fn render_turn_ruler(
         &self,
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let history = self.chat_turns.history.clone().filter(|history| {
-            !history.rows.is_empty() && self.chat_ruler() && self.has_turn_history(chat)
-        })?;
+        if !self.chat_ruler() {
+            return None;
+        }
+        let data = if let Some(history) = self
+            .chat_turns
+            .history
+            .clone()
+            .filter(|history| !history.rows.is_empty() && self.has_turn_history(chat))
+        {
+            let pane = history.stamp.pane.clone();
+            let key = SharedString::from(format!("turn-ruler-{pane}-{}", history.target.chat));
+            let rows = history.rows.clone();
+            let total = history.total;
+            Rc::new(RulerData {
+                pane,
+                key,
+                rows,
+                total,
+                history: Some(history),
+            })
+        } else if first_prompt_automated(chat) {
+            let (rows, total) = chat_turns(chat);
+            if rows.is_empty() {
+                return None;
+            }
+            let counted = chat.session.prompts_known()
+                && rows
+                    .iter()
+                    .all(|turn| turn.hidden.is_none_or(|hidden| hidden.prompts.is_some()));
+            let pane = chat.target.pane_id.clone();
+            let key = SharedString::from(format!("turn-ruler-{pane}-{}", chat.target.endpoint));
+            Rc::new(RulerData {
+                pane,
+                key,
+                rows,
+                total: counted.then_some(total),
+                history: None,
+            })
+        } else {
+            return None;
+        };
         // Follow the transcript probe immediately, independently of Git polling.
-        let spot = self.chat_turns.get(&history.stamp.pane)?;
+        let spot = self.chat_turns.get(&data.pane)?;
         let selected = chat.seeking().or_else(|| {
-            reading(&history.rows, spot.top, chat.glide.following()).map(|turn| turn.entry)
+            reading(&data.rows, spot.top, chat.glide.following()).map(|turn| turn.entry)
         });
         let available = f32::from(spot.area.size.height);
-        let stack = stack(history.rows.len(), available);
-        let height = (stack.height - MARGINS).max(stack.spacing).min(available);
+        let stack = stack(data.rows.len(), available);
+        let extra = if data.rows.len() > 1
+            && data
+                .rows
+                .first()
+                .is_some_and(|row| row.hidden.is_none() && !row.personal)
+        {
+            ORIGIN_GAP
+        } else {
+            0.
+        };
+        let rows_height = (stack.height - MARGINS)
+            .max(stack.spacing)
+            .min((available - extra).max(stack.spacing));
+        let height = (rows_height + extra).min(available);
         let width = gutter(f32::from(spot.area.size.width), self.config.chat.max_width).min(52.);
         Some(
             div()
@@ -46,10 +120,10 @@ impl SheprdWindow {
                 .h(px(height))
                 .child(Ruler {
                     owner: cx.entity().downgrade(),
-                    history,
+                    data,
                     selected,
                     width,
-                    height,
+                    rows_height,
                     spacing: stack.spacing,
                 })
                 .into_any_element(),
@@ -60,22 +134,22 @@ impl SheprdWindow {
 #[derive(IntoElement)]
 struct Ruler {
     owner: WeakEntity<SheprdWindow>,
-    history: Rc<History>,
+    data: Rc<RulerData>,
     selected: Option<EntryId>,
     width: f32,
-    height: f32,
+    rows_height: f32,
     spacing: f32,
 }
 
 impl RenderOnce for Ruler {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pane = &self.history.stamp.pane;
-        let key = SharedString::from(format!("turn-ruler-{pane}-{}", self.history.target.chat));
+        let pane = &self.data.pane;
+        let key = self.data.key.clone();
         let lens = window.use_keyed_state(key.clone(), cx, |_, _| Lens::default());
-        let rows = &self.history.rows;
+        let rows = &self.data.rows;
         let selected = rows.iter().position(|row| Some(row.entry) == self.selected);
         let (page, frame) = lens.update(cx, |lens, cx| {
-            let page = lens.page(rows.len(), self.height, self.spacing, selected);
+            let page = lens.page(rows.len(), self.rows_height, self.spacing, selected);
             let frame = lens.frame(motion::now(), cx.reduce_motion() || cfg!(test));
             (page, frame)
         });
@@ -115,6 +189,7 @@ impl RenderOnce for Ruler {
             return rail;
         };
         let theme = &owner.read(cx).theme;
+        let amber = theme.ink(theme.palette[3]);
         // Leave room for the green dot even at maximum magnification.
         let scale = ((self.width - 16.) / 34.).min(1.);
         for (slot, index) in page.enumerate() {
@@ -122,18 +197,36 @@ impl RenderOnce for Ruler {
             let row = &rows[index];
             let entry = row.entry;
             let chosen = Some(index) == selected;
-            let linked = row.hidden.is_none() && self.history.links.contains_key(&entry);
-            let base = if chosen {
-                16.
-            } else if row.hidden.is_some() {
-                12.
+            let automated = row.hidden.is_none() && !row.personal;
+            let linked = row.hidden.is_none() && self.data.checkpoint(entry).is_some();
+            let (width, height, ink) = if automated {
+                let dot = 6. * scale.max(0.75);
+                let width = if chosen {
+                    scale * (16. + 18. * influence)
+                } else {
+                    dot + (scale * 19.) * influence
+                };
+                let height = if chosen {
+                    4.5 + 1.5 * influence
+                } else {
+                    dot.max(2. + 4. * influence)
+                };
+                (width, height, amber)
             } else {
-                6.
+                let base = if chosen {
+                    16.
+                } else if row.hidden.is_some() {
+                    12.
+                } else {
+                    6.
+                };
+                let width = scale * (base + 18. * influence);
+                let height = (if chosen { 4. } else { 2. }) + 4. * influence;
+                let ink = if chosen { theme.primary() } else { theme.muted };
+                (width, height, ink)
             };
-            let width = scale * (base + 18. * influence);
-            let ink = if chosen { theme.primary() } else { theme.muted };
             let lens = lens.clone();
-            let history = self.history.clone();
+            let data = self.data.clone();
             let owner = self.owner.clone();
             let jump = owner.clone();
             let pane = pane.clone();
@@ -147,6 +240,9 @@ impl RenderOnce for Ruler {
                     .min_h_0()
                     // Moonframe scales its default spread by (magnification - 1) / 3.5.
                     .flex_grow(1. + (1.8 * 3. / 3.5) * influence)
+                    .when(automated && index + 1 < rows.len(), |tick| {
+                        tick.mb(px(ORIGIN_GAP))
+                    })
                     .flex()
                     .items_center()
                     .gap(px(3.))
@@ -157,7 +253,7 @@ impl RenderOnce for Ruler {
                         div()
                             .debug_selector(move || format!("turn-mark-{}", entry.0))
                             .w(px(width))
-                            .h(px((if chosen { 4. } else { 2. }) + 4. * influence))
+                            .h(px(height))
                             .rounded_full()
                             .bg(rgb(ink)),
                     )
@@ -182,7 +278,7 @@ impl RenderOnce for Ruler {
                     .hoverable_tooltip(move |_, cx| {
                         cx.new(|_| Card {
                             owner: owner.clone(),
-                            history: history.clone(),
+                            data: data.clone(),
                             index,
                             patch: Patch::Closed,
                         })
@@ -209,7 +305,7 @@ enum Patch {
 
 struct Card {
     owner: WeakEntity<SheprdWindow>,
-    history: Rc<History>,
+    data: Rc<RulerData>,
     index: usize,
     patch: Patch,
 }
@@ -224,16 +320,19 @@ impl Card {
             cx.notify();
             return;
         }
+        let Some(history) = self.data.history.as_ref() else {
+            return;
+        };
         let Some(checkpoint) = self
-            .history
+            .data
             .rows
             .get(self.index)
-            .and_then(|row| self.history.links.get(&row.entry))
+            .and_then(|row| history.links.get(&row.entry))
             .cloned()
         else {
             return;
         };
-        let checkout = self.history.target.checkout.clone();
+        let checkout = history.target.checkout.clone();
         self.patch = Patch::Loading;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -249,7 +348,16 @@ impl Card {
         .detach();
     }
 
-    fn actions(&self, entry: EntryId, linked: bool, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn actions(
+        &self,
+        history: &Rc<History>,
+        entry: EntryId,
+        linked: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let jump_history = history.clone();
+        let restore_history = history.clone();
         let button = |id: &'static str| {
             div()
                 .id(id)
@@ -279,9 +387,9 @@ impl Card {
                                 .chat_turns
                                 .history
                                 .as_ref()
-                                .is_some_and(|h| h.target == this.history.target)
+                                .is_some_and(|h| h.target == jump_history.target)
                             {
-                                owner.go_to_chat_turn(&this.history.stamp.pane, entry.0, cx);
+                                owner.go_to_chat_turn(&jump_history.stamp.pane, entry.0, cx);
                             }
                         });
                     })),
@@ -293,7 +401,7 @@ impl Card {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let _ = this.owner.update(cx, |owner, cx| {
-                                owner.open_turn_history(&this.history, Some(entry), window, cx)
+                                owner.open_turn_history(&restore_history, Some(entry), window, cx)
                             });
                         })),
                 )
@@ -332,15 +440,19 @@ impl Render for Card {
             return div();
         };
         let theme = owner.read(cx).theme.clone();
-        let Some(row) = self.history.rows.get(self.index) else {
+        let Some(row) = self.data.rows.get(self.index) else {
             return div();
         };
         let checkpoint = self
-            .history
-            .links
-            .get(&row.entry)
+            .data
+            .checkpoint(row.entry)
             .filter(|_| row.hidden.is_none());
-        let mut label = row.label.clone();
+        let automated = row.hidden.is_none() && !row.personal;
+        let mut label = if row.hidden.is_none() && row.label.is_empty() {
+            "…".to_owned()
+        } else {
+            row.label.clone()
+        };
         let mut detail = None;
         if let Some(hidden) = row.hidden {
             let gap = marker("", hidden);
@@ -349,7 +461,69 @@ impl Render for Card {
         }
         let green = rgb(theme.ink(theme.palette[2]));
         let red = rgb(theme.ink(theme.palette[1]));
+        let amber = theme.ink(theme.palette[3]);
+        let amber_wash = crate::config::mix(theme.surface, amber, 16);
         let muted = rgb(theme.subtext());
+        let timestamp = checkpoint.and_then(|cp| {
+            chrono::DateTime::from_timestamp(cp.created, 0).map(|date| {
+                format!(
+                    "  ·  {}",
+                    date.with_timezone(&chrono::Local).format("%H:%M")
+                )
+            })
+        });
+        let header = if row.hidden.is_some() {
+            None
+        } else if automated {
+            Some(
+                div()
+                    .debug_selector(|| "turn-card-automated".into())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_color(rgb(amber))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(amber)))
+                            .child(fl!("chat-first-prompt"))
+                            .when_some(timestamp, |header, time| {
+                                header.child(
+                                    div()
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(muted)
+                                        .child(time),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .py(px(1.))
+                            .rounded(px(corners::CONTROL))
+                            .bg(rgb(amber_wash))
+                            .text_color(rgb(amber))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(fl!("chat-first-prompt-automated")),
+                    ),
+            )
+        } else {
+            let text = match self.data.total {
+                Some(total) if total > 1 => format!("{}/{total}", row.number),
+                _ => fl!("chat-you"),
+            };
+            Some(
+                div()
+                    .text_color(muted)
+                    .child(text)
+                    .when_some(timestamp, |header, time| header.child(time)),
+            )
+        };
         let mut card = div()
             .flex()
             .flex_col()
@@ -366,27 +540,7 @@ impl Render for Card {
             .line_height(px(17.))
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(
-                self.history.total.filter(|_| row.hidden.is_none()),
-                |card, total| {
-                    card.child(
-                        div()
-                            .text_color(muted)
-                            .child(format!("{}/{total}", row.number))
-                            .when_some(checkpoint, |header, cp| {
-                                header.child(format!(
-                                    "  ·  {}",
-                                    chrono::DateTime::from_timestamp(cp.created, 0)
-                                        .map(|date| date
-                                            .with_timezone(&chrono::Local)
-                                            .format("%H:%M")
-                                            .to_string())
-                                        .unwrap_or_default()
-                                ))
-                            }),
-                    )
-                },
-            )
+            .children(header)
             .child(
                 div()
                     .text_size(px(14.))
@@ -461,6 +615,8 @@ impl Render for Card {
                 _ => {}
             }
         }
-        card.child(self.actions(row.entry, checkpoint.is_some(), &theme, cx))
+        card.when_some(self.data.history.as_ref(), |card, history| {
+            card.child(self.actions(history, row.entry, checkpoint.is_some(), &theme, cx))
+        })
     }
 }
