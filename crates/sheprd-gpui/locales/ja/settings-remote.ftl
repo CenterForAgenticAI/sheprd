@@ -23,7 +23,7 @@ settings-remote-lan-allow = LAN 接続を許可
 settings-remote-firewalld = ファイアウォールルールの変更が必要です
 settings-remote-firewalld-declined = ファイアウォールの変更を承認しませんでした。再試行してもう一度確認します。
 settings-remote-firewalld-applying = リモートコントロールのファイアウォールルールを変更しています…
-settings-remote-firewalld-note = このコンピュータは firewalld を実行していますが、リモートコントロールのポートのルールを変更できませんでした: { $error }。再試行して変更を承認するか、ポート { $port } のルールを firewall-cmd でご自身で変更してください。
+settings-remote-firewalld-note = リモートコントロールのポートのファイアウォールルールを変更できませんでした: { $error }。再試行して変更を承認するか、ポート { $port } のルールをご自身で変更してください。
 
 settings-remote-section-service = サービス
 settings-remote-keep-running-note = スマートフォンは引き続き使え、通知も届きます。新しいデバイスのペアリングには引き続き Sheprd が必要です。

@@ -20,7 +20,7 @@ settings-remote-lan-allow = LAN 접근 허용
 settings-remote-firewalld = 방화벽 규칙을 변경해야 합니다
 settings-remote-firewalld-declined = 방화벽 변경을 승인하지 않았습니다. 다시 시도하면 다시 물어봅니다.
 settings-remote-firewalld-applying = 원격 제어 방화벽 규칙을 변경하는 중…
-settings-remote-firewalld-note = 이 컴퓨터는 firewalld를 실행 중이지만 원격 제어 포트 규칙을 변경할 수 없었습니다: { $error }. 다시 시도해 변경을 승인하거나, 포트 { $port }의 규칙을 firewall-cmd로 직접 변경하세요.
+settings-remote-firewalld-note = 원격 제어 포트의 방화벽 규칙을 변경할 수 없었습니다: { $error }. 다시 시도해 변경을 승인하거나, 포트 { $port }의 규칙을 직접 변경하세요.
 
 settings-remote-section-service = 서비스
 settings-remote-keep-running-note = 휴대폰은 계속 동작하고 알림도 계속 옵니다. 새 기기를 페어링하려면 Sheprd가 필요합니다.

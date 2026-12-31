@@ -29,7 +29,7 @@ settings-remote-lan-allow = Allow LAN access
 settings-remote-firewalld = The firewall rule needs a change
 settings-remote-firewalld-declined = You chose not to approve the firewall change. Retry to be asked again.
 settings-remote-firewalld-applying = Changing the firewall rule for remote control…
-settings-remote-firewalld-note = This computer runs firewalld, but the rule for the remote control port could not be changed: { $error }. Try again to approve the change, or change the rule for port { $port } yourself with firewall-cmd.
+settings-remote-firewalld-note = The firewall rule for the remote control port could not be changed: { $error }. Try again to approve the change, or change the rule for port { $port } yourself.
 
 settings-remote-section-service = Service
 settings-remote-keep-running-note = Phones keep working and notifications keep coming. Pairing a new device still needs Sheprd.

@@ -1,22 +1,45 @@
 //! NixOS's iptables service has no firewalld API. Inspect its active
 //! systemd unit's generated rules without requesting elevated privileges.
 //! Never interpret an offline peer or a failed SSH handshake as a firewall.
+mod receipt;
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
+
 use crate::app::{
     config::{Bind, RemoteConfig},
     firewall,
-    firewalld::{Error, Result},
+    firewalld::{Change, Error, Plan, Result},
 };
+use receipt::Entry;
 use std::{
     ffi::OsStr,
     fs,
     net::{IpAddr, Ipv4Addr},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 const SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
 const IPTABLES: &str = "/run/current-system/sw/bin/iptables";
+const IP: &str = "/run/current-system/sw/bin/ip";
 const PKEXEC: &str = "/run/wrappers/bin/pkexec";
+/// Checks what was approved and changes the rules, as root. Fixed text: every
+/// value reaches it as an argument, never as part of the script.
+const SCRIPT: &str = include_str!("nixos/change.sh");
+/// [`SCRIPT`]'s exit when the firewall or network is not the approved one.
+const CHANGED: i32 = 75;
+/// `pkexec`'s exits when the person dismissed the dialog or was refused:
+/// nothing ran.
+const REFUSED: [i32; 2] = [126, 127];
+
+/// One start or reload of the firewall. Either replaces the chain, and every
+/// rule inserted into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Active {
+    invocation: u128,
+    changed: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LanRule {
@@ -24,8 +47,7 @@ pub struct LanRule {
     network: Ipv4Addr,
     prefix: u32,
     port: u16,
-    generation: u128,
-    changed: u64,
+    active: Active,
 }
 
 impl LanRule {
@@ -37,38 +59,16 @@ impl LanRule {
         self.port
     }
 
-    fn arguments(self) -> Vec<String> {
-        [
-            IPTABLES,
-            "-w",
-            "3",
-            "-I",
-            "nixos-fw",
-            "-s",
-            &self.subnet(),
-            "-d",
-            &self.address.to_string(),
-            "-p",
-            "tcp",
-            "--dport",
-            &self.port.to_string(),
-            "-j",
-            "nixos-fw-accept",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect()
+    /// Whether remote control as configured can still be reached through it.
+    fn serves(self, config: &RemoteConfig) -> bool {
+        config.enabled && self.port == config.port && listens(config.bind, self.address.into())
     }
+}
 
-    fn receipt(self) -> String {
-        format!(
-            "{} {} {} {} {}",
-            self.generation,
-            self.changed,
-            self.subnet(),
-            self.address,
-            self.port
-        )
+fn listens(bind: Bind, address: IpAddr) -> bool {
+    match bind {
+        Bind::All => true,
+        Bind::Address(bound) => bound.is_unspecified() || bound == address,
     }
 }
 
@@ -151,9 +151,11 @@ fn denied(script: &str, interface: &str, port: u16) -> bool {
     input && refuse
 }
 
-pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
-    if !config.enabled || config.port == 0 || !Path::new(SYSTEMCTL).is_file() {
-        return None;
+/// The active firewall and its start script; `None` when this is not NixOS
+/// or its firewall is off.
+fn active() -> Result<Option<(Active, PathBuf)>> {
+    if !Path::new(SYSTEMCTL).is_file() {
+        return Ok(None);
     }
     let (status, unit) = firewall::output(
         SYSTEMCTL,
@@ -164,13 +166,28 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
         ]
         .map(OsStr::new),
         firewall::DEADLINE,
-    )
-    .ok()?;
+    )?;
     if !status.success() {
-        return None;
+        return Err(failed(SYSTEMCTL, &unit));
     }
-    let script = active_script(&unit)?;
-    if fs::metadata(script).ok()?.len() > 512 * 1024 {
+    Ok(parse_active(&unit))
+}
+
+fn parse_active(unit: &str) -> Option<(Active, PathBuf)> {
+    let script = active_script(unit)?.to_owned();
+    let active = Active {
+        invocation: u128::from_str_radix(property(unit, "InvocationID=")?, 16).ok()?,
+        changed: property(unit, "StateChangeTimestampMonotonic=")?
+            .parse()
+            .ok()?,
+    };
+    Some((active, script))
+}
+
+/// The exception `config` needs in the active firewall, whether or not it was
+/// inserted already.
+fn needed(config: &RemoteConfig, active: Active, script: &Path) -> Option<LanRule> {
+    if !config.enabled || config.port == 0 || fs::metadata(script).ok()?.len() > 512 * 1024 {
         return None;
     }
     let routes = fs::read_to_string("/proc/net/route").ok()?;
@@ -181,10 +198,7 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
     let iface = if_addrs::get_if_addrs().ok()?.into_iter().find(|i| {
         i.name == name
             && matches!(i.ip(), IpAddr::V4(v4) if v4.is_private())
-            && match config.bind {
-                Bind::All => true,
-                Bind::Address(addr) => addr.is_unspecified() || addr == i.ip(),
-            }
+            && listens(config.bind, i.ip())
     })?;
     let if_addrs::IfAddr::V4(v4) = iface.addr else {
         return None;
@@ -193,110 +207,200 @@ pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
     if !(16..=30).contains(&prefix) || v4.netmask.to_bits().count_ones() != prefix {
         return None;
     }
-    let rule = LanRule {
+    Some(LanRule {
         address: v4.ip,
         network: v4.ip & v4.netmask,
         prefix,
         port: config.port,
-        generation: u128::from_str_radix(property(&unit, "InvocationID=")?, 16).ok()?,
-        changed: property(&unit, "StateChangeTimestampMonotonic=")?
-            .parse()
-            .ok()?,
-    };
-    // A restart/reload replaces the chain. A previous approval then no
-    // longer describes the active rules, even on the same network.
-    (fs::read_to_string(state.join("nixos-lan-rule"))
-        .ok()
-        .as_deref()
-        != Some(&rule.receipt()))
-    .then_some(rule)
-}
-
-/// Called only from the explicit Settings action. No shell, user-provided
-/// executable, or privileged write to configuration files.
-pub fn allow(state: &Path, config: &RemoteConfig, rule: LanRule) -> Result<()> {
-    if blocked(state, config) != Some(rule) {
-        return Err(Error::Failed {
-            program: SYSTEMCTL,
-            message: "Firewall or network changed. Check the current settings.".into(),
-        });
-    }
-    let args = rule.arguments();
-    let (status, text) =
-        firewall::output(PKEXEC, args.iter().map(OsStr::new), Duration::from_secs(30))?;
-    if !status.success() {
-        return Err(Error::Failed {
-            program: PKEXEC,
-            message: text.chars().take(512).collect(),
-        });
-    }
-    let path = state.join("nixos-lan-rule");
-    fs::write(&path, rule.receipt()).map_err(|source| Error::Io {
-        operation: "record firewall change in",
-        path,
-        source,
+        active,
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::app::firewalld::nixos::{LanRule, active_script, default_interface, denied};
-    use std::net::Ipv4Addr;
+/// The recorded rules that may stand in the active firewall.
+fn standing(state: &Path, active: Active) -> Result<Vec<Entry>> {
+    let mut entries = receipt::read(state)?;
+    entries.retain(|entry| entry.rule.active == active);
+    Ok(entries)
+}
 
-    #[test]
-    fn default_deny_respects_trust_ports_and_ranges() {
-        let rules = "ip46tables -A nixos-fw -i lo -j nixos-fw-accept
-ip46tables -A nixos-fw -m conntrack --ctstate ESTABLISHED,RELATED -j nixos-fw-accept
-ip46tables -A nixos-fw -p tcp --dport 22 -j nixos-fw-accept
-ip46tables -A nixos-fw -p udp --dport 7443 -j nixos-fw-accept
-ip46tables -A nixos-fw -j nixos-fw-log-refuse
-ip46tables -A INPUT -j nixos-fw";
-        assert!(denied(rules, "wlan0", 7443));
-        assert!(!denied(rules, "lo", 7443));
-        assert!(!denied(rules, "wlan0", 22));
-        assert!(!denied("", "wlan0", 7443));
-        for extra in [
-            "-p tcp --dport 7443",
-            "-p tcp --dport 7400:7450",
-            "-i wlan0",
-            "-m multiport --dports 22,7443",
-        ] {
-            assert!(!denied(
-                &format!("iptables -I nixos-fw {extra} -j nixos-fw-accept\n{rules}"),
-                "wlan0",
-                7443
-            ));
+fn missing(needed: Option<LanRule>, standing: &[Entry]) -> Option<LanRule> {
+    needed.filter(|rule| {
+        !standing
+            .iter()
+            .any(|entry| entry.confirmed && entry.rule == *rule)
+    })
+}
+
+/// The LAN exception that remote control needs and the firewall lacks.
+/// Advisory: what cannot be read warns of nothing.
+pub fn blocked(state: &Path, config: &RemoteConfig) -> Option<LanRule> {
+    if !config.enabled {
+        return None;
+    }
+    let (active, script) = active().ok()??;
+    let standing = standing(state, active).ok()?;
+    missing(needed(config, active, &script), &standing)
+}
+
+/// What the settings need. A rule remote control no longer uses, since it was
+/// turned off or listens elsewhere, asks to be removed.
+pub(super) fn plan(state: &Path, config: &RemoteConfig) -> Result<Plan> {
+    // Without a record there is no rule to lose track of, and a firewall
+    // that cannot be read stays an advisory silence.
+    let recorded = !receipt::read(state)?.is_empty();
+    let (active, script) = match active() {
+        Ok(Some(found)) => found,
+        Err(error) if recorded => return Err(error),
+        Ok(None) | Err(_) => return Ok(Plan::NotApplicable),
+    };
+    let standing = standing(state, active)?;
+    Ok(decide(config, needed(config, active, &script), &standing))
+}
+
+fn decide(config: &RemoteConfig, needed: Option<LanRule>, standing: &[Entry]) -> Plan {
+    let missing = missing(needed, standing);
+    let unused = standing.iter().find(|entry| !entry.rule.serves(config));
+    match (unused, missing) {
+        (Some(old), Some(new)) if old.rule.port != new.port => Plan::Approval(Change::Move {
+            from: old.rule.port,
+            to: new.port,
+        }),
+        (Some(old), None) => Plan::Approval(Change::Close {
+            port: old.rule.port,
+        }),
+        // Allowing the new rule removes the recorded ones with it.
+        (_, Some(new)) => Plan::Blocked(new),
+        (None, None) => Plan::NotApplicable,
+    }
+}
+
+/// Carries out an approved move or close, if it is still what is needed.
+pub(super) fn apply(state: &Path, config: &RemoteConfig, approved: &Change) -> Result<()> {
+    let change = match plan(state, config)? {
+        Plan::Approval(change) => change,
+        Plan::NotApplicable | Plan::Unchanged | Plan::Blocked(_) => return Ok(()),
+    };
+    if change != *approved {
+        return Err(moved());
+    }
+    let Some((active, script)) = active()? else {
+        return Ok(());
+    };
+    let standing = standing(state, active)?;
+    let needed = needed(config, active, &script);
+    match change {
+        Change::Move { to, .. } => {
+            let rule = needed.filter(|rule| rule.port == to).ok_or_else(moved)?;
+            replace(state, &[], &standing, Some(rule), elevate)
         }
+        // A rule still in use stays; only the others go.
+        Change::Close { .. } => {
+            let (kept, unused): (Vec<_>, Vec<_>) = standing
+                .into_iter()
+                .partition(|entry| entry.rule.serves(config));
+            replace(state, &kept, &unused, None, elevate)
+        }
+        Change::Open { .. } | Change::Rezone { .. } => Err(moved()),
     }
+}
 
-    #[test]
-    fn only_an_active_nixos_service_and_default_lan_are_considered() {
-        let unit = "ActiveState=active\nExecStart={ path=/nix/store/abc123-firewall-start/bin/firewall-start ; argv[]=...";
-        assert!(active_script(unit).is_some());
-        assert!(active_script(&unit.replace("=active", "=inactive")).is_none());
-        assert!(active_script(&unit.replace("abc123", "../tmp")).is_none());
-        assert_eq!(
-            default_interface(
-                "eth0 00000000 1 3 0 0 20 00000000\nwlan0 00000000 1 3 0 0 10 00000000"
-            ),
-            Some("wlan0")
-        );
+/// Called only from the explicit Settings action. No user-provided
+/// executable, and no privileged write to configuration files.
+pub fn allow(state: &Path, config: &RemoteConfig, rule: LanRule) -> Result<()> {
+    if blocked(state, config) != Some(rule) {
+        return Err(moved());
     }
+    let old = standing(state, rule.active)?;
+    replace(state, &[], &old, Some(rule), elevate)
+}
 
-    #[test]
-    fn fix_is_limited_to_the_displayed_lan_local_address_and_tcp_port() {
-        let rule = LanRule {
-            address: Ipv4Addr::new(192, 168, 1, 42),
-            network: Ipv4Addr::new(192, 168, 1, 0),
-            prefix: 24,
-            port: 9001,
-            generation: 1,
-            changed: 2,
-        };
-        assert_eq!(
-            rule.arguments().join(" "),
-            "/run/current-system/sw/bin/iptables -w 3 -I nixos-fw -s 192.168.1.0/24 -d 192.168.1.42 -p tcp --dport 9001 -j nixos-fw-accept"
-        );
-        assert_ne!(rule.receipt(), LanRule { changed: 3, ..rule }.receipt());
+/// Removes `old` and inserts `new` in one privileged run, leaving `kept`. The new rule is
+/// recorded before it can exist, so one that lands without an answer is still
+/// removed later.
+fn replace(
+    state: &Path,
+    kept: &[Entry],
+    old: &[Entry],
+    new: Option<LanRule>,
+    run: impl FnOnce(&[String]) -> Result<(Option<i32>, String)>,
+) -> Result<()> {
+    let Some(active) = new
+        .or(old.first().map(|entry| entry.rule))
+        .map(|r| r.active)
+    else {
+        return Ok(());
+    };
+    let record = |old: &[Entry], confirmed: Option<bool>| {
+        let new = new.zip(confirmed);
+        let new = new.map(|(rule, confirmed)| Entry { rule, confirmed });
+        receipt::write(state, &[kept, old, new.as_slice()].concat())
+    };
+    if new.is_some() {
+        record(old, Some(false))?;
+    }
+    let (code, text) = run(&arguments([SYSTEMCTL, IPTABLES, IP], active, old, new))?;
+    match code {
+        Some(0) => record(&[], Some(true)),
+        Some(code) if code == CHANGED || REFUSED.contains(&code) => {
+            // No new rule was left, and the old ones may stand.
+            record(old, None)?;
+            Err(if code == CHANGED {
+                moved()
+            } else {
+                failed(PKEXEC, &text)
+            })
+        }
+        _ => Err(failed(PKEXEC, &text)),
+    }
+}
+
+/// [`SCRIPT`]'s arguments, in the order it documents.
+fn arguments(tools: [&str; 3], active: Active, old: &[Entry], new: Option<LanRule>) -> Vec<String> {
+    let mut arguments = tools.map(String::from).to_vec();
+    arguments.push(format!("{:032x}", active.invocation));
+    arguments.push(active.changed.to_string());
+    arguments.extend(match new {
+        Some(rule) => [
+            rule.subnet(),
+            rule.address.to_string(),
+            rule.port.to_string(),
+            format!("{}/{}", rule.address, rule.prefix),
+        ],
+        None => Default::default(),
+    });
+    for Entry { rule, .. } in old {
+        arguments.extend([
+            rule.subnet(),
+            rule.address.to_string(),
+            rule.port.to_string(),
+        ]);
+    }
+    arguments
+}
+
+fn elevate(arguments: &[String]) -> Result<(Option<i32>, String)> {
+    let script = ["/bin/sh", "-c", SCRIPT, "sheprd-firewall"];
+    let (status, text) = firewall::output(
+        PKEXEC,
+        script
+            .into_iter()
+            .chain(arguments.iter().map(String::as_str))
+            .map(OsStr::new),
+        Duration::from_secs(30),
+    )?;
+    Ok((status.code(), text))
+}
+
+fn moved() -> Error {
+    Error::Failed {
+        program: SYSTEMCTL,
+        message: "Firewall or network changed. Check the current settings.".into(),
+    }
+}
+
+fn failed(program: &'static str, text: &str) -> Error {
+    Error::Failed {
+        program,
+        message: text.trim().chars().take(512).collect(),
     }
 }

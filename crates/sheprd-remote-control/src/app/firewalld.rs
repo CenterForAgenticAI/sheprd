@@ -160,7 +160,7 @@ pub fn plan(state_dir: &Path, config: &RemoteConfig) -> Result<Plan> {
     #[cfg(target_os = "linux")]
     {
         if !Path::new(FIREWALL_CMD).is_file() {
-            return Ok(nixos::blocked(state_dir, config).map_or(Plan::NotApplicable, Plan::Blocked));
+            return nixos::plan(state_dir, config);
         }
         plan_with(state_dir, config, &arrival_interfaces(config.bind), state)
     }
@@ -183,6 +183,9 @@ pub fn plan(state_dir: &Path, config: &RemoteConfig) -> Result<Plan> {
 pub fn apply(state_dir: &Path, config: &RemoteConfig, approved: &Change) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
+        if !Path::new(FIREWALL_CMD).is_file() {
+            return nixos::apply(state_dir, config, approved);
+        }
         // The rule goes into the zones of the interfaces its traffic
         // arrives on, which the bind names: the ones holding a bound
         // address, or for a daemon on every interface every interface
