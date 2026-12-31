@@ -77,11 +77,23 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "84ba641f7f2d8c5e39837b6e26f8c9e285f62df3";
+          moonframeHashRev = "0607acfd394a8d6a8408741654961e01d8e26dfa";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-UsRIJWTshArRS4+vNgK3IAza1gH1bl0nCVAqEcaBhq0=";
+            "sha256-WYo9RdFlySZbgTgz7xSS8XZOq1pWZw8nVyeEwz52hvM=";
+          # Cargo.toml names Moonkit's branch, as Moonframe does, so that both
+          # share one copy. Name the commit here, so that `cargo update` alone
+          # cannot move it: change both with the revision.
+          moonkitPackage = lib.findFirst (crate: crate.name == "moonkit-luau") null (
+            lib.importTOML ./Cargo.lock
+          ).package;
+          moonkitRev = lib.last (lib.splitString "#" moonkitPackage.source);
+          moonkitHashRev = "a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87";
+          moonkitHash =
+            assert lib.assertMsg (moonkitRev == moonkitHashRev)
+              "flake.nix moonkitHash is for ${moonkitHashRev}, but Cargo.lock pins ${moonkitRev}";
+            "sha256-UK6+xjjOwh0C0OArB4LiPbVIMLVffuvBcBeC/4CuoGo=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,8 +135,7 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # Moonkit, pinned in Cargo.toml: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-UK6+xjjOwh0C0OArB4LiPbVIMLVffuvBcBeC/4CuoGo=";
+            outputHashes."moonkit-luau-${moonkitPackage.version}" = moonkitHash;
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -141,7 +152,7 @@
               [ -e "$vendorDir/gpui" ] || ln -s "$(basename "$gpui")" "$vendorDir/gpui"
             done
             moonframeRoot="$(dirname "$vendorDir")"
-            for entry in .claude app assets examples patterns rust-toolchain.toml types wit; do
+            for entry in .claude app apps assets examples patterns rust-toolchain.toml types wit; do
               if [ -e "${moonframeSrc}/$entry" ]; then
                 cp -R --no-preserve=mode "${moonframeSrc}/$entry" "$moonframeRoot/$entry"
               fi
