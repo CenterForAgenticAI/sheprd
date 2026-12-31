@@ -534,6 +534,7 @@ fn the_most_workspaces_the_caps_allow_read_back() {
         .map(|index| SavedWorkspace {
             cwd: cwd.clone(),
             custom: true,
+            titled: false,
             id: format!("space-{index}"),
             label: "\u{1}".repeat(MAX_LABEL_CHARS),
             scope: format!("ssh:host-{}", index / MAX_HOST_WORKSPACES),

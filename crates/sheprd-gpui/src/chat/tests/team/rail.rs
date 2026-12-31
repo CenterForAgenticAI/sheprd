@@ -22,7 +22,6 @@ fn context_lists_direct_chats_even_without_native_activity(cx: &mut TestAppConte
 #[gpui::test]
 fn a_resting_worker_follows_its_daemon_until_the_chat_reconnects(cx: &mut TestAppContext) {
     use crate::state::ConnectionStatus;
-    use sheprd_client::protocol::AgentStatus;
     use std::time::Instant;
 
     let (view, _peer, cx) = family(cx);

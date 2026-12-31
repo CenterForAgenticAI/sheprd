@@ -23,9 +23,9 @@ impl AppView {
         } else {
             format!("Installing {name}")
         };
-        let busy = self.pending("").is_some();
+        let busy = self.pending("install/").is_some();
         let again = MenuAction::InstallMachine {
-            macos: install.is_macos(),
+            image: install.image.clone(),
             name,
         };
         Some(

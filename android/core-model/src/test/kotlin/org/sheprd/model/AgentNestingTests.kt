@@ -74,6 +74,7 @@ class AgentNestingTests {
     @Test
     fun anUnreadCallerWaitsAndAWorkersShellCounts() {
         val shell = chat("w", "lead").copy(summary = Home.Summary(connected = true, status = TranscriptStatus.Idle, running = 1))
+        assertEquals(ChatRowState.BACKGROUND, ChatRowStatus.worker(shell.copy(unread = true), now).state)
         val lead = items(chat("lead").copy(unread = true), shell).nested().single()
         assertEquals(1, lead.waitsOn)
         assertTrue(HomeRow.Chat(lead).working && HomeRow.Chat(lead).unread)

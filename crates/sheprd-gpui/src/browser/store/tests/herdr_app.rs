@@ -84,6 +84,7 @@ fn the_documents_first_workspace_goes_before_herdrs_spaces() {
             id: "space-1".to_owned(),
             label: "api".to_owned(),
             custom: false,
+            titled: false,
             cwd: "/src/api".to_owned(),
         }],
         tabs: Vec::new(),

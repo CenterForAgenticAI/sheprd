@@ -8,6 +8,18 @@ final class ChatRefreshTests: XCTestCase {
     private let key = PaneKey(device: "computer", pane: "chat")
     private let cursor = Cursor(epoch: UUID(), seq: 10)
 
+    func testClosingAWarmChatReleasesTheRowSnapshotButKeepsItsLiveTranscript() {
+        let store = ChatStore(key: key, cached: .init(cursor: cursor, transcript: .sample))
+        let cachedRows = { [weak rows = store.rowCache] in rows }
+        _ = store.rowCache.snapshot(entries: Transcript.sample.entries, shownTurns: 1, filter: TurnFilterState())
+        store.shown(true)
+        XCTAssertTrue(cachedRows() === store.rowCache)
+        store.shown(false)
+        XCTAssertNil(cachedRows())
+        XCTAssertEqual(store.cursor, cursor)
+        XCTAssertNotNil(store.transcript)
+    }
+
     func testRefreshKeepsAnOlderMessageAtTheSameScreenPosition() {
         let store = ChatStore(key: key, cached: .init(cursor: cursor, transcript: .sample))
         let controller = ChatTableController(key: key, store: store, model: AppModel())

@@ -260,6 +260,7 @@ fn answer(id: u64, request: Request, message: Message) {
                     protocol: PROTOCOL,
                     machines,
                     installs: true,
+                    sandboxes: cfg!(target_arch = "aarch64"),
                 },
             );
         }
@@ -295,6 +296,18 @@ fn answer(id: u64, request: Request, message: Message) {
     let Some(machine) = find(&name) else {
         return refuse(&message, "The machine is not running");
     };
+    if machine.is_sandbox()
+        && matches!(
+            request,
+            Request::Watch { .. }
+                | Request::WatchOffline { .. }
+                | Request::GrantViewer { .. }
+                | Request::Resize { .. }
+                | Request::Input { .. }
+        )
+    {
+        return refuse(&message, "A sandbox has no screen, keyboard or pointer");
+    }
     if let Request::WatchOffline { ticket, .. } = &request {
         let Some(permit) = viewer::Grant::redeem(&mut machine.viewer.borrow_mut(), ticket) else {
             return refuse(&message, "offline viewer grant unavailable");
@@ -394,6 +407,11 @@ fn start(id: u64, spec: crate::protocol::Spec, devices: Devices, message: Messag
     }
     // Two windows, or two copies of the app, may ask at once.
     if let Some(machine) = find(&spec.name) {
+        // The broker may stop a sandbox whose agent never answers. Do not
+        // let a duplicate start claim ownership of an existing machine.
+        if machine.is_sandbox() || spec.is_sandbox() {
+            return refuse(&message, "A machine is already running under this name");
+        }
         if machine.offline() || devices != Devices::Nat {
             return refuse(
                 &message,

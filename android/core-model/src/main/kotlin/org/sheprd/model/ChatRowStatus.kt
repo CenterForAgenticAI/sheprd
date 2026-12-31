@@ -57,7 +57,7 @@ data class ChatRowStatus(
             return when (status.state) {
                 ChatRowState.IDLE, ChatRowState.FINISHED -> when {
                     // Its caller hears once what it left running ends.
-                    (chat.summary?.running ?: 0) > 0 -> status
+                    (chat.summary?.running ?: 0) > 0 -> status.copy(state = ChatRowState.BACKGROUND)
                     endedMs != null -> ChatRowStatus(ChatRowState.REPORTED, "Reported ${ago(endedMs, nowMs)}", tellsTime = true)
                     status.state == ChatRowState.FINISHED -> ChatRowStatus(ChatRowState.REPORTED, "Reported")
                     else -> status

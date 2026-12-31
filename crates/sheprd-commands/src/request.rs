@@ -199,6 +199,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::OpenMachine
         | Command::NewMachine
         | Command::RemotePair
+        | Command::PairComputer
         | Command::ToggleFullScreen
         | Command::CycleWindows
         | Command::CloseWindow

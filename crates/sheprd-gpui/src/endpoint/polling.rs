@@ -72,10 +72,33 @@ impl SheprdWindow {
     /// from the selected connection's mailbox too so later updates do not
     /// keep copying it.
     pub(crate) fn take_answer(&mut self, answer: Answer, request: &str) -> Option<DialogResponse> {
-        let result = self.live.take_answer(answer, request)?;
-        self.endpoints[self.selected_endpoint]
-            .connection
-            .retire_answer(answer, request);
+        self.take_answer_on(self.selected_endpoint, answer, request)
+    }
+
+    /// `request`'s answer in `answer`'s slot on `endpoint_index` once it has
+    /// arrived, retired from that endpoint's mailbox so later polls do not
+    /// copy it again.
+    pub(crate) fn take_answer_on(
+        &mut self,
+        endpoint_index: usize,
+        answer: Answer,
+        request: &str,
+    ) -> Option<DialogResponse> {
+        let result = if endpoint_index == self.selected_endpoint {
+            let result = self.live.take_answer(answer, request)?;
+            if let Some(endpoint) = self.endpoints.get_mut(endpoint_index) {
+                endpoint.live.clear_answer(answer, request);
+            }
+            result
+        } else {
+            self.endpoints
+                .get_mut(endpoint_index)?
+                .live
+                .take_answer(answer, request)?
+        };
+        if let Some(endpoint) = self.endpoints.get(endpoint_index) {
+            endpoint.connection.retire_answer(answer, request);
+        }
         Some(result)
     }
 

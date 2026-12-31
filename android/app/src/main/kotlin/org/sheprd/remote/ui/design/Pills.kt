@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -88,7 +90,13 @@ fun Home.PullRequest.Tone.icon(): ImageVector = when (this) {
 /** A pull request's number in its tone, with the tone's glyph. */
 @Composable
 fun PullRequestPill(pr: Home.PullRequest, modifier: Modifier = Modifier) {
-    Pill(text = "#${pr.number}", modifier = modifier, tone = pr.tone.token().current, icon = pr.tone.icon(), toneInk = pr.tone.ink().current)
+    Pill(
+        text = "#${pr.number}",
+        modifier = modifier.clearAndSetSemantics { contentDescription = "Pull request ${pr.number}, ${pr.tone.label}" },
+        tone = pr.tone.token().current,
+        icon = pr.tone.icon(),
+        toneInk = pr.tone.ink().current,
+    )
 }
 
 /** Commits pushed without a pull request yet. */

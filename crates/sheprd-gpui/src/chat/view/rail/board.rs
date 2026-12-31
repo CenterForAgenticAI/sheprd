@@ -62,6 +62,7 @@ impl<'a, 'b> Groups<'a, 'b> {
                 }
                 Standing::Unknown => groups.unknown.push(member),
                 Standing::Working => groups.working.push(member),
+                // As `Standing::is_over` says.
                 Standing::Done | Standing::Merged => groups.over.push(member),
             }
         }
@@ -84,7 +85,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let open = team
             .iter()
-            .filter(|member| member.standing != Standing::Merged)
+            .filter(|member| !member.standing.is_over())
             .count();
         let ink = if team
             .first()
@@ -100,11 +101,14 @@ impl SheprdWindow {
             self.rail_tab_chip("chat-rail-tab-board", front, cx)
                 .child(fl!("chat-board-title"))
                 .when(open > 0, |chip| {
-                    chip.child(super::chat_rail_badge(
-                        open.to_string(),
-                        rgb(ink),
-                        self.chat_small_text() * 0.9,
-                    ))
+                    chip.child(
+                        super::chat_rail_badge(
+                            open.to_string(),
+                            rgb(ink),
+                            self.chat_small_text() * 0.9,
+                        )
+                        .debug_selector(move || format!("chat-board-open-{open}")),
+                    )
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
@@ -188,9 +192,10 @@ impl SheprdWindow {
         let done = theme.ink(theme.palette[2]);
         // What is over fills the bar from its start.
         let bar = team.iter().rev().map(|member| {
-            let ink = match member.standing {
-                Standing::Done | Standing::Merged => done,
-                standing => color(standing, theme, indicators),
+            let ink = if member.standing.is_over() {
+                done
+            } else {
+                color(member.standing, theme, indicators)
             };
             div().flex_1().h_full().rounded(px(BAR / 2.)).bg(rgb(ink))
         });
@@ -290,7 +295,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .justify_center();
-        if let Some(live) = self.chat_standing_mark(member.standing, cx) {
+        if let Some(live) = self.chat_standing_mark(member, cx) {
             return slot.child(live.debug_selector(move || format!("chat-board-live-{pane}")));
         }
         if member.standing == Standing::Unknown {
@@ -304,11 +309,14 @@ impl SheprdWindow {
         slot.child(svg().path(path).size(px(12.)).text_color(rgb(ink)))
     }
 
-    /// How long `member`'s turn runs, or how long ago it ended, as the
-    /// sidebar says it.
-    fn board_time(member: &Member<'_>) -> Option<String> {
-        if !member.chat.session.live() {
+    /// How long `member`'s turn runs, what it left running, or how long ago
+    /// it ended, as the sidebar says it.
+    pub(in crate::chat) fn board_time(member: &Member<'_>) -> Option<String> {
+        if !member.live {
             return None;
+        }
+        if member.running > 0 {
+            return Some(fl!("sidebar-word-running", count = member.running));
         }
         let transcript = member.chat.session.transcript();
         let now = crate::chat::now_ms();
@@ -333,7 +341,7 @@ impl SheprdWindow {
         let ink = color(member.standing, theme, self.chat_indicators(cx));
         let selector = format!("chat-board-card-{}", member.chat.target.pane_id);
         let asks = member.standing == Standing::Asks;
-        let over = matches!(member.standing, Standing::Done | Standing::Merged);
+        let over = member.standing.is_over();
         // The section or the mark says it for the others.
         let word = match member.standing {
             Standing::SignIn | Standing::Unknown => !detailed,
@@ -416,12 +424,26 @@ impl SheprdWindow {
                         text.child(self.chat_member_says(member, &look))
                     })
                     .when(detailed && member.standing != Standing::Working, |text| {
-                        text.child(self.chat_member_buttons(member, "board", cx))
+                        text.child(
+                            // A press beside a button was meant for one.
+                            div()
+                                .debug_selector({
+                                    let pane = member.chat.target.pane_id.clone();
+                                    move || format!("chat-board-buttons-{pane}")
+                                })
+                                .block_mouse_except_scroll()
+                                .child(self.chat_member_buttons(member, "board", cx)),
+                        )
                     }),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
+                // The second half of a double click on a button that is gone,
+                // or on the row, which the first half opened.
+                if event.click_count() > 1 {
+                    return;
+                }
                 this.open_space_origin(&origin, window, cx);
             }))
     }

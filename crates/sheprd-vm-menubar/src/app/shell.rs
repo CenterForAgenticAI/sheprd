@@ -3,12 +3,13 @@
 
 use super::{
     ExitExpanded,
-    machine_page::LiveScreen,
+    live_screen::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
     sheets::Sheet,
     theme::Palette,
-    widgets::{Weight, button, icon, icon_button, state_dot},
+    toast::Toast,
+    widgets::{Weight, WindowButtons, button, icon, icon_button, state_dot},
     windows,
 };
 use chrono::Local;
@@ -20,15 +21,15 @@ use sheprd_machine_broker_client::protocol::History;
 use sheprd_vm_menubar::{
     clock::{Clock, now_ms},
     controller::{MenuController, Ticket},
-    model::{BrokerSnapshot, MenuAction, install},
+    model::{BrokerSnapshot, CAN_SUSPEND, MenuAction, install},
     overview::{self, Driving, MachineView, timeline::GroupBy},
+    updates::Status,
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How often the window looks for what the worker published.
@@ -37,11 +38,6 @@ const TICK: Duration = Duration::from_millis(150);
 const NOW_STEP_MS: u64 = 5_000;
 /// What a change of settings is pending as.
 const SETTINGS: &str = "settings/";
-const TOAST: Duration = Duration::from_secs(4);
-/// A capture toast offers a Finder button, so it stays a little longer.
-const CAPTURE_TOAST: Duration = Duration::from_secs(6);
-/// A failure takes longer to read.
-const FAILED_TOAST: Duration = Duration::from_secs(9);
 
 /// How the open running machine's screen fills the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,6 +59,7 @@ pub(crate) enum Page {
     /// A window of its own.
     Settings(Pane),
     /// The panel under the menu bar item.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Panel,
 }
 
@@ -86,15 +83,8 @@ pub(crate) struct Pending {
 /// A live screen's status line and size.
 type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 
-struct Toast {
-    text: SharedString,
-    failed: bool,
-    reveal: Option<PathBuf>,
-    until: Instant,
-}
-
 pub(crate) struct AppView {
-    controller: Option<Rc<MenuController>>,
+    pub(super) controller: Option<Rc<MenuController>>,
     pub(crate) data: Data,
     pub(crate) clock: Clock<Local>,
     pub(crate) page: Page,
@@ -117,7 +107,9 @@ pub(crate) struct AppView {
     live_shown: Option<LiveShown>,
     /// By machine, or empty for actions about all of them.
     pending: HashMap<String, Pending>,
-    toast: Option<Toast>,
+    pub(super) toast: Option<Toast>,
+    /// What the updater is doing.
+    pub(crate) update: Status,
     /// What is open over the page.
     pub(crate) sheet: Option<Sheet>,
     /// Holds the keyboard while a sheet has no field of its own.
@@ -197,6 +189,7 @@ impl AppView {
             live_shown: None,
             pending: HashMap::new(),
             toast: None,
+            update: Status::Bundled,
             sheet: None,
             sheet_focus: cx.focus_handle(),
             asked: HashSet::new(),
@@ -224,6 +217,7 @@ impl AppView {
             self.data.snapshot = snapshot;
             cx.notify();
         }
+        self.follow_update(cx);
         let history = controller.history();
         let same = match (&history, &self.data.history) {
             (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,
@@ -264,19 +258,10 @@ impl AppView {
         {
             self.say(said.text, said.failed, cx);
         }
-        if controller.is_finishing() && !self.told_quitting {
-            self.told_quitting = true;
-            self.say(
-                "Finishing work on your machines before quitting. Quit again to leave now.",
-                false,
-                cx,
-            );
+        if controller.is_finishing() {
+            self.tell_quitting(cx);
         }
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|toast| toast.until <= Instant::now())
-        {
+        if self.toast.as_ref().is_some_and(Toast::is_over) {
             self.toast = None;
             cx.notify();
         }
@@ -305,7 +290,7 @@ impl AppView {
         let shown: Vec<String> = overview::machines(&self.data.snapshot)
             .into_iter()
             .filter(|machine| {
-                matches!(self.page, Page::Overview | Page::Panel) && machine.is_running()
+                matches!(self.page, Page::Overview | Page::Panel) && machine.has_live_screen()
             })
             .map(|machine| machine.name)
             .collect();
@@ -323,7 +308,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let wanted = match &self.page {
-            Page::Machine(name) => self.machine(name).filter(MachineView::is_running),
+            Page::Machine(name) => self.machine(name).filter(MachineView::has_live_screen),
             _ => None,
         };
         let current = match (&self.live, &wanted) {
@@ -393,35 +378,20 @@ impl AppView {
         cx.notify();
     }
 
-    pub(crate) fn say(
-        &mut self,
-        text: impl Into<SharedString>,
-        failed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let lasts = if failed { FAILED_TOAST } else { TOAST };
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed,
-            reveal: None,
-            until: Instant::now() + lasts,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn say_capture(
-        &mut self,
-        text: impl Into<SharedString>,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed: false,
-            reveal: Some(path),
-            until: Instant::now() + CAPTURE_TOAST,
-        });
-        cx.notify();
+    /// Says once what quitting waits for.
+    pub(crate) fn tell_quitting(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.told_quitting, true) {
+            return;
+        }
+        self.say(
+            if self.data.snapshot.machines_end_with_app {
+                "Shutting down your machines before quitting. Quit again to cut their power."
+            } else {
+                "Finishing work on your machines before quitting. Quit again to leave now."
+            },
+            false,
+            cx,
+        );
     }
 
     /// Shows `page`. The panel has none of its own: the main window opens.
@@ -449,6 +419,19 @@ impl AppView {
         if let Some(pending) = self.pending(&machine.name) {
             return Some(
                 button(id, None, pending.label, Weight::Plain, false, colors).into_any_element(),
+            );
+        }
+        if machine.sandbox && machine.is_running() {
+            if matches!(self.page, Page::Machine(_)) {
+                return None;
+            }
+            let page = Page::Machine(machine.name.clone());
+            return Some(
+                button(id, None, "Manage", Weight::Plain, true, colors)
+                    .on_click(
+                        cx.listener(move |view, _: &ClickEvent, _, cx| view.open(page.clone(), cx)),
+                    )
+                    .into_any_element(),
             );
         }
         let primary = machine.primary()?;
@@ -539,6 +522,19 @@ impl AppView {
                             .child(icon("icons/plus.svg", colors.sub))
                             .child("New machine"),
                     )
+                    .child(
+                        self.row("nav-sandbox", false, colors)
+                            .text_color(colors.sub)
+                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                                view.ask_new_machine(
+                                    Some(super::sheets::Source::Sandbox),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .child(icon("icons/terminal.svg", colors.sub))
+                            .child("New sandbox"),
+                    )
                     .child(heading("Manage"))
                     .children(
                         [
@@ -559,6 +555,7 @@ impl AppView {
                         }),
                     ),
             )
+            .children(self.update_line(colors, cx))
             .child(
                 div()
                     .flex()
@@ -616,6 +613,7 @@ impl AppView {
                 Some(share) => format!("Downloading, {:.0}%", share * 100.),
                 None => "Installing…".to_owned(),
             };
+            coming.retain(|(name, _)| *name != install.machine);
             coming.push((install.machine.clone(), label));
         }
         coming.sort();
@@ -677,6 +675,14 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let place = machine.who.as_ref().and_then(|who| who.place_label());
+        let place = if machine.sandbox {
+            Some(place.map_or_else(
+                || "Sandbox".to_owned(),
+                |place| format!("Sandbox · {place}"),
+            ))
+        } else {
+            place
+        };
         let mark = machine.who.as_ref().map(|who| {
             let path = if who.kind == Driving::NeedsYou {
                 "icons/hand.svg"
@@ -691,7 +697,12 @@ impl AppView {
             colors,
             cx,
         )
-        .aria_label(format!("{}, {}", machine.name, machine.who_label()))
+        .aria_label(format!(
+            "{}, {}, {}",
+            machine.name,
+            machine.system,
+            machine.who_label()
+        ))
         .child(state_dot(machine, colors))
         .child(
             div()
@@ -797,6 +808,7 @@ impl AppView {
                     .collect::<Vec<_>>()
             }))
             .children(buttons)
+            .child(WindowButtons(*colors))
     }
 
     fn new_button(&self, colors: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -843,6 +855,28 @@ impl AppView {
             return Vec::new();
         }
         let name = machine.name.clone();
+        if machine.sandbox {
+            return vec![
+                button(
+                    "shut-down",
+                    Some("icons/stop.svg"),
+                    "Shut down",
+                    Weight::Plain,
+                    true,
+                    colors,
+                )
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.act(
+                        MenuAction::StopVm {
+                            name: name.clone(),
+                            force: false,
+                        },
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            ];
+        }
         [
             (
                 "suspend",
@@ -858,6 +892,7 @@ impl AppView {
             ),
         ]
         .into_iter()
+        .filter(|(.., action)| CAN_SUSPEND || !matches!(action, MenuAction::SuspendVm(_)))
         .map(|(id, path, label, action)| {
             icon_button(id, path, label, Weight::Plain, colors)
                 .on_click(
@@ -866,67 +901,6 @@ impl AppView {
                 .into_any_element()
         })
         .collect()
-    }
-
-    fn toast(&self, colors: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let toast = self.toast.as_ref()?;
-        let reveal = toast.reveal.clone();
-        Some(
-            div()
-                .absolute()
-                .bottom(px(20.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("toast")
-                        .role(Role::Status)
-                        .aria_label(toast.text.clone())
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .max_w(px(640.))
-                        .px(px(14.))
-                        .py(px(9.))
-                        .rounded(px(8.))
-                        .shadow_lg()
-                        .bg(if toast.failed {
-                            colors.danger
-                        } else {
-                            colors.ink
-                        })
-                        .text_color(colors.window)
-                        .cursor_pointer()
-                        .child(toast.text.clone())
-                        .children(reveal.map(|path| {
-                            div()
-                                .id("toast-reveal")
-                                .role(Role::Button)
-                                .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(5.))
-                                .bg(colors.window.opacity(0.16))
-                                .hover(|style| style.bg(colors.window.opacity(0.26)))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .whitespace_nowrap()
-                                .child("Show in Finder")
-                                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.reveal_path(&path);
-                                    view.toast = None;
-                                    cx.notify();
-                                }))
-                        }))
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toast = None;
-                            cx.notify();
-                        })),
-                ),
-        )
     }
 }
 
@@ -940,7 +914,9 @@ pub(crate) fn title_strip(id: &'static str) -> Stateful<Div> {
         .gap(px(10.))
         .h(px(50.))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
+            if event.click_count == 2 && !cfg!(target_os = "macos") {
+                window.zoom_window();
+            } else if event.click_count == 2 {
                 window.titlebar_double_click();
             } else {
                 window.start_window_move();

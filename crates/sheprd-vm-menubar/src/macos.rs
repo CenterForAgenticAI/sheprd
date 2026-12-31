@@ -45,9 +45,13 @@ pub struct Anchor {
 /// the request on.
 pub type Pressed = Box<dyn Fn(Option<Anchor>)>;
 
+/// Told that the app exits right after, once.
+pub type Leaving = Box<dyn FnOnce()>;
+
 struct DelegateState {
     controller: Rc<MenuController>,
     pressed: Pressed,
+    leaving: Option<Leaving>,
     status_item: Option<Retained<NSStatusItem>>,
     timer: Option<Retained<NSTimer>>,
     last_title: String,
@@ -84,10 +88,12 @@ impl StatusBarDelegate {
         mtm: MainThreadMarker,
         controller: Rc<MenuController>,
         pressed: Pressed,
+        leaving: Leaving,
     ) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(RefCell::new(DelegateState {
             controller,
             pressed,
+            leaving: Some(leaving),
             status_item: None,
             timer: None,
             last_title: String::new(),
@@ -213,6 +219,10 @@ impl StatusBarDelegate {
             QUIT_CLEANUP_CAP
         };
         if controller.is_finished() || started.elapsed() >= cap {
+            let leaving = self.ivars().borrow_mut().leaving.take();
+            if let Some(leaving) = leaving {
+                leaving();
+            }
             NSApplication::sharedApplication(mtm).terminate(None);
         }
     }
@@ -240,9 +250,13 @@ pub struct StatusBar(Retained<StatusBarDelegate>);
 
 impl StatusBar {
     /// Adds the item to the running app. `None` off the main thread.
-    pub fn install(controller: Rc<MenuController>, pressed: Pressed) -> Option<Self> {
+    pub fn install(
+        controller: Rc<MenuController>,
+        pressed: Pressed,
+        leaving: Leaving,
+    ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
-        let delegate = StatusBarDelegate::new(mtm, controller, pressed);
+        let delegate = StatusBarDelegate::new(mtm, controller, pressed, leaving);
         delegate.setup_status_item();
         Some(Self(delegate))
     }

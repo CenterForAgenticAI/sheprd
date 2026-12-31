@@ -923,12 +923,11 @@ last uses its own domain.
 - `sheprd remote status --json` reports each relay: listening with its
   round trip (`rtt_ms`), or the last error; Settings shows the round trip
   beside each relay, so a user can see which is nearest.
-- **Asked when pairing, idle until needed:** while `[remote] relays` is
-  unset, the pairing dialog asks whether to enable Sheprd's public relays
-  and saves the answer (`docs/public-relays-plan.md`). The daemon keeps
-  every configured or shared relay standing by (`standby`) and connects
-  only while a paired
-  device or fleet computer gave its relay keys or a pairing dial is open,
+- **Pairing defaults.** Starting pairing from the desktop enables remote
+  control and saves Sheprd's public relays if `[remote] relays` is unset.
+  A command still requires a decision (`docs/public-relays-plan.md`).
+  The daemon keeps every configured or shared relay standing by (`standby`)
+  and connects only while a paired device or fleet computer gave its relay keys or a pairing dial is open,
   checking again when keys, revocations, or the pairing dial change.
   Desktop claims retry an `offline` pairing dial for 5 seconds, which
   covers the listener connecting once the dial opens.
@@ -1157,9 +1156,11 @@ Sheprd A ─ssh─▶ sheprd-remote-control relay-connect ──QUIC──▶ re
                 └──────────── tunnel (IK + ML-KEM-768), then SSH inside ────────────┘
 ```
 
-1. **B** opens Remote control > Pair device (or `sheprd remote pair`). Its
-   Bluetooth helper advertises as it does for phones.
-2. **A** opens Add Device > Nearby Sheprd. Its helper scans as a central
+1. **B** clicks the phone icon and chooses Pair device if a menu opens.
+   The dialog displays the name its Bluetooth helper advertises. On a fresh
+   install, that gesture enables remote control and the public relays.
+2. **A** clicks the computer icon (or runs `sheprd run pair_computer`) to
+   open Add Device > Nearby Sheprd directly. Its helper scans as a central
    (`macos/sheprd-nearby/Central.swift` on macOS; on Linux and Windows
    `crates/sheprd-nearby`'s `central`, over BlueZ's `Adapter1`, `Device1`,
    and `GattCharacteristic1`, or WinRT's `BluetoothLEAdvertisementWatcher`

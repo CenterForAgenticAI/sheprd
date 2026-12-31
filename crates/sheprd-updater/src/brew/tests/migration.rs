@@ -17,7 +17,7 @@ fn future_artifact_receipt_keeps_legacy_cask_ownership_and_relaunch_path() -> an
         root.path().into(),
         [prefix],
     )
-    .ok_or(Error::NotHerdrBundle)?;
+    .ok_or(Error::NotAppBundle(crate::Product::Sheprd))?;
     assert_eq!(found.bundle, bundle);
     runnable(&found.bundle)?;
     assert!(

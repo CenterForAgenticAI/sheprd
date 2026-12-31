@@ -17,6 +17,8 @@ on:
       - 'crates/sheprd-remote-control/src/native/**'
       # The fleet log the app links, built from Rust.
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-share-viewer/src/diagram.rs'
+      - 'crates/sheprd-share-viewer/src/diagram/**'
       - 'crates/sheprd-traces/src/**/card*'
       - 'crates/sheprd-traces/src/**/card/**'
       - 'assets/card-fonts/**'
@@ -44,6 +46,8 @@ on:
       - 'crates/sheprd-remote-control/src/native/**'
       # The fleet log the app links, built from Rust.
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-share-viewer/src/diagram.rs'
+      - 'crates/sheprd-share-viewer/src/diagram/**'
       - 'crates/sheprd-traces/src/**/card*'
       - 'crates/sheprd-traces/src/**/card/**'
       - 'assets/card-fonts/**'

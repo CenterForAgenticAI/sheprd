@@ -18,6 +18,7 @@ extension TermMetalView {
     }
 
     @objc func blinkAllowedChanged() {
+        if isAway { resetTiming() }
         let still = UIAccessibility.isReduceMotionEnabled || AccessibilitySettings.prefersNonBlinkingTextInsertionIndicator
         step(blink.allow(!still && !isAway))
         // What changed while away was not drawn.

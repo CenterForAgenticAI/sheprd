@@ -62,6 +62,9 @@ impl Offer {
 pub(super) struct Shown {
     pub(super) label: String,
     pub(super) custom: bool,
+    /// Whether the core's shared document says an agent gave the name, as
+    /// when the remote control daemon took a title with no window open.
+    titled: bool,
     /// Whether it is a linked worktree's; `None` until Git answered.
     linked: Option<bool>,
 }
@@ -82,7 +85,7 @@ impl AutoRenameClaims {
         if !shown.custom || generated_workspace(&shown.label) || is(&self.from_prompt) {
             return Space::Unnamed;
         }
-        if is(&self.titled) {
+        if shown.titled || is(&self.titled) {
             return Space::Titled {
                 title: shown.label.clone(),
             };
@@ -326,7 +329,8 @@ impl SheprdWindow {
         Some(space)
     }
 
-    /// Remembers that an agent gave the space `key` the name `label`.
+    /// Remembers that an agent gave the Herdr 1 space `key` the name
+    /// `label`. For one the app keeps, its record says so (`titled`).
     pub(super) fn note_agent_name(&self, key: &SpaceKey, label: String, cx: &mut App) {
         if let Some(space) = self.known_space(key, &label) {
             KnownNames::record(List::Titled, space, cx);
@@ -442,7 +446,20 @@ impl SheprdWindow {
         {
             return;
         }
-        if saved {
+        if saved
+            && let SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } = key
+        {
+            // Remembered before the shared document said who gave a name:
+            // moved there, once. From then on only the document tells, as
+            // the person may take the name for theirs from elsewhere.
+            Store::update(cx, |store| {
+                store.title_kept(scope, workspace_id, &shown.label)
+            });
+            self.forget_agent_name(key, cx);
+        } else if saved {
             claims.titled.insert(key.clone(), shown.label.clone());
         } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
             claims.from_prompt.insert(key.clone(), shown.label.clone());
@@ -464,6 +481,7 @@ impl SheprdWindow {
                 Some(Shown {
                     label: kept.label.clone(),
                     custom: kept.custom,
+                    titled: kept.titled,
                     linked: self.core_terminals.linked_worktree(scope, cwd),
                 })
             }
@@ -491,6 +509,7 @@ impl SheprdWindow {
                 Some(Shown {
                     label: workspace.label.clone(),
                     custom: workspace.custom_label,
+                    titled: false,
                     linked: Some(
                         workspace
                             .worktree

@@ -141,6 +141,8 @@ fn opting_out_keeps_the_last_agent_and_preserves_usage_readings(cx: &mut TestApp
         view.chats.last_started = Some(Agent::Pi);
         let fallback = view.suggested_chat_agent(&[Agent::Codex, Agent::Claude], now);
         assert_eq!(fallback.unwrap().chosen, Agent::Codex);
+        let restored = view.suggested_chat_agent(&[Agent::Claude, Agent::Pi], now);
+        assert_eq!(restored.unwrap().chosen, Agent::Pi);
         view.chats.last_started = Some(Agent::Codex);
     });
     draw(cx);

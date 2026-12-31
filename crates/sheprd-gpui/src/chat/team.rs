@@ -9,8 +9,8 @@ use std::{
 
 use gpui::App;
 use sheprd_chat_protocol::{
-    EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Status, ToolStatus,
-    Transcript,
+    EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Standing as Turn, Status,
+    ToolStatus, Transcript,
     proof::{Proof, Verdict},
 };
 use sheprd_client::protocol::AgentStatus;
@@ -56,7 +56,6 @@ pub(crate) enum Standing {
 impl Standing {
     /// Where it stands whatever its checks say, or `None` when they decide.
     fn unchecked(transcript: &Transcript, merged: bool) -> Option<Self> {
-        use sheprd_chat_protocol::Standing as Turn;
         match transcript.standing() {
             Turn::Asking => Some(Self::Asks),
             Turn::SignIn => Some(Self::SignIn),
@@ -70,14 +69,31 @@ impl Standing {
         }
     }
 
-    /// The daemon knows the turn, but not its permissions, edits or checks.
-    fn reported(status: Option<AgentStatus>) -> Self {
-        match status {
-            Some(AgentStatus::Blocked) => Self::Asks,
-            Some(AgentStatus::Working) => Self::Working,
-            Some(AgentStatus::Idle | AgentStatus::Done) => Self::Done,
-            Some(AgentStatus::Unknown) | None => Self::Unknown,
+    /// A detached transcript can disambiguate failures, but only the
+    /// daemon can confirm whether the worker is still busy or blocked.
+    fn reported(status: AgentStatus, transcript: &Transcript, merged: bool) -> Self {
+        match (status, &transcript.status) {
+            (AgentStatus::Working, _) => Self::Working,
+            (AgentStatus::Unknown, _) => Self::Unknown,
+            // The daemon reports a failed agent as blocked, an exited one as idle.
+            (AgentStatus::Blocked, _) if !merged && transcript.standing() == Turn::Failed => {
+                Self::Failed
+            }
+            (AgentStatus::Blocked, _) => Self::Asks,
+            (AgentStatus::Done | AgentStatus::Idle, _) if merged => Self::Merged,
+            (
+                AgentStatus::Idle,
+                Status::Exited {
+                    restarts: false, ..
+                },
+            ) => Self::Failed,
+            (AgentStatus::Done | AgentStatus::Idle, _) => Self::Done,
         }
+    }
+
+    /// Whether nothing is left to do: the Board folds these away.
+    pub(crate) fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Merged)
     }
 
     fn checked(verdict: Verdict) -> Self {
@@ -108,6 +124,8 @@ pub(crate) struct Member<'a> {
     pub(crate) chat: &'a ChatPane,
     /// What it runs now, while it works.
     pub(crate) doing: Option<String>,
+    /// Whether its transcript is up to date, so the times in it count.
+    pub(crate) live: bool,
     /// Whether `pull` is its own checkout's, the only one its checks speak
     /// for, rather than the last one it worked on.
     pub(crate) own_pull: bool,
@@ -115,6 +133,8 @@ pub(crate) struct Member<'a> {
     pub(crate) proof: Proof,
     pub(crate) pull: Option<PullRequest>,
     pub(crate) request: Option<Request>,
+    /// How much it left running past its turn, unless it failed or asks.
+    pub(crate) running: usize,
     pub(crate) standing: Standing,
     pub(crate) title: String,
 }
@@ -228,6 +248,16 @@ fn doing(transcript: &Transcript) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// The first thing the agent left running past its turn.
+fn left_running(transcript: &Transcript) -> Option<String> {
+    let activity = transcript
+        .activities
+        .iter()
+        .find(|activity| activity.is_running())?;
+    let text = safe_text(&activity.label, DOING);
+    (!text.trim().is_empty()).then_some(text)
+}
+
 impl SheprdWindow {
     /// The chats `chat` started, most urgent first and merged ones last.
     pub(in crate::chat) fn chat_team(&self, chat: &ChatPane, cx: &App) -> Vec<Member<'_>> {
@@ -258,45 +288,64 @@ impl SheprdWindow {
         let title = task(transcript)
             .or_else(|| self.creator_title(chat, cx))
             .unwrap_or_else(|| safe_text(chat.session.agent(), 24));
-        // Resting panes retain their identity and last transcript for replay.
-        // Never offer actions or describe a running command from that snapshot.
-        if !chat.session.live() {
-            return Member {
-                chat,
-                doing: None,
-                own_pull: false,
-                proof: Proof::default(),
-                pull: None,
-                request: None,
-                standing: Standing::reported(self.reported_worker_status(chat)),
-                title,
-            };
-        }
+        let live = chat.attached();
         let own = self.chat_own_pull_request(chat);
         let own_pull = own.is_some();
-        let pull = own.or_else(|| worked_on(transcript).cloned());
-        let merged = pull
-            .as_ref()
-            .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let unchecked = Standing::unchecked(transcript, merged);
+        // A detached chat can still have a PR confirmed by the host. Don't
+        // take actions, checks or a previous PR from its cached transcript.
+        let pull = if live {
+            own.or_else(|| worked_on(transcript).cloned())
+        } else {
+            own
+        };
+        let unchecked = if live {
+            let merged = pull
+                .as_ref()
+                .is_some_and(|pull| self.chat_pull_merged(chat, pull));
+            Standing::unchecked(transcript, merged)
+        } else {
+            let status = self
+                .reported_worker_status(chat)
+                .unwrap_or(AgentStatus::Unknown);
+            let merged = pull
+                .as_ref()
+                .and_then(|pull| self.rail_pull_request(&pull.url))
+                .is_some_and(|known| known.tone() == Tone::Merged);
+            Some(Standing::reported(status, transcript, merged))
+        };
         // Reading the checks of a long chat takes longer than a frame, and one
         // that works changes with every word: they are read once they count.
         let proof = match unchecked {
-            None | Some(Standing::Failed) => chat.proof(),
-            Some(_) => Proof::default(),
+            None | Some(Standing::Failed) if live => chat.proof(),
+            _ => Proof::default(),
         };
-        let standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
+        let mut standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
+        let mut running = 0;
+        let rests = matches!(standing, Standing::Ready | Standing::NotReady);
+        if live && (rests || standing.is_over()) {
+            running = transcript.still_running();
+            // One to merge or send back stays with its buttons: that work
+            // may be a server that never ends.
+            if running > 0 && standing.is_over() {
+                standing = Standing::Working;
+            }
+        }
+        let doing = match standing {
+            Standing::Working if running > 0 => left_running(transcript),
+            Standing::Working if live => doing(transcript),
+            _ => None,
+        };
         Member {
             chat,
-            doing: (standing == Standing::Working)
-                .then(|| doing(transcript))
-                .flatten(),
+            doing,
+            live,
             own_pull,
             proof,
             pull,
-            request: (standing == Standing::Asks)
+            request: (live && standing == Standing::Asks)
                 .then(|| Request::of(chat))
                 .flatten(),
+            running,
             standing,
             title,
         }

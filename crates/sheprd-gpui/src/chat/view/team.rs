@@ -19,7 +19,7 @@ use crate::{
     i18n::{Localize, fl},
     motion,
     pull_request::{Tone, tone_color},
-    sidebar::{Indicators, status_indicator},
+    sidebar::{ChatMark, Indicators, status_indicator},
     window::Flash,
 };
 use gpui::{prelude::*, *};
@@ -157,6 +157,11 @@ impl SheprdWindow {
     /// The sidebar's mark for `status`, in the set the person chose, centered
     /// in a square of [`Self::chat_status_size`].
     pub(super) fn chat_status_mark(&self, status: AgentStatus, cx: &App) -> Div {
+        self.chat_status_mark_as(status, None, cx)
+    }
+
+    /// [`Self::chat_status_mark`], with `mark` in place of the status's own.
+    fn chat_status_mark_as(&self, status: AgentStatus, mark: Option<ChatMark>, cx: &App) -> Div {
         let font = self.chat_mark_font();
         div()
             .flex_none()
@@ -164,7 +169,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .justify_center()
-            .child(status_indicator(status, &font, self.chat_indicators(cx)).mt_0())
+            .child(status_indicator(status, &font, self.chat_indicators(cx).marked(mark)).mt_0())
     }
 
     pub(super) fn chat_status_size(&self, cx: &App) -> f32 {
@@ -179,9 +184,10 @@ impl SheprdWindow {
         }
     }
 
-    /// The moving mark of a chat at `standing`, or `None` when it rests.
-    pub(super) fn chat_standing_mark(&self, standing: Standing, cx: &App) -> Option<Div> {
-        live_status(standing).map(|status| self.chat_status_mark(status, cx))
+    /// The sidebar's mark for `member`, or `None` when it rests.
+    pub(super) fn chat_standing_mark(&self, member: &Member<'_>, cx: &App) -> Option<Div> {
+        let mark = (member.running > 0).then_some(ChatMark::Background);
+        live_status(member.standing).map(|status| self.chat_status_mark_as(status, mark, cx))
     }
 
     /// The strip, unless the Board is in front beside it, saying the same.
@@ -368,7 +374,7 @@ impl SheprdWindow {
                     .flex()
                     .justify_center()
                     .child(
-                        self.chat_standing_mark(member.standing, cx)
+                        self.chat_standing_mark(member, cx)
                             .unwrap_or_else(|| div().size(px(7.)).rounded_full().bg(rgb(ink))),
                     ),
             )
@@ -400,7 +406,7 @@ impl SheprdWindow {
             .flex_wrap()
             .gap_x(px(6.))
             .text_color(rgb(theme.subtext()));
-        if !member.chat.session.live() {
+        if !member.live {
             return line.child(member.standing.word());
         }
         if let Some(request) = &member.request {

@@ -27,6 +27,7 @@ class BuildMacosTests(unittest.TestCase):
             shutil.copyfile(SCRIPTS / name, scripts / name)
         # The Swift helper's build needs swiftc; a stand-in records the call.
         (scripts / "build-nearby.sh").write_text('set -eu\n[[ ! -e sourced && $# == 1 ]]\nprintf "nearby %s\\n" "$1" >> calls\n')
+        (scripts / "build-host-sharing.sh").write_text('set -eu\n[[ ! -e sourced && $# == 1 ]]\nprintf "sharing %s\\n" "$1" >> calls\n')
         shutil.copyfile(SCRIPTS.parent / "update-manifest.py", scripts.parent / "update-manifest.py")
         (scripts / "package-macos.sh").write_text(
             'set -eu\n[[ ! -e sourced && $# == 5 && -s $5 ]]\n'
@@ -131,12 +132,14 @@ class BuildMacosTests(unittest.TestCase):
         calls = (self.root / "calls").read_text().splitlines()
         # Each target's Rust build, then its Swift Bluetooth helper, then its
         # herdr-core, fetched right after that target's build.
-        self.assertEqual(calls[-8:], [
+        self.assertEqual(calls[-10:], [
             "build --locked --release --target-dir target -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target aarch64-apple-darwin",
             "nearby aarch64-apple-darwin",
+            "sharing aarch64-apple-darwin",
             "fetch aarch64-apple-darwin target/aarch64-apple-darwin/release",
             "build --locked --release --target-dir target -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-vm -p sheprd-machine-broker -p sheprd-vm-menubar --target x86_64-apple-darwin",
             "nearby x86_64-apple-darwin",
+            "sharing x86_64-apple-darwin",
             "fetch x86_64-apple-darwin target/x86_64-apple-darwin/release",
             "package", "sign",
         ])

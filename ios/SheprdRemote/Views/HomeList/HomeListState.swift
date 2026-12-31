@@ -77,14 +77,15 @@ struct HomeListState {
     }
 
     /// The rows drawn without a separator under them: the last of each
-    /// section, and those a card follows, as the card draws its own edge.
+    /// section, connected worker lines, and those followed by a question card.
     var unseparated: Set<String> {
         var ids = Set<String>()
         for section in sections {
             for (index, id) in section.rows.enumerated() {
                 let next = index + 1 < section.rows.count ? section.rows[index + 1] : nil
-                // A line under its caller is joined to it instead.
-                if next.map({ contents[$0]?.card != nil || contents[$0]?.face.nested != nil }) ?? true { ids.insert(id) }
+                if (next.map { contents[$0]?.card != nil } ?? true) || contents[id]?.face.nested?.joinedBelow == true {
+                    ids.insert(id)
+                }
             }
         }
         return ids

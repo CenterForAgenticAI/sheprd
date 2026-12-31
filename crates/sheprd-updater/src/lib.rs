@@ -9,13 +9,16 @@
 mod authorize;
 mod channel;
 mod error;
+mod product;
 mod progress;
 mod quota;
 mod reason;
+mod schedule;
 pub use authorize::Credential;
 pub use channel::UpdateChannel;
 pub use error::{Error, Result};
 pub use error::{quota_exhausted, rate_limit_reset, retry_hint};
+pub use product::{Placement, Product};
 pub use progress::Progress;
 pub use quota::{AnonymousQuota, anonymous_quota};
 pub use reason::{Disabled, Failure};
@@ -46,7 +49,7 @@ use windows as install;
 pub use release::{
     AGENT_TARGETS, Change, ChangeKind, HOST_TARGETS, RELEASES_PAGE, ReleaseChanges,
     download_host_agent, download_host_build, download_host_chat, is_newer, is_release,
-    release_changes, release_page,
+    note_changes, release_changes, release_page, release_page_of,
 };
 
 use std::{
@@ -58,7 +61,6 @@ use std::{
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
-    time::{Duration, Instant},
 };
 
 /// The macOS bundle identifier, also the Windows AppUserModelID. The Homebrew
@@ -73,8 +75,6 @@ pub const APP_VERSION: &str = match option_env!("HERDR_RELEASE_VERSION") {
     Some(version) => version,
     None => "dev",
 };
-
-const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The sample release body the QA preview shows, so the notes section can be
 /// reviewed without waiting for a real release. Grouped the way several skipped
@@ -195,7 +195,10 @@ impl Restart {
     }
 }
 
-fn installation_format(cancel: &AtomicBool) -> Result<release::Format> {
+fn installation_format(product: Product, cancel: &AtomicBool) -> Result<release::Format> {
+    if product == Product::Vm {
+        return Ok(release::Format::Vm);
+    }
     #[cfg(target_os = "linux")]
     {
         Ok(linux::detect(cancel)?.map_or(release::Format::Archive, |package| package.format))
@@ -213,6 +216,7 @@ fn installation_format(cancel: &AtomicBool) -> Result<release::Format> {
 }
 
 fn prepare(
+    product: Product,
     offer: &release::Offer,
     cancel: &AtomicBool,
     progress: impl FnMut(u64, u64),
@@ -221,10 +225,11 @@ fn prepare(
     if let Some(package) = linux::detect(cancel)? {
         return linux::prepare(package, offer, cancel, progress).map(Prepared::Package);
     }
-    install::prepare(offer, cancel, progress).map(Prepared::Standalone)
+    install::prepare(product, offer, cancel, progress).map(Prepared::Standalone)
 }
 
 pub struct Updater {
+    product: Product,
     state: State,
     commands: Option<SyncSender<Command>>,
     cancelled: Arc<AtomicBool>,
@@ -234,7 +239,9 @@ pub struct Updater {
     restart: Option<RestartGuard>,
     relaunched: bool,
     committed: bool,
-    next_check: Instant,
+    next_check: schedule::Schedule,
+    /// What the state is about.
+    last: Option<Operation>,
     auto_update: bool,
     channel: UpdateChannel,
     /// The channel of the last queued check, which produced any current offer.
@@ -247,6 +254,7 @@ pub struct Updater {
 impl Default for Updater {
     fn default() -> Self {
         Self {
+            product: Product::Sheprd,
             state: State::Disabled(Disabled::LocalBuild),
             commands: None,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -256,7 +264,8 @@ impl Default for Updater {
             restart: None,
             relaunched: false,
             committed: false,
-            next_check: Instant::now() + CHECK_INTERVAL,
+            next_check: schedule::Schedule::new(Product::Sheprd),
+            last: None,
             auto_update: false,
             channel: UpdateChannel::default(),
             checked: UpdateChannel::default(),
@@ -276,7 +285,19 @@ impl Updater {
     }
 
     pub fn start(channel: UpdateChannel) -> Self {
+        Self::start_for(Product::Sheprd, channel)
+    }
+
+    /// The updater of a standalone `Sheprd VM.app`. Its releases have no
+    /// channels.
+    pub fn start_vm() -> Self {
+        Self::start_for(Product::Vm, UpdateChannel::Stable)
+    }
+
+    fn start_for(product: Product, channel: UpdateChannel) -> Self {
         let mut updater = Self::default();
+        updater.product = product;
+        updater.next_check = schedule::Schedule::new(product);
         updater.channel = channel;
         if cfg!(feature = "mas") {
             updater.state = State::Disabled(Disabled::AppStore);
@@ -288,7 +309,7 @@ impl Updater {
         if release::parse_version(APP_VERSION).is_none() || key.is_empty() {
             return updater;
         }
-        if release::target().is_none() {
+        if release::target_for(product).is_none() {
             updater.state = State::Disabled(Disabled::Platform);
             return updater;
         }
@@ -305,8 +326,11 @@ impl Updater {
         let authorizer = updater.authorizer.clone();
         match thread::Builder::new()
             .name("herdr-updates".into())
-            .spawn(move || worker(receiver, mailbox, cancelled, stopped, authorizer, key))
-        {
+            .spawn(move || {
+                worker(
+                    product, receiver, mailbox, cancelled, stopped, authorizer, key,
+                )
+            }) {
             Ok(_) => {
                 updater.commands = Some(sender);
                 updater.state = State::Idle;
@@ -330,7 +354,7 @@ impl Updater {
         }
         self.channel = channel;
         if self.commands.is_some() {
-            self.next_check = Instant::now();
+            self.next_check.hurry();
         }
     }
 
@@ -384,7 +408,8 @@ impl Updater {
             Ok(()) => {
                 self.generation = generation;
                 self.state = state;
-                self.next_check = Instant::now() + CHECK_INTERVAL;
+                self.last = Some(operation);
+                self.next_check.restart();
                 if let Operation::Check(channel) = operation {
                     self.checked = channel;
                 }
@@ -501,7 +526,7 @@ impl Updater {
     pub fn poll(&mut self) -> bool {
         self.authorizer.expire();
         // Scheduling shares the UI-side generation/cancellation path with manual checks.
-        let scheduled = if self.commands.is_some() && Instant::now() >= self.next_check {
+        let scheduled = if self.commands.is_some() && self.next_check.due() {
             let before = self.state.clone();
             self.check();
             before != self.state
@@ -526,11 +551,41 @@ impl Updater {
                 State::Current => self.latest_version = Some(APP_VERSION.into()),
                 _ => (),
             }
+            if matches!(self.last, Some(Operation::Check(_))) {
+                match &self.state {
+                    State::Error(error) => self.next_check.failed(error),
+                    State::Checking => (),
+                    _ => self.next_check.succeeded(),
+                }
+            }
             self.restart = message.restart;
             self.relaunched |= message.relaunched;
         }
         let advanced = self.advance_auto();
         changed || scheduled || advanced
+    }
+
+    /// The new version waits only for this app to quit, which
+    /// [`Self::commit_restart`] must announce as the last thing before.
+    pub fn restart_ready(&self) -> bool {
+        self.restart.is_some()
+    }
+
+    /// Whether the error it shows is about looking for a release, not about
+    /// getting one or putting it in place.
+    pub fn check_failed(&self) -> bool {
+        matches!(self.state, State::Error(_)) && matches!(self.last, Some(Operation::Check(_)))
+    }
+
+    /// Opens this copy again once it has quit, for when
+    /// [`Self::commit_restart`] left nobody to open the new one.
+    pub fn reopen(&self) -> Result<()> {
+        install::reopen(self.product)
+    }
+
+    /// Whether canceling now would stop the operation under way.
+    pub fn can_cancel(&self) -> bool {
+        self.interruptible() && !self.committed
     }
 
     /// A failed commit is also App Updates' state, so the panel shows it.
@@ -605,7 +660,7 @@ fn cask() -> Option<brew::Cask> {
         return None;
     }
     let executable = std::env::current_exe().ok()?;
-    let bundle = install::mac_bundle(&executable).ok()?;
+    let bundle = install::mac_bundle(Product::Sheprd, &executable).ok()?;
     brew::detect(&bundle, install::effective_uid().ok()?)
 }
 
@@ -628,6 +683,7 @@ fn restage<T>(staged: Option<T>, previous: Option<&str>, found: Option<&str>) ->
 }
 
 fn worker(
+    product: Product,
     commands: Receiver<Command>,
     mailbox: Arc<Mutex<Option<Mailbox>>>,
     cancelled: Arc<AtomicBool>,
@@ -663,8 +719,8 @@ fn worker(
                     );
                     continue;
                 }
-                let homebrew = through_homebrew(channel, cask);
-                installation_format(&cancelled)
+                let homebrew = product == Product::Sheprd && through_homebrew(channel, cask);
+                installation_format(product, &cancelled)
                     .and_then(|format| {
                         release::check(APP_VERSION, key, channel, format, &cancelled)
                     })
@@ -689,7 +745,7 @@ fn worker(
                     })
             }
             Operation::Download => match &offer {
-                Some(offer) => prepare(offer, &cancelled, |received, total| {
+                Some(offer) => prepare(product, offer, &cancelled, |received, total| {
                     publish(
                         &mailbox,
                         generation,
@@ -805,16 +861,23 @@ fn worker(
 }
 
 pub fn run_helper(args: &[OsString]) -> Option<ExitCode> {
+    run_helper_for(Product::Sheprd, args)
+}
+
+/// [`run_helper`] in the app `product` names, whose bundle it replaces.
+pub fn run_helper_for(product: Product, args: &[OsString]) -> Option<ExitCode> {
     // The App Store replaces this bundle itself; no argument may make this
     // copy swap it.
     if cfg!(feature = "mas") {
         return None;
     }
     #[cfg(target_os = "linux")]
-    if let Some(code) = linux::run_helper(args) {
+    if product == Product::Sheprd
+        && let Some(code) = linux::run_helper(args)
+    {
         return Some(code);
     }
-    install::run_helper(args)
+    install::run_helper(product, args)
 }
 
 #[cfg(test)]

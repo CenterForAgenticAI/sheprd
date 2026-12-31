@@ -49,7 +49,9 @@ fn windows_search_path_adds_and_prefers_standalone_antigravity_dir() {
     let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     assert!(dirs.contains(&agy_bin));
     assert_eq!(
-        antigravity_program_with(Some(&path), None, Some(local.path())),
+        environment(Some(&path), None, Some(local.path()))
+            .exact(Policy::SheprdAcp)
+            .resolve("agy"),
         Some(agy_bin.join("agy.exe"))
     );
 

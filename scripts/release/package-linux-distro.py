@@ -26,9 +26,11 @@ FORMATS = (("deb", "deb"), ("rpm", "rpm"), ("archlinux", "pkg.tar.zst"))
 HELPER_LINKS = {f"bin/herdr-{helper}": f"sheprd-{helper}"
                 for helper in ("acp", "automate", "nearby", "remote-control")}
 TREE = {
-    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-notify",
+    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-machine-broker", "bin/sheprd-notify",
+    "bin/sheprd-vm-menubar",
     *HELPER_LINKS, *(f"bin/{program}" for program in HELPER_LINKS.values()),
     "share/applications/org.sheprd.Sheprd.desktop",
+    "share/applications/org.sheprd.SheprdVM.desktop",
     "share/icons/hicolor/scalable/apps/sheprd.svg",
     *(f"share/licenses/herdr-gpui/{name}" for name in (
         "LICENSE", "NOTICE", "LICENSE-octicons", "LICENSE-APACHE", "NOTICE.md",
@@ -39,20 +41,21 @@ TREE = {
 # libwayland-client, so those are hard requirements too. A Vulkan driver is
 # hardware-specific and therefore only recommended. Clipboard acquisition runs
 # wl-paste or xclip in the background rather than blocking the UI event loop.
+# Sandbox imports invoke /usr/bin/python3 and /usr/bin/git on the host.
 DEPENDS = {
     "deb": ["libc6 (>= 2.39)", "libgcc-s1", "libasound2t64 | libasound2", "libfreetype6", "libfontconfig1",
             "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libvulkan1",
             "libgtk-3-0t64 | libgtk-3-0", "libwebkit2gtk-4.1-0", "libsoup-3.0-0",
-            "wl-clipboard", "xclip"],
+            "wl-clipboard", "xclip", "python3", "git"],
     # Soname requirements resolve on any RPM distribution, not only Fedora.
     "rpm": ["libc.so.6(GLIBC_2.39)(64bit)", *(f"{soname}()(64bit)" for soname in (
         "libgcc_s.so.1", "libasound.so.2", "libfreetype.so.6", "libfontconfig.so.1", "libxcb.so.1",
         "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libwayland-client.so.0",
         "libvulkan.so.1", "libgtk-3.so.0", "libgdk-3.so.0", "libwebkit2gtk-4.1.so.0",
-        "libsoup-3.0.so.0")), "wl-clipboard", "xclip"],
+        "libsoup-3.0.so.0")), "wl-clipboard", "xclip", "python3", "git"],
     "archlinux": ["glibc>=2.39", "gcc-libs", "alsa-lib", "freetype2", "fontconfig", "libxcb", "libxkbcommon",
                   "libxkbcommon-x11", "wayland", "vulkan-icd-loader", "gtk3", "webkit2gtk-4.1", "libsoup3",
-                  "wl-clipboard", "xclip"],
+                  "wl-clipboard", "xclip", "python", "git"],
 }
 RECOMMENDS = {
     "deb": ["mesa-vulkan-drivers | vulkan-icd", "fonts-dejavu-core"],

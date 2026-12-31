@@ -22,6 +22,7 @@ use {
     },
 };
 
+mod agent_tools;
 mod budget;
 mod details;
 mod layouts;
@@ -31,6 +32,7 @@ mod new_worktree;
 mod switch;
 mod theme;
 
+pub(crate) use agent_tools::run_helper;
 pub(crate) use switch::{broken_layout, is_check};
 
 /// Moonframe's name for the app, which names its folders: `~/.config/sheprd`

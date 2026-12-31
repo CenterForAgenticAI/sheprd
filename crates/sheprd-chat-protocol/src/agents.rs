@@ -4,9 +4,14 @@
 
 use std::{fmt, str::FromStr};
 
+use moonkit_agents::{Agent as Identity, Catalog, Entry};
+
+type Candidate = (&'static str, &'static [&'static str]);
+
+// Keep the closed, exhaustively matchable wire enum and the static slices
+// consumed by Moonframe. Moonkit also knows agents outside this protocol.
 macro_rules! agents {
-    ($($variant:ident => $name:literal, $display:literal, $login:literal, [$(($program:literal $(, $arg:literal)*)),+ $(,)?];)+) => {
-        /// An agent `herdr-acp` starts by name.
+    ($($variant:ident => $login:literal;)+) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         pub enum Agent {
             $($variant,)+
@@ -14,34 +19,38 @@ macro_rules! agents {
 
         impl Agent {
             pub const ALL: &[Self] = &[$(Self::$variant,)+];
+            pub const NAMES: &[&str] = &[$(Identity::$variant.name(),)+];
 
-            /// Each agent's [`Self::name`], in [`Self::ALL`] order, for errors
-            /// that list the names a setting may hold.
-            pub const NAMES: &[&str] = &[$($name,)+];
-
-            pub fn name(self) -> &'static str {
+            pub const fn identity(self) -> Identity {
                 match self {
-                    $(Self::$variant => $name,)+
+                    $(Self::$variant => Identity::$variant,)+
                 }
             }
 
-            pub fn display_name(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $display,)+
+            fn from_identity(identity: Identity) -> Option<Self> {
+                match identity {
+                    $(Identity::$variant => Some(Self::$variant),)+
+                    _ => None,
                 }
             }
 
-            /// How to sign in when the agent says it needs authentication.
             pub fn login_hint(self) -> &'static str {
                 match self {
                     $(Self::$variant => $login,)+
                 }
             }
 
-            /// Commands that start the agent's ACP server, most direct first.
-            pub fn candidates(self) -> &'static [(&'static str, &'static [&'static str])] {
+            /// Moonkit returns an iterator. Materialize each immutable slice once
+            /// to preserve the original borrowed API.
+            pub fn candidates(self) -> &'static [Candidate] {
                 match self {
-                    $(Self::$variant => &[$(($program, &[$($arg),*])),+],)+
+                    $(Self::$variant => {
+                        static COMMANDS: std::sync::LazyLock<Vec<Candidate>> =
+                            std::sync::LazyLock::new(|| Agent::$variant.entry()
+                                .into_iter().flat_map(Entry::candidates)
+                                .map(|command| (command.program, command.args)).collect());
+                        &COMMANDS
+                    },)+
                 }
             }
         }
@@ -50,16 +59,35 @@ macro_rules! agents {
 
 agents! {
     // keep-sorted start
-    Antigravity => "antigravity", "Antigravity", "run `agy acp --login` to sign in with Google", [("agy", "acp")];
-    Claude => "claude", "Claude", "open a terminal, run `claude`, and use /login", [("claude-agent-acp"), ("npx", "-y", "@agentclientprotocol/claude-agent-acp")];
-    Codex => "codex", "Codex", "run `codex login`", [("codex-acp"), ("npx", "-y", "@agentclientprotocol/codex-acp")];
-    Copilot => "copilot", "Copilot", "run `copilot` and use /login, or for GitHub Enterprise `copilot login --host HOST` with GH_HOST set", [("copilot", "--acp")];
-    Gemini => "gemini", "Gemini", "run `gemini` once to sign in", [("gemini", "--acp")];
-    Kimi => "kimi", "Kimi Code", "run `kimi login`", [("kimi", "acp")];
-    Muse => "muse", "Muse Code", "run `muse login`", [("muse", "acp")];
-    Opencode => "opencode", "OpenCode", "run `opencode auth login`", [("opencode", "acp")];
-    Pi => "pi", "Pi", "run `pi` and use /login, or set your provider's API key", [("pi-acp"), ("npx", "-y", "pi-acp")];
+    Antigravity => "run `agy acp --login` to sign in with Google";
+    Claude => "open a terminal, run `claude`, and use /login";
+    Codex => "run `codex login`";
+    Copilot => "run `copilot` and use /login, or for GitHub Enterprise `copilot login --host HOST` with GH_HOST set";
+    Gemini => "run `gemini` once to sign in";
+    Kimi => "run `kimi login`";
+    Muse => "run `muse login`";
+    Omp => "run `omp login` or set your provider's API key";
+    Opencode => "run `opencode auth login`";
+    Pi => "run `pi` and use /login, or set your provider's API key";
     // keep-sorted end
+}
+
+impl Agent {
+    pub fn entry(self) -> Option<Entry> {
+        Catalog::Sheprd.entry(self.identity())
+    }
+
+    pub fn name(self) -> &'static str {
+        self.identity().name()
+    }
+
+    pub fn display_name(self) -> &'static str {
+        self.entry().map_or(self.name(), Entry::display_name)
+    }
+
+    pub fn updater_identity(value: &str) -> Option<Self> {
+        Identity::sheprd_identity(value).and_then(Self::from_identity)
+    }
 }
 
 /// A name that is not a built-in agent.
@@ -71,10 +99,9 @@ impl FromStr for Agent {
     type Err = UnknownAgent;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|agent| agent.name() == name)
+        Catalog::Sheprd
+            .lookup(name)
+            .and_then(|entry| Self::from_identity(entry.agent()))
             .ok_or(UnknownAgent)
     }
 }
