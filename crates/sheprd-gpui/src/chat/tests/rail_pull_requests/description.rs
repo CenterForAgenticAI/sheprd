@@ -225,3 +225,34 @@ fn a_long_base_branch_leaves_room_for_the_head(cx: &mut TestAppContext) {
     assert!(head.size.width > gpui::px(20.), "{head:?}");
     assert!(head.right() <= rail.right(), "{head:?} in {rail:?}");
 }
+
+#[gpui::test]
+fn a_description_link_to_a_file_or_screen_does_nothing(cx: &mut TestAppContext) {
+    let (view, program, _stream, cx) = attached(cx);
+    for (body, opened) in [
+        ("[aaaaaaaaaaaa](/etc/hosts)", None),
+        ("[aaaaaaaaaaaa](sheprd://workspace/w1)", None),
+        (
+            "[aaaaaaaaaaaa](https://example.org/x)",
+            Some("https://example.org/x"),
+        ),
+    ] {
+        cx.update(|window, cx| {
+            Descriptions::seed(OWN, body, cx);
+            view.update(cx, |view, cx| {
+                view.open_pr_description("w1:p1", OWN, window, cx);
+            });
+        });
+        poll(&view, &program, cx);
+        let text = cx.debug_bounds("chat-prose").unwrap();
+        cx.simulate_click(
+            text.origin + gpui::point(gpui::px(12.), text.size.height * 0.5),
+            Modifiers::default(),
+        );
+        assert_eq!(cx.opened_url().as_deref(), opened, "{body}");
+        view.read_with(cx, |view, _| {
+            assert!(view.chats.opening_file.is_none(), "{body}");
+            assert!(view.chat_viewer_open("w1:p1"), "{body}");
+        });
+    }
+}

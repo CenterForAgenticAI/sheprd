@@ -375,7 +375,7 @@ impl SheprdWindow {
             .map(|(index, part)| {
                 let part = match part {
                     Part::Rich(blocks) => self.render_chat_rich(
-                        (pane_id, links::Mode::Configured),
+                        (pane_id, links::Mode::Web),
                         blocks,
                         &page.visuals.borrow(),
                         &scope,
@@ -386,7 +386,7 @@ impl SheprdWindow {
                         let voice = Voice::page(f32::from(self.chat_small_text()));
                         let mut words = |blocks: &[Block]| {
                             self.render_chat_rich(
-                                (pane_id, links::Mode::Configured),
+                                (pane_id, links::Mode::Web),
                                 blocks,
                                 &page.visuals.borrow(),
                                 &scope,

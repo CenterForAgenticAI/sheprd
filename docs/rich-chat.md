@@ -924,7 +924,8 @@ background when a pull request is opened or changes, and keeps it, with its
 GitHub-hosted pictures, in the app's private data folder
 (`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
 hosted anywhere but GitHub shows as a link, because fetching one would tell
-that site your address.
+that site your address. For the same reason of trust, its text links only to web
+pages: a link to a file or to a screen of the app shows its target as text.
 
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
