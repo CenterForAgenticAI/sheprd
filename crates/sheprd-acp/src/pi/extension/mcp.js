@@ -106,11 +106,12 @@ function errorTextFrom(result, fallback) {
 }
 
 class StdioMcpClient {
-  constructor(server, spawnFn, timeouts) {
+  constructor(server, spawnFn, timeouts, { onToolsChanged } = {}) {
     this.server = server;
     this.spawnFn = spawnFn;
     this.startMs = timeouts.startMs;
     this.callMs = timeouts.callMs;
+    this.onToolsChanged = typeof onToolsChanged === "function" ? onToolsChanged : null;
     this.child = null;
     this.rl = null;
     this.nextId = 1;
@@ -202,7 +203,13 @@ class StdioMcpClient {
     } catch {
       return;
     }
-    if (msg === null || typeof msg !== "object" || msg.id === undefined) return;
+    if (msg === null || typeof msg !== "object") return;
+    if (msg.id === undefined) {
+      if (msg.method === "notifications/tools/list_changed") {
+        this.onToolsChanged?.();
+      }
+      return;
+    }
     const waiting = this.pending.get(msg.id);
     if (!waiting) return;
     this.pending.delete(msg.id);
@@ -226,7 +233,17 @@ class StdioMcpClient {
   notify(method, params) {
     if (!this.child?.stdin?.writable) return;
     const payload = JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n";
-    this.child.stdin.write(payload);
+    try {
+      this.child.stdin.write(payload);
+    } catch {
+      // Ignore broken-pipe writes during shutdown or crash.
+    }
+  }
+
+  #cancelRequest(id, method, reason) {
+    // MCP 2024-11-05 forbids cancelling the initialize request.
+    if (method === "initialize") return;
+    this.notify("notifications/cancelled", { requestId: id, reason });
   }
 
   request(method, params, { timeoutMs, signal } = {}) {
@@ -240,8 +257,15 @@ class StdioMcpClient {
     return new Promise((resolve, reject) => {
       let timer = null;
       const onAbort = () => {
-        this.pending.delete(id);
+        if (!this.pending.delete(id)) return;
         done();
+        const reason =
+          typeof signal.reason === "string" && signal.reason.length > 0
+            ? signal.reason
+            : signal.reason instanceof Error && signal.reason.message.length > 0
+              ? signal.reason.message
+              : "cancelled";
+        this.#cancelRequest(id, method, reason);
         reject(new Error("aborted"));
       };
       const done = () => {
@@ -250,8 +274,9 @@ class StdioMcpClient {
       };
       if (timeoutMs > 0) {
         timer = setTimeout(() => {
-          this.pending.delete(id);
+          if (!this.pending.delete(id)) return;
           done();
+          this.#cancelRequest(id, method, "timed out");
           reject(new Error(`MCP request "${method}" on "${this.server.name}" timed out`));
         }, timeoutMs);
         timer.unref?.();
@@ -396,8 +421,39 @@ export default async function sheprdMcp(pi, options) {
 
   const clients = [];
   const usedNames = new Set();
+  const pendingNotices = [];
+  let sessionCtx = null;
+
+  const notifyUi = (message) => {
+    if (!sessionCtx?.hasUI || typeof sessionCtx.ui?.notify !== "function") {
+      if (pendingNotices.length < 20) pendingNotices.push(message);
+      return;
+    }
+    try {
+      sessionCtx.ui.notify(message, "warning");
+    } catch {
+      // A note the client cannot show changes nothing.
+    }
+  };
+
+  const reportError = (serverName, error) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    const message = `MCP server "${serverName}" failed: ${detail}`;
+    if (typeof options?.onError === "function") {
+      options.onError(serverName, detail);
+    } else {
+      try {
+        process.stderr.write(`[sheprd-mcp] ${message}\n`);
+      } catch {
+        // Ignore broken stderr pipe.
+      }
+    }
+    notifyUi(message);
+  };
 
   const closeAll = () => {
+    sessionCtx = null;
+    pendingNotices.length = 0;
     for (const client of clients) {
       client.close();
     }
@@ -407,44 +463,55 @@ export default async function sheprdMcp(pi, options) {
   const onExit = () => closeAll();
   process.once("exit", onExit);
   if (typeof pi.on === "function") {
+    pi.on("session_start", (_event, ctx) => {
+      sessionCtx = ctx ?? null;
+      if (!sessionCtx?.hasUI || typeof sessionCtx.ui?.notify !== "function") return;
+      for (const note of pendingNotices.splice(0)) {
+        try {
+          sessionCtx.ui.notify(note, "warning");
+        } catch {
+          // Ignore UI notification failure.
+        }
+      }
+    });
     pi.on("session_shutdown", () => {
       process.removeListener("exit", onExit);
       closeAll();
     });
   }
 
-  const results = await Promise.allSettled(
-    fallback.map(async (server) => {
-      const client = new StdioMcpClient(server, spawnFn, timeouts);
-      clients.push(client);
-      try {
-        const tools = await client.listTools();
-        return { server, client, tools };
-      } catch (error) {
-        client.close();
-        throw error;
-      }
-    }),
-  );
+  const syncServerTools = (state, tools, syncActive) => {
+    const nextActive = new Set();
+    const nextAvailable = new Set();
+    const added = [];
 
-  for (const outcome of results) {
-    if (outcome.status !== "fulfilled") continue;
-    const { server, client, tools } = outcome.value;
     for (const tool of tools) {
-      const name = uniqueToolName(usedNames, server.name, tool.name);
+      nextAvailable.add(tool.name);
+      let name = state.registeredNames.get(tool.name);
+      if (!name) {
+        name = uniqueToolName(usedNames, state.server.name, tool.name);
+        state.registeredNames.set(tool.name, name);
+      }
+      nextActive.add(name);
+      if (!state.activeNames.has(name)) {
+        added.push(name);
+      }
       const parameters =
         tool.inputSchema && typeof tool.inputSchema === "object"
           ? tool.inputSchema
           : { type: "object", properties: {} };
       pi.registerTool({
         name,
-        label: `${server.name}/${tool.name}`,
+        label: `${state.server.name}/${tool.name}`,
         description: typeof tool.description === "string" ? tool.description : "",
         parameters,
         async execute(_toolCallId, params, signal) {
-          const result = await client.callTool(tool.name, params, signal);
+          if (!state.availableTools.has(tool.name)) {
+            throw new Error(`Tool "${state.server.name}/${tool.name}" is no longer available`);
+          }
+          const result = await state.client.callTool(tool.name, params, signal);
           if (result?.isError) {
-            throw new Error(errorTextFrom(result, `${server.name}/${tool.name} failed`));
+            throw new Error(errorTextFrom(result, `${state.server.name}/${tool.name} failed`));
           }
           return {
             content: mapContent(result),
@@ -452,6 +519,104 @@ export default async function sheprdMcp(pi, options) {
           };
         },
       });
+    }
+
+    const removed = new Set();
+    for (const previous of state.activeNames) {
+      if (!nextActive.has(previous)) {
+        removed.add(previous);
+      }
+    }
+    state.activeNames = nextActive;
+    state.availableTools = nextAvailable;
+
+    if (
+      syncActive &&
+      (added.length > 0 || removed.size > 0) &&
+      typeof pi.getActiveTools === "function" &&
+      typeof pi.setActiveTools === "function"
+    ) {
+      try {
+        const current = pi.getActiveTools();
+        if (Array.isArray(current)) {
+          const next = current.filter((name) => !removed.has(name));
+          for (const name of added) {
+            if (!next.includes(name)) next.push(name);
+          }
+          pi.setActiveTools(next);
+        }
+      } catch (error) {
+        reportError(state.server.name, error);
+      }
+    }
+  };
+
+  const scheduleRefresh = async (state) => {
+    if (state.client.closed) return;
+    if (!state.initialized || state.refreshing) {
+      state.pendingRefresh = true;
+      return;
+    }
+    state.refreshing = true;
+    try {
+      while (!state.client.closed) {
+        state.pendingRefresh = false;
+        try {
+          const tools = await state.client.listTools();
+          if (state.client.closed) return;
+          syncServerTools(state, tools, true);
+        } catch (error) {
+          if (!state.client.closed) {
+            reportError(state.server.name, error);
+          }
+        }
+        if (!state.pendingRefresh) break;
+      }
+    } finally {
+      state.refreshing = false;
+    }
+  };
+
+  const results = await Promise.allSettled(
+    fallback.map(async (server) => {
+      const state = {
+        server,
+        client: null,
+        registeredNames: new Map(),
+        activeNames: new Set(),
+        availableTools: new Set(),
+        refreshing: false,
+        pendingRefresh: false,
+        initialized: false,
+      };
+      const client = new StdioMcpClient(server, spawnFn, timeouts, {
+        onToolsChanged: () => {
+          void scheduleRefresh(state);
+        },
+      });
+      state.client = client;
+      clients.push(client);
+      try {
+        const tools = await client.listTools();
+        return { state, tools };
+      } catch (error) {
+        client.close();
+        throw error;
+      }
+    }),
+  );
+
+  for (let index = 0; index < results.length; index += 1) {
+    const outcome = results[index];
+    if (outcome.status !== "fulfilled") {
+      reportError(fallback[index].name, outcome.reason);
+      continue;
+    }
+    const { state, tools } = outcome.value;
+    syncServerTools(state, tools, false);
+    state.initialized = true;
+    if (state.pendingRefresh) {
+      void scheduleRefresh(state);
     }
   }
 }
