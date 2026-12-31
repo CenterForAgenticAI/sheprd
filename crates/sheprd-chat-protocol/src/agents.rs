@@ -66,6 +66,7 @@ agents! {
     Gemini => "run `gemini` once to sign in";
     Kimi => "run `kimi login`";
     Muse => "run `muse login`";
+    Omp => "run `omp login` or set your provider's API key";
     Opencode => "run `opencode auth login`";
     Pi => "run `pi` and use /login, or set your provider's API key";
     // keep-sorted end

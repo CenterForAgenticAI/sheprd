@@ -39,7 +39,7 @@ pub fn api_key_env_var(agent: Agent, value: &str) -> &'static str {
         Agent::Copilot => "GITHUB_TOKEN",
         Agent::Kimi => "KIMI_API_KEY",
         Agent::Muse => "MUSE_API_KEY",
-        Agent::Opencode | Agent::Pi => {
+        Agent::Omp | Agent::Opencode | Agent::Pi => {
             if trimmed.starts_with("sk-ant-") {
                 "ANTHROPIC_API_KEY"
             } else if trimmed.starts_with("AIza") {
@@ -302,6 +302,9 @@ pub fn is_authenticated_in(
                 || non_empty_file(home.join(".kimi").join("credentials.json"))
                 || non_empty_file(home.join(".kimi").join("config.toml"))
         }
+        // OMP keeps settings and credentials in the same database. Its
+        // presence alone says nothing about whether a provider is signed in.
+        Agent::Omp => has_env(&["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]),
         Agent::Opencode => {
             if has_env(&["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]) {
                 return true;
@@ -398,6 +401,7 @@ fn allowed_auth_domains(agent: Agent) -> &'static [&'static str] {
         Agent::Gemini | Agent::Antigravity => &["accounts.google.com", "google.com"],
         Agent::Kimi => &["kimi.com", "moonshot.cn", "moonshot.ai"],
         Agent::Muse => &["muse.ai"],
+        Agent::Omp => &[],
         Agent::Opencode | Agent::Pi => &[
             "opencode.ai",
             "claude.ai",

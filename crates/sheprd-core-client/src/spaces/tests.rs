@@ -7,6 +7,7 @@ fn workspace(id: &str) -> Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
         custom: false,
+        titled: false,
         cwd: String::new(),
     }
 }

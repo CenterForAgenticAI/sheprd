@@ -124,7 +124,7 @@ plan has hit a limit, is 80% used, or is half used and on
 pace to run out before it resets, the button starts the installed agent with
 the most room instead, and its tooltip says why. Usage comes from the status
 bar's last reading of the selected host, matched by name (Claude, Codex,
-Copilot, Gemini, Kimi Code, Muse Code, OpenCode, Pi); every window counts, so a weekly limit
+Copilot, Gemini, Kimi Code, Muse Code, OMP, OpenCode, Pi); every window counts, so a weekly limit
 running out matters even when a session window is fuller. An agent without
 a reading, or whose limits have reset since, counts as having room, and one
 tight plan never replaces another. With usage turned off
@@ -705,7 +705,7 @@ Limitations:
   folder could be handed the old chat.
 - A chat whose shell folder differs from the chat's own (started with
   `--cwd`) is not continued.
-- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`,
+- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`,
   `opencode`, `pi`) started without extra agent arguments. Custom commands
   are not continued.
 - `[chat.env]` variables are not set again: typing their values into a shell
@@ -1764,6 +1764,12 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   A chat's title that matches the name does not make it an agent's, since
   the agent is told the name. A computer that did not see the agent name the
   space therefore offers its titles, as for a name the person gave.
+- The remote control daemon renames it too (`hub/space_title.rs`), by the
+  same rules, for a space kept in herdr-core's shared document or by Sheprd's
+  own daemon. One started from a phone so has its name with the desktop app
+  closed, or before a window shows it. The shared document marks a name an
+  agent gave (`titled`), so every client knows a later title may replace it.
+  Typing that same name, on any client, makes it the person's.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any

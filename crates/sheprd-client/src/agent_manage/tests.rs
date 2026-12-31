@@ -393,7 +393,8 @@ fn supplied_path_limits_lookup_and_only_agent_resolution_prefers_standalone_agy(
 fn every_installer_is_valid_sh_and_missing_pins_fail_before_download() {
     for agent in Agent::ALL {
         let Some(script) = unix_install_script(*agent) else {
-            assert_eq!(*agent, Agent::Muse);
+            // Installed by hand: no recipe is pinned for them.
+            assert!(matches!(agent, Agent::Muse | Agent::Omp), "{agent}");
             continue;
         };
         assert!(

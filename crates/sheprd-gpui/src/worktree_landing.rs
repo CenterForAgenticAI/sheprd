@@ -90,6 +90,7 @@ fn terminal_agent(agent: Agent) -> Option<AgentKind> {
         Agent::Copilot => Some(AgentKind::Copilot),
         Agent::Gemini | Agent::Muse => None,
         Agent::Kimi => Some(AgentKind::Kimi),
+        Agent::Omp => Some(AgentKind::Omp),
         Agent::Opencode => Some(AgentKind::Opencode),
         Agent::Pi => Some(AgentKind::Pi),
     }
@@ -103,6 +104,7 @@ pub(crate) fn chat_agent(kind: AgentKind) -> Option<Agent> {
         AgentKind::Codex => Some(Agent::Codex),
         AgentKind::Copilot => Some(Agent::Copilot),
         AgentKind::Kimi => Some(Agent::Kimi),
+        AgentKind::Omp => Some(Agent::Omp),
         AgentKind::Opencode => Some(Agent::Opencode),
         AgentKind::Pi => Some(Agent::Pi),
         _ => None,

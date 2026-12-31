@@ -8232,7 +8232,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agents"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -8241,7 +8241,7 @@ dependencies = [
 [[package]]
 name = "moonkit-host"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -8249,7 +8249,7 @@ dependencies = [
 [[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
@@ -8258,7 +8258,7 @@ dependencies = [
 [[package]]
 name = "moonkit-machine"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "serde",
  "serde_json",
@@ -8268,7 +8268,7 @@ dependencies = [
 [[package]]
 name = "moonkit-memory"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -8277,7 +8277,7 @@ dependencies = [
 [[package]]
 name = "moonkit-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
@@ -8286,7 +8286,7 @@ dependencies = [
 [[package]]
 name = "moonkit-voice"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#c35bf326dc82c1b3ca5e28cf046be9d9cc475c83"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#a124c0aad5d0b9a68d0fcbac1ce9f916c3327b87"
 dependencies = [
  "thiserror 2.0.21",
 ]
