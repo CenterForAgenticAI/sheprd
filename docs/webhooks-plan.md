@@ -225,8 +225,9 @@ signed-in `gh`, as `sheprd.on_pr` uses it:
   through the same route, signed, and run with `fire.hook.late = true`.
   The relay holds nothing for this to work. A repository's own webhook asks
   every minute instead, only for the comments, reviews, and pull request
-  changes of the last three minutes, at most 20: checks come in the
-  hundreds, and later than that the timers have read the rest.
+  changes of the last three minutes, at most 20, each three times at most:
+  checks come in the hundreds, and later than that the timers have read the
+  rest.
 - **Sender address:** remote control knows the sender's address from the
   relay (`incoming_web`). With `github = { …, from_github = true }`, a
   delivery from outside GitHub's published hook ranges (`GET /meta`,

@@ -320,7 +320,7 @@ fn a_delivery_before_githubs_addresses_are_known_is_caught_up() {
     };
     let asked = crate::github::webhooks::to_redeliver(&[sent], 1_100, |guid| {
         store
-            .delivery_known("/s/ci.luau", "main-ci", guid, 1_100)
+            .delivery_known("/s/ci.luau", "main-ci", guid, 500)
             .unwrap()
     });
     assert_eq!(asked, [(7, "early".to_owned())]);
@@ -545,7 +545,7 @@ fn refused_deliveries_do_not_push_out_the_ones_that_ran() {
     assert_eq!(ids, ["bad249", "bad248", "bad247", "d1"]);
     let kept = |id: &str| {
         store
-            .delivery_known("/s/ci.luau", "main-ci", id, 1_000)
+            .delivery_known("/s/ci.luau", "main-ci", id, 400)
             .unwrap()
     };
     assert!(kept("bad150") && !kept("bad149"));

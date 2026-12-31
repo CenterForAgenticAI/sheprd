@@ -17,7 +17,7 @@ use crate::{
     paths::Paths,
     store::{
         Store,
-        hooks::{DeliveryRow, HookRow, KEEP_SECONDS},
+        hooks::{DeliveryRow, HookRow, KEEP_SECONDS, REQUEST_SECONDS},
     },
 };
 use sheprd_chat_protocol::nudge::{self, coverage};
@@ -56,6 +56,12 @@ const MISSED_SECONDS: i64 = 180;
 /// Pages one such look reads, and deliveries it asks for.
 const MISSED_PAGES: usize = 5;
 const MISSED_AT_ONCE: usize = 20;
+/// How long a resend has to arrive before it may be asked for again: less
+/// than a look apart.
+const RESEND_SECONDS: i64 = 45;
+/// How often one delivery is asked for. Each lost resend is itself recent, so
+/// while the relay is down nothing else would end it.
+const MOST_TRIES: u32 = 3;
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// When GitHub's addresses are fetched: daily, and after a failure again
@@ -115,6 +121,8 @@ struct Look {
     most: usize,
     /// The only events looked for; every one when empty.
     events: &'static [&'static str],
+    /// Seconds after which one asked for and still lost is asked for again.
+    again: i64,
 }
 
 /// What a script's webhook catches up on.
@@ -123,6 +131,7 @@ const DAY: Look = Look {
     pages: MAX_PAGES,
     most: webhooks::MAX_REDELIVERIES,
     events: &[],
+    again: REQUEST_SECONDS,
 };
 /// What a repository's own webhook does.
 const JUST_NOW: Look = Look {
@@ -130,7 +139,18 @@ const JUST_NOW: Look = Look {
     pages: MISSED_PAGES,
     most: MISSED_AT_ONCE,
     events: &MISSED,
+    again: RESEND_SECONDS,
 };
+
+/// What one repository's own webhook was asked for lately. In memory: the
+/// store keeps a hundred deliveries, which a busy repository gets in a minute.
+#[derive(Default)]
+struct Misses {
+    /// Its own, so one repository that cannot be read holds up no other.
+    fetches: Fetches,
+    /// How often each delivery was asked for, and when last.
+    tries: HashMap<String, (u32, i64)>,
+}
 
 /// Every delivery a look read, whatever its event, so the log shows when
 /// they get lost and with which answer.
@@ -207,7 +227,7 @@ impl Keeper {
     fn run(&self) {
         let mut catch_ups = CatchUps::default();
         let mut fetches = Fetches::default();
-        let mut misses = Fetches::default();
+        let mut misses = HashMap::new();
         let mut checked = 0;
         while !self.stop.load(Ordering::Relaxed) {
             let now = crate::runner::now();
@@ -227,8 +247,8 @@ impl Keeper {
             if !due.is_empty() {
                 self.catch_up(&due, now);
             }
-            if ready && misses.due(now) {
-                misses.done_until(self.fetch_missed(now), now, 0);
+            if ready {
+                self.fetch_missed(&mut misses, now);
             }
             if now.saturating_sub(checked) >= CATCH_UP_EVERY {
                 checked = now;
@@ -418,18 +438,18 @@ impl Keeper {
     }
 
     /// Asks again for what a repository's own webhook just lost of
-    /// [`MISSED`]; whether GitHub could be asked.
-    fn fetch_missed(&self, now: i64) -> bool {
+    /// [`MISSED`]. `misses` holds what each was asked for, by its token.
+    fn fetch_missed(&self, misses: &mut HashMap<String, Misses>, now: i64) {
         let recorded = Store::open(&self.paths.database())
             .and_then(|store| store.hooks().map(|hooks| (store, hooks)));
         let (store, hooks) = match recorded {
             Ok(recorded) => recorded,
             Err(error) => {
                 self.log.warn(format!("webhooks: {error}"));
-                return false;
+                return;
             }
         };
-        let mut read = true;
+        misses.retain(|token, _| hooks.iter().any(|hook| hook.token == *token));
         for hook in &hooks {
             if hook.repository().is_none()
                 || hook.github_pending
@@ -437,21 +457,38 @@ impl Keeper {
             {
                 continue;
             }
-            read &= self.ask_again(&store, hook, &JUST_NOW, now);
+            let missed = misses.entry(hook.token.clone()).or_default();
+            if !missed.fetches.due(now) {
+                continue;
+            }
+            missed
+                .tries
+                .retain(|_, (_, last)| now.saturating_sub(*last) <= 2 * MISSED_SECONDS);
+            let asked = self.ask_again(&store, hook, &JUST_NOW, &mut missed.tries, now);
+            missed.fetches.done_until(asked, now, 0);
         }
-        read
     }
 
     /// Asks GitHub to deliver again what `hook` lost, as far as `look` goes;
     /// whether GitHub could be asked.
-    fn ask_again(&self, store: &Store, hook: &HookRow, look: &Look, now: i64) -> bool {
+    fn ask_again(
+        &self,
+        store: &Store,
+        hook: &HookRow,
+        look: &Look,
+        tries: &mut HashMap<String, (u32, i64)>,
+        now: i64,
+    ) -> bool {
         let Some((slug, id)) = &hook.github else {
             return true;
         };
         let known = |guid: &str| {
-            store
-                .delivery_known(&hook.path, &hook.name, guid, now)
-                .unwrap_or(true)
+            tries
+                .get(guid)
+                .is_some_and(|(count, _)| *count >= MOST_TRIES)
+                || store
+                    .delivery_known(&hook.path, &hook.name, guid, now - look.again)
+                    .unwrap_or(true)
         };
         let (lost, mut asked) = self.lost(&hook.name, (slug, *id), look, now, known);
         for (delivery, guid) in &lost {
@@ -479,6 +516,9 @@ impl Keeper {
                 asked = false;
                 break;
             }
+            let (count, last) = tries.entry(guid).or_default();
+            *count += 1;
+            *last = now;
         }
         if !lost.is_empty() {
             self.log.info(format!(
@@ -508,10 +548,14 @@ impl Keeper {
             if !due.contains(&hook.token) || self.stop.load(Ordering::Relaxed) {
                 continue;
             }
-            self.ask_again(&store, &hook, &DAY, now);
+            self.ask_again(&store, &hook, &DAY, &mut HashMap::new(), now);
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod missed_tests;
 
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
@@ -700,76 +744,6 @@ mod tests {
             .unwrap();
         keeper.catch_up(&due, now + 2 * CATCH_UP_EVERY);
         assert_eq!(asked(), 2);
-    }
-
-    #[test]
-    fn a_repository_asks_at_once_for_the_comments_it_missed_and_not_for_checks() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::under(dir.path());
-        std::fs::create_dir_all(&paths.state).unwrap();
-        let log = dir.path().join("gh.log");
-        let now = 2_000_000_000;
-        let sent = |id: u64, guid: &str, event: &str, ago: i64, status: u16| {
-            serde_json::json!({
-                "id": id, "guid": guid, "event": event, "status_code": status,
-                "delivered_at": jiff::Timestamp::from_second(now - ago).unwrap().to_string(),
-            })
-        };
-        let list = serde_json::json!([
-            sent(18, "again", "issue_comment", 20, 202),
-            sent(17, "check", "check_run", 30, 503),
-            sent(16, "comment", "issue_comment", 40, 503),
-            sent(15, "came", "issue_comment", 50, 202),
-            sent(14, "again", "issue_comment", 60, 503),
-            sent(13, "review", "pull_request_review", 70, 502),
-            sent(12, "old", "issue_comment", MISSED_SECONDS + 1, 503),
-        ]);
-        std::fs::write(dir.path().join("list.json"), list.to_string()).unwrap();
-        let gh = dir.path().join("gh");
-        std::fs::write(
-            &gh,
-            format!(
-                "#!/bin/sh\necho \"$*\" >> '{0}/gh.log'\ntest ! -e '{0}/refuse' || exit 1\ncase \"$*\" in\n  *deliveries?*) cat '{0}/list.json' ;;\nesac\n",
-                dir.path().display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let store = Store::open(&paths.database()).unwrap();
-        let row = store.repository_hook("o/r", now).unwrap();
-        store
-            .set_hook_github(&row.path, &row.name, Some(("o/r", 9)))
-            .unwrap();
-        let keeper = Keeper {
-            paths: paths.clone(),
-            gh: Some(gh),
-            registry: Arc::default(),
-            ranges: ranges::Shared::default(),
-            log: Logbook::new(paths.log()),
-            stop: Arc::default(),
-        };
-        // GitHub cannot be asked: the next look waits longer.
-        std::fs::write(dir.path().join("refuse"), "").unwrap();
-        assert!(!keeper.fetch_missed(now));
-        std::fs::remove_file(dir.path().join("refuse")).unwrap();
-        // The next minute's look asks for none of them twice.
-        assert!(keeper.fetch_missed(now));
-        assert!(keeper.fetch_missed(now + 60));
-        let calls = std::fs::read_to_string(&log).unwrap();
-        let asked = calls
-            .lines()
-            .filter(|line| line.contains("attempts"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            asked,
-            [
-                "api --method POST repos/o/r/hooks/9/deliveries/13/attempts",
-                "api --method POST repos/o/r/hooks/9/deliveries/16/attempts",
-            ]
-        );
-        // The log counts the checks too.
-        let said = std::fs::read_to_string(paths.log()).unwrap();
-        assert!(said.contains("4 of 6 deliveries lost (502: 1, 503: 3) in 3 minutes"));
     }
 
     #[test]

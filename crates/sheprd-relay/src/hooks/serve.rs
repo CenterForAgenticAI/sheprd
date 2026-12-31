@@ -413,7 +413,11 @@ async fn dialed(
         match broker::deliver(hub, route, key).await {
             Err(Status::Busy) => {
                 // As it was when it was first refused, which says the cause.
-                full.get_or_insert_with(|| hub.room(&route, key, computer));
+                if full.is_none() {
+                    full = Some(hub.room(&route, key, computer));
+                    // Now, as the deadline may drop this before it ends.
+                    hub.metrics.webhooks.waited();
+                }
                 if arrived.elapsed() + wait >= ROOM {
                     break Err(Status::Busy);
                 }
@@ -423,27 +427,26 @@ async fn dialed(
             other => break other,
         }
     };
-    if let Some(full) = full {
-        hub.metrics.webhooks.waited();
-        if let Some(left_out) = hub.deliveries.waits.speak(Instant::now()) {
-            let limits = &hub.limits;
-            tracing::warn!(
-                delivered = result.is_ok(),
-                waited_ms = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX),
-                address_sessions = full.address_sessions,
-                max_sessions_per_ip = limits.max_sessions_per_ip,
-                route_sessions = full.route_sessions,
-                max_sessions_per_route = limits.max_sessions_per_route,
-                key_sessions = full.key_sessions,
-                sessions = full.sessions,
-                max_sessions = limits.max_sessions,
-                address_buffer = full.address_buffer,
-                buffer = full.buffer,
-                max_buffer = limits.max_buffer,
-                left_out,
-                "a webhook found the relay without room for its computer"
-            );
-        }
+    if let Some(full) = full
+        && let Some(left_out) = hub.deliveries.waits.speak(Instant::now())
+    {
+        let limits = &hub.limits;
+        tracing::warn!(
+            delivered = result.is_ok(),
+            waited_ms = u64::try_from(arrived.elapsed().as_millis()).unwrap_or(u64::MAX),
+            address_sessions = full.address_sessions,
+            max_sessions_per_ip = limits.max_sessions_per_ip,
+            route_sessions = full.route_sessions,
+            max_sessions_per_route = limits.max_sessions_per_route,
+            key_sessions = full.key_sessions,
+            sessions = full.sessions,
+            max_sessions = limits.max_sessions,
+            address_buffer = full.address_buffer,
+            buffer = full.buffer,
+            max_buffer = limits.max_buffer,
+            left_out,
+            "a webhook found the relay without room for its computer"
+        );
     }
     result
 }

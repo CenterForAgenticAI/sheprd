@@ -549,3 +549,30 @@ async fn a_webhook_no_room_comes_for_is_refused_before_github_gives_up() {
     assert!(counted(&hub, "relay_webhooks_total{outcome=\"busy\"} 1"));
     assert!(counted(&hub, "relay_webhooks_waited_total 1"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_webhook_that_waited_for_room_and_then_ran_out_of_time_counts_as_both() {
+    let options = Options {
+        webhooks: true,
+        public_host: Some("relay.example".into()),
+        limits: Limits {
+            max_sessions_per_ip: 1,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let (app, hub) = app(&options, None).unwrap();
+    let app = app.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
+    let home = "203.0.113.72".parse().unwrap();
+    let route = RouteId::from_bytes([1; 32]);
+    let listener = hub.register(route, home).unwrap();
+    listener.set_dial_keys(&[public(&hooks_dial_key(&SECRET)), public(&phone())]);
+    let held = hub.dial(route, public(&phone()), home).unwrap().unwrap();
+    let sent = burst(&app, &route, 1).remove(0);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // There is room now, but the computer never takes the session.
+    drop(held);
+    assert_eq!(sent.await.unwrap(), 504);
+    assert!(counted(&hub, "relay_webhooks_total{outcome=\"timeout\"} 1"));
+    assert!(counted(&hub, "relay_webhooks_waited_total 1"));
+}
