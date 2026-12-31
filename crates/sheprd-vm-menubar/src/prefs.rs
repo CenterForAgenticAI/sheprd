@@ -21,6 +21,8 @@ pub struct Prefs {
     pub shortcut: bool,
     /// Listen for agents on this Mac that hold a key.
     pub connections: bool,
+    /// Install updates once nobody uses a machine.
+    pub auto_update: bool,
     /// Disconnecting everyone could not remove their keys. Kept through a
     /// restart, as nothing may listen for agents until they are removed.
     pub keys_left: bool,
@@ -33,6 +35,8 @@ impl Default for Prefs {
             // One more app holding a shortcut is the person's choice.
             shortcut: false,
             connections: true,
+            // Restarting the app is the person's choice.
+            auto_update: false,
             keys_left: false,
         }
     }
@@ -44,6 +48,7 @@ pub enum Pref {
     Notify(bool),
     Shortcut(bool),
     Connections(bool),
+    AutoUpdate(bool),
 }
 
 impl Prefs {
@@ -53,6 +58,7 @@ impl Prefs {
             Pref::Notify(on) => self.notify = on,
             Pref::Shortcut(on) => self.shortcut = on,
             Pref::Connections(on) => self.connections = on,
+            Pref::AutoUpdate(on) => self.auto_update = on,
         }
         self
     }
@@ -80,7 +86,7 @@ impl Prefs {
 }
 
 /// Puts `bytes` at `path`, whole or not at all.
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }

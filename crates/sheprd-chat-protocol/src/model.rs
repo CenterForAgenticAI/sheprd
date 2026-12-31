@@ -417,7 +417,9 @@ pub struct HandedOver {
 }
 
 impl HandedOver {
-    /// What a client before revision 5 shows instead, as a notice.
+    /// What a client before revision 5 and the phone apps show instead, as
+    /// a notice. The phone apps offer to continue by its words (`NextStep`
+    /// in each), so keep them.
     pub fn notice_text(&self) -> String {
         if let Some(once) = &self.once {
             return once.text(self.to);

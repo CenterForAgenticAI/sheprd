@@ -752,7 +752,7 @@ device_view = "button"
 usage_suggestions = true
 #
 # The installed agents local chats offer, by name: "antigravity", "claude",
-# "codex", "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out
+# "codex", "copilot", "gemini", "kimi", "muse", "omp", "opencode", or "pi". Left out
 # (or empty), every installed agent is offered. Applies to this computer only;
 # remote hosts default to every agent their `sheprd-acp` reports installed, and
 # can be narrowed per host under `[chat.host_agents]`. A chat started by name

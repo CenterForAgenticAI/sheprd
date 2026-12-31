@@ -41,6 +41,7 @@ impl Source {
                 let edit = Edit::RenameWorkspace {
                     id: workspace.clone(),
                     label: name.trim().to_owned(),
+                    titled: false,
                 };
                 spaces::update(&core, &[edit])?;
                 return Ok(None);

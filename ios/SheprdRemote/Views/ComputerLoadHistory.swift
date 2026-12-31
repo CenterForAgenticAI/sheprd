@@ -195,6 +195,8 @@ struct LoadBarStrip: View {
     let values: [Int?]
     var compact: Bool
     var layout: LoadLayout = .bars
+    /// For relative usage, emphasize one hour instead of applying CPU thresholds.
+    var highlightedHour: Int?
 
     var body: some View {
         Canvas { context, size in
@@ -209,7 +211,12 @@ struct LoadBarStrip: View {
                 let x = CGFloat(index % columns) * width
                 let y = CGFloat(index / columns) * height
                 let fraction = CGFloat(min(max(reading ?? 0, 0), 100)) / 100
-                let color = reading.map { LoadBars.color($0) } ?? Color(uiColor: .tertiarySystemFill)
+                let color: Color
+                if let highlightedHour {
+                    color = index == highlightedHour ? .accentColor : .secondary
+                } else {
+                    color = reading.map { LoadBars.color($0) } ?? Color(uiColor: .tertiarySystemFill)
+                }
                 switch layout {
                 case .heatmap:
                     let rect = CGRect(x: x, y: y, width: width - gap, height: height - gap)

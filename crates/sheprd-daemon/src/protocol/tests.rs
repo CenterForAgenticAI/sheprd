@@ -77,6 +77,7 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
         id: "space-1".into(),
         label: "sheprd".into(),
         custom: true,
+        titled: false,
         cwd: "/repo".into(),
     };
     let tab = Tab {

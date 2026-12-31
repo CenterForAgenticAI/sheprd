@@ -17,7 +17,7 @@ fn every_supported_harness_projects_standard_shell_calls_and_status_only_results
         let mut t = Transcript::new(agent.display_name());
         let start = match agent {
             Agent::Antigravity => call("run_command", "execute", json!({"CommandLine":"pwd"})),
-            Agent::Muse | Agent::Opencode | Agent::Copilot => {
+            Agent::Muse | Agent::Omp | Agent::Opencode | Agent::Copilot => {
                 call("bash", "execute", json!({"command":"pwd"}))
             }
             Agent::Gemini => call("run_shell_command", "execute", json!({"command":"pwd"})),

@@ -648,3 +648,24 @@ fn sandbox_resources_preserve_other_settings_and_never_preempt_an_agent() {
     assert_eq!(bench.shelf.disks().settings.cpus, 3);
     assert!(agent.list_machines().unwrap()[0].driver.is_none());
 }
+
+/// An update would cut it off, and a copy shows in no machine's state.
+#[test]
+fn work_on_machines_counts_from_the_moment_it_is_asked_for() {
+    let bench = Bench::new();
+    assert!(!bench.controller.is_busy());
+    let ticket = bench.controller.dispatch(MenuAction::CreateVm {
+        image: "base".into(),
+        name: "dev".into(),
+        mode: CloneMode::Keep,
+    });
+    // Whether it has begun or not, let alone reached the snapshot.
+    assert!(bench.controller.is_busy() || bench.controller.is_done(ticket));
+    wait_for(&bench.controller, "its ticket", |_| {
+        bench.controller.is_done(ticket)
+    });
+    assert!(!bench.controller.is_busy());
+
+    let setting = MenuAction::SetPref(crate::prefs::Pref::AutoUpdate(true));
+    assert!(!setting.holds_update());
+}

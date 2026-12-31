@@ -109,6 +109,7 @@ fn shared_mac_parent_does_not_relax_lock_file_policy() -> anyhow::Result<()> {
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o775))?;
     let uid = fs::metadata(&parent)?.uid();
     let installation = Installation {
+        product: Product::Sheprd,
         mode: Mode::Mac,
         destination: parent.join("Herdr.app"),
         executable: parent.join("unused"),

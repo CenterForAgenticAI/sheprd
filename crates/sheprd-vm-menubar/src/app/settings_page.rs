@@ -248,6 +248,7 @@ impl AppView {
                     cx,
                 ))
             })
+            .child(self.update_settings(colors, cx))
             .into_any_element()
     }
 
@@ -519,7 +520,7 @@ impl AppView {
             .into_any_element()
     }
 
-    fn switch_row(
+    pub(super) fn switch_row(
         &self,
         title: impl Into<SharedString>,
         detail: impl Into<SharedString>,
@@ -561,7 +562,7 @@ fn change(change: SettingsChange) -> MenuAction {
 }
 
 /// One setting: what it is, a line about it, and its control.
-fn setting(
+pub(super) fn setting(
     title: impl Into<SharedString>,
     detail: impl Into<SharedString>,
     control: impl IntoElement,
