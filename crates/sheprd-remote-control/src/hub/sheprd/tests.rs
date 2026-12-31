@@ -10,8 +10,7 @@ fn projects_daemon_spaces_terminals_and_chats() {
         .apply(Edit::KeepWorkspace(SpaceWorkspace {
             id: "w1".to_owned(),
             label: "App".to_owned(),
-            custom: true,
-            titled: false,
+            named: NamedBy::Person,
             cwd: "/repo/app".to_owned(),
         }))
         .unwrap();
@@ -178,8 +177,7 @@ fn terminal_chat_endpoint_projects_as_chat_and_moved_tab_survives_old_workspace_
             .apply(Edit::KeepWorkspace(SpaceWorkspace {
                 id: id.to_owned(),
                 label: label.to_owned(),
-                custom: true,
-                titled: false,
+                named: NamedBy::Person,
                 cwd: cwd.to_owned(),
             }))
             .unwrap();

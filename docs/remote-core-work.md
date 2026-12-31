@@ -45,7 +45,7 @@ and scripts list require the full binary on the host.
   the desktop first loads the calling chat if it has not yet. If that takes over
   20 seconds the request is refused and nothing starts, never a chat with
   default permissions.
-- `signing create` and `signing open` open Settings > Vault on the desktop. The
+- `signing create` and `signing open` open Settings > Commit signing on the desktop. The
   person makes the agents' commit signing key there, or copies it: it goes to
   every computer of their fleet, which one host has no say in. `signing status`
   names those computers, so it is refused.

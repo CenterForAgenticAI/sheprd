@@ -11,8 +11,7 @@ pub(super) fn workspace(id: &str, cwd: &str) -> Workspace {
     Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
-        custom: false,
-        titled: false,
+        named: crate::NamedBy::Nobody,
         cwd: cwd.to_owned(),
     }
 }
@@ -178,31 +177,36 @@ fn renaming_names_the_workspace_as_the_user_did() {
     let rename = |label: &str| Edit::RenameWorkspace {
         id: "space-a".to_owned(),
         label: label.to_owned(),
-        titled: false,
+        by: crate::NamedBy::Person,
+        over: None,
     };
     spaces.apply(rename("  Review\n")).unwrap();
     let renamed = spaces.workspace("space-a").unwrap();
     assert_eq!(renamed.label, "Review");
-    assert!(renamed.custom);
+    assert!(renamed.named.custom());
     assert!(matches!(spaces.apply(rename("   ")), Err(Error::Invalid)));
 }
 
 #[test]
 fn a_name_is_an_agents_only_until_the_person_gives_one() {
     let mut spaces = with([Edit::KeepWorkspace(workspace("space-a", "/code/a"))]);
-    let rename = |titled| Edit::RenameWorkspace {
+    let rename = |by| Edit::RenameWorkspace {
         id: "space-a".to_owned(),
         label: "Fix login".to_owned(),
-        titled,
+        by,
+        over: None,
     };
-    spaces.apply(rename(true)).unwrap();
+    spaces.apply(rename(crate::NamedBy::Agent)).unwrap();
     let mut spaces = Spaces::from_value(spaces.to_value().unwrap()).unwrap();
     let named = spaces.workspace("space-a").unwrap();
-    assert!(named.custom && named.titled);
+    assert_eq!(named.named, crate::NamedBy::Agent);
 
     // The very same name, typed by the person, is theirs.
-    spaces.apply(rename(false)).unwrap();
-    assert!(!spaces.workspace("space-a").unwrap().titled);
+    spaces.apply(rename(crate::NamedBy::Person)).unwrap();
+    assert_eq!(
+        spaces.workspace("space-a").unwrap().named,
+        crate::NamedBy::Person
+    );
     // Not written, as clients from before the mark leave it out.
     let value = spaces.to_value().unwrap();
     assert!(value["workspaces"][0].get("titled").is_none());
@@ -218,7 +222,8 @@ fn following_moves_the_folder_and_renames_only_an_unnamed_workspace() {
         .apply(Edit::RenameWorkspace {
             id: "space-b".to_owned(),
             label: "Mine".to_owned(),
-            titled: false,
+            by: crate::NamedBy::Person,
+            over: None,
         })
         .unwrap();
     let follow = |id: &str, cwd: &str, label: &str| Edit::FollowWorkspace {
@@ -233,13 +238,13 @@ fn following_moves_the_folder_and_renames_only_an_unnamed_workspace() {
         (unnamed.cwd.as_str(), unnamed.label.as_str()),
         ("/code/c", "c")
     );
-    assert!(!unnamed.custom);
+    assert!(!unnamed.named.custom());
     let named = spaces.workspace("space-b").unwrap();
     assert_eq!(
         (named.cwd.as_str(), named.label.as_str()),
         ("/code/c", "Mine")
     );
-    assert!(named.custom);
+    assert!(named.named.custom());
 
     assert!(matches!(
         spaces.apply(follow("space-a", "/x", "  ")),
@@ -337,4 +342,109 @@ fn adopting_twice_adds_nothing_the_second_time() {
     assert_eq!(spaces, once);
     assert_eq!(adopted.workspaces["space-1"], "space-1");
     assert!(adopted.tabs.is_empty());
+}
+
+#[test]
+fn a_rename_over_a_name_changed_since_is_no_change() {
+    use crate::{Name, NamedBy};
+    let name = |label: &str, by| Name {
+        label: label.to_owned(),
+        by,
+    };
+    for (now, over, lands) in [
+        (
+            name("app", NamedBy::Nobody),
+            name("old-folder", NamedBy::Nobody),
+            true,
+        ),
+        (
+            name("Fix the login", NamedBy::Prompt),
+            name("app", NamedBy::Nobody),
+            true,
+        ),
+        (
+            name("Fix login", NamedBy::Agent),
+            name("Fix login", NamedBy::Agent),
+            true,
+        ),
+        (
+            name("Other", NamedBy::Agent),
+            name("Fix login", NamedBy::Agent),
+            false,
+        ),
+        (
+            name("Fix login", NamedBy::Person),
+            name("Fix login", NamedBy::Agent),
+            false,
+        ),
+        (
+            name("Mine", NamedBy::Person),
+            name("app", NamedBy::Nobody),
+            false,
+        ),
+    ] {
+        let mut kept = workspace("space-a", "/code/a");
+        kept.label.clone_from(&now.label);
+        kept.named = now.by;
+        let mut spaces = with([Edit::KeepWorkspace(kept)]);
+        spaces
+            .apply(Edit::RenameWorkspace {
+                id: "space-a".to_owned(),
+                label: "Ship it".to_owned(),
+                by: NamedBy::Agent,
+                over: Some(over),
+            })
+            .unwrap();
+        let after = spaces.workspace("space-a").unwrap().name();
+        let expected = if lands {
+            name("Ship it", NamedBy::Agent)
+        } else {
+            now
+        };
+        assert_eq!(after, expected);
+    }
+}
+
+#[test]
+fn who_gave_a_name_reads_as_earlier_versions_wrote_it() {
+    use crate::NamedBy;
+    let record = |marks: &str| format!(r#"{{"id":"a","label":"A","cwd":"","scope":"s"{marks}}}"#);
+    for (marks, shared, saved) in [
+        ("", NamedBy::Nobody, NamedBy::Person),
+        (r#","custom":false"#, NamedBy::Nobody, NamedBy::Nobody),
+        (r#","custom":true"#, NamedBy::Person, NamedBy::Person),
+        (
+            r#","custom":true,"titled":true"#,
+            NamedBy::Agent,
+            NamedBy::Agent,
+        ),
+        (
+            r#","custom":true,"prompted":true"#,
+            NamedBy::Prompt,
+            NamedBy::Prompt,
+        ),
+        (
+            r#","custom":false,"titled":true"#,
+            NamedBy::Nobody,
+            NamedBy::Nobody,
+        ),
+    ] {
+        let read: Workspace = serde_json::from_str(&record(marks)).unwrap();
+        assert_eq!(read.named, shared, "{marks}");
+        let again = serde_json::from_value(serde_json::to_value(&read).unwrap()).unwrap();
+        assert_eq!(read, again);
+        let read: crate::SavedWorkspace = serde_json::from_str(&record(marks)).unwrap();
+        assert_eq!(read.named, saved, "{marks}");
+    }
+    // An edit from before it said who names it as the person would.
+    let edit = r#"{"rename_workspace":{"id":"a","label":"A"}}"#;
+    let edit: Edit = serde_json::from_str(edit).unwrap();
+    assert!(matches!(
+        &edit,
+        Edit::RenameWorkspace {
+            by: NamedBy::Person,
+            over: None,
+            ..
+        }
+    ));
 }

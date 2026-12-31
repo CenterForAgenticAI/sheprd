@@ -206,6 +206,14 @@ pub enum Command {
         text: String,
         guest: crate::Guest,
     },
+    /// Asks the person whether this computer may sign a commit or tag. Sent
+    /// by Git's signing helper; it waits as a permission request, and its
+    /// `Ack` comes once the person answers: none, or [`Rejection::Denied`].
+    /// Closing the connection withdraws it. Programs before it refuse it
+    /// with [`Rejection::Unsupported`].
+    SignCommit {
+        ask: crate::CommitAsk,
+    },
     /// Ends the running turn and declines its pending permission requests.
     /// Queued prompts stay, held until sent now or withdrawn.
     Cancel,
