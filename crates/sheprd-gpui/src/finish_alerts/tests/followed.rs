@@ -250,21 +250,21 @@ fn open_keeps_an_alert_it_cannot_follow(cx: &mut TestAppContext) {
     // Another session, where `p0` is another agent.
     attach(&view, cx, "two");
     assert!(open(cx), "it says why");
-    assert_eq!(finished(cx), [target.clone()]);
+    assert_eq!(finished(cx), std::slice::from_ref(&target));
     // The same session after its daemon restarted, which reuses the ID.
     attach(&view, cx, "one");
     view.update(cx, |view, _| {
         Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id = "later".into();
     });
     assert!(open(cx));
-    assert_eq!(finished(cx), [target.clone()]);
+    assert_eq!(finished(cx), std::slice::from_ref(&target));
     // Not connected.
     attach(&view, cx, "one");
     view.update(cx, |view, _| {
         view.live.status = ConnectionStatus::Disconnected
     });
     assert!(open(cx));
-    assert_eq!(finished(cx), [target.clone()]);
+    assert_eq!(finished(cx), std::slice::from_ref(&target));
     view.update(cx, |view, _| view.live.status = ConnectionStatus::Connected);
     open(cx);
     assert!(finished(cx).is_empty(), "it is there, so it opened");
