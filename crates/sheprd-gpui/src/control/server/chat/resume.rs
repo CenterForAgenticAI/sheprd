@@ -163,10 +163,7 @@ fn continue_session(
                 reply: Reply::AlreadyOpen { agent, pane_id },
             };
         }
-        let resume = Resume {
-            session: row.session,
-            cwd: PathBuf::from(row.cwd),
-        };
+        let resume = Resume::session(row.session, PathBuf::from(row.cwd));
         match view.start_resumed_chat(row.agent, pane.as_deref(), resume, false, cx) {
             Ok(()) => {
                 cx.notify();

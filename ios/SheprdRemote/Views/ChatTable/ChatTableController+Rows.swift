@@ -5,6 +5,7 @@ import UIKit
 extension ChatTableController {
     struct Actions {
         var fork: (ResponsePoint) -> Void = { _ in }
+        var editPrompt: (EntryId, String) -> Void = { _, _ in }
         var review: (EntryId) -> Void = { _ in }
         var openURL: (URL) -> Void = { _ in }
         var togglePeek: (EntryId) -> Void = { _ in }
@@ -14,6 +15,14 @@ extension ChatTableController {
         var editQueued: (Queued) -> Void = { _ in }
         var unqueue: (Queued) -> Void = { _ in }
         var sendChatReply: (@MainActor (String) async -> String?)?
+    }
+
+    func promptEditor(_ id: EntryId, archived: Bool) -> (() -> Void)? {
+        guard let transcript = store.transcript, !transcript.readOnly, let session = transcript.session?.id else { return nil }
+        var history = Transcript(agent: transcript.agent)
+        history.entries = archived ? store.history.olderPrompts : store.history.entries
+        guard let entry = transcript.entry(id) ?? history.entry(id), entry.guest == nil else { return nil }
+        return { [weak self] in self?.actions.editPrompt(id, session) }
     }
 
     struct Config: Equatable {

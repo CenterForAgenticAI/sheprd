@@ -29,7 +29,7 @@ const CLAIM: Duration = Duration::from_secs(30);
 /// Sessions a chat was started for in any window, and when, so a second
 /// start waits until that chat shows rather than writing the same session.
 #[derive(Default)]
-struct Claims(HashMap<String, Instant>);
+struct Claims(HashMap<super::Source, Instant>);
 
 impl Global for Claims {}
 
@@ -38,12 +38,8 @@ impl Resume {
     /// claimed the session. Never release that newer start's claim.
     pub(in crate::chat) fn release_claim(&self, deadline: Instant, cx: &mut App) {
         let claims = cx.default_global::<Claims>();
-        if claims
-            .0
-            .get(&self.session)
-            .is_some_and(|at| *at <= deadline)
-        {
-            claims.0.remove(&self.session);
+        if claims.0.get(&self.source).is_some_and(|at| *at <= deadline) {
+            claims.0.remove(&self.source);
         }
     }
 }
@@ -262,10 +258,7 @@ impl SheprdWindow {
                 }
             }
             None => {
-                let resume = Resume {
-                    session: row.session,
-                    cwd: PathBuf::from(row.cwd),
-                };
+                let resume = Resume::session(row.session, PathBuf::from(row.cwd));
                 if let Err(error) =
                     self.start_resumed_chat(row.agent, Some(pane_id), resume, true, cx)
                 {
@@ -335,10 +328,7 @@ impl SheprdWindow {
             }) {
                 return self.show_running_chat(running, window, cx);
             }
-            let resume = Resume {
-                session: session.clone(),
-                cwd: PathBuf::from(cwd),
-            };
+            let resume = Resume::session(session.clone(), PathBuf::from(cwd));
             self.with_resume(resume, cx, |view, _| start(view))
         } else {
             start(self)
@@ -399,10 +389,10 @@ impl SheprdWindow {
         let now = Instant::now();
         let claims = cx.default_global::<Claims>();
         claims.0.retain(|_, at| now.duration_since(*at) < CLAIM);
-        if claims.0.contains_key(&resume.session) {
+        if claims.0.contains_key(&resume.source) {
             return Err(StartError::ResumeStarting);
         }
-        let session = resume.session.clone();
+        let session = resume.source.clone();
         self.chats.resume = Some(resume);
         let started = start(self, cx);
         self.chats.resume = None;

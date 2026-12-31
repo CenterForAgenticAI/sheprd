@@ -1,4 +1,5 @@
 use super::*;
+use context::Boundary::{AfterResponse, BeforePrompt};
 use sheprd_chat_protocol::{Entry, EntryKind, TurnEnd, TurnSummary};
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
@@ -53,14 +54,14 @@ fn continuation_stops_at_exact_completed_boundary() -> Result<(), ApiError> {
             },
         ),
     ];
-    let ctx = context::prefix(&entries, EntryId(4), 123)?;
+    let ctx = context::prefix(&entries, EntryId(4), AfterResponse(123))?;
     assert_eq!(ctx.prompt, Some(EntryId(1)));
     assert_eq!(ctx.text, "User · question\n\nAgent · answer\n\n");
-    assert!(context::prefix(&entries, EntryId(4), 124).is_err());
-    assert!(context::prefix(&entries, EntryId(5), 123).is_err());
+    assert!(context::prefix(&entries, EntryId(4), AfterResponse(124)).is_err());
+    assert!(context::prefix(&entries, EntryId(5), AfterResponse(123)).is_err());
     for end in [TurnEnd::Cancelled, TurnEnd::Failed, TurnEnd::Limit] {
         entries[3] = done(end);
-        assert!(context::prefix(&entries, EntryId(4), 123).is_err());
+        assert!(context::prefix(&entries, EntryId(4), AfterResponse(123)).is_err());
     }
     Ok(())
 }
@@ -76,7 +77,7 @@ fn continuation_bounds_the_preview_without_dropping_the_selected_reply() -> Resu
         ),
         done(TurnEnd::Done),
     ];
-    let ctx = context::prefix(&entries, EntryId(4), 123)?;
+    let ctx = context::prefix(&entries, EntryId(4), AfterResponse(123))?;
     assert!(ctx.text.ends_with("final\n\n"));
     assert!(ctx.omitted > 0);
     assert!(context::quote(&ctx.text)?.len() <= thread::continuation::MAX_QUOTE);
@@ -89,6 +90,7 @@ fn continuation_only_consumes_a_preview_once_on_its_device()
     let requests = Requests::default();
     let phone = DeviceId("phone".into());
     let plan = || Plan {
+        baseline: None,
         checkout: None,
         workspace: "w".into(),
         folder: "/w".into(),
@@ -152,7 +154,7 @@ fn continuation_native_fork_requires_the_current_idle_session() {
 fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), ApiError> {
     let agent = |id, text| entry(id, EntryKind::Agent { text });
     let exact = "🌴".repeat(2000 - "Agent · ".chars().count());
-    let preview = |entries: &[Entry]| context::prefix(entries, EntryId(4), 123);
+    let preview = |entries: &[Entry]| context::prefix(entries, EntryId(4), AfterResponse(123));
     let full = preview(&[agent(1, exact.clone()), done(TurnEnd::Done)])?;
     assert!(!full.latest_truncated);
     let long = agent(1, format!("{exact}more"));
@@ -219,6 +221,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     ];
     let parent = ThreadId::random();
     let mut plan = Plan {
+        baseline: None,
         checkout: Some(sheprd_vcs::git::claim::Resolved {
             toplevel: "/w".into(),
             common_dir: "/w/.git".into(),
@@ -235,7 +238,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         fork: None,
         original: Agent::Claude,
         resume: None,
-        context: context::prefix(&entries, EntryId(4), 123)?,
+        context: context::prefix(&entries, EntryId(4), AfterResponse(123))?,
         agents: vec![Agent::Claude],
     };
     let turn: Mode = serde_json::from_str(r#""worktree_turn""#)?;
@@ -245,10 +248,70 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     };
     assert_eq!(key.chat, Uuid::parse_str(&parent.to_string())?.as_u128());
     assert_eq!(key.entry, 1);
-    plan.context.prompt = None;
+    assert!(Mode::WorktreeBefore.files(&plan).is_err());
+    plan.context = context::prefix(&entries, EntryId(2), BeforePrompt)?;
+    assert!(turn.files(&plan).is_err());
+    assert!(Mode::Status.files(&plan).is_err());
+    assert!(Mode::WorktreeBefore.files(&plan).is_err());
+    plan.baseline = Some("expected".into());
+    let Some(Files::Before(key, commit)) = Mode::WorktreeBefore.files(&plan)? else {
+        anyhow::bail!("missing baseline")
+    };
+    assert_eq!(key.entry, 2);
+    assert_eq!(commit, "expected");
+    plan.context = context::Context::default();
     assert!(turn.files(&plan).is_err());
     assert!(matches!(current.files(&plan)?, Some(Files::CurrentTracked)));
     plan.checkout = None;
     assert!(current.files(&plan).is_err());
+    Ok(())
+}
+
+#[test]
+fn editing_stops_before_the_exact_prompt_even_inside_a_turn() -> anyhow::Result<()> {
+    let user = |id, text: &str, files, guest| {
+        entry(
+            id,
+            EntryKind::User {
+                text: text.to_owned(),
+                files,
+                guest,
+                note: Some("private note".into()),
+            },
+        )
+    };
+    let entries = [
+        user(1, "first", 0, None),
+        entry(
+            2,
+            EntryKind::Agent {
+                text: "earlier".into(),
+            },
+        ),
+        user(3, "edit\n  me\n📎 private.png", 1, None),
+        entry(
+            4,
+            EntryKind::Agent {
+                text: "excluded reply".into(),
+            },
+        ),
+        user(5, "later", 0, None),
+    ];
+    let first = context::prefix(&entries, EntryId(1), BeforePrompt)?;
+    assert_eq!(first.draft.as_deref(), Some("first"));
+    assert!(first.text.is_empty());
+    let steer = context::prefix(&entries, EntryId(3), BeforePrompt)?;
+    assert_eq!(steer.prompt, Some(EntryId(3)));
+    assert_eq!(steer.draft.as_deref(), Some("edit\n  me"));
+    assert_eq!(steer.text, "User · first\n\nAgent · earlier\n\n");
+    assert!(context::prefix(&entries, EntryId(2), BeforePrompt).is_err());
+    assert!(context::prefix(&entries, EntryId(99), BeforePrompt).is_err());
+    let guest = user(
+        1,
+        "other",
+        0,
+        Some(sheprd_chat_protocol::Guest::new("Guest", "chat")),
+    );
+    assert!(context::prefix(&[guest], EntryId(1), BeforePrompt).is_err());
     Ok(())
 }

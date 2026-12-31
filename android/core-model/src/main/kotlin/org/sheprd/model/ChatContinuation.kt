@@ -33,6 +33,7 @@ data class ContinueRequest(
     val ticket: String? = null,
     val mode: String? = null,
     val agent: String? = null,
+    @kotlinx.serialization.SerialName("local_draft") val localDraft: Boolean = false,
 )
 
 @Serializable
@@ -53,6 +54,7 @@ data class ContinueReply(
     val state: String? = null,
     val pane: String? = null,
     val error: String? = null,
+    val draft: String? = null,
 ) {
     @Serializable
     data class Previous(

@@ -620,6 +620,21 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(thread) = &mut self.transcript.thread {
             thread.parent = launch.parent;
         }
+        if let Some(text) = launch.draft {
+            self.emit(Change::Draft {
+                draft: Draft {
+                    text,
+                    editor: sheprd_chat_protocol::EditorId::random(),
+                },
+            });
+        }
+        if launch.quote.is_empty() {
+            self.notice(
+                sheprd_chat_protocol::NoticeLevel::Info,
+                "No earlier messages. Edit your draft and send when ready.".into(),
+            );
+            return;
+        }
         if launch.fork.is_some() {
             self.notice(
                 sheprd_chat_protocol::NoticeLevel::Info,

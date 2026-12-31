@@ -18,10 +18,7 @@ use sheprd_client::protocol::{ClientMessage as DaemonMessage, ClientPaneInputEve
 const SESSION: &str = "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10";
 
 fn resume() -> Resume {
-    Resume {
-        session: SESSION.into(),
-        cwd: PathBuf::from("/repo/worktrees/feature"),
-    }
+    Resume::session(SESSION.into(), PathBuf::from("/repo/worktrees/feature"))
 }
 
 #[gpui::test]

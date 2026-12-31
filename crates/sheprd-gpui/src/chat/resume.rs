@@ -85,30 +85,60 @@ impl ClosedChat {
     }
 }
 
-/// What a chat starts with to continue a session: `--resume` and the
-/// session's folder, which its tab opens in.
+/// The source of a new tab. Editing opens a fresh provider session.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Session(String),
+    Prompt(
+        sheprd_chat_protocol::thread::ThreadId,
+        sheprd_chat_protocol::EntryId,
+    ),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
-    pub(crate) session: String,
+    source: Source,
     pub(crate) cwd: PathBuf,
 }
 
 impl Resume {
-    /// The program's arguments, before the agent's name.
-    pub(crate) fn args(&self) -> [&str; 2] {
-        ["--resume", self.session.as_str()]
+    pub(crate) fn session(session: String, cwd: PathBuf) -> Self {
+        Self {
+            source: Source::Session(session),
+            cwd,
+        }
     }
 
-    /// Puts [`Self::args`] before the agent's name, the last word of `argv`.
+    pub(in crate::chat) fn prompt(
+        thread: sheprd_chat_protocol::thread::ThreadId,
+        entry: sheprd_chat_protocol::EntryId,
+        cwd: PathBuf,
+    ) -> Self {
+        Self {
+            source: Source::Prompt(thread, entry),
+            cwd,
+        }
+    }
+
+    /// Only plain session IDs or a UUID and a number enter the shell line.
+    fn args(&self) -> [String; 2] {
+        match &self.source {
+            Source::Session(id) => ["--resume".into(), id.clone()],
+            Source::Prompt(thread, entry) => [
+                sheprd_chat_protocol::thread::continuation::EDIT_OPTION.into(),
+                format!("{thread}/{}", entry.0),
+            ],
+        }
+    }
+
     pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
         let at = argv.len().saturating_sub(1);
-        argv.splice(at..at, self.args().map(str::to_owned));
+        argv.splice(at..at, self.args());
     }
 
-    /// [`Self::args`] as a typed line words them. The id needs no quoting:
-    /// only plain ids are offered.
     pub(crate) fn line_words(&self) -> String {
-        format!("--resume {} ", self.session)
+        let [option, id] = self.args();
+        format!("{option} {id} ")
     }
 }
 

@@ -11,6 +11,7 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(super) struct Context {
     pub prompt: Option<EntryId>,
+    pub draft: Option<String>,
     pub text: String,
     pub latest: String,
     pub latest_truncated: bool,
@@ -63,15 +64,40 @@ pub(super) fn quote(text: &str) -> Result<String, ApiError> {
     Ok(out)
 }
 
-pub(super) fn prefix(entries: &[Entry], through: EntryId, ended: u64) -> Result<Context, ApiError> {
+#[derive(Clone, Copy)]
+pub(super) enum Boundary {
+    BeforePrompt,
+    AfterResponse(u64),
+}
+
+pub(super) fn prefix(
+    entries: &[Entry],
+    through: EntryId,
+    boundary: Boundary,
+) -> Result<Context, ApiError> {
     let redact = Redactor::new(std::env::home_dir().as_deref());
     let mut out = Context::default();
     let mut answer = false;
     for entry in entries {
+        if entry.id == through && matches!(boundary, Boundary::BeforePrompt) {
+            let body = entry
+                .kind
+                .editable_prompt()
+                .ok_or(ApiError::Invalid("Select one of your own prompts."))?;
+            // A steer can occur mid-turn. Never substitute the turn's first
+            // prompt or its checkpoint for the selected entry.
+            out.prompt = Some(entry.id);
+            out.draft = Some(body.to_owned());
+            return Ok(out);
+        }
         match &entry.kind {
             EntryKind::Turn(summary) => {
                 if entry.id == through {
-                    if summary.end == TurnEnd::Done && summary.ended_ms == Some(ended) && answer {
+                    if let Boundary::AfterResponse(ended) = boundary
+                        && summary.end == TurnEnd::Done
+                        && summary.ended_ms == Some(ended)
+                        && answer
+                    {
                         return Ok(out);
                     }
                     break;
@@ -102,6 +128,11 @@ pub(super) fn prefix(entries: &[Entry], through: EntryId, ended: u64) -> Result<
             _ => {}
         }
     }
+    if matches!(boundary, Boundary::BeforePrompt) {
+        return Err(ApiError::Invalid(
+            "This prompt is no longer in saved history.",
+        ));
+    }
     Err(ApiError::Invalid(
         "Choose a complete, saved response. The selection may have changed.",
     ))
@@ -110,7 +141,7 @@ pub(super) fn prefix(entries: &[Entry], through: EntryId, ended: u64) -> Result<
 pub(super) fn load(
     id: thread::ThreadId,
     through: EntryId,
-    ended: u64,
+    boundary: Boundary,
 ) -> Result<Context, ApiError> {
     let dir = thread::threads_dir().ok_or(ApiError::NotFound)?;
     let file = thread::file::Contents::read(&thread::transcript_path(&dir, &id))
@@ -120,7 +151,7 @@ pub(super) fn load(
             "Earlier messages are missing. Choose a different conversation.",
         ));
     }
-    prefix(&file.entries, through, ended)
+    prefix(&file.entries, through, boundary)
 }
 
 pub(super) fn indexed(events: &[Event]) -> Context {

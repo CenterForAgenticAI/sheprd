@@ -398,3 +398,29 @@ fn news_and_another_agents_message_do_not_rename_the_terminal() {
         Some("fix the relay")
     );
 }
+
+#[test]
+fn initial_draft_is_editable_and_resync_leaves_edits_alone() {
+    let mut view = View::default();
+    let transcript = Transcript {
+        draft: Some(sheprd_chat_protocol::Draft {
+            text: "original".into(),
+            editor: sheprd_chat_protocol::EditorId::random(),
+        }),
+        ..Default::default()
+    };
+    snapshot(&mut view, transcript.clone());
+    let mut second = View::default();
+    snapshot(&mut second, transcript.clone());
+    let mut cleared = transcript.clone();
+    cleared.draft.as_mut().unwrap().text.clear();
+    snapshot(&mut second, cleared.clone());
+    assert!(second.composer.text.is_empty());
+    typed(&mut view, " revised");
+    snapshot(&mut view, cleared);
+    snapshot(&mut view, transcript.clone());
+    assert_eq!(view.composer.text, "original revised");
+    view.composer.take();
+    snapshot(&mut view, transcript);
+    assert!(view.composer.text.is_empty());
+}

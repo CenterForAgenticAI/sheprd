@@ -14,8 +14,8 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Clone, Copy)]
 pub(in crate::native) enum Files {
+    Before(TurnKey, String),
     After(TurnKey),
     CurrentTracked,
 }
@@ -65,6 +65,11 @@ pub(in crate::native) fn resolve(
     (Path::new(&source.toplevel) == record.cwd).then_some(source)
 }
 
+pub(in crate::native) fn baseline(source: &Resolved, key: TurnKey) -> Option<String> {
+    let checkout = Checkout::new(Host::Local, &source.common_dir, Some(&source.branch))?;
+    direct::before_turn_commit(&checkout, key, direct::here).ok()
+}
+
 impl ForkWorkspace for GitWorkspace {
     fn materialize(
         &self,
@@ -75,6 +80,12 @@ impl ForkWorkspace for GitWorkspace {
             .map_err(|_| ApiError::Invalid("Checkout busy. Try again later."))?;
         let commit = match files {
             Files::CurrentTracked => None,
+            Files::Before(key, expected) => {
+                if baseline(source, key).as_ref() != Some(&expected) {
+                    return Err(ApiError::Invalid("Checkpoint changed. Preview again."));
+                }
+                Some(expected)
+            }
             Files::After(key) => {
                 let checkout = Checkout::new(Host::Local, &source.common_dir, Some(&source.branch))
                     .ok_or(ApiError::Folder)?;

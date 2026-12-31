@@ -27,10 +27,13 @@ fn rewind_preview_requires_exact_arguments() {
         Ok(Parsed::Rewind(Command {
             thread: id,
             prompt: EntryId(42),
+            edit: false,
             files: false,
             apply: false,
         }))
     );
+    assert!(parse(&["rewind", &text, "42", "--edit-prompt"]).is_ok());
+    assert!(parse(&["rewind", &text, "42", "--edit-prompt", "--edit-prompt"]).is_err());
     assert!(parse(&["rewind", &text, "42", "--files", "--apply"]).is_ok());
     assert!(parse(&["rewind", &text, "42", "--yes"]).is_err());
     assert!(parse(&["rewind", &text, "-1"]).is_err());
@@ -65,18 +68,24 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
                 text: "reply".into(),
             },
         },
-        &prompt(4, "excluded", 0),
+        &prompt(4, "excluded\n📎 private.txt", 1),
         &prompt(5, "later", 0),
     ])?;
     let original = fs::read(writer.path())?;
     let mut command = Command {
         thread: id,
         prompt: EntryId(4),
+        edit: true,
         files: false,
         apply: true,
     };
     let (lock, launch) = source(dir, dir, &command)?;
     assert!(source(dir, dir, &command).is_err());
+    let live = edit(dir, dir, id, EntryId(4))?;
+    assert_eq!(live.draft, launch.draft);
+    assert!(live.quote.contains("| User: first\n| Agent: reply\n"));
+    assert!(!live.quote.contains("excluded"));
+    assert!(edit(dir, &dir.join("elsewhere"), id, EntryId(4)).is_err());
     assert!(launch.fork.is_none());
     let child = ThreadId::random();
     launch.write(dir, child)?;
@@ -89,10 +98,24 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
             through: EntryId(3)
         })
     );
+    assert_eq!(start.draft.as_deref(), Some("excluded"));
     assert!(start.quote.contains("first") && start.quote.contains("reply"));
     for absent in ["private", "excluded", "later", "hidden notes"] {
         assert!(!start.quote.contains(absent));
     }
+    let oversized = Contents {
+        entries: vec![
+            prompt(1, &"x".repeat(handoff::ENTRY_CAP), 0),
+            prompt(4, "edit me", 0),
+        ],
+        trimmed: Vec::new(),
+    };
+    let edited = before(&oversized, &record, &command)?;
+    assert_eq!(edited.draft.as_deref(), Some("edit me"));
+    assert!(edited.quote.contains("too long"));
+    command.edit = false;
+    assert!(before(&oversized, &record, &command).is_err());
+    command.edit = true;
     drop(lock);
     command.prompt = EntryId(3);
     assert!(source(dir, dir, &command).is_err());

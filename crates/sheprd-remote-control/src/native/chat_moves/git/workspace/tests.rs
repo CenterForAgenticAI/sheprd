@@ -107,6 +107,15 @@ fn fork_turn_requires_a_unique_adjacent_link_and_uses_its_exact_files() -> anyho
     ])?;
     git.text(&["update-ref", &format!("{namespace}20"), &after])?;
     fs::write(cwd.join("tracked"), "later")?;
+    let rewind = || workspace.materialize(&source, Files::Before(key, before.clone()));
+    assert!(
+        workspace
+            .materialize(&source, Files::Before(key, after.clone()))
+            .is_err()
+    );
+    let earlier = rewind()?;
+    assert_eq!(fs::read_to_string(earlier.join("tracked"))?, "base");
+    assert!(!earlier.join("new").exists());
     let child = fork()?;
     assert_eq!(fs::read_to_string(child.join("tracked"))?, "after");
     assert_eq!(fs::read_to_string(child.join("new"))?, "new file");
@@ -117,5 +126,6 @@ fn fork_turn_requires_a_unique_adjacent_link_and_uses_its_exact_files() -> anyho
     );
     git.text(&["update-ref", &format!("{namespace}15"), &before])?;
     assert!(fork().is_err());
+    assert!(rewind().is_err());
     Ok(())
 }

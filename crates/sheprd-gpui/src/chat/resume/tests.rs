@@ -132,10 +132,10 @@ fn the_command_is_asked_for_alone_and_offered_while_typed() {
 
 #[test]
 fn a_resume_goes_before_the_agents_name() {
-    let resume = Resume {
-        session: "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".into(),
-        cwd: PathBuf::from("/code/app"),
-    };
+    let resume = Resume::session(
+        "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".into(),
+        PathBuf::from("/code/app"),
+    );
     let mut argv = vec![
         "sheprd-acp".to_owned(),
         "--choose".to_owned(),
@@ -193,4 +193,17 @@ fn a_folder_outside_git_is_its_own_project() {
     let dir = tempfile::tempdir().unwrap();
     let folders = project_folders(dir.path());
     assert_eq!(folders.last().map(PathBuf::as_path), Some(dir.path()));
+}
+
+#[test]
+fn editing_starts_a_new_chat_with_only_the_saved_prompt_identity() {
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let edit = Resume::prompt(thread, sheprd_chat_protocol::EntryId(42), "/work".into());
+    let mut args = vec!["sheprd-acp".into(), "codex".into()];
+    edit.insert_into(&mut args);
+    assert_eq!(
+        args.join(" "),
+        format!("sheprd-acp --edit-prompt {thread}/42 codex")
+    );
+    assert_eq!(edit.line_words(), format!("--edit-prompt {thread}/42 "));
 }

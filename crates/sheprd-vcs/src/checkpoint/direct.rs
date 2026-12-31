@@ -46,6 +46,37 @@ pub fn turn_commit(
     turn_checkpoint(checkout, key, run).map(|(_, commit)| commit)
 }
 
+/// Resolve the baseline linked to exactly this prompt. Pin both commits
+/// while checking the branch so a changed after ref cannot redirect a fork.
+pub fn before_turn_commit(
+    checkout: &Checkout,
+    key: super::TurnKey,
+    mut run: impl FnMut(&Checkout, &str, ScriptLimits) -> Result<String>,
+) -> Result<String> {
+    let (after, commit) = turn_checkpoint(checkout, key, &mut run)?;
+    let before = after.turn.ok_or(Error::Missing)?.before;
+    let body = format!(
+        r#"{}[ "$(g rev-parse --verify "${{namespace}}{}^{{commit}}")" = "{}" ] || exit 67
+before=$(g rev-parse --verify "${{namespace}}{}^{{commit}}") || exit 67
+g --no-replace-objects log -1 --format='%H%n%B' "$before"
+"#,
+        script::prelude(checkout),
+        after.id,
+        commit,
+        before,
+    );
+    let output = run(checkout, &body, LIMITS)?;
+    let mut lines = output.lines();
+    let oid = lines
+        .next()
+        .filter(|oid| matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(Error::Output)?;
+    if lines.nth(2) != Some(format!("Herdr-Branch: {}", checkout.branch).as_str()) {
+        return Err(Error::Missing.into());
+    }
+    Ok(oid.to_owned())
+}
+
 pub(super) fn turn_checkpoint(
     checkout: &Checkout,
     key: super::TurnKey,

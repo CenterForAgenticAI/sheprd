@@ -162,6 +162,7 @@ impl SheprdWindow {
                                 entry.id.0,
                                 text,
                                 CopyPlacement::Footer,
+                                matches!(entry.kind, EntryKind::User { .. }).then_some(pane_id),
                                 cx,
                             ));
                         return self.render_chat_entry_row(chat, index, card, cx);
@@ -183,6 +184,7 @@ impl SheprdWindow {
                             entry.id.0,
                             text,
                             copy_placement(body.as_deref()),
+                            matches!(entry.kind, EntryKind::User { .. }).then_some(pane_id),
                             cx,
                         ));
                 match chat.updates.line(entry.id) {
@@ -762,7 +764,13 @@ impl SheprdWindow {
                                     cx,
                                 )),
                         )
-                        .child(self.render_chat_copy(id.0, details, CopyPlacement::Footer, cx)),
+                        .child(self.render_chat_copy(
+                            id.0,
+                            details,
+                            CopyPlacement::Footer,
+                            None,
+                            cx,
+                        )),
                 )
             })
     }

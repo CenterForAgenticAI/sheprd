@@ -167,6 +167,7 @@ pub(crate) struct View {
     /// sent on from here, so nothing reaches the agent unread.
     pub guest_shown: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
     history: History,
+    launch_draft: Option<sheprd_chat_protocol::Draft>,
     quit_armed: bool,
     /// The entries were let go while the chat is idle: the pane still shows
     /// what was drawn, and a new snapshot comes before the next draw.
@@ -199,6 +200,16 @@ impl View {
         match message {
             ServerMessage::Welcome { .. } => {}
             ServerMessage::Snapshot { cursor, transcript } => {
+                // A rewind opens with an unsent draft. A resync must never
+                // overwrite edits or bring back a draft the user cleared.
+                if self.transcript.draft.is_none()
+                    && self.composer.text.is_empty()
+                    && let Some(draft) = &transcript.draft
+                    && !draft.text.is_empty()
+                {
+                    self.launch_draft = Some(draft.clone());
+                    self.composer.set(draft.text.clone());
+                }
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.cache.clear();
@@ -257,6 +268,20 @@ impl View {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
             ServerMessage::Bye { reason } => return Received::Closed(reason),
+        }
+        // A different editor or a send retires the original draft. Leave
+        // local changes alone even when the shared text was cleared.
+        if let Some(seed) = &self.launch_draft
+            && self
+                .transcript
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.editor != seed.editor || draft.text.is_empty())
+        {
+            if self.composer.text == seed.text {
+                self.composer.take();
+            }
+            self.launch_draft = None;
         }
         if self.choice >= self.options() {
             self.choice = 0;

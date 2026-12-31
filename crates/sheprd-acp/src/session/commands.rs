@@ -634,13 +634,11 @@ impl<R: FnMut(Update)> Session<R> {
         if self.request("session/prompt", &request, Pending::Prompt) {
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.
-            let handed_over = handoff.is_some();
             self.thread.prompted(&shown, guest.as_ref(), handoff);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
-            if handed_over {
-                self.keep_entries();
-            }
+            // A second chat can start from this prompt while the reply streams.
+            self.keep_entries();
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && !self.runs_command(&shown);
             self.report_prompt(&shown, files, guest.is_some());

@@ -33,6 +33,7 @@ class ContinuationDestinationTests {
         val response = ContinueRequest("response", pane = "pane", session = "source", through = 4, ended = 20)
         for (destination in listOf(
             ContinuationDestination(workspace, "pane", response),
+            ContinuationDestination(workspace, "pane", ContinueRequest("prompt", pane = "pane", session = "source", through = 1)),
             ContinuationDestination(workspace, "pane"),
             ContinuationDestination(workspace),
         )) {
@@ -44,6 +45,14 @@ class ContinuationDestinationTests {
                 assertEquals(ContinueRequest("status", ticket = "ticket"), restored.pending?.status())
             }
         }
+    }
+
+    @Test
+    fun `opening a prompt requests the unsent draft on this device`() {
+        val open = ContinueRequest("open", ticket = "ticket", mode = "context", agent = "codex", localDraft = true)
+        assertTrue(SheprdJson.encodeToString(ContinueRequest.serializer(), open).contains("\"local_draft\":true"))
+        val result = SheprdJson.decodeFromString<ContinueReply>("""{"state":"done","pane":"child","draft":"revise me"}""")
+        assertEquals("revise me", result.draft)
     }
 
     @Test

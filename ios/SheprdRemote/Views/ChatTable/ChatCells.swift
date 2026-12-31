@@ -318,6 +318,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private var spoken = false
     private var hasMeta = false
     private(set) var promptToCopy: String?
+    private var editPrompt: (() -> Void)?
     private var hasWords: Bool { promptToCopy != nil }
     private var bottomPadding: CGFloat = 12
     private var style: ChatRowStyle?
@@ -386,10 +387,12 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         promptsOnly: Bool,
         peeked: Bool,
         canPeek: Bool = true,
+        edit: (() -> Void)? = nil,
         collapsedMeta: String?,
         bottomPadding: CGFloat,
         style: ChatRowStyle
     ) {
+        editPrompt = edit
         self.promptsOnly = promptsOnly
         self.peeked = peeked
         self.spoken = spoken
@@ -417,12 +420,18 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         }
 
         headingLabel.isHidden = !hasWords
-        headingLabel.accessibilityCustomActions = promptToCopy.map { text in
-            [UIAccessibilityCustomAction(name: "Copy prompt") { _ in
+        var actions: [UIAccessibilityCustomAction] = []
+        if let edit {
+            actions.append(UIAccessibilityCustomAction(name: "Edit and rewind") { _ in edit(); return true })
+        }
+        if let text = promptToCopy {
+            actions.append(UIAccessibilityCustomAction(name: "Copy prompt") { _ in
                 UIPasteboard.general.string = text
                 return true
-            }]
+            })
         }
+        headingLabel.accessibilityCustomActions = hasWords ? actions : nil
+        photoLabel.accessibilityCustomActions = hasWords ? nil : actions
         if hasWords {
             let attr = style.attributedPlainSized(words, textStyle: .title3, weight: .semibold, color: .label)
             if currentHeading !== attr {
@@ -456,13 +465,18 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let promptToCopy else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: [
-                UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
+        guard promptToCopy != nil || editPrompt != nil else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [promptToCopy, editPrompt] _ in
+            var actions: [UIAction] = []
+            if let editPrompt {
+                actions.append(UIAction(title: "Edit and rewind", image: UIImage(systemName: "pencil")) { _ in editPrompt() })
+            }
+            if let promptToCopy {
+                actions.append(UIAction(title: "Copy prompt", image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = promptToCopy
-                },
-            ])
+                })
+            }
+            return UIMenu(children: actions)
         }
     }
 

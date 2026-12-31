@@ -34,10 +34,12 @@ internal fun ChatPrompt(
     /** Set when an update from Sheprd woke the turn: its line stands for the prompt. */
     line: UpdateLine? = null,
     onRun: (Boolean) -> Unit = {},
+    onEdit: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
-    val hold = if (text.isBlank()) Modifier else Modifier
+    val edit = onEdit?.takeUnless { guest || line != null }
+    val hold = if (text.isBlank() && edit == null) Modifier else Modifier
         .pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
         .semantics {
             onLongClick("Prompt actions") {
@@ -62,7 +64,13 @@ internal fun ChatPrompt(
     }
     if (actions) {
         ModalBottomSheet(onDismissRequest = { actions = false }) {
-            TextButton(onClick = {
+            if (edit != null) {
+                TextButton(onClick = {
+                    actions = false
+                    edit()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Edit and rewind") }
+            }
+            if (text.isNotBlank()) TextButton(onClick = {
                 actions = false
                 if (!copyText(context, "Prompt", text)) {
                     Toast.makeText(context, "Couldn't copy prompt", Toast.LENGTH_SHORT).show()

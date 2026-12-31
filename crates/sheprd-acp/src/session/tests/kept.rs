@@ -101,6 +101,15 @@ fn a_thread_is_kept_once_a_prompt_reaches_its_agent() {
     );
 
     let turn = prompt(&mut harness, 1, "Fix the build\nplease");
+    let saved = contents(dir.path(), &id);
+    let user = saved
+        .entries
+        .iter()
+        .find(|e| matches!(e.kind, EntryKind::User { .. }))
+        .unwrap();
+    let edit = crate::rewind::edit(dir.path(), &work(), id, user.id).unwrap();
+    assert_eq!(edit.draft.as_deref(), Some("Fix the build\nplease"));
+    assert!(edit.quote.is_empty());
     let kept = record(dir.path(), &id).expect("kept from the first prompt");
     assert_eq!(kept.title, "Fix the build");
     assert_eq!(kept.cwd, work());
@@ -400,7 +409,7 @@ fn a_crashed_turn_is_recovered_from_history_without_overwriting_saved_ids() {
     let mut first = kept(dir.path(), id, None);
     let turn = prompt(&mut first, 1, "saved");
     first.respond(turn, json!({"stopReason": "end_turn"}));
-    prompt(&mut first, 2, "not flushed");
+    // The provider received a second prompt just before the local write.
     let before = contents(dir.path(), &id);
     drop(first); // No Shutdown: model a killed chat.
 
@@ -423,6 +432,7 @@ fn a_crashed_turn_is_recovered_from_history_without_overwriting_saved_ids() {
     assert_ne!(saved.id, display);
     let session = transcript.session.as_ref().unwrap();
     assert_eq!(session.restored_entries.get(&saved.id), Some(&display));
+    assert_eq!(session.saved_entry(display), saved.id);
     let json = serde_json::to_value(session).unwrap();
     assert_eq!(json["restored_entries"][saved.id.0.to_string()], display.0);
     resumed.input(Input::Shutdown);
@@ -459,8 +469,10 @@ fn a_record_without_flushed_entries_recovers_the_load_replay() {
     let id = ThreadId::random();
     let mut first = kept(dir.path(), id, None);
     prompt(&mut first, 1, "interrupted");
-    assert!(contents(dir.path(), &id).entries.is_empty());
     drop(first);
+    // Simulate loss between writing the record and flushing the first prompt.
+    std::fs::write(thread::transcript_path(dir.path(), &id), []).unwrap();
+    assert!(contents(dir.path(), &id).entries.is_empty());
     let mut resumed = kept(dir.path(), id, Some("s1"));
     resumed.input(Input::Shutdown);
     assert!(
@@ -786,8 +798,13 @@ fn continuation_quotes_once_and_records_only_a_source_reference() {
         agent: Agent::Claude,
         cwd: work(),
         quote: "distinct excerpt".into(),
+        draft: Some("unsent original".into()),
     });
     assert!(record(dir.path(), &id).is_none());
+    let draft = harness.session.transcript().draft.as_ref().unwrap();
+    assert_eq!(draft.text, "unsent original");
+    assert_ne!(draft.editor, sheprd_chat_protocol::EditorId::default());
+    assert!(harness.session.transcript().turn.is_none());
     let mut send = |text: &str| {
         harness.command(
             1,
@@ -802,6 +819,7 @@ fn continuation_quotes_once_and_records_only_a_source_reference() {
             request["id"].as_i64().unwrap(),
             json!({"stopReason":"end_turn"}),
         );
+        assert!(!request.to_string().contains("unsent original"));
         request.to_string().contains("distinct excerpt")
     };
     assert!(send("next"));
