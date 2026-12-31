@@ -140,6 +140,9 @@ fn nftables_warns_when_input_drops_and_no_rule_names_the_port() {
         "tcp dport { 22,\n 80 } accept",
         "tcp dport vmap { 22 : accept, 80 : accept }",
         "ip saddr 192.168.1.0/24 drop",
+        "tcp dport 7443 drop",
+        "tcp dport { 22, 7443 } reject",
+        "tcp dport vmap { 22 : accept, 7443 : drop }",
     ] {
         assert!(nftables(&file(irrelevant), 7443), "{irrelevant}");
     }
@@ -187,6 +190,9 @@ fn iptables_warns_when_input_drops_and_no_rule_names_the_port() {
         "-A INPUT -s 192.168.1.0/24 -j DROP",
         "-A INPUT ! -i lo -d 127.0.0.0/8 -j DROP",
         "-A FORWARD -s 192.168.1.0/24 -j ACCEPT",
+        "-A INPUT -p tcp --dport 7443 -j DROP",
+        "-A INPUT -p tcp -m multiport --dports 22,7443 -j REJECT",
+        "-A FORWARD -p tcp --dport 7443 -j ACCEPT",
     ] {
         assert!(iptables(&file(irrelevant), 7443), "{irrelevant}");
     }

@@ -26,28 +26,33 @@ pub(super) fn nftables(text: &str, port: u16) -> bool {
         let Some((_, body)) = chain.split_once('{') else {
             continue;
         };
-        let rules: Vec<Vec<&str>> = statements(body)
+        let rules: Vec<(&str, Vec<&str>)> = statements(body)
             .into_iter()
             .map(|rule| {
-                rule.split(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '}'))
+                let words = rule
+                    .split(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '}'))
                     .filter(|word| !word.is_empty())
-                    .collect()
+                    .collect();
+                (rule, words)
             })
             .collect();
         let has = |words: &[&str]| {
             rules
                 .iter()
-                .any(|rule| rule.windows(words.len()).any(|found| found == words))
+                .any(|(_, rule)| rule.windows(words.len()).any(|found| found == words))
         };
         if !has(&["hook", "input"]) || !has(&["policy", "drop"]) {
             continue;
         }
         drops = true;
-        if rules.iter().any(|rule| nftables_admits(rule)) {
+        if rules
+            .iter()
+            .any(|(text, rule)| nftables_admits(text, rule, port))
+        {
             return false;
         }
     }
-    drops && !names(&text, port)
+    drops
 }
 
 /// The statements of a chain's `body`, up to the brace that closes it. A set
@@ -72,10 +77,10 @@ fn statements(body: &str) -> Vec<&str> {
     found
 }
 
-/// Whether a rule of an input chain may accept new TCP connections without
-/// naming their port here: for a whole network, through another chain, or
-/// for ports kept in a named set or a variable.
-fn nftables_admits(rule: &[&str]) -> bool {
+/// Whether a rule of an input chain, `text` in words, may accept new TCP
+/// connections to `port`: by its number, for a whole network, through another
+/// chain, or for ports kept in a named set or a variable.
+fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
     let has = |word: &str| rule.contains(&word);
     let after = |word: &str| {
         let at = rule.iter().position(|found| *found == word)?;
@@ -96,7 +101,7 @@ fn nftables_admits(rule: &[&str]) -> bool {
             ports
         };
         // So is a comparison, as in `dport > 1024`.
-        return ports.starts_with(['@', '$', '<', '>']);
+        return ports.starts_with(['@', '$', '<', '>']) || names(text, port);
     }
     let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
     let answers = has("ct") && has("established") && !has("new");
@@ -113,13 +118,12 @@ pub(super) fn iptables(text: &str, port: u16) -> bool {
     let text = uncommented(text);
     text.lines()
         .any(|line| line.trim().starts_with(":INPUT DROP"))
-        && !text.lines().any(iptables_admits)
-        && !names(&text, port)
+        && !text.lines().any(|line| iptables_admits(line, port))
 }
 
-/// Whether a rule may accept new TCP connections without naming their port:
+/// Whether a rule may accept new TCP connections to `port`: by its number,
 /// for a whole network, or through another chain.
-fn iptables_admits(line: &str) -> bool {
+fn iptables_admits(line: &str, port: u16) -> bool {
     let words: Vec<_> = line.split_whitespace().collect();
     let after = |flags: &[&str]| {
         let at = words.iter().position(|word| flags.contains(word))?;
@@ -140,7 +144,7 @@ fn iptables_admits(line: &str) -> bool {
         return true;
     }
     if after(&["--dport", "--dports"]).is_some() {
-        return false;
+        return names(line, port);
     }
     let answers = after(&["--ctstate", "--state"])
         .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
@@ -165,11 +169,11 @@ fn names(text: &str, port: u16) -> bool {
             None => rest.split_whitespace().next(),
         };
         ports.is_some_and(|ports| {
-            // A map's entry is `7443 : accept`.
+            // A map's entry is `7443 : accept`, or lets nothing in.
             ports
                 .split(',')
-                .filter_map(|entry| entry.split(" : ").next())
-                .any(|ports| covers(ports, port))
+                .map(|entry| entry.split_once(" : ").unwrap_or((entry, "accept")))
+                .any(|(ports, verdict)| verdict.trim() != "drop" && covers(ports, port))
         })
     })
 }
