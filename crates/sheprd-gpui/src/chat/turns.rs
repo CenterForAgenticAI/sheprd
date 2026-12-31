@@ -145,15 +145,17 @@ pub(crate) fn chat_turns(chat: &ChatPane) -> (Vec<Turn>, usize) {
         chat.session.older_prompts().chain(&loaded),
         entries,
         outline.gap(entries),
+        chat.session.prompts_known(),
     )
 }
 
-/// The ticks of the conversation's first prompt plus every personal prompt
-/// after it, and how many personal prompts there are in all.
+/// The ticks of the conversation's first prompt (once known) plus every
+/// personal prompt after it, and how many personal prompts there are in all.
 fn turns<'a>(
     prompts: impl Iterator<Item = &'a OutlineTurn>,
     entries: &[Entry],
     gap: Option<OutlineGap>,
+    first_known: bool,
 ) -> (Vec<Turn>, usize) {
     let mut prompts = prompts.peekable();
     let Some(first) = prompts.next() else {
@@ -161,24 +163,29 @@ fn turns<'a>(
     };
     let gap = gap.filter(|gap| first.id == gap.after);
     let first_personal = first.is_personal();
-    let mut kept = vec![first];
+    let keep_first = first_personal || first_known;
+    let mut kept = Vec::new();
+    if keep_first {
+        kept.push(first);
+    }
     kept.extend(prompts.filter(|turn| turn.is_personal()));
     let missing = gap.map_or(0, |gap| gap.unnamed + gap.deleted.unwrap_or(0));
     let skipped = kept.len().saturating_sub(MAX_TURNS);
     let row = |id: EntryId| entries.binary_search_by_key(&id, |entry| entry.id).ok();
-    let personal_offset = usize::from(first_personal);
+    let prefix = usize::from(gap.is_none() || keep_first);
+    let personal_offset = usize::from(!keep_first || first_personal);
     let mut turns: Vec<Turn> = kept
         .iter()
         .enumerate()
-        .filter(|(at, _)| *at == 0 || *at >= 1 + skipped)
+        .filter(|(at, _)| *at < prefix || *at >= prefix + skipped)
         .map(|(at, turn)| {
-            let personal = if at == 0 { first_personal } else { true };
+            let personal = first_personal || !keep_first || at > 0;
             Turn {
                 entry: turn.id,
                 index: row(turn.id),
                 label: line(&turn.label),
-                number: if at == 0 {
-                    personal_offset
+                number: if keep_first && at == 0 {
+                    usize::from(first_personal)
                 } else {
                     at + personal_offset + missing
                 },
@@ -190,7 +197,7 @@ fn turns<'a>(
     if skipped > 0 || gap.is_some() {
         let (entry, index) = if skipped > 0 {
             // It goes to the newest left out, and is read from the oldest on.
-            (kept[skipped].id, row(kept[1].id))
+            (kept[prefix + skipped - 1].id, row(kept[prefix].id))
         } else {
             // Nothing is left to read there once the first prompt is loaded.
             let first = first.id;
@@ -200,7 +207,7 @@ fn turns<'a>(
             )
         };
         turns.insert(
-            1,
+            prefix,
             Turn {
                 entry,
                 index,
@@ -216,12 +223,16 @@ fn turns<'a>(
             },
         );
     }
-    (turns, kept.len() - 1 + personal_offset + missing)
+    let non_personal_head = usize::from(keep_first && !first_personal);
+    (turns, kept.len() - non_personal_head + missing)
 }
 
-/// Whether the conversation's first prompt was sent by someone else or an
-/// automation rather than the person.
+/// Whether the conversation's actual first prompt is known and was sent by
+/// someone else or an automation rather than the person.
 fn first_prompt_automated(chat: &ChatPane) -> bool {
+    if !chat.session.prompts_known() {
+        return false;
+    }
     if let Some(first) = chat.session.older_prompts().next() {
         return !first.is_personal();
     }

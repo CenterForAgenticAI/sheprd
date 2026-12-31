@@ -9,7 +9,7 @@ fn rows<'a>(
     let loaded = outline::turns(entries);
     let mut all: Vec<_> = older.collect();
     all.extend(&loaded);
-    super::turns(all.into_iter(), entries, gap)
+    super::turns(all.into_iter(), entries, gap, true)
 }
 
 /// The turns of a conversation loaded whole.
@@ -359,7 +359,7 @@ fn a_plain_parent_brief_stays_marked_non_personal_when_paged_back() {
             transcript.briefs.clear();
         }
         let loaded = history.loaded(&transcript, &transcript.entries);
-        let (ticks, total) = super::turns(loaded.iter(), &transcript.entries, None);
+        let (ticks, total) = super::turns(loaded.iter(), &transcript.entries, None, true);
         assert_eq!((ticks.len(), total), (2, 1));
         assert_eq!(
             (ticks[0].entry, ticks[0].personal, ticks[0].number),
@@ -370,4 +370,22 @@ fn a_plain_parent_brief_stays_marked_non_personal_when_paged_back() {
             (EntryId(3), true, 1)
         );
     }
+}
+
+#[test]
+fn a_later_automatic_update_is_not_treated_as_first_while_history_is_unknown() {
+    let update = format!(
+        "{}\n\nacme/app#7 (https://github.com/acme/app/pull/7):\n- A check passed.",
+        sheprd_chat_protocol::Automatic::PullRequests.header()
+    );
+    let entries = [user(100, &update), agent(101, "Reply"), user(102, "mine")];
+    let loaded = outline::turns(&entries);
+    let (ticks, total) = super::turns(loaded.iter(), &entries, None, false);
+    assert_eq!((ticks.len(), total), (1, 1));
+    assert_eq!(
+        (ticks[0].entry, ticks[0].personal, ticks[0].number),
+        (EntryId(102), true, 1)
+    );
+    let (only_update, total) = super::turns(loaded[..1].iter(), &entries[..2], None, false);
+    assert_eq!((only_update.len(), total), (0, 0));
 }
