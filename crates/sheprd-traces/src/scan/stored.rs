@@ -1,0 +1,320 @@
+//! Agents that keep their sessions in a SQLite database of their own rather
+//! than one file each: Antigravity and OpenCode. The database is opened read
+//! only and only listed on each scan; a session is read again, whole, when
+//! its last change moved. It is never watched: these agents write to it
+//! constantly, so the regular rescan picks changes up.
+use super::{Batch, MAX_RECORD, PreparedUpdate, Root, open, session_id};
+use crate::{
+    Host, Store,
+    parse::Parser,
+    redact::Redactor,
+    store::{Cursor, cursor_head},
+};
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{Value, json};
+use sheprd_client::herdr::AgentKind;
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// How long an indexed session must have been quiet to be read again. Each
+/// reading replaces all of it, here and on every connected computer.
+const QUIET: i64 = 60_000;
+/// The most sessions listed, the newest ones.
+const MAX_SESSIONS: i64 = 5_000;
+/// The most parts, and the longest transcript, read of one session.
+const MAX_PARTS: i64 = 20_000;
+const MAX_TRANSCRIPT: u64 = 32 * 1024 * 1024;
+/// Names this way of reading; a new one reads every session again.
+const IDENT: &str = "stored:1";
+
+/// Whether `agent` keeps its sessions in a database.
+pub(crate) fn stored(agent: AgentKind) -> bool {
+    matches!(agent, AgentKind::Antigravity | AgentKind::Opencode)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct Listed {
+    id: String,
+    title: String,
+    cwd: Option<String>,
+    started: Option<i64>,
+    updated: i64,
+}
+
+fn database(root: &Root) -> PathBuf {
+    root.dir.join(match root.agent {
+        AgentKind::Antigravity => "conversation_summaries.db",
+        _ => "opencode.db",
+    })
+}
+
+/// Opens `path` to read, or nothing when it is not a plain file.
+fn connect(path: &Path) -> rusqlite::Result<Option<Connection>> {
+    if !fs::symlink_metadata(path).is_ok_and(|found| found.is_file()) {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(Duration::from_millis(250))?;
+    connection.pragma_update(None, "query_only", true)?;
+    Ok(Some(connection))
+}
+
+/// The top-level sessions, newest first. Subagents belong to their parent's
+/// tool calls, and a session nothing was said in is not one yet.
+fn list(connection: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Listed>> {
+    if agent == AgentKind::Antigravity {
+        let mut statement = connection.prepare(
+            "SELECT conversation_id, title, workspace_uris, last_modified_time
+             FROM conversation_summaries
+             WHERE coalesce(parent_conversation_id, '') = '' AND step_count > 0
+             ORDER BY last_modified_time DESC LIMIT ?1",
+        )?;
+        let rows = statement.query_map([MAX_SESSIONS], |row| {
+            // As text whatever the column's declared type says.
+            let time: String = row.get(3)?;
+            Ok(Listed {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                cwd: folder(&row.get::<_, String>(2)?),
+                started: None,
+                updated: chrono::DateTime::parse_from_rfc3339(&time.replacen(' ', "T", 1))
+                    .map(|time| time.timestamp_millis())
+                    .unwrap_or_default(),
+            })
+        })?;
+        return rows.collect();
+    }
+    let mut statement = connection.prepare(
+        "SELECT id, title, directory, time_created, time_updated FROM session
+         WHERE parent_id IS NULL ORDER BY time_updated DESC LIMIT ?1",
+    )?;
+    let rows = statement.query_map([MAX_SESSIONS], |row| {
+        Ok(Listed {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            cwd: row.get(2)?,
+            started: row.get(3)?,
+            updated: row.get(4)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// The first folder of Antigravity's `["file:///home/me/app"]`.
+fn folder(uris: &str) -> Option<String> {
+    let uris: Vec<String> = serde_json::from_str(uris).ok()?;
+    let path = uris.iter().find_map(|uri| uri.strip_prefix("file://"))?;
+    let mut bytes = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((byte, after)) = rest.split_first() {
+        let escaped = (*byte == b'%')
+            .then(|| after.get(..2))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(escaped.unwrap_or(*byte));
+        rest = if escaped.is_some() {
+            &after[2..]
+        } else {
+            after
+        };
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    // `file:///C:/code` names `C:/code`.
+    let drive = path.as_bytes().get(2) == Some(&b':');
+    Some(if drive { path[1..].to_owned() } else { path }).filter(|path| !path.is_empty())
+}
+
+/// Whether `id` is safe as one folder name; it comes from the database.
+fn plain(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+struct Reading<'a> {
+    parser: Parser,
+    events: Vec<crate::Event>,
+    redactor: &'a Redactor,
+}
+
+impl Reading<'_> {
+    /// The tokens these agents report count in the session's own totals.
+    /// They stay out of Usage, whose prices do not cover these plans.
+    fn record(&mut self, agent: AgentKind, at: u64, record: &Value) {
+        self.parser.value(
+            agent,
+            at,
+            record,
+            self.redactor,
+            &mut self.events,
+            &mut Vec::new(),
+        );
+    }
+}
+
+fn antigravity(root: &Root, id: &str, into: &mut Reading<'_>) -> std::io::Result<()> {
+    let path = root
+        .dir
+        .join("brain")
+        .join(id)
+        .join(".system_generated/logs/transcript.jsonl");
+    let Some(file) = open::beneath(&root.dir, &path)? else {
+        return Ok(());
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_TRANSCRIPT).read_to_end(&mut bytes)?;
+    let mut offset = 0;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.len() <= MAX_RECORD
+            && let Ok(record) = serde_json::from_slice(line)
+        {
+            into.record(root.agent, offset, &record);
+        }
+        offset += line.len() as u64;
+    }
+    Ok(())
+}
+
+fn opencode(connection: &Connection, id: &str, into: &mut Reading<'_>) -> rusqlite::Result<()> {
+    let mut statement = connection.prepare_cached(
+        "SELECT m.id, m.time_created, m.data, p.data FROM message m
+         JOIN part p ON p.message_id = m.id
+         WHERE m.session_id = ?1 AND length(p.data) <= ?2 AND length(m.data) <= ?2
+         ORDER BY m.time_created, m.id, p.id LIMIT ?3",
+    )?;
+    let mut rows = statement.query(rusqlite::params![id, MAX_RECORD as i64, MAX_PARTS])?;
+    let (mut last, mut at) = (String::new(), 0);
+    while let Some(row) = rows.next()? {
+        let message_id: String = row.get(0)?;
+        let time: i64 = row.get(1)?;
+        let parsed = |index| -> rusqlite::Result<Value> {
+            Ok(serde_json::from_str(&row.get::<_, String>(index)?).unwrap_or_default())
+        };
+        let (mut message, part) = (parsed(2)?, parsed(3)?);
+        let first = message_id != last;
+        last = message_id;
+        let record = json!({
+            "timestamp": chrono::DateTime::from_timestamp_millis(time).map(|time| time.to_rfc3339()),
+            "role": message["role"].take(),
+            "model": message["modelID"].take(),
+            "tokens": if first { message["tokens"].take() } else { Value::Null },
+            "part": part,
+        });
+        into.record(AgentKind::Opencode, at, &record);
+        at += 1;
+    }
+    Ok(())
+}
+
+/// Adds what `root`'s sessions gained to `batch`, committing through
+/// `commit` when it fills up. A database that cannot be read is reported
+/// and left for the next scan.
+pub(super) fn scan(
+    root: &Root,
+    host: &Host,
+    redactor: &Redactor,
+    now: i64,
+    batch: &mut Batch,
+    mut step: impl FnMut(&mut Batch) -> crate::Result<bool>,
+    head: impl Fn(&str) -> crate::Result<Option<(String, u64)>>,
+) -> crate::Result<()> {
+    let path = database(root);
+    let read = connect(&path).and_then(|found| {
+        found
+            .map(|connection| list(&connection, root.agent).map(|listed| (connection, listed)))
+            .transpose()
+    });
+    let (connection, listed) = match read {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            let skipped = format!("{}: {error}", path.display());
+            batch.report.skipped.push(skipped);
+            return Ok(());
+        }
+    };
+    for session in listed.into_iter().filter(|session| plain(&session.id)) {
+        if !step(batch)? {
+            return Ok(());
+        }
+        batch.report.files += 1;
+        let key = format!("{}#{}", path.display(), session.id);
+        let updated = u64::try_from(session.updated).unwrap_or_default();
+        let previous = head(&key)?;
+        if let Some((ident, offset)) = &previous
+            && ident == IDENT
+            && (*offset == updated || now.saturating_sub(session.updated) < QUIET)
+        {
+            continue;
+        }
+        let mut read = Reading {
+            parser: Parser::new(),
+            events: Vec::new(),
+            redactor,
+        };
+        read.parser.name(&session.title, redactor);
+        let result = match root.agent {
+            AgentKind::Antigravity => {
+                antigravity(root, &session.id, &mut read).map_err(|error| error.to_string())
+            }
+            _ => opencode(&connection, &session.id, &mut read).map_err(|error| error.to_string()),
+        };
+        if let Err(error) = result {
+            batch.report.skipped.push(format!("{key}: {error}"));
+            continue;
+        }
+        let meta = &mut read.parser.meta;
+        meta.native_id = Some(session.id.clone());
+        meta.cwd = session.cwd;
+        meta.started_at = session.started.or(meta.started_at);
+        meta.updated_at = Some(session.updated);
+        batch.push(PreparedUpdate {
+            agent: root.agent,
+            path: key,
+            restart: previous.is_some(),
+            previous,
+            cursor: Cursor {
+                session_id: session_id(&host.id, root.agent, Path::new(&session.id)),
+                ident: IDENT.to_owned(),
+                offset: updated,
+                parser: read.parser,
+                counted: true,
+            },
+            events: read.events,
+            usage: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn head(store: &Store, host: &Host, key: &str) -> crate::Result<Option<(String, u64)>> {
+    cursor_head(&store.connection, &host.id, key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder;
+
+    #[test]
+    fn the_first_file_folder_is_decoded() {
+        for (uris, expected) in [
+            (r#"["file:///home/me/my%20app"]"#, Some("/home/me/my app")),
+            (r#"["vscode://x","file:///srv/a"]"#, Some("/srv/a")),
+            (r#"["file:///C:/code/app"]"#, Some("C:/code/app")),
+            (r#"["file:///a%zz"]"#, Some("/a%zz")),
+            ("[]", None),
+            ("", None),
+        ] {
+            assert_eq!(folder(uris).as_deref(), expected, "{uris}");
+        }
+    }
+}
