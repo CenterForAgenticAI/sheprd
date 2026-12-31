@@ -257,6 +257,10 @@ impl<K: Keeper> Store<K> {
         let Some(held) = self.held()? else {
             return Ok(None);
         };
+        // Still there when it could not be deleted as the phone took over.
+        if held.mode.approval == Approval::Phone {
+            return Ok(None);
+        }
         let HeldKey::Holds { public, .. } = &held.key else {
             return Ok(None);
         };

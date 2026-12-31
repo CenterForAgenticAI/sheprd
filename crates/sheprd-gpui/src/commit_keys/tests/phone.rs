@@ -100,6 +100,18 @@ fn another_computer_neither_starts_nor_ends_it(cx: &mut TestAppContext) {
     assert_eq!(approval(&fake, "me@one"), Some(Approval::Phone));
     assert_eq!(listed(cx)[0], row("one", State::Phoneless, false));
 
+    // The person has the last word on it, though its clock is ahead.
+    act(cx, |cx| CommitKeys::copy_to(cx, "one"));
+    assert!(fake.signs("me@one"));
+
+    // Saying so while it has a key does not spare it from a removal.
+    let record = root.path().join("me@one").join(commit_key::RECORD);
+    let text = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, text.replace("at_once", "phone")).unwrap();
+    act(cx, CommitKeys::remove);
+    let held = fake.store("me@one").held().unwrap().unwrap();
+    assert_eq!(held.key.public(), None);
+
     act(cx, |cx| CommitKeys::choose(cx, Approval::Phone));
     for loose in [Approval::Ask, Approval::AtOnce] {
         fake.store("me@two").choose(loose, later * 2).unwrap();

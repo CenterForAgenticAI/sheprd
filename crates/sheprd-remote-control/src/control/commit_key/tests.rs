@@ -272,6 +272,12 @@ fn a_computer_whose_phone_signs_keeps_no_key() {
     assert!(matches!(host.create("b", 40), Err(Error::OnPhone)));
     assert!(host.keeper.seed.borrow().is_none());
 
+    // Nor is one used that could not be deleted.
+    let mut stuck = app.held().unwrap().unwrap();
+    stuck.mode.approval = Phone;
+    app.record(&stuck).unwrap();
+    assert!(app.seed().unwrap().is_none() && app.sign(b"x").unwrap().is_none());
+
     host.choose(AtOnce, 50).unwrap();
     assert!(host.create("b", 50).unwrap().key.protection().is_some());
 }

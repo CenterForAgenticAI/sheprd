@@ -126,10 +126,10 @@ impl Signing {
         // The daemon keeps this file only while a device can sign.
         let enrolled = sheprd_client::commit_key::phone_signs(&state.join("signing"));
         let key = sheprd_client::commit_key::held(&state.join("signing"))
-            .ok()
-            .flatten()
-            .map(|held| (held.key, held.mode.approval));
-        let by = match key {
+            .map(|held| held.map(|held| (held.key, held.mode.approval)));
+        let by = match key.unwrap_or(Some((HeldKey::NONE, Approval::Phone))) {
+            // Also where the record cannot be read, as it may say so: the
+            // helper then stops the commit, and says why.
             Some((_, Approval::Phone)) => By::Phone,
             Some((HeldKey::Holds { .. }, approval)) => By::Key { approval },
             // The helper asks the device before it leaves a commit unsigned.

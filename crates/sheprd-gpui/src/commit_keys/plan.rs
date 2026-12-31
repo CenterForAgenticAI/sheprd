@@ -125,8 +125,11 @@ pub(super) fn next(
     };
     let on_phone = ours.mode.approval == Approval::Phone;
     // The person's phone told that computer first: this one hears of it from
-    // them too, and takes nothing back meanwhile.
+    // them too, and takes nothing back meanwhile. One that has a key all the
+    // same, or that the person acts on, gets no such benefit of the doubt.
     if !on_phone
+        && public.is_none()
+        && force.is_none()
         && followed.approval == Approval::Phone
         && followed.updated_ms > ours.mode.updated_ms
     {

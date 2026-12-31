@@ -89,6 +89,19 @@ async fn without_a_phone_there_is_no_commit() {
     assert_eq!(computer.commits(), "");
 }
 
+/// A record nobody can read may say that only the phone signs.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_choice_makes_no_commit() {
+    let computer = Computer::new();
+    computer.signs_on_the_phone();
+    let record = computer.dir.path().join("signing").join("agent.json");
+    std::fs::write(record, "not a record").unwrap();
+    let commit = computer.git(&["commit", "-q", "-m", "feat: one"]);
+    let commit = { commit }.spawn().unwrap();
+    stopped(&finish(commit).await, "could not read how the person wants");
+    assert_eq!(computer.commits(), "");
+}
+
 /// A phone that was away for another chat's commit is asked all the same.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_that_was_away_is_asked_for_each() {

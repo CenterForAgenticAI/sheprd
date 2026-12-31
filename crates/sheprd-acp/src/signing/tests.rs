@@ -116,6 +116,9 @@ fn the_agents_key_signs_unless_the_person_said() {
     assert_eq!(phone.guide(None), PHONE_GUIDE);
     assert_eq!(phone.every_commit(dir.path(), None).every, !answered);
 
+    std::fs::write(&file, "not a record").unwrap();
+    assert_eq!(found().unwrap().by, By::Phone, "it may say so");
+
     record(&keys, true, false);
     let without = found().unwrap();
     assert_eq!(without.guide(None), ELSEWHERE_GUIDE);

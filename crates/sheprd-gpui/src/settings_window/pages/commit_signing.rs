@@ -465,7 +465,9 @@ impl SettingsWindow {
         let idle = !CommitKeys::asking(cx, id);
         let copy = match state {
             State::Other => Some(fl!("settings-signing-use-this")),
-            State::New | State::Removed => Some(fl!("settings-signing-copy-here")),
+            State::New | State::Removed | State::Phone | State::Phoneless => {
+                Some(fl!("settings-signing-copy-here"))
+            }
             _ => None,
         };
         if let Some(label) = copy.filter(|_| made) {

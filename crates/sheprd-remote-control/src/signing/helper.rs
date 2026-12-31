@@ -12,14 +12,14 @@ mod proof;
 
 use crate::control::{
     self, Response,
-    commit_key::{Store, System},
+    commit_key::{self, Store, System},
     signing::{
         Answer, Ask, PATIENCE, Submission,
         object::{Kind, Signable},
     },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use sheprd_client::link::ops::{Approval, HeldKey};
+use sheprd_client::link::ops::{Approval, CommitKeyHeld, HeldKey};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -64,6 +64,10 @@ pub enum Error {
         "commits are signed on the person's phone, and none that signs is paired with this computer, or its Sheprd remote control is not running; no commit was made and your changes are still staged, so stop and ask the person"
     )]
     Phoneless,
+    #[error(
+        "could not read how the person wants commits signed on this computer, so nothing was signed; ask them to check Settings > Commit signing"
+    )]
+    Record(#[from] commit_key::Error),
     #[error("only commits and tags are signed on a paired device")]
     Refused,
     #[error(
@@ -248,12 +252,29 @@ fn agents_key(object: &[u8], signable: &Signable<'_>) -> Result<Agents, Error> {
         return Ok(Agents::Unset);
     };
     let store = Store::new(dir, System::Agents);
-    let Ok(Some(held)) = store.held() else {
+    // One that cannot be read may say that only the phone signs.
+    let Some(held) = store.held()? else {
         return Ok(Agents::Unset);
     };
     if held.mode.approval == Approval::Phone {
         return Ok(Agents::Phone);
     }
+    let signed = with_key(&store, &held, object, signable)?;
+    // The person may have had their phone take over while this waited.
+    let now = store.held()?;
+    if now.is_some_and(|now| now.mode.approval == Approval::Phone) {
+        return Ok(Agents::Phone);
+    }
+    Ok(signed)
+}
+
+/// Signs with the copy `held` here, at once or once the person says so.
+fn with_key(
+    store: &Store<System>,
+    held: &CommitKeyHeld,
+    object: &[u8],
+    signable: &Signable<'_>,
+) -> Result<Agents, Error> {
     match held.key {
         HeldKey::Removed { .. } => return Ok(Agents::Unset),
         HeldKey::Known { .. } => return Ok(Agents::Elsewhere),
