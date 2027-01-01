@@ -49,7 +49,8 @@ impl Drawn {
             Some(url) => {
                 self.0 += 1;
                 Line::Button(Button {
-                    label: button.label.to_owned(),
+                    label: crate::chat::rich::screens::replacement(button.label, &url)
+                        .unwrap_or_else(|| button.label.to_owned()),
                     url,
                     expires: button.expires,
                 })

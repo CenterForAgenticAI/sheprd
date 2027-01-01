@@ -10,7 +10,13 @@ use std::borrow::Cow;
 
 /// `content` with each file link made inert and its target appended once.
 pub(in crate::chat) fn remote_content(content: &[Inline]) -> Cow<'_, [Inline]> {
-    inert_content(content, |url| file_target(url).is_some())
+    inert_content(content, |url| {
+        file_target(url).is_some()
+            || matches!(
+                crate::chat::screen_link::parse(url),
+                Some(crate::chat::screen_link::Link::Screen { host: None, .. })
+            )
+    })
 }
 
 /// `content` from someone else, such as a pull request's author: each link
@@ -38,10 +44,12 @@ fn inert_content(content: &[Inline], inert: impl Fn(&str) -> bool) -> Cow<'_, [I
         };
         let mut plain = style.clone();
         plain.link = None;
+        plain.screen = false;
         shown.push(Inline::Text(text.clone(), plain));
         // Emphasis/code can split one label into several styled text spans.
         // Keep their formatting, then show its destination once at the end.
-        if !matches!(content.get(index + 1), Some(Inline::Text(_, next))
+        if !style.screen
+            && !matches!(content.get(index + 1), Some(Inline::Text(_, next))
             if next.link.as_deref() == Some(target))
         {
             shown.push(Inline::Text(format!(" ({target})"), Style::default()));

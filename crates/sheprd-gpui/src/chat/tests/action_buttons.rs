@@ -202,3 +202,78 @@ fn a_button_keeps_when_its_link_expires() {
     // A copy of the message holds the plain link, without the expiry.
     assert_eq!(row[0].markdown(), "[Install](https://x.test/ota)");
 }
+
+#[test]
+fn screen_buttons_hide_ids_and_keep_their_destinations() {
+    use crate::i18n::fl;
+    let tab = fl!("chat-vm-open-tab");
+    let space = fl!("open-checkout-operation");
+    let source = "Review (`core:t6kxx`, Antigravity) in space-0123456789abcdef. \
+                  [Dashboard](sheprd://workspace/w1?on=studio) or (core:t7).";
+    assert_eq!(
+        shape(source),
+        [format!(
+            "text:Review ({tab}, Antigravity) in {space}. Dashboard or ({tab})."
+        )]
+    );
+    assert_eq!(
+        prose_links(source),
+        [
+            "sheprd://term/core:t6kxx",
+            "sheprd://workspace/space-0123456789abcdef",
+            "sheprd://workspace/w1?on=studio",
+            "sheprd://term/core:t7",
+        ]
+    );
+    assert_eq!(
+        shape("[`core:t7`](sheprd://chat/core:t7) sheprd://workspace/w1."),
+        [format!("text:{tab} {space}.")]
+    );
+    assert_eq!(
+        shape("::button[core:t7](sheprd://chat/core:t7)"),
+        [format!("buttons:{tab}=sheprd://chat/core:t7")]
+    );
+}
+
+#[test]
+fn screen_buttons_leave_commands_code_and_other_links_alone() {
+    let source = "`sheprd chat message --pane core:t7` core:t7/path xcore:t2 space-name t7 core:t";
+    assert!(prose_links(source).is_empty());
+    assert_eq!(shape("```\ncore:t7\n```"), ["text:core:t7"]);
+    assert_eq!(
+        prose_links("[`core:t7`](https://example.org/)"),
+        ["https://example.org/"]
+    );
+    let blocks = rich::parse_with(
+        "core:t7 `core:t8`",
+        rich::Markdown::Lines,
+        &mut crate::chat::visual::Visuals::default(),
+    )
+    .unwrap();
+    let Block::Paragraph { content, .. } = &blocks[0] else {
+        panic!("paragraph")
+    };
+    assert!(
+        content
+            .iter()
+            .all(|part| matches!(part, Inline::Text(_, style) if style.link.is_none()))
+    );
+}
+
+#[test]
+fn screen_buttons_in_remote_replies_need_an_explicit_host() {
+    let blocks = rich::parse(
+        "`core:t7` [Review](sheprd://chat/core:t8?on=studio)",
+        &mut crate::chat::visual::Visuals::default(),
+    )
+    .unwrap();
+    let Block::Paragraph { content, .. } = &blocks[0] else {
+        panic!("paragraph")
+    };
+    assert!(matches!(&content[0], Inline::Text(_, style) if style.screen && !style.code));
+    let remote = rich::remote_content(content);
+    assert!(matches!(&remote[0], Inline::Text(_, style) if !style.screen && style.link.is_none()));
+    assert!(
+        matches!(remote.last(), Some(Inline::Text(text, style)) if text == "Review" && style.screen && style.link.as_deref() == Some("sheprd://chat/core:t8?on=studio"))
+    );
+}
