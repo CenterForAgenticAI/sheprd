@@ -59,6 +59,26 @@ const OK: ToolStatus = ToolStatus::Completed;
 const FAILED: ToolStatus = ToolStatus::Failed;
 
 #[test]
+fn user_commands_are_not_reported_as_worker_checks() {
+    let personal = |command| Tool {
+        call_id: "sheprd-run-1".into(),
+        ..run(command, OK)
+    };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), personal("cargo test")]),
+        Verdict::Unproven
+    );
+    assert_eq!(
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test", OK),
+            personal("cargo fmt")
+        ]),
+        Verdict::Stale
+    );
+}
+
+#[test]
 fn checks_after_the_last_edit_prove_it() {
     let proof = Proof::of(&transcript(vec![
         edit("src/a.rs"),

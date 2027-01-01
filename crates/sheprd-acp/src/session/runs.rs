@@ -166,7 +166,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let started = start(line, &self.config.cwd, self.config.sheprd.as_deref());
         let mut tool = Tool {
-            call_id: format!("sheprd-run-{}", uuid::Uuid::new_v4()),
+            call_id: format!("{}{}", Tool::USER_COMMAND_PREFIX, uuid::Uuid::new_v4()),
             content: Vec::new(),
             kind: ToolKind::Execute,
             locations: Vec::new(),

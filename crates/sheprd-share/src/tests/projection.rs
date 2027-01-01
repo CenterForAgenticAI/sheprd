@@ -155,6 +155,13 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
         ]);
     }
     f.push(920, kind);
+    let mut command = tool("private-command-output");
+    if let EntryKind::Tool(tool) = &mut command {
+        tool.call_id = "sheprd-run-2".into();
+        tool.title = "private-command".into();
+        tool.parent = None;
+    }
+    f.push(921, command);
     let (_, guest) = f.share(History::All, Content { tools: true });
     let (_, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
     let bytes = serde_json::to_string(&transcript).unwrap();

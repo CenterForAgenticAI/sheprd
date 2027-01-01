@@ -816,7 +816,7 @@ impl SheprdWindow {
         }
         if let Completion::Shortcut(shortcut) = row
             && !stage
-            && run::runs(&shortcut.text, pane.session.transcript())
+            && run::runs(&shortcut.text)
         {
             let (id, label, text) = (shortcut.id.clone(), shortcut.label(), shortcut.text.clone());
             return self.pick_running_shortcut(pane_id, &id, &label, &text, window, cx);

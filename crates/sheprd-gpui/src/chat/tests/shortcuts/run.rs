@@ -134,7 +134,7 @@ fn slash_completion_runs_a_command_and_takes_out_the_query(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_chat_that_runs_no_commands_sends_the_text(cx: &mut TestAppContext) {
+fn unsupported_command_shortcuts_never_reach_the_agent(cx: &mut TestAppContext) {
     hold(cx, "$ just test");
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -143,7 +143,11 @@ fn a_chat_that_runs_no_commands_sends_the_text(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     click(cx, "chat-shortcut-0");
     poll(&view, &program, cx);
-    assert_eq!(next_command(&mut stream), prompt("$ just test"));
+    assert_eq!(uses(cx), 0);
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(next_command(&mut stream), prompt("hello"));
 }
 
 #[gpui::test]

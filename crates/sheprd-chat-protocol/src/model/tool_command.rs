@@ -1,13 +1,21 @@
 //! The command a tool call ran, read out of how a bridge titles it.
 
-use super::{Tool, ToolContent};
 use crate::display::unticked;
+use crate::{Tool, ToolContent, ToolKind};
 
 /// How the call ids open of the rows Claude's bridge adds for work left in
 /// the background: they tell how a command goes, and are none themselves.
 pub const BACKGROUND_ROW: &str = "claude-task:";
 
 impl Tool {
+    /// Stable across saved transcripts and older command runners.
+    pub const USER_COMMAND_PREFIX: &str = "sheprd-run-";
+
+    /// A shell command the person ran independently of the agent.
+    pub fn is_user_command(&self) -> bool {
+        self.kind == ToolKind::Execute && self.call_id.starts_with(Self::USER_COMMAND_PREFIX)
+    }
+
     /// Whether it tells of a command another call ran, by its description.
     pub fn is_background_row(&self) -> bool {
         self.call_id.starts_with(BACKGROUND_ROW)

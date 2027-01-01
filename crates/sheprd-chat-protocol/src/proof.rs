@@ -112,6 +112,14 @@ impl Proof {
                 continue;
             }
             let steps = steps(tool);
+            // A personal command can invalidate earlier checks, but it is
+            // never evidence of work to report to the parent agent.
+            if tool.is_user_command() {
+                changed |= steps
+                    .iter()
+                    .any(|step| matches!(step, Step::Edit | Step::HiddenOrEdit | Step::Unknown));
+                continue;
+            }
             let beside = Beside::of(&steps);
             for step in steps.into_iter().rev() {
                 match step {

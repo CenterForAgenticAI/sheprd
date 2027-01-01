@@ -71,15 +71,21 @@ fn a_suggested_one_asks_too_and_stays_when_refused(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_that_is_only_sent_does_not_ask(cx: &mut TestAppContext) {
+fn unsupported_shortcut_warns_without_asking_for_approval(cx: &mut TestAppContext) {
     hold_unapproved(cx, "$ just test");
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
-    let mut stream = attach_with(&view, &program, idle(false), cx);
+    let _stream = attach_with(&view, &program, idle(false), cx);
     pick(&view, &program, cx);
     assert!(!cx.has_pending_prompt());
     poll(&view, &program, cx);
-    assert_eq!(next_command(&mut stream), prompt("$ just test"));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.flash.as_ref().unwrap().0.text,
+            fl!("chat-run-unsupported")
+        );
+    });
+    assert_eq!(uses(cx), 0);
 }
 
 #[gpui::test]
@@ -134,4 +140,25 @@ fn it_does_not_run_in_another_chat_that_took_the_pane_id(cx: &mut TestAppContext
         });
         assert_eq!(uses(cx), 0, "nothing ran");
     }
+}
+
+#[gpui::test]
+fn typed_command_requires_confirmation_and_never_sends_a_prompt(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(true), cx);
+    cx.simulate_input("$ echo hello");
+    cx.simulate_keystrokes("enter");
+    answer(cx, fl!("chat-shortcuts-approve-cancel"));
+    assert_eq!(draft(&view, cx), "$ echo hello");
+    cx.simulate_keystrokes("enter");
+    answer(cx, fl!("chat-run-button"));
+    poll(&view, &program, cx);
+    assert_eq!(
+        next_command(&mut stream),
+        Command::RunCommand {
+            line: "echo hello".into()
+        }
+    );
+    assert_eq!(draft(&view, cx), "");
 }

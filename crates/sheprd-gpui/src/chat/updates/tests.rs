@@ -138,16 +138,19 @@ fn a_reply_that_draws_more_than_words_never_folds() {
 }
 
 #[test]
-fn a_tool_that_changed_files_or_returned_a_picture_never_folds() {
+fn user_commands_file_changes_and_pictures_never_fold() {
     let picture = r#"[{"type":"image","image":{"data":"","mime_type":"image/png"}}]"#;
-    for (kind, content, folds) in [
-        ("read", "[]", true),
-        ("read", picture, false),
-        ("edit", "[]", false),
-        ("delete", "[]", false),
-        ("move", "[]", false),
+    for (id, kind, content, folds) in [
+        ("sheprd-run-1", "execute", "[]", false),
+        ("t", "execute", "[]", true),
+        ("t", "read", "[]", true),
+        ("t", "read", picture, false),
+        ("t", "edit", "[]", false),
+        ("t", "delete", "[]", false),
+        ("t", "move", "[]", false),
     ] {
-        let tool = format!(r#"{{"call_id":"t","title":"T","kind":"{kind}","content":{content}}}"#);
+        let tool =
+            format!(r#"{{"call_id":"{id}","title":"T","kind":"{kind}","content":{content}}}"#);
         let mut entries = turn(10, &news(7, PASSED), "Ok.");
         entries.insert(
             2,

@@ -99,7 +99,7 @@ impl SheprdWindow {
             if tool.parent.is_some() {
                 return div().into_any_element();
             }
-            if !chat.shows_tool(entry.id) {
+            if !chat.shows_entry(entry) {
                 return match page_written(tool) {
                     Some(path) => self
                         .chat_column(self.render_chat_file_page(pane_id, entry.id, path, cx))
@@ -286,10 +286,7 @@ impl SheprdWindow {
         let Some(entry) = entries.get(index) else {
             return div().into_any_element();
         };
-        let visible = |candidate: &&Entry| {
-            !chat.updates.hides(candidate.id)
-                && (!matches!(candidate.kind, EntryKind::Tool(_)) || chat.shows_tool(candidate.id))
-        };
+        let visible = |candidate: &&Entry| chat.shows_entry(candidate);
         let previous = entries[..index].iter().rev().find(visible);
         let next = entries[index + 1..].iter().find(visible);
         // An update's line, and a turn's end its line stands for, end what
@@ -439,13 +436,18 @@ impl SheprdWindow {
                             .child(format!("\u{2212}{removed}")),
                     )
             });
+        let kind = if tool.is_user_command() {
+            "$".to_owned()
+        } else {
+            tool_kind(tool.kind)
+        };
         // The gutter's dot carries the state's color; the row stays plain.
         let header = div()
             .id(("chat-tool", entry.0))
             .debug_selector(move || format!("chat-tool-{}", entry.0))
             .aria_label(fl!(
                 "rich-tools-details",
-                kind = tool_kind(tool.kind),
+                kind = kind.clone(),
                 label = tool_header(&tool.title)
             ))
             .flex()
@@ -457,7 +459,7 @@ impl SheprdWindow {
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(hues.blue))
-                    .child(tool_kind(tool.kind)),
+                    .child(kind),
             )
             .child(
                 div()
@@ -491,6 +493,7 @@ impl SheprdWindow {
                     .flex_none()
                     .text_size(small)
                     .text_color(rgb(color))
+                    .debug_selector(move || format!("chat-tool-{}-{status:?}", entry.0))
                     .child(status.label()),
             );
         // A layout may nest a call from the column edge; its body sits

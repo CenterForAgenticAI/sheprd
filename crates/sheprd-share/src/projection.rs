@@ -413,7 +413,9 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
                 text: text(&scrubbed, limit),
             })
         }
-        EntryKind::Tool(tool) if content.tools => {
+        // A shared chat may become context for another agent. Omit personal
+        // commands before the public projection replaces their call ids.
+        EntryKind::Tool(tool) if content.tools && !tool.is_user_command() => {
             let mut remaining = MAX_TEXT;
             let mut visible = Vec::new();
             for item in &tool.content {

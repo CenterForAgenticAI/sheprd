@@ -220,3 +220,81 @@ fn grouped_status_keeps_live_work_and_failures_when_a_newer_call_finishes() {
     );
     assert_eq!(pane.turns[&key].tally, tally(&pane));
 }
+
+#[gpui::test]
+fn user_command_stays_inline_through_completion_and_collapse(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Ready.")];
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    let command = |id, title: &str, status| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Tool(Tool {
+            call_id: format!("sheprd-run-{id}"),
+            title: title.into(),
+            content: vec![],
+            locations: vec![],
+            parent: None,
+            started_ms: None,
+            kind: ToolKind::Execute,
+            status,
+        }),
+    };
+    send(
+        &mut stream,
+        &change(
+            Change::Push {
+                entry: command(2, "`exit 3`", ToolStatus::InProgress),
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-tool-2-Running").is_some()
+    });
+    send(
+        &mut stream,
+        &change(
+            Change::Replace {
+                entry: command(2, "`exit 3`", ToolStatus::Failed),
+            },
+            cursor(1, 2),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-tool-2-Failed").is_some()
+    });
+    send(
+        &mut stream,
+        &change(
+            Change::Push {
+                entry: command(3, "`true`", ToolStatus::Completed),
+            },
+            cursor(1, 3),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-tool-3-Done").is_some()
+    });
+    assert!(cx.debug_bounds("chat-tools-fold").is_none());
+    for open in [true, false] {
+        let header = cx.debug_bounds("chat-tool-2").unwrap();
+        cx.simulate_click(header.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        assert_eq!(cx.debug_bounds("chat-tool-details-2").is_some(), open);
+        assert!(cx.debug_bounds("chat-tool-2-Failed").is_some());
+    }
+}
