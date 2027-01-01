@@ -774,6 +774,71 @@ the page did not answer within three minutes, and 8 off a Mac or without
 Xcode, `node`, or `npm`. This is separate from
 [watching a simulator from a phone](mobile-devices.md).
 
+### Machines across SSH hosts
+
+In **Sheprd VM > All hosts**, choose **Add SSH host** and enter an SSH
+alias or `user@host`. Sheprd VM works on its own at both ends.
+
+1. Verify that SSH works from this computer without prompting and that
+   you trust the host key. Configure ports and identity files in
+   `~/.ssh/config`. Sheprd VM saves only the destination.
+2. If the host has no responding broker, choose **Install Sheprd VM** on
+   its card and confirm the address. If already installed, open Sheprd VM
+   or start its broker using the default socket for the SSH account.
+3. The page groups local machines and each remote broker’s VMs and
+   sandboxes by host. **Refresh** checks again. Automatic checks run
+   every 30 seconds while the page is visible. **Remove** forgets a
+   saved destination and leaves the remote machines running.
+
+If the remote broker is unavailable, the same SSH connection asks a running
+Sheprd desktop there for its VMs. This fallback omits headless sandboxes.
+The host heading identifies the source. Checking status never starts an app or service remotely.
+
+When the main Sheprd app is running, the page also lists the hosts from
+its open windows, including disconnected and disabled hosts. These entries
+show Sheprd’s VM list. A saved SSH destination stays separate even if its
+name matches a Sheprd host.
+
+The standalone CLI ships at
+`/Applications/Sheprd VM.app/Contents/MacOS/sheprd-machine-broker` on macOS.
+It manages the same saved destinations. `hosts status` reads a machine list
+as JSON over SSH without saving the address. The `source` field identifies
+the `broker` or `desktop` that supplied the `machines` array.
+
+```sh
+sheprd-machine-broker hosts add me@mini
+sheprd-machine-broker hosts list --json
+sheprd-machine-broker hosts status me@mini
+sheprd-machine-broker hosts remove me@mini
+```
+
+#### Install Sheprd VM over SSH
+
+A release build of Sheprd VM downloads a signed release for the remote
+platform, verifies it locally, and sends it over SSH. The receiver checks
+the checksum again. Installation runs as the SSH user without `sudo` and
+refuses to replace an occupied destination. A local development build
+without a release verification key cannot download installers.
+
+- **Apple silicon Mac**. The installer verifies the code signature and
+  places the app in `~/Applications/Sheprd VM.app`. It opens in the
+  background if the SSH user is signed in at the console. Otherwise,
+  open it after signing in.
+- **Linux x86-64 or ARM64**. The installer uses `dpkg-deb` or `ar` and
+  `tar` with xz support to extract just the VM programs and licenses from
+  the signed Linux package into `~/.local/opt/sheprd-vm`. System libraries
+  must already be present. Where user systemd is available, the installer
+  enables and starts the broker at login unless a service already exists.
+  Otherwise, run `~/.local/opt/sheprd-vm/sheprd-vm-menubar` on the host.
+
+For scripts, the following command installs without saving the destination.
+On macOS the executable is inside `/Applications/Sheprd VM.app/Contents/MacOS/`.
+Use `sheprd-machine-broker hosts add` to keep the address in **All hosts**.
+
+```sh
+sheprd-vm-menubar --install-host me@mini --yes
+```
+
 ### Standalone VM broker over MCP
 
 For a client that only needs virtual machines, run the broker service and
@@ -916,7 +981,7 @@ sheprd-machine-broker log prompt --computer me@server # agents on another one
 | `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
 | `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
 | `log finish ID` | Adds how it went. A result is final. |
-| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while the running broker is too old to keep the log or cannot open it. |
 | `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
 
 `sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
@@ -1176,6 +1241,10 @@ cargo test --locked -p sheprd-remote-control --lib host_sharing
 ```
 
 ### Virtual Macs on other computers
+
+For a read-only inventory, [Sheprd VM > All hosts](#machines-across-ssh-hosts)
+combines saved SSH hosts with the hosts in open Sheprd windows. For the
+latter, use `sheprd window list --json` and `sheprd machine --host HOST list --json`.
 
 When both slots here are busy, `machine --host HOST` borrows a virtual Mac
 on another Mac this window reaches, by its host ID or label. This app runs

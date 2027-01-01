@@ -9,6 +9,8 @@ use super::super::{
 use crate::{SheprdWindow, config::Theme, direction::Logical, panel_resize::Grip};
 use gpui::{prelude::*, *};
 
+pub(super) const RESIZE_WIDTH: f32 = 6.;
+
 impl SheprdWindow {
     /// Follows the pointer at `position` with the edge `drag` holds; `bounds`
     /// are the sidebar's, which the split divides.
@@ -84,7 +86,7 @@ impl SheprdWindow {
                 .inset_e(px(0.))
                 .top_0()
                 .h_full()
-                .w(px(6.))
+                .w(px(RESIZE_WIDTH))
                 .cursor(CursorStyle::ResizeLeftRight)
                 .on_mouse_down(
                     MouseButton::Left,

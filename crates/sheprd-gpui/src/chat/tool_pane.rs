@@ -2,9 +2,9 @@
 //! original indices so selection, history navigation and rail links stay valid.
 pub(super) mod command;
 
-use super::tool_state::{ToolState, tool_state};
+use crate::chat::tool_state::{ToolState, tool_state};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use sheprd_chat_protocol::{EntryId, EntryKind, Status, Tool, ToolKind, Transcript};
+use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Status, Tool, ToolKind, Transcript};
 use std::{
     collections::{BTreeMap, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
@@ -178,10 +178,12 @@ impl Place {
         match kind {
             EntryKind::User { .. } | EntryKind::Handoff(_) => Self::Start,
             EntryKind::Turn(_) => Self::End,
-            EntryKind::Tool(tool) if tool.parent.is_none() => Self::Tool(
-                GroupKey::of(tool),
-                tool_state(activities.get(tool.call_id.as_str()).copied(), tool.status),
-            ),
+            EntryKind::Tool(tool) if tool.parent.is_none() && !tool.is_user_command() => {
+                Self::Tool(
+                    GroupKey::of(tool),
+                    tool_state(activities.get(tool.call_id.as_str()).copied(), tool.status),
+                )
+            }
             _ => Self::Message,
         }
     }
@@ -288,9 +290,25 @@ impl ToolPane {
     }
 }
 
-impl super::chats::ChatPane {
-    pub(super) fn shows_tool(&self, id: EntryId) -> bool {
-        self.tool_pane.inspected == Some(id) || self.expanded.contains(&id)
+/// Rendering and text selection must agree on which calls have a row.
+pub(super) fn inline_tool(tool: &Tool, expanded: bool, inspected: bool) -> bool {
+    tool.parent.is_none() && (tool.is_user_command() || expanded || inspected)
+}
+
+impl crate::chat::chats::ChatPane {
+    /// Personal commands stay in the conversation, even with agent calls folded.
+    pub(super) fn shows_entry(&self, entry: &Entry) -> bool {
+        if self.updates.hides(entry.id) {
+            return false;
+        }
+        match &entry.kind {
+            EntryKind::Tool(tool) => inline_tool(
+                tool,
+                self.expanded.contains(&entry.id),
+                self.tool_pane.inspected == Some(entry.id),
+            ),
+            _ => true,
+        }
     }
 
     pub(super) fn sync_tool_pane(&mut self, history: bool) {

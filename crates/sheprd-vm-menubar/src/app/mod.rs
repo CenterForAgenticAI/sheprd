@@ -7,6 +7,7 @@ pub(crate) mod agent_log_setup;
 pub(crate) mod agents_page;
 pub(crate) mod alerts;
 pub(crate) mod assets;
+pub(crate) mod hosts_page;
 pub(crate) mod images_page;
 pub(crate) mod install;
 pub(crate) mod live_screen;

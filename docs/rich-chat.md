@@ -1345,9 +1345,22 @@ with hidden characters neither runs nor reaches the agent.
 
 Sheprd acts on a plain `sheprd chat new` or `sheprd chat once` itself. One with `--pane`,
 `--new-space`, `--prompt-file`, or anything a shell must read, such as a
-variable or `&&`, runs as a command. Phones, computers with an older Sheprd,
-and, for commands, chats on Windows send the text to the agent. Auto never
-runs one.
+variable or `&&`, runs as a command. Auto never runs one.
+
+On desktop you can also type `$ ` followed by one command in the chat and
+confirm it before it runs. The command must fit on one line and contain at
+most 600 characters so the confirmation can show it in full. Command drafts
+stay in the composer until the runner accepts them. A refusal leaves the
+command editable. Sheprd skips saving and syncing command drafts. When you
+clear one, the latest shared draft returns. Auto leaves command shortcuts
+for you to run. Personal commands do not start automatic pull request watches.
+If the runner predates private commands, start a new chat with an updated
+runner. The desktop refuses to run the command and keeps a typed draft in
+place. Older clients and phones may send the text to the agent.
+
+Old transcripts lack a reliable author for some shell commands. Sheprd
+withholds the command and output of those entries from agents and guests.
+They cannot prove that an agent ran a successful check.
 
 The starter **Review agent** and **Security review** shortcuts work this way.
 If yours still have their original wording, which asked the agent to start the
@@ -1674,8 +1687,13 @@ other non-web link in agent text stays plain text. `phone-app.md` and
 `remote.md` places do not open them. On the desktop
 (`chat/screen_link.rs`), a click focuses the pane or workspace in the Herdr
 the window shows the chat from, as an agents-list row does, and a changes
-link goes to its workspace; links in an SSH chat stay inert, as its ids are
-its host's.
+link goes to its workspace. In desktop replies, screen links appear as
+inline buttons. Use a descriptive label and keep the ID in the destination.
+Standalone pane IDs like `core:t6kxx` and generated space IDs like
+`space-0123456789abcdef` also become buttons, even inside inline backticks.
+Commands and fenced code stay literal. In SSH chats, links without an
+explicit host stay inert because those IDs belong to the remote computer.
+Standalone IDs and URLs then stay visible and selectable as written.
 
 The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the
@@ -1786,8 +1804,11 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 The button shows only the label and a terminal icon, in a chat, the desktop
 inbox, and on a phone. On desktop, hovering it shows the whole command. One
 click runs it with `sh` in the chat's folder, without asking again, without a
-prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
-command cannot ask questions, stops after 30 minutes or when the chat
+prompt, and without tokens. On desktop, each command gets its own `$` row
+in the chat, even when agent tool calls are folded. It shows **running**,
+then **done** for exit code zero or **failed** for an error. Expand the row
+for output and any nonzero exit code. These rows stay out of agent handoffs,
+thread searches and shared chats. The command cannot ask questions, stops after 30 minutes or when the chat
 closes, and four run at once. The agent is not told. Holding the button
 puts the whole line in the composer instead. Auto never runs one, guests
 cannot, and notifications leave them out. A chat started by an older Sheprd,

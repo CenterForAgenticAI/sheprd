@@ -45,9 +45,9 @@ x86_64-apple-darwin|aarch64-apple-darwin)
     [[ $(uname -s) == Darwin ]] || fail 'macOS required'
     case $target in aarch64-*) arch=arm64 ;; *) arch=x86_64 ;; esac
     rustup target add "$target"
-    # Older Macs than the app supports may host the agent; its own target
-    # directory keeps the app's 14.2 builds from being rebuilt for it.
-    MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release -p sheprd-relay-agent \
+    # The app targets 14.2. Keep both Cargo and sccache from reusing those
+    # objects here: sccache ignores the target directory and deployment floor.
+    RUSTC_WRAPPER='' MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release -p sheprd-relay-agent \
         --target "$target" --target-dir target/relay-agent
     binary=target/relay-agent/$target/release/sheprd-relay-agent
     [[ $(lipo -archs "$binary") == "$arch" ]] || fail "The agent must be a thin $arch build"

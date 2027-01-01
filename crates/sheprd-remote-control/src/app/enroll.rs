@@ -222,11 +222,7 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
         state_dir: state_dir.to_owned(),
         program: Some(program.clone()),
         // A newer enrolled release may supersede this copy below.
-        release: Some(
-            option_env!("HERDR_RELEASE_VERSION")
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-                .to_owned(),
-        ),
+        release: Some(crate::version().to_owned()),
     };
     let address = control::address(state_dir);
     let send = |request: &Request| control::request(&address, request);

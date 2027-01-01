@@ -4,11 +4,15 @@
 use crate::{Error, Result};
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
+use std::fs;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::{
-    fs,
-    process::{Command, Output, Stdio},
-};
+use std::process::{Command, Output, Stdio};
+
+#[cfg(target_os = "macos")]
+mod launchd;
+#[cfg(target_os = "macos")]
+pub use launchd::{install, uninstall};
 
 /// LaunchAgent label on macOS.
 pub const MACOS_LABEL: &str = "so.pen.sheprd.machine-broker";
@@ -174,48 +178,6 @@ pub fn restart() -> Result<()> {
     ))
 }
 
-/// Installs and starts the per-user background broker service.
-#[cfg(target_os = "macos")]
-pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
-    let path = definition_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    if let Some(log_parent) = config.log_path.parent()
-        && !log_parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(log_parent)?;
-    }
-    let plist = render_launchd_plist(MACOS_LABEL, config);
-    fs::write(&path, plist)?;
-
-    let domain = macos_domain();
-    let target = format!("{domain}/{MACOS_LABEL}");
-    // Best-effort unload any existing definition before bootstrapping the new one.
-    let _ = run_command("launchctl", &["bootout", &target]);
-    let def_str = path.to_string_lossy().into_owned();
-    let output = run_command("launchctl", &["bootstrap", &domain, &def_str])?;
-    if !output.status.success() {
-        return Err(Error::Internal(format!(
-            "launchctl bootstrap failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    status()
-}
-
-/// Stops and removes the per-user background broker service.
-#[cfg(target_os = "macos")]
-pub fn uninstall() -> Result<()> {
-    let path = definition_path()?;
-    let target = format!("{}/{MACOS_LABEL}", macos_domain());
-    let _ = run_command("launchctl", &["bootout", &target]);
-    if path.exists() {
-        fs::remove_file(&path)?;
-    }
-    Ok(())
-}
-
 /// Reports whether the macOS LaunchAgent is installed and running.
 #[cfg(target_os = "macos")]
 pub fn status() -> Result<ServiceStatus> {
@@ -249,19 +211,20 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
         fs::create_dir_all(parent)?;
     }
     fs::write(&path, render_systemd_unit(config))?;
-    let reload = run_command("systemctl", &["--user", "daemon-reload"])?;
-    if !reload.status.success() {
-        return Err(Error::Internal(format!(
-            "systemctl daemon-reload failed: {}",
-            String::from_utf8_lossy(&reload.stderr).trim()
-        )));
-    }
-    let enable = run_command("systemctl", &["--user", "enable", "--now", LINUX_UNIT])?;
-    if !enable.status.success() {
-        return Err(Error::Internal(format!(
-            "systemctl enable failed: {}",
-            String::from_utf8_lossy(&enable.stderr).trim()
-        )));
+    // Starting a unit that runs already would keep its old process.
+    for args in [
+        ["--user", "daemon-reload"].as_slice(),
+        &["--user", "enable", LINUX_UNIT],
+        &["--user", "restart", LINUX_UNIT],
+    ] {
+        let output = run_command("systemctl", args)?;
+        if !output.status.success() {
+            return Err(Error::Internal(format!(
+                "systemctl {} failed: {}",
+                args[1],
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
     }
     status()
 }

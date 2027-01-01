@@ -190,6 +190,7 @@ All settings are flags or `RELAY_*` variables (`sheprd-relay --help`).
 | `max-sessions-per-key` | 4 | Per dial key, so a stolen key cannot take every slot of its computer; with listen tokens, a device the computer named may hold half of `max-sessions-per-route` |
 | `max-sessions-per-route` | 32 | Per computer |
 | `max-buffer` | 512 MiB | What QUIC peers may make the relay hold, across connections |
+| `max-buffer-per-ip` | 1/16 of `max-buffer` | QUIC bytes shared by one public IPv4 address or IPv6 /64 |
 | `session-bandwidth` | 4 MiB/s | Each way, per session; 0 is unlimited |
 | `total-bandwidth` | 64 MiB/s | Each way, across sessions; 0 is unlimited |
 | `max-frame` | 64 KiB | Largest frame |
@@ -213,8 +214,8 @@ One caller must not be able to fill a pool every caller shares:
   that the relay has not read, which it stops doing while the far side of
   a session does not read. A connection starts with 64 KiB each way and
   gains 256 KiB each way per session it carries, all drawn from
-  `max-buffer`. One public address may hold a sixteenth of it and its wide
-  block an eighth. When that is spent, new connections and sessions are
+  `max-buffer`. A public address may hold `max-buffer-per-ip` and its wide
+  block twice that, within the total. When that is spent, new connections and sessions are
   refused, never buffered.
 - 256 KiB is slow over a long round trip (about 4 MB/s at 60 ms), so a
   session that fills it takes 768 KiB more that way, from budget that is at

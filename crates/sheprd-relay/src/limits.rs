@@ -2,7 +2,7 @@
 //! droplet, so the relay runs with no settings; operators raise or lower
 //! them with flags or `RELAY_*` variables (`options`).
 
-use std::time::Duration;
+use std::{num::NonZeroU64, time::Duration};
 
 /// How many times an address's share of a limit a wide block (an IPv6
 /// /48, an IPv4 /24) may hold together: room for the many users a block
@@ -47,6 +47,8 @@ pub struct Limits {
     /// Bytes the relay may hold for QUIC peers at once, across every
     /// connection: what peers sent that the far side has not read yet.
     pub max_buffer: u64,
+    /// QUIC bytes per public IPv4 address or IPv6 /64. Defaults to 1/16 of the total.
+    pub max_buffer_per_ip: Option<NonZeroU64>,
     /// Bytes one address may move in an hour, on either side of its
     /// sessions, before it is banned; 0 for no budget.
     pub max_transfer_per_hour: u64,
@@ -111,6 +113,7 @@ impl Default for Limits {
             auto_ban: true,
             connections_per_minute: 60,
             max_buffer: 512 * 1024 * 1024,
+            max_buffer_per_ip: None,
             max_transfer_per_hour: 20 * 1024 * 1024 * 1024,
             max_connections: 10_000,
             max_connections_per_ip: 64,
@@ -135,6 +138,16 @@ impl Default for Limits {
 }
 
 impl Limits {
+    pub(crate) fn buffer_per_ip(&self) -> u64 {
+        self.max_buffer_per_ip
+            .map_or(self.max_buffer / 16, NonZeroU64::get)
+            .min(self.max_buffer)
+    }
+
+    pub(crate) fn buffer_per_block(&self) -> u64 {
+        self.buffer_per_ip().saturating_mul(2).min(self.max_buffer)
+    }
+
     /// What each session runs under.
     #[must_use]
     pub fn bounds(&self) -> crate::splice::Bounds {

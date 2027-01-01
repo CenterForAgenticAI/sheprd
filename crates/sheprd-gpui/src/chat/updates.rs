@@ -308,15 +308,17 @@ fn is_plain(turn: &[Entry]) -> bool {
         EntryKind::Agent { text } => !draws_more(text),
         EntryKind::Turn(summary) => summary.end == TurnEnd::Done && summary.patch.is_none(),
         EntryKind::Tool(tool) => {
-            !matches!(
-                tool.kind,
-                ToolKind::Edit | ToolKind::Delete | ToolKind::Move
-            ) && !tool.content.iter().any(|content| {
-                matches!(
-                    content,
-                    ToolContent::Diff { .. } | ToolContent::Image { .. }
+            !tool.is_user_command()
+                && !matches!(
+                    tool.kind,
+                    ToolKind::Edit | ToolKind::Delete | ToolKind::Move
                 )
-            })
+                && !tool.content.iter().any(|content| {
+                    matches!(
+                        content,
+                        ToolContent::Diff { .. } | ToolContent::Image { .. }
+                    )
+                })
         }
     })
 }

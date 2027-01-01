@@ -828,7 +828,9 @@ impl WorkerTracker {
         self.blocked_reason = transcript.permissions.first().map(|p| p.title.clone());
         self.queued_prompts = transcript.queued.iter().map(|q| q.text.clone()).collect();
         self.last_tool = transcript.entries.iter().rev().find_map(|entry| {
-            if let EntryKind::Tool(tool) = &entry.kind {
+            if let EntryKind::Tool(tool) = &entry.kind
+                && !tool.has_private_command_text()
+            {
                 Some(tool.title.clone())
             } else {
                 None
@@ -872,7 +874,7 @@ impl WorkerTracker {
                 }
             }
             Change::Push { entry } | Change::Replace { entry } => match entry.kind {
-                EntryKind::Tool(tool) => {
+                EntryKind::Tool(tool) if !tool.has_private_command_text() => {
                     if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress)
                         || self.last_tool.is_none()
                     {

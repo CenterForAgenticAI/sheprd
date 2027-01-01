@@ -18,6 +18,7 @@ mod error;
 mod guest_io;
 mod history;
 pub mod install;
+pub mod inventory;
 pub mod mcp;
 pub mod server;
 pub mod service;
@@ -32,10 +33,21 @@ pub use error::{Error, Result};
 pub use mcp::http::{HttpMcpConfig, HttpMcpHandle};
 pub use server::ServerHandle;
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_version.rs"]
+mod release_version;
+
 /// Release version stamped by CI (`HERDR_RELEASE_VERSION`), falling back to
 /// the crate version in local builds.
 pub fn version() -> &'static str {
-    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    #[cfg(sheprd_linked_release)]
+    {
+        release_version::VERSION
+    }
+    #[cfg(not(sheprd_linked_release))]
+    {
+        option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    }
 }
 
 #[cfg(test)]

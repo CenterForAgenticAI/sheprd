@@ -21,7 +21,7 @@ fn kind_icon(kind: ToolKind) -> &'static str {
         ToolKind::Delete => "icons/trash.svg",
         ToolKind::Move => "icons/arrow-right.svg",
         ToolKind::Search => "icons/search.svg",
-        ToolKind::Execute => "icons/terminal.svg",
+        ToolKind::Execute | ToolKind::UserCommand => "icons/terminal.svg",
         ToolKind::Think => "icons/brain.svg",
         ToolKind::Fetch => "icons/globe.svg",
         ToolKind::SwitchMode => "icons/settings.svg",
@@ -34,7 +34,7 @@ fn kind_icon(kind: ToolKind) -> &'static str {
 /// at a glance, from the theme's own palette.
 fn kind_color(kind: ToolKind, theme: &Theme) -> u32 {
     let slot = match kind {
-        ToolKind::Execute => 5,
+        ToolKind::Execute | ToolKind::UserCommand => 5,
         ToolKind::Read | ToolKind::Search | ToolKind::Fetch => 6,
         ToolKind::Edit | ToolKind::Delete | ToolKind::Move => 3,
         ToolKind::Think | ToolKind::Subagent => 4,

@@ -48,6 +48,14 @@ fn a_created_pull_request_is_read_from_the_address_gh_prints() {
 }
 
 #[test]
+fn user_commands_do_not_report_pull_requests() {
+    let mut tool = call("`gh pr create --fill`", "https://github.com/o/r/pull/7");
+    assert_eq!(found(&tool, None).len(), 1);
+    tool.kind = ToolKind::UserCommand;
+    assert!(found(&tool, None).is_empty());
+}
+
+#[test]
 fn each_changing_gh_pr_command_names_what_it_did() {
     for (command, output, action) in [
         (
