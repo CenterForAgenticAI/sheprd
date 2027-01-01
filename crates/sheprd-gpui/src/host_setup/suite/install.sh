@@ -33,7 +33,7 @@ case "$format" in
         ;;
     *) exit 1 ;;
 esac
-programs='sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby sheprd-notify sheprd-machine-broker herdr-core'
+programs='sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby sheprd-notify sheprd-machine-broker herdr-core sheprd'
 for name in $programs; do
     if [ ! -x "$tree/$bin/$name" ]; then echo "Missing $name in Sheprd package" >&2; exit 1; fi
 done
@@ -43,14 +43,33 @@ mkdir -p "$(dirname "$dest")" "$HOME/.local/bin"
 # Serialize the final publish across windows and different SSH routes.
 lock="$dest.setup-lock"
 mkdir "$lock"
-trap 'rmdir "$lock"; rm -rf "$work"' EXIT
+# Create links before publishing. A failure (including a full filesystem)
+# must leave the destination free for another attempt.
+created=''
+cleanup() {
+    if [ ! -e "$dest" ]; then
+        for name in $created; do
+            link="$HOME/.local/bin/$name"
+            if [ "$(readlink "$link" || true)" = "$dest/$bin/$name" ]; then
+                rm -f "$link" || true
+            fi
+        done
+    fi
+    rmdir "$lock"
+    rm -rf "$work"
+}
+trap cleanup EXIT
 if has_sheprd; then exit 0; fi
 if [ -e "$dest" ] || [ -L "$dest" ]; then echo "Already exists: $dest" >&2; exit 1; fi
-mv "$tree" "$dest"
 for name in $programs; do
     link="$HOME/.local/bin/$name"
     if [ ! -e "$link" ] && [ ! -L "$link" ] && ! command -v "$name" >/dev/null 2>&1; then
         ln -s "$dest/$bin/$name" "$link"
+        created="$created $name"
+    elif [ "$name" = sheprd ] && [ "$format" != mac ] && [ "$(readlink "$link" || true)" != "$dest/$bin/$name" ]; then
+        echo "Cannot install Sheprd over $link" >&2
+        exit 1
     fi
 done
+mv "$tree" "$dest"
 has_sheprd

@@ -1,7 +1,7 @@
 //! A setup from start to end, kept by its window: reading this computer and
 //! the hosts, installing on them a few at a time, and the sign-ins after.
 
-use super::{
+use crate::host_setup::{
     Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SignIn, Stage, install, local, plan,
     view::HostSetupWindow,
 };
@@ -142,15 +142,7 @@ impl HostSetupWindow {
                 let host = &mut run.hosts[index];
                 match read {
                     Ok(survey) => {
-                        host.rows = plan::plan(&wanted, &survey)
-                            .into_iter()
-                            .map(|(item, cell)| Row {
-                                item,
-                                cell,
-                                picked: matches!(cell, plan::Cell::Install(_)),
-                                progress: Progress::Idle,
-                            })
-                            .collect();
+                        host.rows = Row::choices(&wanted, &survey);
                         host.read = Read::Ready(survey);
                     }
                     Err(error) => host.read = Read::Failed(Arc::new(error)),
@@ -169,10 +161,9 @@ impl HostSetupWindow {
         if !matches!(run.stage, Stage::Checking | Stage::Review) {
             return;
         }
-        if let Some(row) = (run.hosts.get_mut(host)).and_then(|host| host.rows.get_mut(row))
-            && matches!(row.cell, plan::Cell::Install(_))
+        if let Some(host) = run.hosts.get_mut(host)
+            && Row::toggle(&mut host.rows, row)
         {
-            row.picked = !row.picked;
             cx.notify();
         }
     }

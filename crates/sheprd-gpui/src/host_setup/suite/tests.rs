@@ -77,6 +77,15 @@ fn suite_install_verifies_before_publishing_and_preserves_existing_tools() -> an
     };
     assert!(!run(&"0".repeat(64))?);
     assert!(!links.join("sheprd").exists());
+    // A dangling custom link at the last command blocks publication.
+    let app = links.join("sheprd");
+    std::os::unix::fs::symlink("unavailable", &app)?;
+    assert!(!run(&sum)?);
+    assert_eq!(fs::read_link(&app)?, std::path::Path::new("unavailable"));
+    assert!(!root.join(".local/share/sheprd/desktop").exists());
+    assert!(!links.join("sheprd-acp").is_symlink());
+    assert_eq!(fs::read(links.join("herdr-core"))?, b"custom");
+    fs::remove_file(&app)?;
     assert!(run(&sum)?);
     assert!(links.join("sheprd-acp").is_file());
     assert!(links.join("sheprd-remote-control").is_file());

@@ -78,6 +78,47 @@ pub(crate) struct Row {
     pub(crate) progress: Progress,
 }
 
+impl Row {
+    fn choices(wanted: &Wanted, survey: &Survey) -> Vec<Self> {
+        let items = plan::plan(wanted, survey);
+        let suite = items.iter().any(|(item, _)| *item == Item::Suite);
+        items
+            .into_iter()
+            .map(|(item, cell)| Self {
+                item,
+                cell,
+                picked: matches!(cell, Cell::Install(_))
+                    && !(suite && matches!(item, Item::Core | Item::Chats)),
+                progress: Progress::Idle,
+            })
+            .collect()
+    }
+
+    /// A standalone tool and the package that provides it are alternatives.
+    fn toggle(rows: &mut [Self], index: usize) -> bool {
+        let Some(row) = rows.get_mut(index) else {
+            return false;
+        };
+        if !matches!(row.cell, Cell::Install(_)) {
+            return false;
+        }
+        row.picked = !row.picked;
+        if row.picked {
+            let selected = row.item;
+            for other in rows {
+                if matches!(
+                    (selected, other.item),
+                    (Item::Suite, Item::Core | Item::Chats)
+                        | (Item::Core | Item::Chats, Item::Suite)
+                ) {
+                    other.picked = false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// What reading a host gave.
 #[derive(Clone, Debug)]
 pub(crate) enum Read {

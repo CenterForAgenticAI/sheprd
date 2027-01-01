@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{
+use crate::host_setup::{
     Answer, HostRow, Progress, Read, Row, Run, Stage,
     flow::{advance, ask_sign_ins, settle_check},
     install::clone_script,
@@ -535,14 +535,40 @@ fn missing_desktop_offers_one_suite_without_duplicate_helper_installs() {
     for system in ["Darwin arm64", "Linux x86_64", "Linux aarch64"] {
         let survey = survey::parse(&format!("system\t{system}\nmissing-suite\ncore\n"));
         let wanted = Wanted::default();
-        assert_eq!(
-            plan::plan(&wanted, &survey),
-            [(Item::Suite, Cell::Install(Method::Bundled))]
-        );
+        let rows = Row::choices(&wanted, &survey);
+        let selected: Vec<_> = rows
+            .iter()
+            .filter(|row| row.picked)
+            .map(|row| row.item)
+            .collect();
+        assert_eq!(selected, [Item::Suite]);
         let present = survey::parse(&format!("system\t{system}\ncore\nchats\n"));
         assert_eq!(
             plan::plan(&wanted, &present),
             [(Item::Core, Cell::Have), (Item::Chats, Cell::Have)]
         );
+    }
+}
+
+#[test]
+fn linux_setup_can_choose_standalone_tools_instead_of_the_desktop() {
+    for system in ["Linux x86_64", "Linux aarch64"] {
+        let survey = survey::parse(&format!("system\t{system}\nmissing-suite\ntool\tcurl\n"));
+        let mut rows = Row::choices(&Wanted::default(), &survey);
+        let selected = |rows: &[Row]| {
+            rows.iter()
+                .filter(|row| row.picked)
+                .map(|row| row.item)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(&rows), [Item::Suite]);
+        assert!(Row::toggle(&mut rows, 2));
+        assert_eq!(selected(&rows), [Item::Chats]);
+        assert!(Row::toggle(&mut rows, 1));
+        assert_eq!(selected(&rows), [Item::Core, Item::Chats]);
+        assert!(Row::toggle(&mut rows, 0));
+        assert_eq!(selected(&rows), [Item::Suite]);
+        assert!(Row::toggle(&mut rows, 0));
+        assert!(selected(&rows).is_empty());
     }
 }

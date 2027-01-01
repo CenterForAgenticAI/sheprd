@@ -2011,7 +2011,9 @@ ticked, with how it would install:
 - **Sheprd** includes the desktop app, `sheprd-acp`, `herdr-core`, remote
   control, automations, nearby discovery, notifications and the machine
   broker on supported Mac and Linux hosts that lack the app. Hosts with the
-  app can install individual missing tools.
+  app can install individual missing tools. On Linux, select **herdr-core**
+  or **Chats** to install standalone tools without the desktop runtime.
+  Selecting either clears the full suite, and selecting the suite clears both.
 - **herdr-core**: the release's pinned build, as the device menu's
   **Install herdr-core** does.
 - **Chats (sheprd-acp)** also powers the Sheprd terminal backend. Setup

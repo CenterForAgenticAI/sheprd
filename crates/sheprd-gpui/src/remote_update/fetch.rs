@@ -51,7 +51,7 @@ pub(super) const INSTALL_REMEMBER: &[&str] = &[
 ];
 
 // i18n: data
-pub(crate) const APP_CANDIDATES: &str = r#"sheprd herdr-gpui /Applications/Sheprd.app/Contents/MacOS/sheprd "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd" /Applications/Herdr.app/Contents/MacOS/Herdr"#;
+pub(crate) const APP_CANDIDATES: &str = r#"sheprd herdr-gpui "$HOME/.local/bin/sheprd" /Applications/Sheprd.app/Contents/MacOS/sheprd "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd" /Applications/Herdr.app/Contents/MacOS/Herdr"#;
 
 /// The script that runs the machine's Sheprd with `args`: the command line
 /// on its `PATH` (Homebrew's, `~/.local/bin`, packages), else the app's
