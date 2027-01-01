@@ -245,3 +245,20 @@ jobs:
             sleep $((attempt * 20))
           done
           exit 1
+      - name: Install Wrangler
+        run: npm install --global wrangler@4.144.0 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
+      # Cloudflare beside Netlify until the domain moves (website/README.md).
+      # Last, because it rewrites _redirects: Cloudflare has no forced "!".
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare secrets are not set; skipping Cloudflare"
+            exit 0
+          fi
+          if [ -f website/site/_redirects ]; then
+            sed -i -E 's/ ([0-9]{3})!$/ \1/' website/site/_redirects
+          fi
+          wrangler deploy --config website/wrangler.jsonc
