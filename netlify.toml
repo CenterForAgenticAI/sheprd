@@ -1,0 +1,5 @@
+# Nothing deploys to Netlify. This only stops the Netlify projects still linked
+# to this repository from building each push; delete it once they are gone.
+# Netlify treats exit 0 as "ignore this build".
+[build]
+  ignore = "exit 0"
