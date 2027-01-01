@@ -42,9 +42,10 @@ impl Drawn {
     /// What `line` becomes, when it is a button line.
     pub(super) fn line(&mut self, line: &str) -> Option<Line> {
         let button = button_line(line)?;
-        let url = (self.0 < MAX_BUTTONS)
-            .then(|| crate::chat::rich::link_target(button.url))
-            .flatten();
+        let url = (self.0 < MAX_BUTTONS
+            && !button.label.contains(crate::notifications::unsafe_char))
+        .then(|| crate::chat::rich::link_target(button.url))
+        .flatten();
         Some(match url {
             Some(url) => {
                 self.0 += 1;

@@ -77,13 +77,16 @@ fn screen_id(link: Link) -> Option<String> {
 
 impl ScreenLabel {
     pub(super) fn inert_text(self, text: &str, url: &str) -> String {
-        match self {
-            Self::Named => text.to_owned(),
+        let mut address = match self {
+            Self::Named => return text.to_owned(),
             Self::Url => url.to_owned(),
             Self::Id => screen_link::parse(url)
                 .and_then(screen_id)
                 .unwrap_or_else(|| url.to_owned()),
-        }
+        };
+        // Decoding a path segment can introduce controls absent from the URL.
+        address.retain(|ch| !crate::notifications::unsafe_char(ch));
+        address
     }
 }
 
@@ -100,4 +103,21 @@ pub(in crate::chat) fn replacement(text: &str, url: &str) -> Option<(String, Scr
         None => address(text).is_some(),
     };
     is_id.then_some((button, ScreenLabel::Id))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::chat::rich::ScreenLabel;
+
+    #[test]
+    fn screen_buttons_filter_controls_after_decoding_inert_ids() {
+        assert_eq!(
+            ScreenLabel::Id.inert_text("", "sheprd://term/a%E2%80%AEb%00"),
+            "ab"
+        );
+        assert_eq!(
+            ScreenLabel::Url.inert_text("", "sheprd://chat/a\u{202e}b"),
+            "sheprd://chat/ab"
+        );
+    }
 }

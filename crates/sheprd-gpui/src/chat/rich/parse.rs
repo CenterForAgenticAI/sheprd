@@ -565,6 +565,11 @@ fn push_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
 /// link policy: a web address, a file, a `sheprd://` screen, or a shared
 /// file. `None` for any other scheme, which stays visible but inert.
 pub(in crate::chat) fn link_target(destination: &str) -> Option<String> {
+    // An inert link can show its destination verbatim. Reject unsafe input
+    // before parsing so stripping controls cannot redirect an active link.
+    if destination.contains(crate::notifications::unsafe_char) {
+        return None;
+    }
     crate::browser::WebUrl::try_from(destination)
         .ok()
         .map(|url| url.as_str().to_owned())

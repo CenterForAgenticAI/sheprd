@@ -256,6 +256,24 @@ fn screen_buttons_copy_the_original_address_only_when_inert() {
 }
 
 #[test]
+fn screen_buttons_copy_safe_text_for_inert_ssh_destinations() {
+    let (transcript, mut prepared, keys) = prepare(vec![agent(
+        1,
+        "[ ](sheprd://chat/a\u{202e}b) then continue.",
+    )]);
+    prepared.set_remote_links(true);
+    prepared.update(&transcript, &keys);
+    let mut selection = Selection::default();
+    selection.select_all(prepared.text());
+    let copied = selection.text(prepared.text()).unwrap();
+    assert!(!copied.contains(crate::notifications::unsafe_char));
+    assert!(
+        copied.ends_with("sheprd://chat/ab) then continue."),
+        "{copied}"
+    );
+}
+
+#[test]
 fn notice_answers_and_inert_source_have_distinct_segments() {
     let (transcript, mut prepared, keys) = prepare(vec![Entry {
         id: EntryId(4),

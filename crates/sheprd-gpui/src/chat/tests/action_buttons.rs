@@ -261,6 +261,28 @@ fn screen_buttons_leave_commands_code_and_other_links_alone() {
 }
 
 #[test]
+fn screen_buttons_reject_direction_controls_in_destinations() {
+    for source in [
+        "[ ](sheprd://chat/a\u{202e}b)",
+        "[Review](sheprd://chat/a\u{2066}b?on=studio)",
+        "::button[Review](sheprd://chat/a\u{202e}b)",
+    ] {
+        assert!(prose_links(source).is_empty());
+        let parts = shape(source);
+        assert!(parts.iter().all(|part| part.starts_with("text:")));
+        assert!(
+            parts
+                .iter()
+                .all(|part| !part.contains(crate::notifications::unsafe_char))
+        );
+    }
+    assert_eq!(
+        shape("::button[Re\u{202e}view](sheprd://chat/core:t7)"),
+        ["text:Review"]
+    );
+}
+
+#[test]
 fn screen_buttons_in_remote_replies_need_an_explicit_host() {
     let blocks = rich::parse(
         "`core:t7` [Review](sheprd://chat/core:t8?on=studio)",
