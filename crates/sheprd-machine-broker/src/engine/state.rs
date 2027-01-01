@@ -167,6 +167,8 @@ pub(super) struct LeaseState {
     /// person until they stop, whoever drives them by then.
     pub(super) started_by_agents: BTreeSet<String>,
     pub(super) settings: BrokerSettings,
+    pub(super) recording_epoch: u64,
+    pub(super) recording_problem: Option<String>,
     /// Why the saved settings could not be read.
     pub(super) settings_problem: Option<String>,
     pub(super) settings_path: Option<PathBuf>,

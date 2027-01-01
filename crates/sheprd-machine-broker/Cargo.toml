@@ -30,6 +30,7 @@ sheprd-machine-host.workspace = true
 sheprd-machine-protocol.workspace = true
 sheprd-machine-screen.workspace = true
 sheprd-mcp.workspace = true
+sheprd-remote-control.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -44,7 +45,6 @@ dispatch2.workspace = true
 objc2-foundation = { features = ["NSRunLoop"], workspace = true }
 rcgen.workspace = true
 rustls.workspace = true
-sheprd-remote-control.workspace = true
 sheprd-vm.workspace = true
 
 [dev-dependencies]

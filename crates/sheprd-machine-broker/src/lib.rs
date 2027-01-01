@@ -20,6 +20,7 @@ mod history;
 pub mod install;
 pub mod inventory;
 pub mod mcp;
+pub mod recordings;
 pub mod server;
 pub mod service;
 pub mod setup_prompt;

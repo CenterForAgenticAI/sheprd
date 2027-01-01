@@ -32,6 +32,8 @@ pub(crate) fn tool_names() -> Vec<String> {
 }
 
 pub use log::{LogHandler, serve_log_stdio};
+#[cfg(any(target_os = "macos", test))]
+pub(crate) use picture::recording_frame;
 
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
