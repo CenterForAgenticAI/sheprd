@@ -136,6 +136,7 @@ extension Expected {
         case .agent: "Switching agent"
         case .restart: "Restarting the agent"
         case .role: "Switching role"
+        case let .timeLimit(limit): limit == nil ? "Turning off the timer" : "Setting the timer"
         }
     }
 }

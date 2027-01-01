@@ -44,6 +44,7 @@ mod sign_in;
 mod steer;
 mod temporary;
 mod thread;
+mod time_limit;
 mod totals;
 mod watch;
 mod watchdog;
@@ -386,6 +387,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
+    time_limit: time_limit::State,
     /// What `transcript` holds, kept as it changes.
     totals: totals::Totals,
     transcript: Transcript,
@@ -449,6 +451,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         let budget = budget::State::new(config.thread.as_ref());
+        let time_limit = time_limit::State::open(config.thread.as_ref(), &mut transcript);
         let mut thread = thread::Thread::new(config.harness, &transcript.entries);
         if let Some(job) = incoming
             && let Some(context) = sheprd_chat_protocol::handoff::build(
@@ -587,6 +590,7 @@ impl<R: FnMut(Update)> Session<R> {
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,
+            time_limit,
             totals: totals::Totals::of(&transcript.entries),
             transcript,
             turn: None,
@@ -720,6 +724,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.watches.deadline())
             .chain(self.briefs.children.deadline())
             .chain(self.inbox.next)
+            .chain(self.time_limit_deadline())
             .min()
     }
 
@@ -748,6 +753,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.shelf.holds() && self.reading_deadline().is_some_and(|due| due <= now) {
             self.unshelve();
         }
+        self.poll_time_limit(now);
         self.release_unused_pod();
         self.retry_network(now);
         self.poll_pod(now, false);

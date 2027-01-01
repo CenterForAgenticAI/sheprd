@@ -16,6 +16,7 @@ use crate::{Error, Result};
 
 #[cfg(target_os = "linux")]
 mod idle;
+mod tree;
 mod vault;
 
 /// Lines of the agent's standard error kept to explain a failure.

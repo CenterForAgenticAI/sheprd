@@ -310,6 +310,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.idle.switched();
         }
         self.pending_switch = None;
+        self.time_limit.agent_gone();
         // An agent that never opened a session, such as one that asked to
         // sign in first, has yet to be given the model named for the chat.
         // One started again may open a session on another model, so it is
@@ -383,6 +384,7 @@ impl<R: FnMut(Update)> Session<R> {
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.idle_sleep = self.transcript.idle_sleep;
+        transcript.time_limit = self.transcript.time_limit;
         transcript.runs_commands = self.transcript.runs_commands;
         transcript.named_model = named;
         // The role is the person's choice, whichever agent acts in it.

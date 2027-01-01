@@ -303,6 +303,14 @@ A chat whose program predates roles has no `roles` in its transcript, and a
 daemon without the route answers 404: neither offers any. Rows in `home`
 carry the current one as `chat.summary.role`.
 
+A chat's time limit is `time_limit` in its transcript, `{"ends_ms",
+"reached"?}` by the computer's clock, and absent with none. The phone sets it
+with `{"command": "set_time_limit", "seconds": 3600, "loosen": true}`, and
+without `seconds` turns it off. A phone that reads limits subscribes to a chat
+with `"time_limits": true`; without it their changes arrive as the
+attached-client count, and the first snapshot leaves the limit out. The phone
+offers one only when the chat's `commands` list `timer`.
+
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of
 whitespace. The query is 2 to 100 characters, or the answer is 400. It

@@ -400,7 +400,9 @@ impl SheprdWindow {
             && self.chats.panes().any(|pane| {
                 let transcript = pane.session.transcript();
                 shown_target(&pane.target)
-                    && (transcript.turn.is_some() || transcript.running().total() > 0)
+                    && (transcript.turn.is_some()
+                        || transcript.running().total() > 0
+                        || pane.time_limit().is_some_and(|limit| !limit.reached))
             })
         {
             crate::redraw::count(cx, "request.chat_timer");

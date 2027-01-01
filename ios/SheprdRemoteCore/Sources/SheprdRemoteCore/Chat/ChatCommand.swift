@@ -42,6 +42,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Has the agent act as a role from the next prompt on, or as none; only
     /// for a chat whose transcript carries `roles`.
     case setRole(RoleBrief?)
+    /// Stops the agent `seconds` from now, whatever it is doing, or never;
+    /// only for a chat that `offersTimeLimit`.
+    case setTimeLimit(seconds: Int?)
     /// What this phone's composer now holds unsent (`DraftSync`), shared
     /// with the chat's other composers; empty text clears it.
     case setDraft(text: String, editor: UUID)
@@ -70,7 +73,7 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case toggle(Bool)
     }
 
-    enum CodingKeys: String, CodingKey { case command, line, text, attachments, option, permission, id, value, on, answers, agent, origin, editor, role
+    enum CodingKeys: String, CodingKey { case command, line, text, attachments, option, permission, id, value, on, answers, agent, origin, editor, role, seconds, loosen
         case editToken = "edit_token"
         case fileToken = "file_token"
         case keep, attachment
@@ -163,6 +166,11 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case let .setRole(role):
             try c.encode("set_role", forKey: .command)
             try c.encodeIfPresent(role, forKey: .role)
+        case let .setTimeLimit(seconds):
+            try c.encode("set_time_limit", forKey: .command)
+            try c.encodeIfPresent(seconds, forKey: .seconds)
+            // The person asked, who may also push the end back or lift it.
+            try c.encode(true, forKey: .loosen)
         case let .setDraft(text, editor):
             try c.encode("set_draft", forKey: .command)
             try c.encode(text, forKey: .text)

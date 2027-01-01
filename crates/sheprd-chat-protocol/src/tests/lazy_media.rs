@@ -26,6 +26,7 @@ fn hello_capabilities_default_and_omit_when_disabled() {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
             initial_tail: 0,
             lazy_media: false,
         }
@@ -44,6 +45,7 @@ fn hello_capabilities_default_and_omit_when_disabled() {
         viewed: false,
         reports: false,
         roles: false,
+        time_limits: false,
         initial_tail: 64,
         lazy_media: true,
     };

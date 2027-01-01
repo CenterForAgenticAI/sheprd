@@ -90,6 +90,7 @@ pub(crate) struct ChatPane {
     pub(crate) next: super::next_steps::State,
     /// Auto: follows the Next suggestions until the pull request is ready.
     pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
+    pub(crate) timer: super::timer::Timer,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// Inputs to the localized placeholder already installed on the composer.
     pub(in crate::chat) composer_hint: Option<(bool, Option<String>)>,
@@ -314,6 +315,7 @@ impl ChatPane {
             palette: Default::default(),
             next: Default::default(),
             autopilot: Default::default(),
+            timer: Default::default(),
             composer: None,
             composer_hint: None,
             long_form: Default::default(),

@@ -230,6 +230,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         viewed: false,
         reports: false,
         roles: false,
+        time_limits: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;

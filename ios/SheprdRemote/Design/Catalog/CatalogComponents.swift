@@ -78,6 +78,7 @@ struct CatalogIdentity: View {
                 }
             }
             CatalogStatusLine()
+            CatalogTimeLimit()
             CatalogRoles()
             CatalogWorkers()
             CatalogSection(title: "Pills") {

@@ -60,6 +60,9 @@ pub struct Transcript {
     /// it; `None` where nothing sleeps or the time is fixed (revision 20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_sleep: Option<u32>,
+    /// When the chat program stops the agent, or that it did (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_limit: Option<crate::time_limit::TimeLimit>,
     /// Accepts guarded delivery from a phone's outbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_delivery_v1: bool,

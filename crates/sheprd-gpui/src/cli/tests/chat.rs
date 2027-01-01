@@ -338,3 +338,25 @@ fn a_role_is_listed_or_switched_for_one_chat() {
     );
     assert_eq!(command(&["chat", "role", "none"]), role(None, Some("none")));
 }
+
+#[test]
+fn chat_timer_reads_or_takes_a_time() {
+    assert_eq!(
+        command(&["chat", "timer"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: None,
+            pane: None
+        })
+    );
+    assert_eq!(
+        command(&["chat", "timer", "1h30m", "--pane", "w1:p2"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: Some(5400),
+            pane: Some("w1:p2".into())
+        })
+    );
+    // Only the person lifts a limit, in the chat itself.
+    for bad in ["off", "60", "8d", "5s"] {
+        assert!(parse(&["chat", "timer", bad]).is_err(), "{bad}");
+    }
+}

@@ -128,6 +128,7 @@ error-chat-rejection-invalid-guest = the guest's name or tool is empty, too long
 error-chat-rejection-hidden-text = the guest's prompt holds control, invisible, or direction-changing characters
 error-chat-rejection-not-creator = only the chat that started that one can message it
 error-chat-rejection-stopped-by-person = the person stopped that chat; it takes no messages until they write to it
+error-chat-rejection-time-limit = the chat's time limit stands until you change it or write to the chat
 error-chat-rejection-invalid-command = the command is empty, too long, or holds hidden characters
 error-chat-rejection-invalid-role = the role needs a short plain name and instructions of at most 32 KiB
 error-chat-rejection-too-many-commands = too many commands are running; wait for one to end

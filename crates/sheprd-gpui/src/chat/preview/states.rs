@@ -4,8 +4,11 @@
 //! `state-next` ends with three `::next` suggestions; `state-next-shortcut`
 //! suggests a sample text shortcut first, shown by its title;
 //! `state-question` ends with a question, which offers Yes; `state-handoff`
-//! is a stopped turn after which another agent took over the conversation.
+//! is a stopped turn after which another agent took over the conversation;
+//! `state-timer` is a turn with 42 minutes left on the chat's time limit,
+//! `state-timer-pick` the times to choose from, and `state-timer-up` a chat Sheprd stopped at the end of one.
 
+use sheprd_chat_protocol::time_limit::TimeLimit;
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, HandedOver, NoticeLevel, Permission, PermissionId,
     PermissionKind, PermissionOption, Status, Tokens, Transcript, Turn, TurnEnd, TurnSummary,
@@ -29,10 +32,40 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
 }
 
 pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
-    let end = match case {
-        "state-completed" | "state-next" | "state-next-shortcut" | "state-question" => {
-            TurnEnd::Done
+    if matches!(case, "state-timer" | "state-timer-up") {
+        let reached = case == "state-timer-up";
+        transcript.time_limit = Some(TimeLimit {
+            ends_ms: if reached {
+                now_ms.saturating_sub(60_000)
+            } else {
+                now_ms.saturating_add(42 * 60_000)
+            },
+            reached,
+        });
+        if reached {
+            transcript.status = Status::Exited {
+                message: "Time is up".into(), // i18n: data
+                restarts: true,
+            };
+            transcript
+                .entries
+                .push(ended(TurnEnd::Cancelled, now_ms.saturating_sub(60_000)));
+        } else {
+            transcript.status = Status::Working;
+            transcript.turn = Some(Turn {
+                started_ms: now_ms.saturating_sub(18 * 60_000),
+                automated: false,
+                answered: false,
+            });
         }
+        return;
+    }
+    let end = match case {
+        "state-completed"
+        | "state-next"
+        | "state-next-shortcut"
+        | "state-question"
+        | "state-timer-pick" => TurnEnd::Done,
         "state-failed" => TurnEnd::Failed,
         "state-stopped" | "state-handoff" => TurnEnd::Cancelled,
         _ => {

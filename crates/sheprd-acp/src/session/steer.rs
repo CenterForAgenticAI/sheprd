@@ -207,6 +207,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
     fn steers_now(&self) -> bool {
         self.can_steer
+            && !self.stopping_agent()
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
             && self.ready

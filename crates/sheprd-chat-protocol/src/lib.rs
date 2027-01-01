@@ -57,6 +57,7 @@ pub mod shortcut_hint;
 pub mod space;
 pub mod state_layout;
 pub mod thread;
+pub mod time_limit;
 pub mod watch;
 mod wire;
 mod worker;

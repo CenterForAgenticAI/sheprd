@@ -109,6 +109,15 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Reads the time limit of a pane's chat, or with `seconds`, has the
+    /// chat stopped that long from now unless it already stops sooner.
+    Timer {
+        #[serde(default)]
+        seconds: Option<u32>,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
     /// Marks a pane's agent unread (`on`), as if it had replied since anyone
     /// read it, or read (`off`), on every device its host's daemon serves.
     Unread {
@@ -297,6 +306,11 @@ pub enum Reply {
         on: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<String>,
+    },
+    /// When the pane's chat is stopped, or that it was.
+    Timer {
+        pane_id: String,
+        limit: Option<sheprd_remote_control::control::time_limit::TimeLimit>,
     },
     /// Whether the pane's agent is unread now.
     Unread {

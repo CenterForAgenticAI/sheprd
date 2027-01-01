@@ -324,6 +324,7 @@ pub fn dispatch(
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
         | Command::SetPrsReady { .. }
+        | Command::SetTimeLimit { .. }
         | Command::WatchMemory { .. }
         | Command::UnwatchMemory
         | Command::WatchDisk { .. }

@@ -69,7 +69,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine && !observer.pickingRole
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine && !observer.pickingRole && !chrome.pickingTimer
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -648,8 +648,12 @@ struct ChatDocument: View {
                     PromptCard(key: key, agent: composerTranscript.agent, waiting: waiting, terminal: .term(key, title: terminal.terminal.label))
                 }
                 OpenNearbyCapsule(key: key, nearby: nearby, width: Self.readableWidth)
-                if observer.isWorking {
-                    RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
+                if observer.isWorking || timeLimit != nil {
+                    RunningLine(
+                        working: observer.isWorking
+                            ? RunningLine.Working(startedMs: observer.turnStartedMs, tools: observer.workingTools) : nil,
+                        limit: timeLimit, change: changeTimer
+                    )
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if terminal == nil { InboxRecovery(key: key) }
@@ -676,6 +680,10 @@ struct ChatDocument: View {
                 }
             }
             .animation(.snappy, value: observer.isWorking)
+            .animation(.snappy, value: timeLimit)
+            .sheet(isPresented: Binding(get: { chrome.pickingTimer }, set: { chrome.pickingTimer = $0 })) {
+                TimeLimitSheet(running: timeLimit?.reached == false) { setTimer($0) }
+            }
             // The bar is drawn over the chat's own scrim, so it gets its own.
             .overlay {
                 if promptPanelOpen {
@@ -764,6 +772,25 @@ struct ChatDocument: View {
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
+    }
+
+    /// A terminal agent's chat program keeps no limit.
+    private var timeLimit: TimeLimit? { observer.terminal == nil ? observer.timeLimit : nil }
+
+    /// Nil where the chat takes no commands: the countdown then only shows.
+    private var changeTimer: ((TimeLimitMenu.Action) -> Void)? {
+        guard observer.composerTranscript?.readOnly == false else { return nil }
+        return { action in
+            switch action {
+            case .extend: if let timeLimit { setTimer(timeLimit.extended(at: .now)) }
+            case .pick: chrome.pickingTimer = true
+            case .off: setTimer(nil)
+            }
+        }
+    }
+
+    private func setTimer(_ seconds: Int?) {
+        Task { problem = await model.fleet.send(.setTimeLimit(seconds: seconds), to: key) }
     }
 
     @ViewBuilder
@@ -874,28 +901,5 @@ private struct ChatJumpButtonOverlay: View {
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
         .animation(.snappy, value: shown)
-    }
-}
-
-/// What the agent is doing now, pinned above the composer.
-private struct RunningCapsule: View {
-    let startedMs: UInt64?
-    let tools: [Tool]
-
-    var body: some View {
-        let current = tools.last { $0.status == .inProgress } ?? tools.last { $0.status == .pending }
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text(current?.title ?? "Thinking").font(.subheadline.weight(.medium)).lineLimit(1)
-            Spacer()
-            if let started = startedMs {
-                Text(timerInterval: Date(timeIntervalSince1970: Double(started) / 1000)...Date.distantFuture, countsDown: false)
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .glassEffect(.regular, in: .capsule)
-        .frame(maxWidth: ChatDocument.readableWidth)
-        .padding(.horizontal, 16)
     }
 }

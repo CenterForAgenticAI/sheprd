@@ -1,0 +1,250 @@
+use super::{kept::kept, *};
+use sheprd_chat_protocol::{Device, Via, thread::ThreadId};
+use std::time::{Duration, Instant};
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+fn limit(h: &mut Harness, seconds: Option<u32>, loosen: bool) -> Option<Rejection> {
+    let id = h.command(1, Command::SetTimeLimit { seconds, loosen });
+    answer(h, id)
+}
+
+fn answer(h: &Harness, id: CommandId) -> Option<Rejection> {
+    let handled = h.session.handled.iter().find(|(known, _)| *known == id);
+    handled.unwrap().1
+}
+
+fn send(h: &mut Harness, text: &str, origin: Option<Origin>) -> CommandId {
+    h.command(
+        1,
+        Command::Prompt {
+            text: text.into(),
+            attachments: vec![],
+            origin,
+        },
+    )
+}
+
+fn person() -> Option<Origin> {
+    Some(Origin::new(Device::Desktop, Via::Local))
+}
+
+fn methods(h: &Harness) -> Vec<String> {
+    let lines = h.agent.try_iter();
+    lines
+        .filter_map(|line| serde_json::from_slice::<Value>(&line).ok())
+        .filter_map(|line| line["method"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn killed(h: &mut Harness) {
+    let harness = h.session.harness;
+    h.input(Input::AgentExited {
+        code: None,
+        harness,
+        stderr: vec!["Terminated".into()],
+    });
+}
+
+/// A chat an hour into a turn, stopped with its agent gone.
+fn stopped(dir: &std::path::Path) -> Harness {
+    let mut h = kept(dir, ThreadId::random(), None);
+    assert_eq!(limit(&mut h, Some(3600), true), None);
+    let turn = prompt(&mut h, 1, "work");
+    h.session.tick(Instant::now() + HOUR);
+    h.respond(turn, json!({"stopReason": "cancelled"}));
+    h.session.tick(Instant::now() + HOUR);
+    assert!(h.session.take_kill());
+    killed(&mut h);
+    assert!(matches!(
+        h.transcript().status,
+        Status::Exited { restarts: true, .. }
+    ));
+    h
+}
+
+#[test]
+fn the_turn_is_cancelled_on_time_and_the_queue_waits() {
+    let mut h = ready();
+    limit(&mut h, Some(3600), true);
+    let turn = prompt(&mut h, 1, "work");
+    send(&mut h, "then this", person());
+    methods(&h);
+    h.session.tick(Instant::now() + HOUR / 2);
+    assert!(methods(&h).is_empty());
+    assert!(!h.session.take_kill());
+    h.session.tick(Instant::now() + HOUR);
+    assert_eq!(methods(&h), ["session/cancel"]);
+    assert!(h.transcript().time_limit.unwrap().reached);
+    assert!(h.transcript().queued[0].held);
+    assert!(
+        h.notices()
+            .iter()
+            .any(|(_, text)| text.contains("Time is up"))
+    );
+    h.respond(turn, json!({"stopReason": "cancelled"}));
+    assert_eq!(*h.prompts.borrow(), ["work"]);
+    // The agent goes too: a background task of its could start it again.
+    h.session.tick(Instant::now() + HOUR);
+    assert!(h.session.take_kill());
+    assert!(!h.session.take_kill());
+}
+
+#[test]
+fn an_agent_that_ignores_the_cancel_is_ended_anyway() {
+    let mut h = ready();
+    limit(&mut h, Some(3600), true);
+    prompt(&mut h, 1, "work");
+    let end = Instant::now() + HOUR;
+    h.session.tick(end);
+    h.agent_says("still going");
+    h.session.tick(end + Duration::from_secs(1));
+    assert!(!h.session.take_kill());
+    assert!(h.session.next_tick().unwrap() <= end + Duration::from_secs(5));
+    h.session.tick(end + Duration::from_secs(5));
+    assert!(h.session.take_kill());
+}
+
+#[test]
+fn a_computer_that_slept_past_the_end_stops_on_waking() {
+    let mut h = ready();
+    limit(&mut h, Some(3600), true);
+    prompt(&mut h, 1, "work");
+    // The monotonic clock stood still; the wall clock did not.
+    assert!(h.session.next_tick().unwrap() <= Instant::now() + Duration::from_secs(5));
+    h.session
+        .poll_time_limit_at(Instant::now(), now_ms() + 3_600_001);
+    assert!(h.transcript().time_limit.unwrap().reached);
+}
+
+#[test]
+fn only_the_person_starts_a_stopped_chat_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = stopped(dir.path());
+    let auto = person().map(|origin| Origin {
+        auto: true,
+        ..origin
+    });
+    for origin in [None, Some(Origin::automation()), auto] {
+        let id = send(&mut h, "carry on", origin);
+        assert_eq!(answer(&h, id), Some(Rejection::TimeLimit));
+        assert!(h.transcript().time_limit.unwrap().reached);
+        assert!(matches!(h.transcript().status, Status::Exited { .. }));
+    }
+    // Asking how it stands is not writing to the agent.
+    send(&mut h, "/timer", person());
+    assert!(h.transcript().time_limit.unwrap().reached);
+    let id = send(&mut h, "carry on", person());
+    assert_eq!(answer(&h, id), None);
+    assert_eq!(h.transcript().time_limit, None);
+    // The agent starts again.
+    assert_eq!(h.transcript().status, Status::Starting);
+    assert_eq!(h.transcript().queued.last().unwrap().text, "carry on");
+}
+
+#[test]
+fn a_prompt_sent_while_the_agent_is_ending_reaches_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = kept(dir.path(), ThreadId::random(), None);
+    limit(&mut h, Some(3600), true);
+    let turn = prompt(&mut h, 1, "work");
+    h.session.tick(Instant::now() + HOUR);
+    send(&mut h, "one more thing", person());
+    assert_eq!(h.transcript().time_limit, None);
+    h.respond(turn, json!({"stopReason": "cancelled"}));
+    assert_eq!(
+        *h.prompts.borrow(),
+        ["work"],
+        "not to the agent being ended"
+    );
+    h.session.tick(Instant::now());
+    assert!(h.session.take_kill());
+    killed(&mut h);
+    // The agent starts again.
+    assert_eq!(h.transcript().status, Status::Starting);
+    let queued = &h.transcript().queued;
+    assert_eq!(queued.len(), 1);
+    assert!(!queued[0].held);
+}
+
+#[test]
+fn an_agent_may_shorten_its_time_but_never_gain_any() {
+    let mut h = ready();
+    assert_eq!(limit(&mut h, Some(3600), false), None);
+    assert_eq!(limit(&mut h, Some(7200), false), Some(Rejection::TimeLimit));
+    assert_eq!(limit(&mut h, None, false), Some(Rejection::TimeLimit));
+    assert_eq!(limit(&mut h, Some(600), false), None);
+    let left = h.transcript().time_limit.unwrap().left(now_ms());
+    assert!((598..=600).contains(&left), "{left}");
+    // The slash command, too, when nobody vouches for who typed it.
+    send(&mut h, "/timer off", None);
+    assert!(h.transcript().time_limit.is_some());
+    assert_eq!(limit(&mut h, Some(7200), true), None);
+    assert_eq!(limit(&mut h, None, true), None);
+    assert_eq!(h.transcript().time_limit, None);
+    assert_eq!(limit(&mut h, Some(9), true), Some(Rejection::Other));
+    assert_eq!(limit(&mut h, Some(u32::MAX), true), Some(Rejection::Other));
+    // Nor can it undo a stop.
+    limit(&mut h, Some(3600), true);
+    h.session.tick(Instant::now() + HOUR);
+    assert_eq!(limit(&mut h, Some(60), false), Some(Rejection::TimeLimit));
+}
+
+#[test]
+fn the_slash_command_sets_a_limit_and_sends_the_rest() {
+    let mut h = ready();
+    send(&mut h, "/timer 1h fix the flaky tests", person());
+    assert_eq!(*h.prompts.borrow(), ["fix the flaky tests"]);
+    let left = h.transcript().time_limit.unwrap().left(now_ms());
+    assert!((3598..=3600).contains(&left), "{left}");
+    send(&mut h, "/timer soon", person());
+    assert!(h.notices().last().unwrap().1.contains("/timer off"));
+    send(&mut h, "/timer off", person());
+    assert_eq!(h.transcript().time_limit, None);
+    assert_eq!(*h.prompts.borrow(), ["fix the flaky tests"]);
+}
+
+#[test]
+fn a_restart_of_the_program_neither_forgets_nor_extends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    limit(&mut h, Some(3600), true);
+    let before = h.transcript().time_limit;
+    drop(h);
+    let mut h = kept(dir.path(), id, Some("s1"));
+    assert_eq!(h.transcript().time_limit, before);
+    h.session.tick(Instant::now() + HOUR);
+    drop(h);
+    let mut h = kept(dir.path(), id, Some("s1"));
+    assert!(h.transcript().time_limit.unwrap().reached);
+    let refused = send(&mut h, "continue after the reboot", None);
+    assert_eq!(answer(&h, refused), Some(Rejection::TimeLimit));
+    drop(h);
+    // One that cannot be read holds the chat rather than letting it run.
+    let file = dir.path().join(format!("time-limits-v1/{id}.json"));
+    std::fs::write(&file, "{").unwrap();
+    let mut h = kept(dir.path(), id, Some("s1"));
+    assert!(h.transcript().time_limit.unwrap().reached);
+    send(&mut h, "go on", person());
+    assert!(!file.exists());
+    assert!(h.prompts.borrow().iter().any(|text| text == "go on"));
+}
+
+#[test]
+fn news_waits_held_and_sending_it_starts_the_agent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = stopped(dir.path());
+    let news = CommandId::random();
+    let woken = h
+        .session
+        .wake_with(news, "Automatic update", "A worker finished.", None);
+    assert_eq!(woken, Ok(()));
+    assert!(h.transcript().queued.iter().all(|row| row.held));
+    assert!(matches!(h.transcript().status, Status::Exited { .. }));
+    h.command(1, Command::SendNow { id: news });
+    assert_eq!(h.transcript().time_limit, None);
+    assert_eq!(h.transcript().status, Status::Starting);
+    let row = h.transcript().queued.iter().find(|row| row.id == news);
+    assert!(!row.unwrap().held);
+}

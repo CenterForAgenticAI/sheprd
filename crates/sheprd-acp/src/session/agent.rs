@@ -395,6 +395,7 @@ impl<R: FnMut(Update)> Session<R> {
             let mut commands = self.transcript.commands.clone();
             self.add_pod_command(&mut commands);
             self.add_budget_command(&mut commands);
+            self.add_timer_command(&mut commands);
             if commands != self.transcript.commands {
                 self.emit(Change::Commands { commands });
             }
@@ -616,6 +617,7 @@ impl<R: FnMut(Update)> Session<R> {
             if let Change::Commands { commands } = change {
                 self.add_pod_command(commands);
                 self.add_budget_command(commands);
+                self.add_timer_command(commands);
             }
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
@@ -908,7 +910,10 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn exited(&mut self, code: Option<i32>, stderr: &[String]) {
+        let timed = self.time_limit.agent_gone();
+        let sent = timed.then(|| self.sent_meanwhile());
         let summary = match code {
+            _ if timed => format!("{} was stopped: its time is up.", self.config.agent),
             Some(5) if self.config.harness == Some(Agent::Muse) && self.acp_session.is_none() => {
                 "Muse Code could not start ACP. Check `muse acp --help` on this host and verify ACP is enabled for your build.".to_owned()
             }
@@ -948,13 +953,19 @@ impl<R: FnMut(Update)> Session<R> {
         } else {
             NoticeLevel::Error
         };
-        let notice = self.projector.notice(level, message);
-        self.emit(notice);
+        // One stopped for its time said so already.
+        if !timed {
+            let notice = self.projector.notice(level, message);
+            self.emit(notice);
+        }
         let restarts = self.restarts();
         self.status(Status::Exited {
             message: summary,
             restarts,
         });
         self.keep_entries();
+        if let Some(sent) = sent {
+            self.go_on_with(&sent);
+        }
     }
 }

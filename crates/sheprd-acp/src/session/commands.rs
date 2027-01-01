@@ -1,5 +1,6 @@
 //! What clients ask for.
 
+mod answers;
 mod queue;
 
 use acp::v1 as wire;
@@ -114,6 +115,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        self.person_writes(&command);
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
@@ -188,11 +190,14 @@ impl<R: FnMut(Update)> Session<R> {
                     && self.budget_command(id, &text)
                 {
                     Ok(())
-                } else {
+                } else if let Some(text) = self.timer_command(text, origin.as_ref()) {
                     self.prompt(id, text, attachments, origin)
+                } else {
+                    Ok(())
                 }
             }
             Command::Cancel => self.cancel(id),
+            Command::SetTimeLimit { seconds, loosen } => self.set_time_limit(seconds, loosen),
             Command::Answer { option, permission } => self.answer(permission, &option),
             Command::AnswerQuestion {
                 answers,
@@ -385,7 +390,12 @@ impl<R: FnMut(Update)> Session<R> {
             steered: false,
             text,
         };
-        if self.turn.is_some() || !self.ready || self.carrying() || self.waits_for_plan() {
+        if self.turn.is_some()
+            || self.stopping_agent()
+            || !self.ready
+            || self.carrying()
+            || self.waits_for_plan()
+        {
             let mut queued = self.transcript.queued.clone();
             let text_size: usize = queued.iter().map(|queued| queued.text.len()).sum();
             if queued.len() >= MAX_QUEUED || text_size + row.text.len() > MAX_QUEUED_TEXT {
@@ -698,7 +708,13 @@ impl<R: FnMut(Update)> Session<R> {
     /// Sends the oldest queued prompt once the agent is free; those held
     /// when a turn was stopped wait to be sent now.
     pub(super) fn next_queued(&mut self) {
-        if self.turn.is_some() || !self.ready || self.carrying() || self.transcript.read_only {
+        if self.turn.is_some()
+            || self.stopping_agent()
+            || self.time_is_up()
+            || !self.ready
+            || self.carrying()
+            || self.transcript.read_only
+        {
             return;
         }
         let mut queued = self.transcript.queued.clone();
@@ -792,57 +808,6 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::AgentUnavailable);
         }
         Ok(())
-    }
-
-    fn answer(&mut self, permission: PermissionId, option: &str) -> Result<(), Rejection> {
-        if let Some(answered) = self.answer_failover(permission, option) {
-            return answered;
-        }
-        if let Some(answered) = self.answer_guest(permission, option) {
-            return answered;
-        }
-        let asked = self
-            .asked
-            .get(&permission)
-            .ok_or(Rejection::UnknownPermission)?;
-        if !asked.options.iter().any(|known| known == option) {
-            return Err(Rejection::UnknownOption);
-        }
-        self.resolve(permission, Some(option));
-        self.person_answered();
-        Ok(())
-    }
-
-    fn answer_question(
-        &mut self,
-        permission: PermissionId,
-        answers: Vec<String>,
-    ) -> Result<(), Rejection> {
-        if !self.asked.contains_key(&permission) {
-            return Err(Rejection::UnknownPermission);
-        }
-        self.transcript
-            .permissions
-            .iter()
-            .find(|asked| asked.id == permission)
-            .and_then(|asked| asked.question.as_ref())
-            .ok_or(Rejection::UnknownOption)?
-            .check(&answers)?;
-        self.resolve_answers(permission, answers);
-        self.person_answered();
-        Ok(())
-    }
-
-    /// The person waits for the running turn now, whoever started it.
-    fn person_answered(&mut self) {
-        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
-            self.emit(Change::Turn {
-                turn: Some(Turn {
-                    answered: true,
-                    ..turn
-                }),
-            });
-        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {

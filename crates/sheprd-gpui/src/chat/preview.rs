@@ -179,11 +179,14 @@ impl Options {
                 | "state-failed"
                 | "state-handoff"
                 | "state-stopped"
+                | "state-timer"
+                | "state-timer-pick"
+                | "state-timer-up"
                 | "state-waiting"
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, pull-requests-description, pull-requests-tab, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, space-offer, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, board, board-strip, board-strip-open, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, pull-requests-description, pull-requests-tab, rail-tabs, rail-tabs-blank, rail-tabs-closed, resume, running, running-open, space-offer, steps, steps-open, state-completed, state-next, state-next-shortcut, state-question, state-failed, state-handoff, state-stopped, state-timer, state-timer-pick, state-timer-up, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -705,6 +708,9 @@ fn install(
         },
         transcript,
     )?;
+    if options.case == "state-timer-pick" {
+        view.toggle_chat_timer(PANE, cx);
+    }
     if options.case == "space-offer" {
         view.preview_space_offer(PANE, "Preview", "Fix login timeout"); // i18n: data
     }

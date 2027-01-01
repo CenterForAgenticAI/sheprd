@@ -778,6 +778,12 @@ pub(crate) fn run_owned(
                     recv(timer) -> _ => {
                         let now = std::time::Instant::now();
                         session.tick(now);
+                        if session.take_kill() {
+                            match &current {
+                                Some(agent) => stopping.extend(agent.stop_tree()),
+                                None => session.nothing_to_kill(),
+                            }
+                        }
                         if let Some((program, launch)) = program.as_mut().zip(launch.as_ref())
                             && program.replaced(now)
                         {
