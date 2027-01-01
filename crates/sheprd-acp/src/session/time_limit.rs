@@ -19,6 +19,8 @@ use super::{ConnId, HarnessId, Session, Speaker, ThreadStart, Update, now_ms};
 
 /// How long the agent may take to end its turn before its process is.
 const GRACE: Duration = Duration::from_secs(5);
+/// How long an agent started once the time was up may take to open its session.
+const OPENING: Duration = Duration::from_secs(30);
 /// How often the wall clock is looked at: a computer that slept past the end
 /// wakes with its monotonic clock behind.
 const CHECK: Duration = Duration::from_secs(5);
@@ -31,12 +33,25 @@ const HELP: &str =
 enum Stopping {
     #[default]
     No,
+    /// It started with the time already up, as when the program did, and ends
+    /// once its session is open, which the next one then continues.
+    Opening(Instant),
     /// Its turn was cancelled; its process ends then, or as the turn does.
     Asked(Instant),
     /// The program must end the process.
     Kill,
     /// The process is ending.
     Killed,
+}
+
+impl Stopping {
+    /// Whether the agent is on its way out, whatever the person does next.
+    fn ends_agent(self) -> bool {
+        match self {
+            Self::No | Self::Opening(_) => false,
+            Self::Asked(_) | Self::Kill | Self::Killed => true,
+        }
+    }
 }
 
 /// Whose word a command is, which decides what it may do to the limit.
@@ -154,7 +169,16 @@ impl State {
 
     /// The agent the limit stopped is no longer the chat's.
     pub(super) fn agent_gone(&mut self) -> bool {
-        !matches!(std::mem::take(&mut self.stopping), Stopping::No)
+        std::mem::take(&mut self.stopping).ends_agent()
+    }
+
+    /// The time left of `limit`, by whichever clock leaves less: setting the
+    /// computer's back gives none.
+    fn remaining(&self, limit: TimeLimit) -> Duration {
+        let wall = Duration::from_millis(limit.ends_ms.saturating_sub(now_ms()));
+        self.until.map_or(wall, |until| {
+            wall.min(until.saturating_duration_since(Instant::now()))
+        })
     }
 }
 
@@ -179,12 +203,14 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Whether the agent is on its way out, so a prompt waits for the next.
     pub(crate) fn stopping_agent(&self) -> bool {
-        !matches!(self.time_limit.stopping, Stopping::No)
+        self.time_limit.stopping.ends_agent()
     }
 
     pub(super) fn time_limit_deadline(&self) -> Option<Instant> {
         let state = &self.time_limit;
         match state.stopping {
+            Stopping::Opening(_) if self.ready => Some(Instant::now()),
+            Stopping::Opening(at) => Some(at),
             Stopping::Asked(_) if self.turn.is_none() => Some(Instant::now()),
             Stopping::Asked(at) => Some(at),
             // `take_kill` follows the tick that chose it.
@@ -201,14 +227,33 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn poll_time_limit_at(&mut self, now: Instant, wall: u64) {
-        if let Stopping::Asked(at) = self.time_limit.stopping
-            && (self.turn.is_none() || now >= at)
-        {
+        let due = match self.time_limit.stopping {
+            Stopping::Opening(at) => self.ready || now >= at,
+            Stopping::Asked(at) => self.turn.is_none() || now >= at,
+            Stopping::No | Stopping::Kill | Stopping::Killed => false,
+        };
+        if due {
             self.time_limit.stopping = Stopping::Kill;
         }
         self.time_limit.checked = Some(now);
         if let Some(limit) = self.ends_at(now, wall) {
             self.stop_for_time(limit, now);
+        }
+    }
+
+    /// An agent starts. With the time up, also if it ended while no program
+    /// ran, it only opens its session. Where the chat could not start it again,
+    /// it stays instead, without prompts, for the person to go on with.
+    pub(super) fn agent_starts(&mut self) {
+        let now = Instant::now();
+        if let Some(limit) = self.ends_at(now, now_ms()) {
+            self.stop_for_time(limit, now);
+        }
+        if self.time_is_up() {
+            self.time_limit.stopping = match self.restarts() {
+                true => Stopping::Opening(now + OPENING),
+                false => Stopping::No,
+            };
         }
     }
 
@@ -265,6 +310,12 @@ impl<R: FnMut(Update)> Session<R> {
             self.notice(NoticeLevel::Warning, format!("{said}: {error}"));
         }
         self.time_limit.until = None;
+        // The person goes on before an agent still opening was ended.
+        if let Stopping::Opening(_) = self.time_limit.stopping
+            && limit.is_none_or(|limit| !limit.reached)
+        {
+            self.time_limit.stopping = Stopping::No;
+        }
         if let Some(limit) = limit {
             self.time_limit.count(limit, Instant::now());
         }
@@ -289,7 +340,10 @@ impl<R: FnMut(Update)> Session<R> {
         });
         if word == Word::Other
             && let Some(current) = self.transcript.time_limit
-            && (current.reached || limit.is_none_or(|limit| limit.ends_ms > current.ends_ms))
+            && (current.reached
+                || seconds.is_none_or(|seconds| {
+                    Duration::from_secs(seconds.into()) > self.time_limit.remaining(current)
+                }))
         {
             return Err(Rejection::TimeLimit);
         }
@@ -308,10 +362,12 @@ impl<R: FnMut(Update)> Session<R> {
         if word == Word::Other || limit.reached {
             return Err(Rejection::TimeLimit);
         }
-        let latest = now_ms().saturating_add(u64::from(MAX_SECONDS) * 1000);
-        let later = limit.ends_ms.saturating_add(u64::from(seconds) * 1000);
+        let more = Duration::from_secs(seconds.into());
+        let left =
+            (self.time_limit.remaining(limit) + more).min(Duration::from_secs(MAX_SECONDS.into()));
+        let left = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
         self.change_time_limit(Some(TimeLimit {
-            ends_ms: later.min(latest),
+            ends_ms: now_ms().saturating_add(left),
             ..limit
         }));
         Ok(())

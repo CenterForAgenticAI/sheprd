@@ -1896,7 +1896,12 @@ needs no open window and no cooperation from the agent. When the time is up:
 
 The limit is a time on the clock: waiting for an answer counts, and so does
 the time the computer sleeps. It survives a restart of the chat's program, and
-one that passed meanwhile stops the chat as it returns. An agent or a script
+one that passed meanwhile stops the chat as it returns. An agent started while
+the time is up, as when the program starts again, only opens its session and is
+then ended. Where the chat cannot start its agent again, as one run with
+`--headless` or without `--choose`, the agent gets no prompt and waits for your
+message instead. Setting the computer's clock back
+while the program runs gives no extra time. An agent or a script
 can set or shorten it with [`sheprd chat timer`](cli.md), never extend or
 remove it. The agent also knows the address of the chat's program, which
 therefore asks the system who connects: a process it started itself, or on

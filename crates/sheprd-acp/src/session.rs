@@ -629,6 +629,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Opens the ACP connection.
     pub(crate) fn start(&mut self) {
+        self.agent_starts();
         let mut request = wire::InitializeRequest::new(acp::ProtocolVersion::V1).client_info(
             wire::Implementation::new("sheprd", env!("CARGO_PKG_VERSION")),
         );

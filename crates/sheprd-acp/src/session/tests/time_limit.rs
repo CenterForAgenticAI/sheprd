@@ -1,4 +1,4 @@
-use super::{kept::kept, *};
+use super::{harnesses::choosing, kept::kept, *};
 use sheprd_chat_protocol::{Attachment, Device, Via, thread::ThreadId, time_limit};
 use std::time::{Duration, Instant};
 
@@ -200,6 +200,124 @@ fn an_agent_may_shorten_its_time_but_never_gain_any() {
 }
 
 #[test]
+fn setting_the_clock_back_gains_no_time() {
+    let mut h = ready();
+    limit(&mut h, Some(600), true);
+    // The computer's clock goes back an hour: the end is that much further.
+    h.session.transcript.time_limit.as_mut().unwrap().ends_ms += 3_600_000;
+    assert_eq!(limit(&mut h, Some(1800), false), Some(Rejection::TimeLimit));
+    // What the person adds counts from the time really left.
+    h.command(1, Command::ExtendTimeLimit { seconds: 900 });
+    let left = h.transcript().time_limit.unwrap().left(now_ms());
+    assert!((1498..=1500).contains(&left), "{left}");
+    assert_eq!(limit(&mut h, Some(300), false), None);
+}
+
+/// Opens the chat kept in `dir` again once its time was up, as a restore
+/// does unless `headless`.
+fn reopened(dir: &std::path::Path, reached: bool, headless: bool) -> Harness {
+    let id = ThreadId::random();
+    let mut h = kept(dir, id, None);
+    let turn = prompt(&mut h, 1, "work");
+    h.respond(turn, json!({"stopReason": "end_turn"}));
+    limit(&mut h, Some(3600), true);
+    drop(h);
+    let file = dir.join(format!("time-limits-v1/{id}.json"));
+    let ends_ms = now_ms() - 1000;
+    let kept_limit = time_limit::TimeLimit { ends_ms, reached };
+    std::fs::write(file, serde_json::to_vec(&kept_limit).unwrap()).unwrap();
+    let mut h = harness_with(Config {
+        choices: Some(vec![Agent::Claude, Agent::Codex]),
+        cwd: kept::work(),
+        exit_with_agent: headless,
+        load: Some("s1".into()),
+        thread: Some(kept::reopen(dir, id)),
+        ..config()
+    });
+    h.session.start();
+    // Before its session is open, it is not ended.
+    h.session.tick(Instant::now());
+    assert!(!h.session.take_kill());
+    let initialize = h.last_request("initialize")["id"].as_i64().unwrap();
+    let can = json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}});
+    h.respond(initialize, can);
+    let open = h.last_request("session/load")["id"].as_i64().unwrap();
+    h.respond(open, json!({}));
+    h
+}
+
+/// Its program would end with the agent, before the person could write.
+#[test]
+fn a_headless_chat_reopened_after_its_time_waits_with_its_agent() {
+    for reached in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = reopened(dir.path(), reached, true);
+        h.session.tick(Instant::now() + HOUR);
+        assert!(!h.session.take_kill());
+        let refused = send(&mut h, "carry on", None);
+        assert_eq!(answer(&h, refused), Some(Rejection::TimeLimit));
+        send(&mut h, "go on", person());
+        assert!(h.prompts.borrow().iter().any(|text| text == "go on"));
+    }
+}
+
+#[test]
+fn a_chat_reopened_after_its_time_keeps_no_agent_running() {
+    // Stopped before the program ended, or due while none ran.
+    for reached in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = reopened(dir.path(), reached, false);
+        assert!(h.transcript().time_limit.unwrap().reached);
+        assert!(h.session.next_tick().unwrap() <= Instant::now());
+        h.session.tick(Instant::now());
+        assert!(h.session.take_kill());
+        killed(&mut h);
+        assert!(matches!(
+            h.transcript().status,
+            Status::Exited { restarts: true, .. }
+        ));
+        // The person's next message goes on in the same session.
+        let id = CommandId::random();
+        let launch = h.input(Input::Command {
+            command: Command::Prompt {
+                text: "go on".into(),
+                attachments: vec![],
+                origin: person(),
+            },
+            conn: ConnId(1),
+            id,
+        });
+        assert!(matches!(launch, Flow::Launch { load: Some(ref s), .. } if s == "s1"));
+        assert_eq!(h.transcript().time_limit, None);
+    }
+}
+
+#[test]
+fn a_person_who_writes_as_the_chat_reopens_keeps_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = reopened(dir.path(), true, false);
+    send(&mut h, "go on", person());
+    h.session.tick(Instant::now() + HOUR);
+    assert!(!h.session.take_kill());
+    assert!(h.prompts.borrow().iter().any(|text| text == "go on"));
+}
+
+#[test]
+fn an_agent_that_never_opens_its_session_is_ended_too() {
+    let mut h = choosing();
+    limit(&mut h, Some(3600), true);
+    h.session.tick(Instant::now() + HOUR);
+    h.session.ready = false;
+    h.session.start();
+    let now = Instant::now();
+    h.session.tick(now);
+    assert!(!h.session.take_kill());
+    assert!(h.session.next_tick().unwrap() <= now + Duration::from_secs(30));
+    h.session.tick(now + Duration::from_secs(31));
+    assert!(h.session.take_kill());
+}
+
+#[test]
 fn the_slash_command_sets_a_limit_and_sends_the_rest() {
     let mut h = ready();
     send(&mut h, "/timer 1h fix the flaky tests", person());
@@ -340,7 +458,8 @@ fn more_time_counts_from_the_end_and_is_the_persons_to_give() {
     limit(&mut h, Some(3600), true);
     let ends = h.transcript().time_limit.unwrap().ends_ms;
     assert_eq!(extend(&mut h, 1, 900), None);
-    assert_eq!(h.transcript().time_limit.unwrap().ends_ms, ends + 900_000);
+    let later = h.transcript().time_limit.unwrap().ends_ms;
+    assert!(later.abs_diff(ends + 900_000) < 1000, "{later} {ends}");
     assert_eq!(extend(&mut h, 1, 0), Some(Rejection::Other));
     assert_eq!(extend(&mut h, 1, time_limit::MAX_SECONDS), None);
     let left = h.transcript().time_limit.unwrap().left(now_ms());
