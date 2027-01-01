@@ -90,6 +90,19 @@ class NixWorkflowTests(unittest.TestCase):
                 context = {"github.event_name": event, "inputs.ref": ref}
                 self.assertEqual(policy.evaluate_condition(expression, context), expected)
 
+    def test_optimized_cli_feature_gates_match_default_builds(self):
+        manifest = tomllib.loads((ROOT / "crates/sheprd-gpui/Cargo.toml").read_text())
+        suite = ROOT / "crates/sheprd-gpui/tests/cli.rs"
+        script = (ROOT / ".cargo/test-built-cli.sh").read_text()
+        gates = set()
+        for source in [suite, *suite.with_suffix("").rglob("*.rs")]:
+            gates.update(re.findall(r'feature\s*=\s*"([^"]+)"', source.read_text()))
+        enabled = set(re.findall(r"""--cfg 'feature="([^"]+)"'""", script))
+        self.assertEqual(enabled, gates.intersection(manifest["features"]["default"]))
+        self.assertIn('"$suite" --list', script)
+        self.assertIn("moonframes_agent_servers_are_reached_through_this_executable", script)
+        self.assertIn("native_test_flag_is_rejected_in_normal_builds", script)
+
     def test_cli_suite_targets_the_built_executable_without_rebuilding_it(self):
         flake = (ROOT / "flake.nix").read_text()
         phase = flake.split("checkPhase = ''", 1)[1].split("'';", 1)[0]
