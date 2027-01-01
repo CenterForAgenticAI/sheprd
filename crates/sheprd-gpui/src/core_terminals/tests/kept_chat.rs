@@ -6,7 +6,7 @@ use super::kept_workspaces::{core_tab, window};
 use crate::{
     browser::{Store, scope},
     core_terminals::{Host, Purpose},
-    worktree_landing::Landing,
+    worktree_landing::{Kept, Landing},
 };
 use gpui::TestAppContext;
 use sheprd_backend::{TerminalBackend, WorktreeBackend};
@@ -94,6 +94,62 @@ fn worktree_backend_herdr_2_chat_starts_only_the_chat(cx: &mut TestAppContext) {
             );
             assert_eq!(wanted.spawn.argv.last().map(String::as_str), Some("claude"));
         });
+    });
+}
+
+/// Draws the main window's state in a window of its own, as the New worktree
+/// dialog does.
+struct Dialog(gpui::Entity<crate::SheprdWindow>);
+
+impl gpui::Render for Dialog {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::ParentElement as _;
+        gpui::div().child(self.0.read(cx).selected_endpoint.to_string())
+    }
+}
+
+/// The dialog closes while its prompt is written, and nothing has drawn the
+/// main window since. The checkout exists by then: its chat must still start.
+#[gpui::test]
+fn a_prompted_worktree_opens_after_its_dialog_closed(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    let drawn = view.clone();
+    let (_, dialog) = cx.cx.add_window_view(|_, _| Dialog(drawn));
+    dialog.run_until_parked();
+    dialog.update(|window, _| window.remove_window());
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+            view.chats.program_briefs = true;
+            let device = &view.endpoints[view.selected_endpoint];
+            let kept = Kept {
+                backend: Some(WorktreeBackend::CORE),
+                label: Some("api".into()),
+                checkout: "/src/api".into(),
+                background: None,
+                endpoint: device.id.clone(),
+                target: device.connection.target.clone(),
+            };
+            view.land_kept_prompted(
+                Landing::Chat(Agent::Claude),
+                "Add dark mode".into(),
+                kept,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(view.kept_workspace_at(Path::new("/src/api")).is_some());
+        assert_eq!(view.core_terminals.wanted.len(), 1);
+        let wanted = view.core_terminals.wanted.back().unwrap();
+        assert_eq!(wanted.spawn.argv.last().map(String::as_str), Some("claude"));
     });
 }
 
@@ -385,6 +441,58 @@ fn a_background_chat_in_an_unfocused_workspace_is_discovered_without_changing_fo
                 found,
                 "expected background chat endpoint {endpoint} to be routed"
             );
+        });
+    });
+}
+
+#[gpui::test]
+fn a_chat_just_started_is_known_before_its_foreground_is(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            let scope = scope(&view.endpoints[0]);
+            let workspace = view
+                .keep_workspace_in(&scope, Some("api"), Some(Path::new("/src/api")), cx)
+                .unwrap();
+            let info = sheprd_backend::TerminalInfo {
+                agent: sheprd_backend::AgentStatus::Unknown,
+                cwd: Some("/src/api".into()),
+                foreground: None,
+                id: sheprd_backend::TerminalId::new("t-new-chat").unwrap(),
+                labels: std::collections::BTreeMap::from([(
+                    sheprd_chat_protocol::TOKEN.to_owned(),
+                    sheprd_chat_protocol::EndpointId::random().to_string(),
+                )]),
+                name: None,
+                reporter: None,
+                state: sheprd_backend::RunState::Running,
+                title: None,
+            };
+            let purpose = Purpose::Tab {
+                focus: true,
+                scope,
+                workspace,
+                group: None,
+            };
+            view.core_terminals.start_with_fallback_for_test(
+                purpose,
+                Host::Local,
+                None,
+                Ok(info.clone()),
+            );
+            view.place_started_core_terminal(window, cx);
+            assert!(view.core_chat_loading("core:t-new-chat"));
+
+            // The shell its chat left behind keeps the label, not the chat.
+            let mut shell = info;
+            shell.foreground = Some(sheprd_backend::Process {
+                name: "zsh".into(),
+                pid: 9,
+                argv: vec!["zsh".into()],
+            });
+            view.core_terminals.infos.list_for_test(vec![shell]);
+            assert!(!view.core_chat_loading("core:t-new-chat"));
         });
     });
 }

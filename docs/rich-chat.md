@@ -4,6 +4,39 @@ Sheprd renders Markdown, equations, code and native interactive cards in ACP
 chats. It can also show existing Codex and Claude CLI conversations above their
 original terminal input, without restarting, resuming or replacing the agent.
 
+## First launch
+
+On a computer where Sheprd has never run, the window opens on one question,
+**What should we work on?**, with no sidebar, status bar or terminal. Type a
+task and press Enter. The screen is drawn at once, and the rest fills in as it
+is found, without moving the text box or replacing something you picked:
+
+- **Agent**: one that is installed and already signed in. If there is none,
+  the screen offers agents to install or sign in to.
+- **Folder**: the Git repository you last used with a coding agent, then
+  `zoxide`'s folders, then those in your zsh, bash or fish history. A worktree
+  counts as its main repository. Sheprd reads these files on your computer and
+  keeps only the folder paths. If it finds no repository, choose a folder.
+- **Run on**: this computer, those already connected, and servers from your SSH
+  config and Tailscale. Listing a server does not connect to it. Picking one
+  that is not set up yet opens **Add Device** with its address filled in.
+- **Add a computer**: over Bluetooth, for a nearby computer whose Sheprd shows
+  **Remote control > Pair device**, or over SSH. After Bluetooth pairing, the
+  two connect through the other computer's relays, on any network. Bluetooth is
+  not used until you choose it.
+- **Follow your agents from your phone**: opens the pairing window for the iPhone
+  and Android apps. The agents still run on your computers.
+
+If you send before the folder or agent is known, Sheprd keeps the prompt and
+sends it once both are.
+
+The first chat also has no sidebar. It appears with your second task, along
+with a card that explains it once. The sidebar button opens it at any time.
+**Open a terminal instead** leaves the first screen for the usual window.
+
+Later new chats in a Git repository show the computer and the folder above the
+text box. Click the folder for your recent projects.
+
 ## Enable and configure
 
 **ACP chats** are on by default; Settings > General turns them off. Configure

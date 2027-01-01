@@ -569,7 +569,8 @@ impl SheprdWindow {
         if let Some(menu) = chat.menu.clone().filter(|menu| {
             !matches!(
                 menu,
-                super::super::chats::Menu::HomeHosts
+                super::super::chats::Menu::HomeFolders
+                    | super::super::chats::Menu::HomeHosts
                     | super::super::chats::Menu::HomeModes
                     | super::super::chats::Menu::Shortcuts
                     | super::super::chats::Menu::Drafts
