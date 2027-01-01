@@ -5,6 +5,7 @@
 
 pub(super) mod first_prompt;
 mod idle;
+pub(crate) mod notifications;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -90,6 +91,8 @@ pub(crate) struct Session {
     /// Earliest instant the next `Command::LoadMedia` may be sent after a
     /// temporary server refusal (e.g. per-second media rate limit).
     media_backoff_until: Option<Instant>,
+    /// Live notification decisions produced by `ServerMessage::Change` frames.
+    notify: notifications::Tracker,
     /// The prompts before the first entry held.
     outline: super::outline::Outline,
     pending: Vec<Pending>,
@@ -599,6 +602,16 @@ impl Session {
         Ok(changed)
     }
 
+    /// Updates the pane/title/workspace labels used for live notifications.
+    pub(crate) fn set_notify_context(&mut self, pane: String, title: String, workspace: String) {
+        self.notify.set_context(pane, title, workspace);
+    }
+
+    /// Drains live notification decisions queued since the last poll.
+    pub(crate) fn take_notifications(&mut self) -> Vec<notifications::Event> {
+        self.notify.take()
+    }
+
     fn apply(&mut self, message: ServerMessage) -> Result<bool> {
         match message {
             ServerMessage::Welcome { agent, version, .. } => {
@@ -624,6 +637,7 @@ impl Session {
                     .then(super::now_ms);
                 let same_epoch = self.cursor.is_some_and(|held| held.epoch == cursor.epoch);
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
+                self.notify.carried(&self.transcript, &transcript);
                 self.seen.carry(&self.transcript, &transcript, same_epoch);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
@@ -754,6 +768,13 @@ impl Session {
                     // in flight so the returning page joins without a gap.
                     self.transcript.truncated = true;
                 } else {
+                    self.notify.observe(
+                        &self.agent,
+                        &self.transcript,
+                        &change,
+                        cursor.epoch,
+                        self.catch_up.current(),
+                    );
                     if let Change::Truncate { before } = &change {
                         self.outline.keep(&self.transcript, *before);
                     }

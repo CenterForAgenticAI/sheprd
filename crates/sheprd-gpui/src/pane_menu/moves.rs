@@ -6,6 +6,7 @@
 use super::{Action, PaneMenu, Target};
 use crate::direction::Logical;
 use crate::i18n::fl;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     menu::Page,
@@ -215,7 +216,7 @@ impl SheprdWindow {
             .spawn(async move { request.run(&host, &AtomicBool::new(false)) });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 this.finish_pane_move(id, result, window, cx)
             });
         })
