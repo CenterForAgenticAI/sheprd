@@ -64,6 +64,7 @@ pub struct Cache {
     pub(super) queue: std::collections::VecDeque<Input>,
     /// The checkouts of the batch in flight.
     pub(super) active: Vec<Input>,
+    active_since: Option<Instant>,
     pub(super) scope: Option<(u64, u64, String)>,
     pub(super) token: Option<crate::Tokens>,
     /// Whose lookups run.
@@ -559,6 +560,7 @@ impl Cache {
         self.prefetch
             .request(batch.clone(), self.view.origin.clone(), token, paused);
         self.active = batch;
+        self.active_since = Some(now);
         // Send it now; only a worker that cannot start answers here.
         self.collect(now);
         true
@@ -573,6 +575,7 @@ impl Cache {
         let Some(finished) = self.prefetch.poll() else {
             return false;
         };
+        let started = self.active_since.take().unwrap_or(now);
         let active = std::mem::take(&mut self.active);
         store.release(&self.view, &active);
         let (found, failed, routes) = match finished {
@@ -632,7 +635,10 @@ impl Cache {
                 continue;
             }
             match result {
-                Ok(value) => {
+                Ok(mut value) => {
+                    if let Some(pr) = &mut value {
+                        store.reconcile_draft(pr, started);
+                    }
                     let due = now + freshness(value.as_ref());
                     store.record(&self.view, input, Some(value), None, (now, due));
                 }
@@ -734,13 +740,22 @@ impl Cache {
             .map_or_else(|_| Vec::new(), |store| store.listed())
     }
 
+    /// Retain the shared answers while a write outlives its window.
+    pub fn shared_store(&self) -> Rc<RefCell<Store>> {
+        self.store.clone()
+    }
+
     /// Keeps `pr`, read from GitHub by its address because no lookup here
     /// refreshes it, as the one answer [`Self::by_url`] and every checkout
     /// at that address give until something fresher comes.
-    pub fn record_read(&self, pr: PullRequest, now: Instant) {
-        if let Ok(mut store) = self.store.try_borrow_mut() {
-            store.record_read(pr, now);
-        }
+    /// Returns false if the read could not be stored or raced a draft change.
+    pub fn record_read(&self, mut pr: PullRequest, started: Instant, now: Instant) -> bool {
+        let Ok(mut store) = self.store.try_borrow_mut() else {
+            return false;
+        };
+        let current = store.reconcile_draft(&mut pr, started);
+        store.record_read(pr, now);
+        current
     }
 
     /// Whether a checkout's lookup here, which refreshes on its own, holds

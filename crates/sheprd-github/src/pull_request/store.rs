@@ -119,6 +119,9 @@ pub(super) struct Pause {
 pub struct Store {
     confirmed: std::collections::VecDeque<String>,
     merge_revision: u64,
+    /// Unlike a merge, draft status is reversible. Only reads that were
+    /// already in flight when the write succeeded need correcting.
+    draft_writes: std::collections::VecDeque<(String, Instant)>,
     pub(super) entries: Vec<Entry>,
     /// The view this computer's own lookups answer under, by the reported
     /// view they fill in for: a device's report may leave checkouts out
@@ -180,6 +183,63 @@ impl Store {
         self.confirmed.push_back(key);
         self.merge_revision = self.merge_revision.wrapping_add(1);
         self.changed();
+    }
+
+    /// Change the shared answers in place, without renewing the freshness
+    /// of unrelated fields or bringing an evicted pull request back.
+    pub fn mark_draft(
+        &mut self,
+        target: &crate::pr_actions::Target,
+        draft: bool,
+        status: MergeState,
+        now: Instant,
+    ) {
+        let key = target.url.to_ascii_lowercase();
+        let mut found = false;
+        for stored in self
+            .pull_requests
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.read)
+        {
+            if stored.url == key && stored.value.state == State::Open {
+                stored.value.is_draft = draft;
+                if stored.value.head_ref_oid == target.head() {
+                    stored.value.merge_state_status = status;
+                }
+                found = true;
+            }
+        }
+        if !found {
+            return;
+        }
+        self.draft_writes.retain(|(url, _)| url != &key);
+        if self.draft_writes.len() == CACHE_LIMIT {
+            self.draft_writes.pop_front();
+        }
+        self.draft_writes.push_back((key, now));
+        self.changed();
+    }
+
+    /// Keep new checks from a late answer, but take review readiness from
+    /// the current cache. A newer read may already have superseded the write.
+    /// Returns false when the answer predates a write and cannot authorize a merge.
+    pub(super) fn reconcile_draft(&self, pr: &mut PullRequest, started: Instant) -> bool {
+        if pr.state != State::Open
+            || !self
+                .draft_writes
+                .iter()
+                .any(|(url, at)| started <= *at && pr.url.eq_ignore_ascii_case(url))
+        {
+            return true;
+        }
+        if let Some(current) = self.by_url(&pr.url).filter(|pr| pr.state == State::Open) {
+            pr.is_draft = current.is_draft;
+            if pr.head_ref_oid == current.head_ref_oid {
+                pr.merge_state_status = current.merge_state_status;
+            }
+        }
+        false
     }
 
     /// Something changed at GitHub, which nudge number `seq` says: the
@@ -597,6 +657,7 @@ impl Store {
         // forgets them all; the rail reads what it still shows again.
         if !login.is_empty() {
             self.read.clear();
+            self.draft_writes.clear();
         }
         self.entries.retain(|entry| entry.view.login != login);
         self.prune_pull_requests();

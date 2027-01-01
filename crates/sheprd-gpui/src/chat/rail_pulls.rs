@@ -318,6 +318,7 @@ impl SheprdWindow {
         if !reads.borrow_mut().changing_draft.insert(target.url.clone()) {
             return;
         }
+        let store = self.menu.pr_cache.shared_store();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (target, result) = cx
@@ -328,10 +329,14 @@ impl SheprdWindow {
                 })
                 .await;
             reads.borrow_mut().changing_draft.remove(&target.url);
+            if let Ok(status) = &result {
+                store
+                    .borrow_mut()
+                    .mark_draft(&target, draft, *status, Instant::now());
+            }
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(status) => this.record_rail_draft(&target, draft, status),
-                    Err(error) => this.show_flash(Flash::warning(error.localize()), cx),
+                if let Err(error) = result {
+                    this.show_flash(Flash::warning(error.localize()), cx);
                 }
                 cx.notify();
             });
@@ -339,33 +344,19 @@ impl SheprdWindow {
         .detach();
     }
 
-    /// Keep checks and reviews that arrived during the write. Never restore
-    /// an evicted PR or replace a newer head's merge state.
-    pub(super) fn record_rail_draft(&self, target: &Target, draft: bool, status: MergeState) {
-        let Some(mut pr) = self
-            .rail_pull_request(&target.url)
-            .filter(|pr| pr.state == State::Open)
-            .map(|pr| pr.clone())
-        else {
-            return;
-        };
-        pr.is_draft = draft;
-        if pr.head_ref_oid == target.head() {
-            pr.merge_state_status = status;
-        }
-        self.menu.pr_cache.record_read(pr, Instant::now());
-    }
-
     /// Ends the rail's read of `key`, keeping what it found in the shared
     /// store.
-    pub(super) fn finish_rail_read(&mut self, key: Key, found: Option<PullRequest>) {
+    pub(super) fn finish_rail_read(
+        &mut self,
+        key: Key,
+        found: Option<PullRequest>,
+        started: Instant,
+    ) -> bool {
         let now = Instant::now();
         self.rail_pulls
             .borrow_mut()
             .finish(key, found.as_ref(), now);
-        if let Some(pr) = found {
-            self.menu.pr_cache.record_read(pr, now);
-        }
+        found.is_some_and(|pr| self.menu.pr_cache.record_read(pr, started, now))
     }
 
     /// Starts reading the pull requests `pane_id`'s rail shows state for
@@ -420,7 +411,7 @@ impl SheprdWindow {
                     return;
                 }
                 let _ = this.update(cx, |this, cx| {
-                    this.finish_rail_read(key, found);
+                    this.finish_rail_read(key, found, now);
                     cx.notify();
                 });
             })

@@ -123,3 +123,69 @@ fn a_disconnected_or_signed_out_window_does_not_redraw_the_others() {
         "nothing the other window shows changed"
     );
 }
+
+#[test]
+fn draft_confirmation_outlives_the_window_and_both_late_reads() {
+    use crate::pr_actions::Target;
+    let mut first = Peer::new();
+    let mut other = sibling(&first);
+    let now = Instant::now();
+    let later = |seconds| now + Duration::from_secs(seconds);
+    let branch = input("feature");
+    let original = crate::pull_request::green_fixture().unwrap();
+    let target = Target::try_from(&original).unwrap();
+    first.cache.seed(branch.clone(), original.clone(), now);
+    other.cache.refresh(branch.clone(), now);
+    other.cache.poll(now);
+
+    let store = first.cache.shared_store();
+    drop(first);
+    store
+        .borrow_mut()
+        .mark_draft(&target, true, MergeState::Draft, later(1));
+    assert!(other.cache.poll(later(1)));
+    assert!(other.cache.by_url(&target.url).unwrap().is_draft);
+
+    let mut late = original.clone();
+    late.title = "Updated title".into();
+    other.complete(later(2), Ok(Some(late)), None);
+    {
+        let pr = other.cache.get(&branch).unwrap();
+        assert!(pr.is_draft);
+        assert_eq!(pr.merge_state_status, MergeState::Draft);
+        assert_eq!(pr.title, "Updated title");
+    }
+    assert!(!other.cache.record_read(original.clone(), now, later(3)));
+    assert!(other.cache.get(&branch).unwrap().is_draft);
+    assert_eq!(
+        other.cache.by_url(&target.url).unwrap().merge_state_status,
+        MergeState::Draft
+    );
+
+    // A subsequent GitHub change is authoritative. Even a still older
+    // response must not put the first confirmation back.
+    let mut draft = other.cache.by_url(&target.url).unwrap().clone();
+    assert!(other.cache.record_read(original, later(4), later(5)));
+    assert!(!other.cache.get(&branch).unwrap().is_draft);
+    draft.head_ref_oid = "new-head".into();
+    draft.merge_state_status = MergeState::Dirty;
+    assert!(!other.cache.record_read(draft, now, later(6)));
+    let pr = other.cache.by_url(&target.url).unwrap();
+    assert!(!pr.is_draft);
+    assert_eq!(pr.merge_state_status, MergeState::Dirty);
+}
+
+#[test]
+fn draft_confirmation_does_not_restore_a_signed_out_cache() {
+    let mut peer = Peer::new();
+    let now = Instant::now();
+    let pr = fixture().unwrap();
+    let target = crate::pr_actions::Target::try_from(&pr).unwrap();
+    peer.cache.record_read(pr, now, now);
+    let store = peer.cache.shared_store();
+    peer.cache.clear();
+    store
+        .borrow_mut()
+        .mark_draft(&target, true, MergeState::Draft, now);
+    assert!(peer.cache.by_url(&target.url).is_none());
+}

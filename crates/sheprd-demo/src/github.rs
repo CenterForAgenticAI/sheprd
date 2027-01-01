@@ -298,14 +298,6 @@ impl DemoGitHub {
                 .insert((repo.clone(), *number));
         }
 
-        let draft = query.contains("convertPullRequestToDraft");
-        if draft || query.contains("markPullRequestReadyForReview") {
-            self.drafts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(target_id.to_owned(), draft);
-        }
-
         let mut comment_url = format!("{pr_url}#issuecomment-1001");
         if query.contains("addComment")
             && let Some((repo, number)) = &parsed_target
@@ -335,6 +327,28 @@ impl DemoGitHub {
             None,
             format!("Would have run GitHub mutation ({target_id}): {label}"),
         );
+        for (action, draft) in [
+            ("convertPullRequestToDraft", true),
+            ("markPullRequestReadyForReview", false),
+        ] {
+            if !query.contains(action) {
+                continue;
+            }
+            let Some((repo, number)) = parsed_target.as_ref() else {
+                return Reply::Json(404, Value::Null);
+            };
+            self.drafts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(target_id.to_owned(), draft);
+            // Return the same head and merge status as the next read, including
+            // the scenario's failing checks and its repository-specific state.
+            let pr = self
+                .prs_for(OWNER, repo)
+                .into_iter()
+                .find(|pr| pr["number"] == *number);
+            return Reply::Json(200, json!({"data": {(action): {"pullRequest": pr}}}));
+        }
         Reply::Json(
             200,
             json!({
@@ -342,8 +356,6 @@ impl DemoGitHub {
                     "mergePullRequest": { "pullRequest": { "state": "MERGED", "url": pr_url } },
                     "addComment": { "commentEdge": { "node": { "id": "IC_demo_1", "url": comment_url } } },
                     "dequeuePullRequest": { "mergeQueueEntry": { "pullRequest": { "url": pr_url } } },
-                    "markPullRequestReadyForReview": { "pullRequest": { "id": target_id, "isDraft": false } },
-                    "convertPullRequestToDraft": { "pullRequest": { "id": target_id, "isDraft": true } },
                     "closePullRequest": { "pullRequest": { "state": "CLOSED" } },
                     "reopenPullRequest": { "pullRequest": { "state": "OPEN" } }
                 }

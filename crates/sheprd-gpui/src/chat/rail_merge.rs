@@ -290,6 +290,7 @@ impl SheprdWindow {
         let cli_profile = self.rail_merge.cli_profile.take();
         let (url, head) = (url.to_owned(), head.to_owned());
         cx.spawn(async move |this, cx| {
+            let started = Instant::now();
             let asked = url.clone();
             let read = cx
                 .background_executor()
@@ -311,7 +312,7 @@ impl SheprdWindow {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.rail_merge.checking = None;
-                this.merge_checked(&url, &head, use_cli, read, cx);
+                this.merge_checked(&url, &head, use_cli, started, read, cx);
                 cx.notify();
             });
         })
@@ -325,6 +326,7 @@ impl SheprdWindow {
         url: &str,
         head: &str,
         use_cli: bool,
+        started: Instant,
         read: crate::Result<(PullRequest, ServerToken, String)>,
         cx: &mut Context<Self>,
     ) {
@@ -333,11 +335,12 @@ impl SheprdWindow {
             if use_cli && !self.rail_merge.offers_cli(&pr) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
-            self.finish_rail_read(
+            let current = self.finish_rail_read(
                 crate::chat::rail_pulls::Key::new(url, &login),
                 Some(pr.clone()),
+                started,
             );
-            if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
+            if !(current && ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
             let action = merge_action(&pr).ok_or(pr_actions::Error::MergeMethod)?;

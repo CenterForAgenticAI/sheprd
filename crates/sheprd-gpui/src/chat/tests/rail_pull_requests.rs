@@ -701,7 +701,9 @@ fn mentioned_draft_changes_status_in_place_without_opening_github(cx: &mut TestA
     let target = crate::pr_actions::Target::try_from(&pr).unwrap();
     let show = |pr, cx: &mut gpui::VisualTestContext| {
         view.update(cx, |view, cx| {
-            view.menu.pr_cache.record_read(pr, Instant::now());
+            view.menu
+                .pr_cache
+                .record_read(pr, Instant::now(), Instant::now());
             cx.notify();
         });
         poll(&view, &program, cx);
@@ -724,7 +726,12 @@ fn mentioned_draft_changes_status_in_place_without_opening_github(cx: &mut TestA
     assert!(cx.debug_bounds("chat-rail-to-review-0").is_some());
 
     view.update(cx, |view, cx| {
-        view.record_rail_draft(&target, false, MergeState::Blocked);
+        view.menu.pr_cache.shared_store().borrow_mut().mark_draft(
+            &target,
+            false,
+            MergeState::Blocked,
+            Instant::now(),
+        );
         let updated = view.rail_pull_request(URL).unwrap();
         assert!(!updated.is_draft);
         assert_eq!(updated.merge_state_status, MergeState::Blocked);
@@ -739,7 +746,12 @@ fn mentioned_draft_changes_status_in_place_without_opening_github(cx: &mut TestA
     pr.is_draft = false;
     show(pr.clone(), cx);
     view.update(cx, |view, cx| {
-        view.record_rail_draft(&target, true, MergeState::Draft);
+        view.menu.pr_cache.shared_store().borrow_mut().mark_draft(
+            &target,
+            true,
+            MergeState::Draft,
+            Instant::now(),
+        );
         let updated = view.rail_pull_request(URL).unwrap();
         assert!(updated.is_draft);
         assert_eq!(updated.merge_state_status, MergeState::Dirty);

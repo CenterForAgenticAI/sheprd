@@ -887,15 +887,19 @@ fn demo_pull_request_keeps_draft_changes_across_reads() {
         ("markPullRequestReadyForReview", false),
     ] {
         let mutation = format!(
-            "mutation($id: ID!) {{ {action}(input: {{pullRequestId: $id}}) {{ pullRequest {{ id isDraft }} }} }}"
+            "mutation($id: ID!) {{ {action}(input: {{pullRequestId: $id}}) {{ pullRequest {{ id isDraft headRefOid mergeStateStatus }} }} }}"
         );
         let reply = post(&mutation);
         let pr = &reply["data"][action]["pullRequest"];
         assert_eq!(pr["isDraft"], draft);
         let read = post(
-            "query($number: Int!) { repository(owner: \"acme\", name: \"acme-api\") { pullRequest(number: $number) { id isDraft } } }",
+            "query($number: Int!) { repository(owner: \"acme\", name: \"acme-api\") { pullRequest(number: $number) { id isDraft headRefOid mergeStateStatus } } }",
         );
-        assert_eq!(&read["data"]["repository"]["pullRequest"]["id"], &pr["id"]);
+        assert_eq!(pr["mergeStateStatus"], "CLEAN");
+        assert!(pr["headRefOid"].is_string());
+        for field in ["id", "headRefOid", "mergeStateStatus"] {
+            assert_eq!(read["data"]["repository"]["pullRequest"][field], pr[field]);
+        }
         assert_eq!(read["data"]["repository"]["pullRequest"]["isDraft"], draft);
     }
 }
