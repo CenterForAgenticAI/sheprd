@@ -12,13 +12,13 @@ pub(crate) use types::{
 };
 pub(super) use types::{LockRecord, WaitEntry};
 
-use super::{
-    history::LockHistory,
-    path::{NormalizedPath, collapse_paths},
-};
 use crate::control::protocol::locks::{
     LockConflict, LockEntry, LockOwnerInfo, LockProvenance, LockReleaseKind, LockWaiterInfo,
     MAX_ACTIVE_LOCKS, RecentLockEntry,
+};
+use crate::control::server::locks::{
+    history::LockHistory,
+    path::{NormalizedPath, collapse_paths},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -118,6 +118,21 @@ impl LockTable {
         before - self.locks.len()
     }
 
+    /// Skip the window and terminal scan entirely while there are no owners.
+    pub(super) fn needs_owner_sync(&mut self) -> bool {
+        if self.locks.is_empty() && self.waiters.is_empty() {
+            self.last_statuses.clear();
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn waiter(&self, guard: &WaiterGuard) -> Option<&WaitEntry> {
+        self.waiters
+            .iter()
+            .find(|w| Arc::ptr_eq(&w.alive, &guard.alive))
+    }
+
     /// Removes all locks and waiters owned by panes/terminals that are no longer live.
     pub(crate) fn prune_dead_owners(
         &mut self,
@@ -134,7 +149,11 @@ impl LockTable {
                 false
             }
         });
+        let before = self.waiters.len();
         self.waiters.retain(|waiter| is_live(&waiter.owner));
+        if before != self.waiters.len() {
+            self.bump_revision();
+        }
         self.last_statuses.retain(|owner, _| is_live(owner));
         for lock in &released {
             self.history.record(lock, LockReleaseKind::PaneClosed, now);
@@ -207,7 +226,7 @@ impl LockTable {
 
     /// Computes both direct lock conflicts and FIFO barrier waiters blocking
     /// `requester` for `paths` on `endpoint`.
-    fn blockers_for(
+    pub(super) fn blockers_for(
         &self,
         endpoint: &str,
         requester: &OwnerKey,

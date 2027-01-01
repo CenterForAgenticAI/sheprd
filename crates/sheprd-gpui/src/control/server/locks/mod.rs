@@ -15,11 +15,11 @@ use self::{
     },
     path::{NormalizedPath, canonicalize_for_lock},
 };
-use super::{Watches, in_free_window, main_windows, socket, valid_caller};
 use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
     locks::{LockEntry, LockOp, LockProvenance, Reply},
 };
+use crate::control::server::{Watches, in_free_window, main_windows, socket, valid_caller};
 use crate::core_terminals::Host;
 use gpui::App;
 use sheprd_backend::RunState;
@@ -220,15 +220,15 @@ fn is_owner_live(live: &LiveOwners, owner: &OwnerKey) -> bool {
 /// or waiter state changed so tab badges refresh immediately.
 pub(super) fn tick(cx: &mut App) {
     let now = Instant::now();
-    let live = collect_live_owners(cx);
-    let changed = {
+    let table = cx.default_global::<LockTable>();
+    table.prune_expired(now);
+    if table.needs_owner_sync() {
+        let live = collect_live_owners(cx);
         let table = cx.default_global::<LockTable>();
-        table.prune_expired(now);
         table.prune_dead_owners(|owner| is_owner_live(&live, owner), now);
         table.sync_owner_states(|owner| lookup_owner_meta(&live, owner), now);
-        table.take_ui_changed()
-    };
-    if changed {
+    }
+    if cx.default_global::<LockTable>().take_ui_changed() {
         for win in main_windows(cx) {
             let _ = win.update(cx, |_, _, cx| cx.notify());
         }
@@ -347,148 +347,83 @@ fn serve_claim(
         return;
     };
 
+    let deadline = incoming.received_at() + Duration::from_secs(wait_seconds);
     let slot = spawn_canonicalize(raw_paths, cx);
-    let started = Instant::now();
-    let claim_deadline = started + Duration::from_secs(wait_seconds);
-    let watch_budget = Duration::from_secs(wait_seconds.saturating_add(5));
-
-    enum Phase {
-        Resolving,
-        Waiting {
-            paths: Vec<NormalizedPath>,
-            _guard: WaiterGuard,
-            sequence: u64,
-            last_conflict: String,
-        },
-    }
-    let mut phase = Phase::Resolving;
-
+    let mut waiting: Option<WaitingClaim> = None;
     watches.add(
         incoming,
-        watch_budget,
+        Duration::from_secs(wait_seconds + 5),
         move |cx| {
+            if let Some(claim) = &mut waiting {
+                return claim.poll(cx.default_global::<LockTable>(), Instant::now());
+            }
+            let paths = match slot.borrow_mut().take()? {
+                Ok(paths) => paths,
+                Err(message) => return Some(Response::error(ErrorCode::InvalidRequest, message)),
+            };
+            let live = collect_live_owners(cx);
+            let owner_meta = lookup_owner_meta(&live, &owner).unwrap_or_default();
+            let table = cx.default_global::<LockTable>();
             let now = Instant::now();
-            match &mut phase {
-                Phase::Resolving => {
-                    let resolved = slot.borrow_mut().take()?;
-                    let paths = match resolved {
-                        Ok(paths) => paths,
-                        Err(message) => {
-                            return Some(Response::error(ErrorCode::InvalidRequest, message));
-                        }
-                    };
-                    let live = collect_live_owners(cx);
-                    let owner_meta = lookup_owner_meta(&live, &owner).unwrap_or_default();
-                    let table = cx.default_global::<LockTable>();
-                    match table.try_claim(
-                        ClaimRequest {
-                            endpoint: endpoint.clone(),
-                            owner: owner.clone(),
-                            owner_meta: owner_meta.clone(),
-                            paths: paths.clone(),
-                            provenance,
-                            reason: reason.clone(),
-                            ttl: ClaimRequest::default_ttl(),
-                            waiter_sequence: None,
-                        },
-                        now,
-                    ) {
-                        ClaimOutcome::Granted(locks) => Some(Response::Lock {
-                            reply: Reply::Claimed {
-                                locks,
-                                waited: false,
-                            },
-                        }),
-                        ClaimOutcome::CapacityFull => Some(Response::error(
-                            ErrorCode::Busy,
-                            "Too many active file locks",
-                        )),
-                        ClaimOutcome::Conflict {
-                            conflicts,
-                            queued_behind,
-                            any_holder_blocked,
-                        } => {
-                            let msg = LockTable::format_conflict(
-                                &conflicts,
-                                &queued_behind,
-                                any_holder_blocked,
-                            );
-                            if wait_seconds == 0 || now >= claim_deadline {
-                                return Some(Response::error(ErrorCode::Busy, msg));
-                            }
-                            match table.register_waiter(
-                                &endpoint,
-                                owner.clone(),
-                                owner_meta,
-                                paths.clone(),
-                                now,
-                            ) {
-                                Ok((guard, sequence)) => {
-                                    phase = Phase::Waiting {
-                                        paths,
-                                        _guard: guard,
-                                        sequence,
-                                        last_conflict: msg,
-                                    };
-                                    None
-                                }
-                                Err(report) => Some(Response::error(
-                                    ErrorCode::Deadlock,
-                                    report.format_message(),
-                                )),
-                            }
-                        }
-                    }
-                }
-                Phase::Waiting {
-                    paths,
-                    sequence,
-                    last_conflict,
-                    ..
+            if wait_seconds > 0 && now >= deadline {
+                return Some(Response::error(
+                    ErrorCode::Busy,
+                    "Lock wait elapsed before admission",
+                ));
+            }
+            match table.try_claim(
+                ClaimRequest {
+                    endpoint: endpoint.clone(),
+                    owner: owner.clone(),
+                    owner_meta: owner_meta.clone(),
+                    paths: paths.clone(),
+                    provenance,
+                    reason: reason.clone(),
+                    ttl: ClaimRequest::default_ttl(),
+                    waiter_sequence: None,
+                },
+                now,
+            ) {
+                ClaimOutcome::Granted(locks) => Some(Response::Lock {
+                    reply: Reply::Claimed {
+                        locks,
+                        waited: false,
+                    },
+                }),
+                ClaimOutcome::CapacityFull => Some(Response::error(
+                    ErrorCode::Busy,
+                    "Too many active file locks",
+                )),
+                ClaimOutcome::Conflict {
+                    conflicts,
+                    queued_behind,
+                    any_holder_blocked,
                 } => {
-                    let live = collect_live_owners(cx);
-                    let owner_meta = lookup_owner_meta(&live, &owner).unwrap_or_default();
-                    let table = cx.default_global::<LockTable>();
-                    match table.try_claim(
-                        ClaimRequest {
-                            endpoint: endpoint.clone(),
-                            owner: owner.clone(),
-                            owner_meta,
-                            paths: paths.clone(),
-                            provenance,
-                            reason: reason.clone(),
-                            ttl: ClaimRequest::default_ttl(),
-                            waiter_sequence: Some(*sequence),
-                        },
-                        now,
-                    ) {
-                        ClaimOutcome::Granted(locks) => Some(Response::Lock {
-                            reply: Reply::Claimed {
-                                locks,
-                                waited: true,
-                            },
-                        }),
-                        ClaimOutcome::CapacityFull => Some(Response::error(
+                    if wait_seconds == 0 {
+                        return Some(Response::error(
                             ErrorCode::Busy,
-                            "Too many active file locks",
-                        )),
-                        ClaimOutcome::Conflict {
-                            conflicts,
-                            queued_behind,
-                            any_holder_blocked,
-                        } => {
-                            *last_conflict = LockTable::format_conflict(
+                            LockTable::format_conflict(
                                 &conflicts,
                                 &queued_behind,
                                 any_holder_blocked,
-                            );
-                            if now >= claim_deadline {
-                                table.touch_waiter_grace(&endpoint, &owner, paths, *sequence, now);
-                                Some(Response::error(ErrorCode::Busy, last_conflict.clone()))
-                            } else {
-                                None
-                            }
+                            ),
+                        ));
+                    }
+                    match table.register_waiter(&endpoint, owner.clone(), owner_meta, paths, now) {
+                        Ok((guard, _)) => {
+                            waiting = Some(WaitingClaim {
+                                guard,
+                                revision: table.revision,
+                                deadline,
+                                provenance,
+                                reason: reason.clone(),
+                            });
+                            None
                         }
+                        Err(report) => Some(Response::error(
+                            ErrorCode::Deadlock,
+                            report.format_message(),
+                        )),
                     }
                 }
             }
@@ -496,6 +431,83 @@ fn serve_claim(
         Response::error(ErrorCode::Busy, "Timed out waiting for file lock"),
         cx,
     );
+}
+
+/// The table already tracks this waiter's paths and refreshes its metadata
+/// once per tick. Only a change in the table can make a blocked claim succeed.
+struct WaitingClaim {
+    guard: WaiterGuard,
+    revision: u64,
+    deadline: Instant,
+    provenance: LockProvenance,
+    reason: Option<String>,
+}
+
+impl WaitingClaim {
+    fn poll(&mut self, table: &mut LockTable, now: Instant) -> Option<Response> {
+        if self.revision == table.revision && now < self.deadline {
+            return None;
+        }
+        let Some(waiter) = table.waiter(&self.guard) else {
+            return Some(Response::error(
+                ErrorCode::NotFound,
+                "Lock waiter is no longer active",
+            ));
+        };
+        let request = ClaimRequest {
+            endpoint: waiter.endpoint.clone(),
+            owner: waiter.owner.clone(),
+            owner_meta: waiter.owner_meta.clone(),
+            paths: waiter.paths.clone(),
+            provenance: self.provenance,
+            reason: self.reason.clone(),
+            ttl: ClaimRequest::default_ttl(),
+            waiter_sequence: Some(waiter.sequence),
+        };
+        if now >= self.deadline {
+            // A delayed UI tick may see a release after the deadline. Report
+            // current blockers without granting the expired attempt.
+            let (conflicts, _, queued) = table.blockers_for(
+                &request.endpoint,
+                &request.owner,
+                &request.paths,
+                request.waiter_sequence,
+                now,
+            );
+            let sequence = waiter.sequence;
+            table.touch_waiter_grace(
+                &request.endpoint,
+                &request.owner,
+                &request.paths,
+                sequence,
+                now,
+            );
+            let message = if conflicts.is_empty() && queued.is_empty() {
+                "Lock wait elapsed".to_owned()
+            } else {
+                LockTable::format_conflict(
+                    &conflicts,
+                    &queued,
+                    conflicts.iter().any(|c| c.holder.blocked),
+                )
+            };
+            return Some(Response::error(ErrorCode::Busy, message));
+        }
+        self.revision = table.revision;
+        match table.try_claim(request, now) {
+            ClaimOutcome::Granted(locks) => Some(Response::Lock {
+                reply: Reply::Claimed {
+                    locks,
+                    waited: true,
+                },
+            }),
+            ClaimOutcome::CapacityFull => Some(Response::error(
+                ErrorCode::Busy,
+                "Too many active file locks",
+            )),
+            ClaimOutcome::Conflict { .. } => None,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

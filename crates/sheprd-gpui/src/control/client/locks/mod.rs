@@ -2,8 +2,9 @@
 
 pub(crate) mod bash_git;
 pub(crate) mod hook;
+mod wait;
 
-use super::{Context, Output, exit, unexpected};
+use crate::control::client::{Context, Output, exit, unexpected};
 use crate::{
     cli::control::{LockCommand, LockHooksCommand},
     control::protocol::{
@@ -17,12 +18,8 @@ use bash_git::checkout_root_or_cwd;
 use sheprd_client::herdr::AgentKind;
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
-
-/// Chunk duration for `--wait` progress updates on stderr. Inside each chunk,
-/// the request parks on the server's `Watches` for instant wakeup (<50ms).
-const PROGRESS_CHUNK_SECONDS: u64 = 5;
 
 pub(super) fn resolve_absolute(path: &Path, cwd: &Path) -> crate::Result<String> {
     let joined = if path.is_absolute() {
@@ -63,11 +60,11 @@ pub(super) fn claim_with_wait(
         );
     }
 
-    let deadline = Instant::now() + Duration::from_secs(wait_seconds);
+    let mut sent = Instant::now();
+    let mut wait = wait::Wait::new(sent, wait_seconds);
+    let mut chunk = wait.chunk(sent).unwrap_or_default();
     let mut waited_any = false;
     loop {
-        let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
-        let chunk = remaining.clamp(1, PROGRESS_CHUNK_SECONDS);
         let result = context.call(
             Request::Lock,
             LockOp::Claim {
@@ -91,11 +88,24 @@ pub(super) fn claim_with_wait(
             Err(crate::Error::Control(crate::control::Error::Rejected {
                 code: ErrorCode::Busy,
                 ref message,
-            })) if Instant::now() < deadline => {
-                waited_any = true;
-                if print_progress {
-                    eprintln!("Waiting for file lock: {message}");
+            })) => {
+                let now = Instant::now();
+                if wait.chunk(now).is_none() {
+                    return result;
                 }
+                if print_progress && wait.progress_due(now) {
+                    eprintln!("Waiting to claim file lock: {message}");
+                }
+                let delay = wait.retry_delay(sent, now);
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+                sent = Instant::now();
+                let Some(next) = wait.chunk(sent) else {
+                    return result;
+                };
+                chunk = next;
+                waited_any = true;
             }
             other => return other,
         }

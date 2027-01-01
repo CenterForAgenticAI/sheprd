@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{
+use crate::control::protocol::locks::LockProvenance;
+use crate::control::server::locks::{
     engine::{ClaimOutcome, ClaimRequest, LockTable, OwnerKey, OwnerMeta, ReleaseError},
     path::{NormalizedPath, canonicalize_for_lock},
 };
-use crate::control::protocol::locks::LockProvenance;
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -734,4 +734,96 @@ fn recent_lock_history_tracks_released_and_turn_ended_locks_for_siblings() {
         t0 + Duration::from_secs(3700),
     );
     assert!(expired.is_empty());
+}
+
+fn parked_claim(
+    table: &mut LockTable,
+    now: Instant,
+) -> crate::control::server::locks::WaitingClaim {
+    let provenance = LockProvenance::Manual;
+    assert!(matches!(
+        table.try_claim(claim_req("A", &["/repo"], provenance, None), now),
+        ClaimOutcome::Granted(_)
+    ));
+    let (guard, _) = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo")],
+            now,
+        )
+        .unwrap();
+    crate::control::server::locks::WaitingClaim {
+        guard,
+        revision: table.revision,
+        deadline: now + Duration::from_secs(5),
+        provenance,
+        reason: None,
+    }
+}
+
+#[test]
+fn delayed_tick_does_not_grant_an_expired_waiter() {
+    use crate::control::protocol::{ErrorCode, Response};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    let late = now + Duration::from_secs(6);
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, late)
+        .unwrap();
+    assert!(matches!(
+        claim.poll(&mut table, late),
+        Some(Response::Error {
+            code: ErrorCode::Busy,
+            ..
+        })
+    ));
+    assert!(table.locks.is_empty());
+    drop(claim);
+    table.prune_expired(late);
+    assert!(!table.needs_owner_sync());
+}
+
+#[test]
+fn parked_claim_uses_refreshed_metadata_and_wakes_on_release() {
+    use crate::control::protocol::{Response, locks::Reply};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    let revision = table.revision;
+    for i in 0..80 {
+        assert!(
+            claim
+                .poll(&mut table, now + Duration::from_millis(i * 50))
+                .is_none()
+        );
+        assert_eq!(table.revision, revision);
+    }
+    let later = now + Duration::from_secs(4);
+    table.sync_owner_states(|_| Some(meta("updated", "working")), later);
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, later)
+        .unwrap();
+    assert!(matches!(claim.poll(&mut table, later),
+        Some(Response::Lock { reply: Reply::Claimed { locks, waited: true } })
+            if locks[0].owner.label.as_deref() == Some("updated")));
+}
+
+#[test]
+fn a_closed_waiter_cannot_reacquire_through_its_parked_watch() {
+    use crate::control::protocol::{ErrorCode, Response};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    table.prune_dead_owners(|o| *o != owner("B"), now);
+    assert!(matches!(
+        claim.poll(&mut table, now),
+        Some(Response::Error {
+            code: ErrorCode::NotFound,
+            ..
+        })
+    ));
+    assert_eq!(table.locks[0].owner, owner("A"));
 }
