@@ -2,14 +2,13 @@
 
 use super::project_groups::Groups;
 use crate::endpoint::Endpoint;
-use crate::window::update_here::UpdateHere as _;
 use gpui::App;
 use sheprd_session::Workspace;
 use std::path::Path;
 #[cfg(feature = "moonframe")]
 use {
     super::project_groups::prepare_session,
-    crate::window::{Flash, SheprdWindow},
+    crate::window::{Flash, SheprdWindow, update_here::UpdateHere as _},
     gpui::{Context, Window},
     uuid::Uuid,
 };
