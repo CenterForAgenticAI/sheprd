@@ -45,7 +45,7 @@ pub(super) fn index(dir: &Path, folder: &str, cx: &mut TestAppContext) {
     log(
         &logs,
         ("elsewhere", 5),
-        "/somewhere/else",
+        &fixture_cwd("/somewhere/else"),
         "Another project",
     );
     let path = dir.join("private/traces.sqlite3");
@@ -257,10 +257,12 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
 #[gpui::test]
 fn recently_closed_shows_only_recorded_closes_and_keeps_search(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    index(dir.path(), "/app", cx);
+    let folder = fixture_cwd("/app");
+    index(dir.path(), &folder, cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     found_program(&view, cx);
-    let ServerMessage::Snapshot { mut transcript, .. } = in_folder("/app") else {
+    let ServerMessage::Snapshot { mut transcript, .. } = in_folder(&format!("{folder}/crates"))
+    else {
         unreachable!()
     };
     transcript.session.as_mut().unwrap().id = "earlier".into();

@@ -222,6 +222,15 @@ fn append(id: u64, text: &str) -> Change {
     }
 }
 
+/// An absolute project path for the host running the chat tests.
+pub(super) fn fixture_cwd(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
 /// Polls until `done` holds, at most [`WAIT`].
 fn wait_until(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;

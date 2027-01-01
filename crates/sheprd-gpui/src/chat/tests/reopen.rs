@@ -44,7 +44,7 @@ fn set_session(view: &mut SheprdWindow, id: &str, session: &str, name: &str) {
         restored_entries: Default::default(),
         can_steer: false,
         continued: None,
-        cwd: Some("/repo/api".into()),
+        cwd: Some(fixture_cwd("/repo/api")),
         id: session.into(),
         title: None,
     });
@@ -98,7 +98,7 @@ fn reopen(cx: &mut TestAppContext, session: &str, name: &str) -> String {
     let request = peer.request();
     assert_eq!(request["method"], "tab.create");
     assert_eq!(request["params"]["workspace_id"], "w1");
-    assert_eq!(request["params"]["cwd"], "/repo/api");
+    assert_eq!(request["params"]["cwd"], fixture_cwd("/repo/api"));
     assert_eq!(request["params"]["label"], "Fix tests");
     assert_eq!(request["params"]["env"][PROGRAM_ENV], "/opt/herdr-acp");
     let created = json!({"result":{"type":"tab_created",
@@ -124,7 +124,7 @@ fn reopen(cx: &mut TestAppContext, session: &str, name: &str) -> String {
 #[gpui::test]
 fn closing_the_last_tab_records_all_split_chats_without_a_later_snapshot(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    resume_picker::index(dir.path(), "/repo/api", cx);
+    resume_picker::index(dir.path(), &fixture_cwd("/repo/api"), cx);
     let peer = MockPeer::advertising(&["tab.close"]);
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
