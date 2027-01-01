@@ -1943,12 +1943,16 @@ sheprd signing open
 
 An `old` result means the remote-control helper lacks the required signing
 support or is missing. The desktop app may already be current. Over SSH,
-Sheprd checks the helpers on `PATH`, in `~/.local/bin`, and in Mac app bundles
-for both signing operations before sending a key. **Update helpers…** at the
-top of Settings lists the affected hosts. Confirm to install the helper under
-`~/.local/share/herdr-remote-control` and link it in `~/.local/bin`. This
-leaves the running daemon and package-managed installations alone. Sheprd
-checks signing again when the copies finish.
+Sheprd checks the helpers on `PATH`, in `~/.local/bin`, in the Linux suite
+and in Mac app bundles for both signing operations before sending a key.
+**Update helpers…** at the top of Settings lists the affected hosts.
+Confirm to install the helper under `~/.local/share/herdr-remote-control`
+and link it in `~/.local/bin`. This leaves the running daemon and
+package-managed installations alone. Sheprd
+checks signing again when the copies finish. Settings keeps a result for each
+host until you dismiss the report or start another batch. If a host was
+skipped because its connection or signing status changed, review the current
+list before trying again.
 
 ### Computer secrets on a headless host
 
@@ -2054,6 +2058,11 @@ installation requires SSH host key verification. The device stays saved if
 the transfer fails or you stop it. Adding the suite does not join a fleet,
 start the desktop app, or install unrelated agents or repositories.
 
+If setup fails after saving, choose **Retry setup** in Add Device. Sheprd
+checks the same device again and installs only what it still needs. On a
+device that already has the desktop app, a failed `herdr-core` install
+doesn't prevent Sheprd from installing `sheprd-acp` for chats.
+
 For existing devices, **Install Sheprd…** on the sidebar or in **App Updates
 → Hosts** reviews one machine. The banner at the top of Settings reviews
 all machines where the last check found no app. A stopped app or a failed SSH
@@ -2065,6 +2074,12 @@ archive again, and installs under `~/Applications/Sheprd.app` on macOS or
 `~/.local/bin` and leaves existing commands alone. Linux needs `dpkg-deb`,
 `bsdtar`, or `tar` with `zstd`, plus the desktop runtime libraries.
 Open Sheprd on the device to use its app updater.
+
+If `~/.local/bin/sheprd` disappears on Linux, update checks can still find
+the installed app. To restore the launcher, run `sheprd host setup`, clear
+every selection except **Sheprd** on the affected host, and confirm.
+Setup restores missing links and leaves the desktop and custom commands
+in place.
 
 ## Setting up every host
 
