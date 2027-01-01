@@ -278,6 +278,9 @@ internal fun RemoteSettingsPage(
                                         if (checked != null) {
                                             SettingsSwitchRow(
                                                 icon, color, field.title, checked = checked, position = position,
+                                                subtitle = if (field.key == "chat.auto_rename_spaces") {
+                                                    "Sends chat excerpts to the same agent for naming."
+                                                } else null,
                                                 enabled = enabled, onCheckedChange = { save(field, JsonPrimitive(it)) },
                                             )
                                         } else {

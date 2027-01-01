@@ -25,6 +25,8 @@ pub(crate) enum Error {
     Path(#[from] sheprd_client::local_path::PathError),
     #[error("This computer's settings file is too large to edit remotely.")]
     Size,
+    #[error("The session has ended.")]
+    Unauthorized,
     #[error(
         "Mobile editing requires a regular settings file owned by this account. Check for links or permissions on the computer."
     )]
@@ -41,6 +43,7 @@ impl Error {
             Self::Conflict => StatusCode::CONFLICT,
             Self::Demo => StatusCode::FORBIDDEN,
             Self::Invalid => StatusCode::BAD_REQUEST,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Locked(_) => StatusCode::LOCKED,
             Self::Migration | Self::Parse(_) | Self::Size | Self::Unsafe => {
                 StatusCode::UNPROCESSABLE_ENTITY

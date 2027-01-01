@@ -1,5 +1,5 @@
 use super::*;
-use crate::web::tests::{get, post, send, state};
+use crate::web::tests::{get, post, send, signed_in, state};
 use axum::http::StatusCode;
 use serde_json::json;
 use std::fs;
@@ -7,14 +7,51 @@ use std::fs;
 #[tokio::test]
 async fn both_routes_require_a_paired_device() {
     let dir = tempfile::tempdir().unwrap();
-    let state = state(dir.path());
+    let mut state = state(dir.path());
     for request in [get(URL), post(URL, json!({}))] {
         assert_eq!(send(&state, request).await.0, StatusCode::UNAUTHORIZED);
     }
+    std::sync::Arc::get_mut(&mut state).unwrap().demo = true;
     assert!(matches!(
-        request(true, None).await,
+        request(state, &HeaderMap::new(), None).await,
         Err(crate::web::ApiError::HostSettings(Error::Demo))
     ));
+}
+
+fn access(base: &Path, edit: Option<Edit>) -> Result<Snapshot, Error> {
+    access_authorized(base, &base.with_file_name("herdr.toml"), edit, || Ok(()))
+}
+
+#[tokio::test]
+async fn revocation_during_a_request_blocks_reads_creates_and_replacements() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let base = dir.path().join("config-gpui.toml");
+    let local = settings_files::overrides_path(&base);
+    for (seed, existing, save) in [(1, false, false), (2, false, true), (3, true, true)] {
+        if existing {
+            fs::write(&local, "show_agents = true\n").unwrap();
+        }
+        let before = fs::read(&local).ok();
+        let current = access(&base, None).unwrap();
+        let change = if save {
+            edit(&current, "show_agents", Scalar::Toggle(false))
+        } else {
+            None
+        };
+        let (device, token) = signed_in(&state, seed);
+        let started = std::cell::Cell::new(false);
+        let result = access_authorized(&base, &base.with_file_name("herdr.toml"), change, || {
+            // Revoke after the lock check, just before release of the
+            // snapshot or the staged file's atomic rename.
+            if started.replace(true) {
+                assert!(state.auth().revoke(&device).unwrap());
+            }
+            session_guard(&state, &token)
+        });
+        assert!(matches!(result, Err(Error::Unauthorized)));
+        assert_eq!(fs::read(&local).ok(), before);
+    }
 }
 
 fn edit(current: &Snapshot, key: &str, value: Scalar) -> Option<Edit> {
@@ -230,4 +267,67 @@ fn two_devices_racing_from_one_revision_cannot_both_save() {
             (Ok(_), Err(Error::Conflict)) | (Err(Error::Conflict), Ok(_))
         ));
     });
+}
+
+fn projected(snapshot: &Snapshot, key: &str) -> serde_json::Value {
+    let fields = serde_json::to_value(&snapshot.fields).unwrap();
+    fields
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["key"] == key)
+        .unwrap()["value"]
+        .clone()
+}
+
+#[test]
+fn replacing_legacy_icons_preserves_the_edge_rail() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("config-gpui.toml");
+    let local = settings_files::overrides_path(&base);
+    for (old, extra, expected, rail) in [
+        ("rail", "", "outline", true),
+        ("rail", "edge_rail = false\n", "outline", false),
+        ("wave-check", "", "wave", false),
+        ("dense-braille", "", "braille", false),
+    ] {
+        fs::write(&local, format!("status_icons = '{old}' # keep\n{extra}")).unwrap();
+        let current = access(&base, None).unwrap();
+        assert_eq!(projected(&current, "status_icons"), expected);
+        assert_eq!(projected(&current, "edge_rail"), rail);
+        let saved = access(
+            &base,
+            edit(&current, "status_icons", Scalar::Name("orca".into())),
+        )
+        .unwrap();
+        assert_eq!(projected(&saved, "status_icons"), "orca");
+        assert_eq!(projected(&saved, "edge_rail"), rail);
+        assert!(fs::read_to_string(&local).unwrap().contains("# keep"));
+    }
+}
+
+#[test]
+fn notification_delivery_inherits_desktop_rules_and_detects_a_changed_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("config-gpui.toml");
+    let shared = dir.path().join("herdr.toml");
+    let local = settings_files::overrides_path(&base);
+    let key = "notifications.delivery";
+    for (personal, toast, expected) in [
+        ("enabled = true", "delivery = 'system'", "app"),
+        ("enabled = false", "delivery = 'system'", "system"),
+        ("enabled = false", "enabled = true", "off"),
+        ("delivery = 'off'", "delivery = 'system'", "off"),
+        ("", "delivery = 'terminal'", "off"),
+        ("", "delivery = 'herdr'", "app"),
+    ] {
+        fs::write(&local, format!("[notifications]\n{personal}\n")).unwrap();
+        fs::write(&shared, format!("[ui.toast]\n{toast}\n")).unwrap();
+        assert_eq!(projected(&access(&base, None).unwrap(), key), expected);
+    }
+    let current = access(&base, None).unwrap();
+    fs::write(&shared, "[ui.toast]\ndelivery = 'system'\n").unwrap();
+    let change = edit(&current, key, Scalar::Name("off".into()));
+    assert!(matches!(access(&base, change), Err(Error::Conflict)));
+    assert_eq!(fs::read_to_string(&local).unwrap(), "[notifications]\n\n");
 }

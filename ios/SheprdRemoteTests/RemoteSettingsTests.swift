@@ -14,6 +14,39 @@ final class RemoteSettingsTests: XCTestCase {
         """.utf8))
     }
 
+    func testBoundedSettingsResponse() async throws {
+        func bytes(_ count: Int) -> AsyncStream<UInt8> {
+            AsyncStream { continuation in
+                for _ in 0..<count { continuation.yield(65) }
+                continuation.finish()
+            }
+        }
+        let limit = HostSettings.maxBytes
+        let data = try await HostSettings.readResponse(bytes(limit), expectedLength: -1)
+        XCTAssertEqual(data.count, limit)
+        for (size, length) in [(limit + 1, -1), (0, limit + 1)] {
+            do {
+                _ = try await HostSettings.readResponse(bytes(size), expectedLength: Int64(length))
+                XCTFail("Oversized response accepted")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, .dataLengthExceedsMaximum)
+            }
+        }
+    }
+
+    func testRejectsExcessFieldsAndChoices() throws {
+        for (count, options) in [(129, 0), (1, 65)] {
+            let field: [String: Any] = [
+                "key": "theme", "title": "Theme", "page": "Theme", "group": "Appearance",
+                "options": Array(repeating: ["title": "Nord", "value": "Nord"], count: options)
+            ]
+            let data = try JSONSerialization.data(withJSONObject: [
+                "platform": "Linux", "revision": "a", "fields": Array(repeating: field, count: count)
+            ])
+            XCTAssertThrowsError(try JSONDecoder().decode(HostSettings.self, from: data))
+        }
+    }
+
     func testSearchAndWireValues() throws {
         let response = try fixture()
         let fields = response.fields

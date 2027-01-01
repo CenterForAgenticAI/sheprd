@@ -118,6 +118,10 @@ fn replace_writes_through_a_link_and_keeps_the_file_private() {
     assert_eq!(mode, 0o600);
 }
 
+fn replace_for_remote(path: &Path, expected: &str, text: &str) -> io::Result<bool> {
+    write_for_remote(path, Some(expected), text, || Ok(()))
+}
+
 #[cfg(unix)]
 #[test]
 fn remote_edits_and_locks_do_not_follow_substituted_links() {

@@ -62,12 +62,16 @@ impl Field {
             .split('.')
             .try_fold(doc.as_item(), Item::get)
         else {
-            if self.key == "edge_rail"
-                && doc.get("status_icons").and_then(Item::as_str) == Some("rail")
-            {
+            if self.key == "edge_rail" && implicit_rail(doc) {
                 self.value = Some(Scalar::Toggle(true));
             }
             return;
+        };
+        let name_value = match (self.key, item.as_str()) {
+            ("status_icons", Some("rail")) => Some("outline"),
+            ("status_icons", Some("wave-check")) => Some("wave"),
+            ("status_icons", Some("dense-braille")) => Some("braille"),
+            (_, value) => value,
         };
         self.value = match self.value {
             Some(Scalar::Toggle(_)) => item.as_bool().map(Scalar::Toggle),
@@ -81,7 +85,7 @@ impl Field {
                 .map(Scalar::Number),
             Some(Scalar::Name(_)) => self.options.iter().find_map(|choice| {
                 if let Scalar::Name(name) = &choice.value
-                    && item.as_str() == Some(name.as_str())
+                    && name_value == Some(name.as_str())
                 {
                     return Some(choice.value.clone());
                 }
@@ -139,7 +143,11 @@ fn numbers(default: i64, values: impl IntoIterator<Item = i64>, unit: &str, zero
     (Scalar::Number(default), options)
 }
 
-pub(super) fn fields(doc: &DocumentMut) -> Vec<Field> {
+pub(super) fn implicit_rail(doc: &DocumentMut) -> bool {
+    doc.get("edge_rail").is_none() && doc.get("status_icons").and_then(Item::as_str) == Some("rail")
+}
+
+pub(super) fn fields(doc: &DocumentMut, fallback: super::Delivery) -> Vec<Field> {
     let mut fields = Vec::new();
     macro_rules! group {
         ($page:literal, $group:literal, $($key:literal => $title:literal, $control:expr;)+) => {
@@ -163,7 +171,7 @@ pub(super) fn fields(doc: &DocumentMut) -> Vec<Field> {
     );
     group!("Chat", "Agents",
         "chat.auto_convert" => "Open new agents as chats", toggle(false);
-        "chat.auto_rename_spaces" => "Automatically rename spaces", toggle(false);
+        "chat.auto_rename_spaces" => "Auto-rename spaces", toggle(false);
         "chat.sleep_after" => "Freeze idle agents after", numbers(30, [0,5,10,15,30,45,60,90,120,240,480,1440], " min", "Never");
     );
     group!("Chat", "Layout",
@@ -184,7 +192,7 @@ pub(super) fn fields(doc: &DocumentMut) -> Vec<Field> {
         "chat.usage_suggestions" => "Choose agents by plan usage", toggle(true);
     );
     group!("Notifications", "Desktop alerts",
-        "notifications.delivery" => "Delivery", names("system", &["system","app","off"]);
+        "notifications.delivery" => "Delivery", names(fallback.name(), &["system","app","off"]);
         "notifications.finished" => "Notify when agents finish", toggle(true);
         "notifications.delay_seconds" => "Delay", numbers(1, [0,1,2,3,5,10,15,30,60,120,300], " sec", "None");
     );

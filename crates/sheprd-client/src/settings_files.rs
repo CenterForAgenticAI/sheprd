@@ -10,6 +10,8 @@ use std::{
 
 use sheprd_chat_protocol::PiProgram;
 
+pub mod notifications;
+
 /// The first line of Sheprd's managed `sheprd/config-gpui.toml`, which it
 /// rewrites at every launch and never reads. A file without it is a
 /// personal config from before `config-gpui.local.toml`, which Sheprd moves
@@ -128,19 +130,31 @@ fn check_remote_file(meta: &fs::Metadata) -> io::Result<()> {
     Ok(())
 }
 
-/// As [`replace`], but never resolve a new link after the remote editor
-/// checked the contents. Rename over the original directory entry only.
-/// Call under the settings lock. Returns false for a competing edit.
-pub fn replace_for_remote(path: &Path, expected: &str, text: &str) -> io::Result<bool> {
+/// Under the settings lock, stage a private replacement and check the
+/// original contents (or require a new file). Authorize only the final
+/// rename so the guard need not cover the upload, sync or comparison.
+pub fn write_for_remote<G, E: From<io::Error>>(
+    path: &Path,
+    expected: Option<&str>,
+    text: &str,
+    authorize: impl FnOnce() -> Result<G, E>,
+) -> Result<bool, E> {
     let file = temporary(parent(path), text)?;
-    let mut current = Vec::new();
-    open_for_remote_read(path)?
-        .take(expected.len() as u64 + 1)
-        .read_to_end(&mut current)?;
-    if current != expected.as_bytes() {
-        return Ok(false);
+    if let Some(expected) = expected {
+        let mut current = Vec::new();
+        open_for_remote_read(path)?
+            .take(expected.len() as u64 + 1)
+            .read_to_end(&mut current)?;
+        if current != expected.as_bytes() {
+            return Ok(false);
+        }
     }
-    file.persist(path).map_err(|error| error.error)?;
+    let _guard = authorize()?;
+    if expected.is_some() {
+        file.persist(path).map_err(|error| error.error)?;
+    } else {
+        file.persist_noclobber(path).map_err(|error| error.error)?;
+    }
     Ok(true)
 }
 

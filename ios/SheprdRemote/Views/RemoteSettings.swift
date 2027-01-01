@@ -6,6 +6,34 @@ struct HostSettings: Decodable, Sendable {
     let revision: String
     let fields: [Field]
 
+    private enum CodingKeys: CodingKey { case platform, revision, fields }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        platform = try data.decode(String.self, forKey: .platform)
+        revision = try data.decode(String.self, forKey: .revision)
+        fields = try data.decode([Field].self, forKey: .fields)
+        guard fields.count <= 128, fields.allSatisfy({ $0.options.count <= 64 }) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .fields, in: data, debugDescription: "Too many settings or choices."
+            )
+        }
+    }
+
+    static let maxBytes = 128 * 1024
+
+    /// Count the actual bytes too, including chunked and compressed responses.
+    static func readResponse<S: AsyncSequence>(_ bytes: S, expectedLength: Int64) async throws -> Data
+    where S.Element == UInt8 {
+        guard expectedLength <= maxBytes else { throw URLError(.dataLengthExceedsMaximum) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < maxBytes else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
+        return data
+    }
+
     enum Value: Hashable, Codable, Sendable {
         case toggle(Bool), number(Int), name(String)
 
@@ -71,7 +99,18 @@ struct HostSettings: Decodable, Sendable {
 
 extension RemoteClient {
     func hostSettings(_ edit: HostSettings.Edit?, bearer: String) async throws -> HostSettings {
-        try await send(edit == nil ? "GET" : "POST", "/api/v2/host-settings", body: edit, bearer: bearer)
+        guard let url = URL(string: origin + "/api/v2/host-settings") else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if let edit {
+            request.httpMethod = "POST"
+            request.httpBody = try JSONEncoder().encode(edit)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (bytes, response) = try await session.bytes(for: Self.tagged(request))
+        defer { bytes.task.cancel() }
+        let data = try await HostSettings.readResponse(bytes, expectedLength: response.expectedContentLength)
+        return try decode(data, response)
     }
 }
 
@@ -155,7 +194,8 @@ final class HostSettingsEditor {
         switch result {
         case let .success(value):
             snapshot = value
-            pages = value.fields.map(\.page).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            var seen = Set<String>()
+            pages = value.fields.compactMap { seen.insert($0.page).inserted ? $0.page : nil }
             saved = pending != nil
             pending = nil
         case let .failure(error):
@@ -347,7 +387,12 @@ private struct HostSettingsPage: View {
         }
         Group {
             if case let .toggle(on) = selected {
-                Toggle(field.title, isOn: Binding(get: { on }, set: { save(.toggle($0)) }))
+                Toggle(isOn: Binding(get: { on }, set: { save(.toggle($0)) })) {
+                    Text(field.title)
+                    if field.key == "chat.auto_rename_spaces" {
+                        Text("Sends chat excerpts to the same agent for naming.")
+                    }
+                }
             } else {
                 Menu {
                     ForEach(field.options, id: \.value) { option in

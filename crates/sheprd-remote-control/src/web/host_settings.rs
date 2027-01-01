@@ -10,14 +10,22 @@ use super::{Device, Shared};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
+    http::HeaderMap,
     routing::get,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use catalog::{Field, Scalar};
 pub(crate) use error::Error;
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sheprd_client::{local_path, settings_files};
+use sheprd_client::{
+    local_path,
+    settings_files::{
+        self,
+        notifications::{Delivery, legacy_delivery},
+    },
+};
 use std::{
     io::{self, Read},
     path::Path,
@@ -53,30 +61,53 @@ struct Edit {
 async fn read(
     State(state): State<Shared>,
     _device: Device,
+    headers: HeaderMap,
 ) -> Result<Json<Snapshot>, super::ApiError> {
-    request(state.demo, None).await
+    request(state, &headers, None).await
 }
 
 async fn save(
     State(state): State<Shared>,
     _device: Device,
+    headers: HeaderMap,
     Json(edit): Json<Edit>,
 ) -> Result<Json<Snapshot>, super::ApiError> {
-    request(state.demo, Some(edit)).await
+    request(state, &headers, Some(edit)).await
 }
 
-async fn request(demo: bool, edit: Option<Edit>) -> Result<Json<Snapshot>, super::ApiError> {
-    if demo {
+async fn request(
+    state: Shared,
+    headers: &HeaderMap,
+    edit: Option<Edit>,
+) -> Result<Json<Snapshot>, super::ApiError> {
+    if state.demo {
         return Err(Error::Demo.into());
     }
+    let token = SecretString::from(super::bearer(headers).ok_or(super::ApiError::Unauthorized)?);
     let permit = REQUESTS.try_acquire().map_err(|_| Error::Busy)?;
     let snapshot = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        access(&local_path::config_dir()?.join("config-gpui.toml"), edit)
+        let base = local_path::config_dir()?.join("config-gpui.toml");
+        let shared = local_path::herdr_config_path(sheprd_client::local_var);
+        access_authorized(&base, &shared, edit, || {
+            session_guard(&state, token.expose_secret())
+        })
     })
     .await
     .map_err(Error::Worker)??;
     Ok(Json(snapshot))
+}
+
+// The Device extractor ran before the body arrived. Recheck that same
+// session after waiting for the lock and serialize the rename with revoke.
+fn session_guard<'a>(
+    state: &'a Shared,
+    token: &str,
+) -> Result<std::sync::MutexGuard<'a, crate::auth::Auth>, Error> {
+    let mut auth = state.auth();
+    auth.authenticate(token, super::now_ms())
+        .ok_or(Error::Unauthorized)?;
+    Ok(auth)
 }
 
 fn read_file(path: &Path) -> Result<Option<String>, Error> {
@@ -103,12 +134,18 @@ fn read_file(path: &Path) -> Result<Option<String>, Error> {
     Ok(Some(text))
 }
 
-fn access(base: &Path, edit: Option<Edit>) -> Result<Snapshot, Error> {
+fn access_authorized<G>(
+    base: &Path,
+    shared: &Path,
+    edit: Option<Edit>,
+    authorize: impl Fn() -> Result<G, Error>,
+) -> Result<Snapshot, Error> {
     if let Some(dir) = base.parent() {
         sheprd_client::config_migration::create_config_dir(dir)?;
     }
     let _lock =
         crate::app::enroll::lock_settings_until(base, Instant::now() + Duration::from_secs(2))?;
+    drop(authorize()?);
     let local = settings_files::overrides_path(base);
     let original = read_file(base)?;
     let overrides = read_file(&local)?;
@@ -129,8 +166,11 @@ fn access(base: &Path, edit: Option<Edit>) -> Result<Snapshot, Error> {
         (None, None) => (local.as_path(), settings_files::OVERRIDES_SEED, true),
     };
     let mut doc = text.parse::<DocumentMut>()?;
-    let current = snapshot(&doc, target, create, text);
-    let Some(edit) = edit else { return Ok(current) };
+    let current = snapshot(&doc, target, create, text, shared);
+    let Some(edit) = edit else {
+        let _guard = authorize()?;
+        return Ok(current);
+    };
     if edit.revision != current.revision {
         return Err(Error::Conflict);
     }
@@ -141,6 +181,11 @@ fn access(base: &Path, edit: Option<Edit>) -> Result<Snapshot, Error> {
         .ok_or(Error::Invalid)?;
     if !field.accepts(&edit.value) {
         return Err(Error::Invalid);
+    }
+    // The retired rail preset included the edge rail. Keep that separate
+    // preference when replacing the preset, including an explicit opt-out.
+    if field.key == "status_icons" && catalog::implicit_rail(&doc) {
+        doc.insert("edge_rail", toml_edit::value(true));
     }
     let mut key = field.storage_key(&doc);
     let mut table = doc.as_table_mut() as &mut dyn toml_edit::TableLike;
@@ -167,15 +212,31 @@ fn access(base: &Path, edit: Option<Edit>) -> Result<Snapshot, Error> {
         return Err(Error::Size);
     }
     let checked = changed.parse::<DocumentMut>()?;
-    if create {
-        settings_files::create(target, &changed)?;
-    } else if !settings_files::replace_for_remote(target, text, &changed)? {
+    if !settings_files::write_for_remote(target, (!create).then_some(text), &changed, &authorize)? {
         return Err(Error::Conflict);
     }
-    Ok(snapshot(&checked, target, false, &changed))
+    let saved = snapshot(&checked, target, false, &changed, shared);
+    let _guard = authorize()?;
+    Ok(saved)
 }
 
-fn snapshot(doc: &DocumentMut, target: &Path, create: bool, text: &str) -> Snapshot {
+fn snapshot(doc: &DocumentMut, target: &Path, create: bool, text: &str, shared: &Path) -> Snapshot {
+    // Only the effective fallback participates in the revision. No shared
+    // configuration or arbitrary values are sent to the phone.
+    let notifications = doc.get("notifications");
+    let fallback = if notifications.and_then(|n| n.get("delivery")).is_some() {
+        Delivery::default()
+    } else {
+        let enabled = notifications
+            .and_then(|n| n.get("enabled"))
+            .and_then(Item::as_bool);
+        let legacy = read_file(shared)
+            .ok()
+            .flatten()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|table| legacy_delivery(&table));
+        Delivery::resolve(None, enabled, legacy)
+    };
     // Bind a revision to one host process and file, including whether a first
     // write would create it. Don't expose a stable digest of private settings.
     static INSTANCE: LazyLock<uuid::Uuid> = LazyLock::new(uuid::Uuid::new_v4);
@@ -183,6 +244,7 @@ fn snapshot(doc: &DocumentMut, target: &Path, create: bool, text: &str) -> Snaps
         .chain_update(INSTANCE.as_bytes())
         .chain_update(target.as_os_str().as_encoded_bytes())
         .chain_update([0, u8::from(create)])
+        .chain_update(fallback.name().as_bytes())
         .chain_update(text.as_bytes())
         .finalize();
     Snapshot {
@@ -193,6 +255,6 @@ fn snapshot(doc: &DocumentMut, target: &Path, create: bool, text: &str) -> Snaps
             other => other,
         },
         revision: URL_SAFE_NO_PAD.encode(revision),
-        fields: catalog::fields(doc),
+        fields: catalog::fields(doc, fallback),
     }
 }

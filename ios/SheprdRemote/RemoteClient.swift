@@ -960,7 +960,7 @@ final class RemoteClient: Sendable {
         return request
     }
 
-    private func decode<Answer: Decodable>(_ data: Data, _ response: URLResponse) throws -> Answer {
+    func decode<Answer: Decodable>(_ data: Data, _ response: URLResponse) throws -> Answer {
         guard let http = response as? HTTPURLResponse else { throw RemoteError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
             let text = http.url?.path.contains("/vault/") == true

@@ -570,11 +570,11 @@ Turn on **Automatically rename spaces** in Settings > Chat, or run
 the background once an attached agent chat completes a round trip with enough
 context. It is off by default.
 
-- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`)
-  over a bounded excerpt of the space's chat transcripts: Codex for a Codex
-  chat (no shell, no user configuration or MCP servers, falling back to Claude
-  when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
-  its conversation.
+- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`).
+  The first chat with a nonempty excerpt selects the naming agent. Only
+  excerpts from chats with that same agent go into the naming prompt. If the
+  agent cannot answer, Sheprd does not forward the prompt to another provider.
+  Nothing is added to the ACP conversation.
 - A new worktree's space is named from its first prompt as it is sent, and
   then by [its own agent](#space-titles). The first prompt's name stands in
   until an agent answers, so the space is still renamed then; a name the

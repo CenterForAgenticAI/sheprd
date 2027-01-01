@@ -130,6 +130,8 @@ Each change saves to the named computer. Wait for **All changes saved** before s
 
 You can change chat layout and agent behavior, desktop alerts and sounds, fonts, themes, sidebar, tabs, status indicators and selected Labs features. The app offers presets for numeric settings. If you use a custom theme, the picker shows **Custom** and lets you replace it with a built-in theme. Credentials, environment variables, remote access controls and raw configuration files stay on the computer.
 
+Automatic space naming is off by default. Turning it on lets the desktop send short chat excerpts to a background agent for a name. In spaces with several agents, only chats from the selected agent go into the naming prompt.
+
 The computer checks one setting and its value per save. Mobile editing requires regular settings files. On macOS and Linux they must belong to your account and have no extra hard links. If you manage your overrides through a symbolic link, use the desktop editor.
 
 If Remote Settings asks for an update, update Sheprd on the selected computer. Scripts on the computer can use the existing [configuration commands](configuration.md), such as `sheprd config get chat.sleep_after`.

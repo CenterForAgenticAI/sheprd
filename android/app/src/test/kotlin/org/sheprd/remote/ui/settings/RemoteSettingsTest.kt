@@ -1,6 +1,10 @@
 package org.sheprd.remote.ui.settings
 
+import java.io.IOException
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import org.sheprd.remote.net.readHostSettings
 import org.junit.Assert.*
 import org.junit.Test
 import org.sheprd.model.SheprdJson
@@ -27,6 +31,28 @@ class RemoteSettingsTest {
         assertFalse(snapshot.fields[0].matches("Agents"))
         assertEquals("""{"key":"chat.glide","value":true,"revision":"a"}""",
             SheprdJson.encodeToString(HostSettings.Edit.serializer(), change))
+    }
+
+    @Test
+    fun boundsSettingsWithoutContentLength() {
+        val exact = "x".repeat(HostSettings.MAX_BYTES.toInt())
+        assertEquals(exact, Buffer().writeUtf8(exact).asResponseBody().readHostSettings())
+        val tooLarge = Buffer().writeUtf8(exact).writeByte(1).asResponseBody()
+        assertThrows(IOException::class.java) { tooLarge.readHostSettings() }
+    }
+
+    @Test
+    fun rejectsExcessFieldsAndChoicesDuringDecode() {
+        val field = snapshot.fields[1]
+        val choice = field.options.first()
+        for (fields in listOf(List(129) { field }, listOf(field.copy(options = List(65) { choice })))) {
+            val encoded = SheprdJson.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(HostSettings.Field.serializer()), fields,
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                SheprdJson.decodeFromString<HostSettings>("""{"platform":"Linux","revision":"a","fields":$encoded}""")
+            }
+        }
     }
 
     private fun loaded() = HostSettingsEditor().apply {
