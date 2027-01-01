@@ -185,6 +185,7 @@ return component {
 		local mark, words, color = status_line(row, theme)
 		local has_preview = type(row.preview) == "string" and row.preview ~= ""
 		local place = if props.grouped then nil else row.place
+		local host = if props.hide_host or row.computer == "" then nil else row.computer
 		local pr = row.pr
 		local place_color = if selected then theme.foreground elseif pr and pr.tone == "merged" then pr.color else theme.muted
 		local badge: any = false
@@ -295,17 +296,21 @@ return component {
 						align = "center",
 						justify = "between",
 						gap = "small",
-						ui.row {
+						if host then ui.row {
+							class = "mf-stream-host",
+							align = "center",
 							shrink = true,
-							if props.hide_host or not row.computer then false else ui.text {
-								row.computer,
+							style = { gap = 4 },
+							ui.icon { "server", size = TEXT, style = { color = if selected then theme.subtext else theme.muted } },
+							ui.text {
+								host,
 								size = TEXT,
 								weight = if selected then "medium" else "semibold",
 								tone = if selected then nil else "muted",
 								style = if selected then { color = theme.subtext } else nil,
 								truncate = true,
 							},
-						},
+						} else ui.row {},
 						standing,
 					},
 					if #labels > 0 then ui.row { gap = "small", style = { clip = true }, table.unpack(labels) } else false,

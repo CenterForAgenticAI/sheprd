@@ -91,12 +91,7 @@ fn agents() -> Vec<Data> {
 }
 
 fn settled_stream_texts() -> Vec<String> {
-    settled_stream_texts_with(false)
-}
-
-/// The view's texts, hosts hidden by the Hide host setting when `hide_host`.
-fn settled_stream_texts_with(hide_host: bool) -> Vec<String> {
-    slot_texts(&settled_stream(hide_host), "settled_agents")
+    slot_texts(&settled_stream(false), "settled_agents")
 }
 
 /// The Agent View over four agents of one linked worktree on m4max.
@@ -517,7 +512,21 @@ fn every_row_has_a_transition_to_move_with() {
 
 #[test]
 fn rows_honor_the_hide_host_setting() {
-    let texts = settled_stream_texts_with(true);
+    let visible = settled_stream(false);
+    let hosts = parts(&visible, "mf-stream-host");
+    assert_eq!(hosts.len(), 4);
+    for host in hosts {
+        let [Node::Icon(icon), Node::Text(name)] = host.children.as_slice() else {
+            panic!("expected a server icon followed by the host name");
+        };
+        assert_eq!(icon.name.name(), "server");
+        assert_eq!(name.text, "m4max");
+        assert!(name.truncate);
+    }
+
+    let hidden = settled_stream(true);
+    assert!(parts(&hidden, "mf-stream-host").is_empty());
+    let texts = slot_texts(&hidden, "settled_agents");
     assert!(
         texts.iter().any(|text| text == "v2 moonframe")
             // The composer's host chip alone still names it.
