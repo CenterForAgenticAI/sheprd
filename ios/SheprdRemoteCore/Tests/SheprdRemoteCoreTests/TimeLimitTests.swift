@@ -14,9 +14,20 @@ struct TimeLimitTests {
         #expect(TimeLimit.choices.map(TimeLimit.name) == ["15 min", "30 min", "1 hour", "2 hours", "4 hours", "8 hours"])
     }
 
-    @Test func addingTimeKeepsWhatIsLeftWithinAWeek() {
-        #expect(TimeLimit(endsMs: 1_060_000).extended(at: now) == 960)
-        #expect(TimeLimit(endsMs: 1_000_000 + UInt64(TimeLimit.longest) * 1000).extended(at: now) == TimeLimit.longest)
+    @Test func addingTimeCountsFromTheEndNotFromThisPhonesClock() throws {
+        // By this phone's clock the limit is long past.
+        let limit = TimeLimit(endsMs: 1_060_000)
+        #expect(limit.extended() == TimeLimit(endsMs: 1_960_000))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let sent = String(decoding: try encoder.encode(ChatCommand.extendTimeLimit(limit)), as: UTF8.self)
+        #expect(sent == #"{"command":"extend_time_limit","seconds":900}"#)
+        var chat = Transcript(agent: "Claude")
+        chat.timeLimit = limit
+        let more = try #require(Expected(.extendTimeLimit(limit)))
+        #expect(!more.shown(in: chat) && more.answerSuffices)
+        chat.timeLimit = limit.extended()
+        #expect(more.shown(in: chat))
     }
 
     @Test func asksAsThePersonAndLeavesTheTimeOutToTurnItOff() throws {

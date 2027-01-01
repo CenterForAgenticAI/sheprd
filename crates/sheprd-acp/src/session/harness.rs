@@ -269,6 +269,9 @@ impl<R: FnMut(Update)> Session<R> {
         ) {
             return Err(Rejection::NotReady);
         }
+        if self.time_is_up() {
+            return Err(Rejection::TimeLimit);
+        }
         if !self.restarts() {
             return Err(Rejection::Unsupported);
         }
@@ -468,6 +471,15 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_standing();
         self.launch = Some(agent);
+    }
+
+    /// Whether `flow`, which waited for another agent to end, still holds:
+    /// not once the chat gave up on the agent it starts.
+    pub(crate) fn awaits(&self, flow: &super::Flow) -> bool {
+        match flow {
+            super::Flow::Launch { harness, .. } => *harness == self.harness,
+            super::Flow::Continue | super::Flow::Exit => true,
+        }
     }
 
     /// The agent [`super::Flow::Launch`] asked for started: open the ACP

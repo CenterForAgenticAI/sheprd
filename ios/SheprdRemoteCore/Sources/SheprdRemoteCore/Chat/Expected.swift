@@ -48,6 +48,7 @@ public enum Expected: Hashable, Sendable {
         case let .setRole(role): self = .role(role?.role)
         case let .setTimeLimit(seconds):
             self = .timeLimit(seconds.map { TimeLimit(endsMs: UInt64((Date.now.timeIntervalSince1970 + Double($0)) * 1000)) })
+        case let .extendTimeLimit(limit): self = .timeLimit(limit.extended())
         // A scheduled switch shows only once the turn ends, which may take
         // longer than a change is waited for (`NextAgent` shows it meanwhile).
         case .editQueued, .prompt, .cancel, .stopActivity, .runCommand, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
@@ -96,6 +97,16 @@ public enum Expected: Hashable, Sendable {
             guard let wanted, let limit = transcript.timeLimit else { return wanted == nil && transcript.timeLimit == nil }
             let apart = max(limit.endsMs, wanted.endsMs) - min(limit.endsMs, wanted.endsMs)
             return !limit.reached && apart < Self.clockSlackMs
+        }
+    }
+
+    /// Whether the computer's answer alone says the change was made, when the
+    /// chat does not come to show it as this phone expects: the computer's
+    /// clock may be too far from this one's to tell a limit by.
+    public var answerSuffices: Bool {
+        switch self {
+        case .timeLimit: true
+        case .mode, .option, .autoAccept, .answer, .unqueue, .agent, .restart, .role: false
         }
     }
 

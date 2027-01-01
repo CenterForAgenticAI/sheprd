@@ -947,7 +947,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.transcript.turn.is_some() {
             self.emit(Change::Turn { turn: None });
         }
-        self.clear_queue();
+        self.clear_queue(timed);
         let gone = project::kill_all(&self.transcript, now_ms());
         self.emit_all(gone);
         let level = if code == Some(0) {

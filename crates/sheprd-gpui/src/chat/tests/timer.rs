@@ -107,8 +107,12 @@ fn a_running_limit_takes_more_time_or_is_turned_off(cx: &mut TestAppContext) {
     };
     let mut stream = attach_with(&view, &program, chat(Some(limit)), cx);
     click(&view, &program, "chat-timer-more", cx);
-    let (_, seconds) = asked(&mut stream);
-    assert!((1490..=1500).contains(&seconds.unwrap()), "{seconds:?}");
+    // From the end the program keeps, not from the time left by this clock.
+    let later = Command::ExtendTimeLimit { seconds: 900 };
+    while !matches!(read(&mut stream), Some(ClientMessage::Command { command, .. }) if command == later)
+    {
+    }
+    assert_eq!(shown(&view, cx).unwrap().ends_ms, limit.ends_ms + 900_000);
     click(&view, &program, "chat-timer-off", cx);
     assert_eq!(asked(&mut stream).1, None);
     assert!(cx.debug_bounds(BAND).is_none());

@@ -842,7 +842,7 @@ struct ChatDocument: View {
         guard observer.composerTranscript?.readOnly == false else { return nil }
         return { action in
             switch action {
-            case .extend: if let timeLimit { setTimer(timeLimit.extended(at: .now)) }
+            case .extend: if let timeLimit { sendTimer(.extendTimeLimit(timeLimit)) }
             case .pick: chrome.pickingTimer = true
             case .off: setTimer(nil)
             }
@@ -850,7 +850,11 @@ struct ChatDocument: View {
     }
 
     private func setTimer(_ seconds: Int?) {
-        Task { problem = await model.fleet.send(.setTimeLimit(seconds: seconds), to: key) }
+        sendTimer(.setTimeLimit(seconds: seconds))
+    }
+
+    private func sendTimer(_ command: ChatCommand) {
+        Task { problem = await model.fleet.send(command, to: key) }
     }
 
     @ViewBuilder

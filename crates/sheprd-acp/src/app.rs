@@ -767,7 +767,8 @@ pub(crate) fn run_owned(
                     recv(ready) -> _ => {
                         resuming = true;
                         ready = crossbeam_channel::never();
-                        (false, std::mem::replace(&mut deferred, Flow::Continue))
+                        let flow = std::mem::replace(&mut deferred, Flow::Continue);
+                        (false, if session.awaits(&flow) { flow } else { Flow::Continue })
                     },
                     recv(receiver) -> input => match input {
                         Ok(input) => {

@@ -32,13 +32,16 @@ impl Journal {
 }
 
 impl<R: FnMut(Update)> Session<R> {
-    pub(super) fn clear_queue(&mut self) {
+    /// Lets go of what waited for an agent that is gone, or holds it: always
+    /// where it is kept on disk, and elsewhere when Sheprd ended the agent
+    /// itself (`hold`).
+    pub(super) fn clear_queue(&mut self, hold: bool) {
         // What was to go now is recovered held, and waits to be sent again.
         self.budget.plan.sending.clear();
         if self.interrupt_dispatch() {
             return;
         }
-        if self.idle.waking.is_some() {
+        if hold || self.idle.waking.is_some() {
             self.hold_queue();
             return;
         }

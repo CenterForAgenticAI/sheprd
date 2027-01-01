@@ -306,7 +306,9 @@ carry the current one as `chat.summary.role`.
 A chat's time limit is `time_limit` in its transcript, `{"ends_ms",
 "reached"?}` by the computer's clock, and absent with none. The phone sets it
 with `{"command": "set_time_limit", "seconds": 3600, "loosen": true}`, and
-without `seconds` turns it off. A phone that reads limits subscribes to a chat
+without `seconds` turns it off. `{"command": "extend_time_limit",
+"seconds": 900}` moves the end of a running one later, counted by the computer
+because the phone's clock may differ. A phone that reads limits subscribes to a chat
 with `"time_limits": true`; without it their changes arrive as the
 attached-client count, and the first snapshot leaves the limit out. The phone
 offers one only when the chat's `commands` list `timer`.

@@ -66,21 +66,47 @@ impl SheprdWindow {
         seconds: Option<u32>,
         cx: &mut Context<Self>,
     ) {
+        let limit = seconds.map(|seconds| TimeLimit {
+            ends_ms: super::now_ms() + u64::from(seconds) * 1000,
+            reached: false,
+        });
+        let command = Command::SetTimeLimit {
+            seconds,
+            loosen: true,
+        };
+        self.send_chat_timer(pane_id, command, limit, cx);
+    }
+
+    /// The person gives the chat in `pane_id` [`MORE`] time. Its program
+    /// counts that from the end it keeps, whose clock may not be this one.
+    pub(super) fn extend_chat_timer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let limit = self.chats.pane(pane_id).and_then(ChatPane::time_limit);
+        let Some(limit) = limit.filter(|limit| !limit.reached) else {
+            return;
+        };
+        let later = TimeLimit {
+            ends_ms: limit.ends_ms.saturating_add(u64::from(MORE) * 1000),
+            ..limit
+        };
+        let command = Command::ExtendTimeLimit { seconds: MORE };
+        self.send_chat_timer(pane_id, command, Some(later), cx);
+    }
+
+    /// Sends `command`, showing `limit` until the program answers.
+    fn send_chat_timer(
+        &mut self,
+        pane_id: &str,
+        command: Command,
+        limit: Option<TimeLimit>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
         pane.timer.picking = false;
-        let sent = pane.send(Command::SetTimeLimit {
-            seconds,
-            loosen: true,
-        });
-        match sent {
+        match pane.send(command) {
             Ok(id) => {
                 pane.error = None;
-                let limit = seconds.map(|seconds| TimeLimit {
-                    ends_ms: super::now_ms() + u64::from(seconds) * 1000,
-                    reached: false,
-                });
                 pane.timer.asked = Some((id, limit));
             }
             Err(error) => pane.error = Some(error.localize()),

@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.model.ChatCommand
 import org.sheprd.model.PaneKey
 import org.sheprd.model.TimeLimit
 import org.sheprd.model.Transcript
@@ -25,7 +26,7 @@ private const val SET_SHOWS_MS = 5_000L
 internal class ChatTimer(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
-    private val send: suspend (Long?) -> String?,
+    private val send: suspend (ChatCommand) -> String?,
 ) {
     private class Asked(val limit: TimeLimit?)
 
@@ -39,19 +40,28 @@ internal class ChatTimer(
         known = limit
     }
 
-    fun set(seconds: Long?) {
-        val shown = Asked(seconds?.let { TimeLimit(now() + it * 1000) })
+    fun set(seconds: Long?) =
+        ask(ChatCommand.SetTimeLimit(seconds), seconds?.let { TimeLimit(now() + it * 1000) })
+
+    /** Adds [TimeLimit.STEP] to a running limit. */
+    fun extend() {
+        val running = limit?.takeUnless { it.reached } ?: return
+        ask(ChatCommand.ExtendTimeLimit(TimeLimit.STEP), running.extended())
+    }
+
+    private fun ask(command: ChatCommand, limit: TimeLimit?) {
+        val shown = Asked(limit)
         asked = shown
         scope.launch {
             // The change normally beats this; it only ends one that changed nothing.
-            if (send(seconds) == null) delay(SET_SHOWS_MS)
+            if (send(command) == null) delay(SET_SHOWS_MS)
             if (asked === shown) asked = null
         }
     }
 }
 
 @Composable
-internal fun rememberChatTimer(key: PaneKey, transcript: Transcript?, send: suspend (Long?) -> String?): ChatTimer {
+internal fun rememberChatTimer(key: PaneKey, transcript: Transcript?, send: suspend (ChatCommand) -> String?): ChatTimer {
     val scope = rememberCoroutineScope()
     val sending by rememberUpdatedState(send)
     val state = remember(key) { ChatTimer(scope) { sending(it) }.also { it.follow(transcript?.timeLimit) } }

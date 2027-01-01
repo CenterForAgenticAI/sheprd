@@ -199,14 +199,18 @@ impl<R: FnMut(Update)> Session<R> {
                     && self.budget_command(id, &text)
                 {
                     Ok(())
-                } else if let Some(text) = self.timer_command(text, origin.as_ref(), word) {
-                    self.prompt(id, text, attachments, origin)
                 } else {
-                    Ok(())
+                    let attached = !attachments.is_empty();
+                    match self.timer_command(text, origin.as_ref(), word, attached) {
+                        Ok(Some(text)) => self.prompt(id, text, attachments, origin),
+                        Ok(None) => Ok(()),
+                        Err(refused) => Err(refused),
+                    }
                 }
             }
             Command::Cancel => self.cancel(id),
             Command::SetTimeLimit { seconds, .. } => self.set_time_limit(seconds, word),
+            Command::ExtendTimeLimit { seconds } => self.extend_time_limit(seconds, word),
             Command::Answer { option, permission } => self.answer(permission, &option),
             Command::AnswerQuestion {
                 answers,

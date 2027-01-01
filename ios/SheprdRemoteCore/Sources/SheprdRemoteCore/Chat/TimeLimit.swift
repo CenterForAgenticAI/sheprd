@@ -43,9 +43,9 @@ public struct TimeLimit: Codable, Hashable, Sendable {
         max(0, Int(ends.timeIntervalSince(now).rounded(.up)))
     }
 
-    /// The length to ask for to stop `step` seconds later than now set.
-    public func extended(by step: Int = Self.step, at now: Date) -> Int {
-        min(left(at: now) + step, Self.longest)
+    /// This limit as it is once the computer moved its end `step` seconds later.
+    public func extended(by step: Int = Self.step) -> TimeLimit {
+        TimeLimit(endsMs: endsMs + UInt64(step) * 1000, reached: reached)
     }
 
     /// `seconds` as a clock counts them down: `59:07`, or `1:00:00`.

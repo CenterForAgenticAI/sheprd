@@ -11,7 +11,7 @@ use crate::{
     config::{corners, mix},
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::time_limit::{MAX_SECONDS, clock};
+use sheprd_chat_protocol::time_limit::clock;
 
 fn name(minutes: u32) -> String {
     if minutes.is_multiple_of(60) {
@@ -123,15 +123,16 @@ impl SheprdWindow {
             return Some(band.child(div().flex_1().min_w_0().child(fl!("chat-timer-reached"))));
         }
         let left = limit.left(now);
-        let more = u32::try_from(left)
-            .unwrap_or(MAX_SECONDS)
-            .saturating_add(MORE)
-            .min(MAX_SECONDS);
+        let pane_id = chat.target.pane_id.clone();
         let add = button(
             "chat-timer-more".into(),
             "chat-timer-more".into(),
             fl!("chat-timer-more", count = MORE / 60),
-        );
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.extend_chat_timer(&pane_id, cx);
+        }));
         let off = button(
             "chat-timer-off".into(),
             "chat-timer-off".into(),
@@ -145,7 +146,7 @@ impl SheprdWindow {
                     .when(limit.ends_soon(left), |left| left.text_color(rgb(accent)))
                     .child(fl!("chat-timer-left", time = clock(left))),
             )
-            .child(set(add, Some(more), cx))
+            .child(add)
             .child(set(off, None, cx)),
         )
     }

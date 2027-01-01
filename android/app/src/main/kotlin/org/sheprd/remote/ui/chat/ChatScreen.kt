@@ -466,8 +466,8 @@ fun ChatScreen(
     val roles = rememberChatRole(key, transcript, settings.agentRoles) { brief ->
         fleet.sendChatCommand(key, ChatCommand.SetRole(brief)).also { sendError = it ?: sendError }
     }
-    val timer = rememberChatTimer(key, transcript) { seconds ->
-        fleet.sendChatCommand(key, ChatCommand.SetTimeLimit(seconds)).also { sendError = it ?: sendError }
+    val timer = rememberChatTimer(key, transcript) { command ->
+        fleet.sendChatCommand(key, command).also { sendError = it ?: sendError }
     }
     var showTimerSheet by remember(key) { mutableStateOf(false) }
     var showRoleSheet by remember(key) { mutableStateOf(false) }
@@ -865,7 +865,7 @@ fun ChatScreen(
                             limit = limit,
                             onAction = if (chatState.stale || transcript?.readOnly != false) null else { action ->
                                 when (action) {
-                                    TimerAction.EXTEND -> timer.set(limit.extended(System.currentTimeMillis()))
+                                    TimerAction.EXTEND -> timer.extend()
                                     TimerAction.PICK -> showTimerSheet = true
                                     TimerAction.OFF -> timer.set(null)
                                 }

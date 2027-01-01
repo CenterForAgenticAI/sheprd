@@ -1804,8 +1804,8 @@ needs no open window and no cooperation from the agent. When the time is up:
    process group of their own.
 3. The chat stays stopped. Auto, automations, pull request news, other agents'
    messages, and scripts cannot start it. News that would wake it waits as a
-   held prompt. A message you send, or **Send Now** on a held prompt, lifts the
-   limit and continues the same agent session.
+   held prompt. A message you send, **Send Now** on a held prompt, or restarting
+   the agent lifts the limit and continues the same agent session.
 
 The limit is a time on the clock: waiting for an answer counts, and so does
 the time the computer sleeps. It survives a restart of the chat's program, and
@@ -1833,7 +1833,8 @@ On a phone, tap **+**, then **Timer**, and pick a length. The time left then
 counts down in the line above the message field. Tap it to add 15 minutes,
 change the time or turn the limit off. The phone follows the clock of the
 chat's computer, so a phone whose own clock is off shows the time off by as
-much; the chat still stops when the computer says so.
+much; the chat still stops when the computer says so, and added time counts
+from the end the computer keeps.
 
 Unlike [`/budget seconds=`](acp-budgets.md), which counts working time and lets
 the running turn finish, this stops the turn itself.

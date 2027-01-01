@@ -1,5 +1,5 @@
 use super::{kept::kept, *};
-use sheprd_chat_protocol::{Device, Via, thread::ThreadId};
+use sheprd_chat_protocol::{Attachment, Device, Via, thread::ThreadId, time_limit};
 use std::time::{Duration, Instant};
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -327,4 +327,137 @@ fn a_message_that_is_refused_lifts_nothing() {
     });
     h.session.transcript.queued = rows.collect();
     refused(&mut h, prompt("no room for this".into()));
+}
+
+#[test]
+fn more_time_counts_from_the_end_and_is_the_persons_to_give() {
+    let mut h = ready();
+    let extend = |h: &mut Harness, conn, seconds| {
+        let id = h.command(conn, Command::ExtendTimeLimit { seconds });
+        answer(h, id)
+    };
+    assert_eq!(extend(&mut h, 1, 900), Some(Rejection::Other));
+    limit(&mut h, Some(3600), true);
+    let ends = h.transcript().time_limit.unwrap().ends_ms;
+    assert_eq!(extend(&mut h, 1, 900), None);
+    assert_eq!(h.transcript().time_limit.unwrap().ends_ms, ends + 900_000);
+    assert_eq!(extend(&mut h, 1, 0), Some(Rejection::Other));
+    assert_eq!(extend(&mut h, 1, time_limit::MAX_SECONDS), None);
+    let left = h.transcript().time_limit.unwrap().left(now_ms());
+    assert!(left <= u64::from(time_limit::MAX_SECONDS), "{left}");
+    agents_own(&mut h, 7);
+    assert_eq!(extend(&mut h, 7, 900), Some(Rejection::TimeLimit));
+    h.session.tick(Instant::now() + HOUR * 24 * 8);
+    assert_eq!(extend(&mut h, 1, 900), Some(Rejection::TimeLimit));
+    assert!(h.transcript().time_limit.unwrap().reached);
+}
+
+/// A chat with a custom agent keeps no queue on disk.
+#[test]
+fn held_prompts_outlast_the_agent_in_a_chat_that_keeps_nothing() {
+    let mut h = ready();
+    limit(&mut h, Some(3600), true);
+    let turn = prompt(&mut h, 1, "work");
+    send(&mut h, "then this", person());
+    h.session.tick(Instant::now() + HOUR);
+    send(&mut h, "one more thing", person());
+    h.respond(turn, json!({"stopReason": "cancelled"}));
+    h.session.tick(Instant::now() + HOUR);
+    assert!(h.session.take_kill());
+    killed(&mut h);
+    let queued = h.transcript().queued.iter();
+    let texts: Vec<_> = queued.map(|row| row.text.as_str()).collect();
+    assert_eq!(texts, ["then this", "one more thing"]);
+}
+
+#[test]
+fn only_the_person_restarts_the_agent_and_that_lifts_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = stopped(dir.path());
+    agents_own(&mut h, 7);
+    let id = h.command(7, Command::Restart);
+    assert_eq!(answer(&h, id), Some(Rejection::TimeLimit));
+    assert!(h.transcript().time_limit.unwrap().reached);
+    let id = h.command(1, Command::Restart);
+    assert_eq!(answer(&h, id), None);
+    assert_eq!(h.transcript().time_limit, None);
+    assert_eq!(h.transcript().status, Status::Starting);
+}
+
+#[test]
+fn an_agent_still_to_start_does_not_once_the_time_is_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = stopped(dir.path());
+    let written = |h: &mut Harness, text: &str| {
+        h.input(Input::Command {
+            command: Command::Prompt {
+                text: text.into(),
+                attachments: vec![],
+                origin: person(),
+            },
+            conn: ConnId(1),
+            id: CommandId::random(),
+        })
+    };
+    let launch = written(&mut h, "carry on");
+    assert!(matches!(launch, Flow::Launch { .. }));
+    assert!(h.session.awaits(&launch));
+    limit(&mut h, Some(3600), true);
+    h.session.tick(Instant::now() + HOUR);
+    h.session.tick(Instant::now() + HOUR);
+    assert!(h.session.take_kill());
+    h.session.nothing_to_kill();
+    assert!(!h.session.awaits(&launch));
+    assert!(matches!(
+        h.transcript().status,
+        Status::Exited { restarts: true, .. }
+    ));
+    assert!(h.transcript().queued.iter().all(|row| row.held));
+    // The person's next message starts one.
+    let next = written(&mut h, "now");
+    assert!(matches!(next, Flow::Launch { .. }));
+    assert!(h.session.awaits(&next));
+}
+
+#[test]
+fn files_sent_with_the_slash_command_are_not_lost() {
+    let mut h = ready();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "x").unwrap();
+    let with_file = |h: &mut Harness, text: &str| {
+        let attachments = vec![Attachment {
+            path: path.to_string_lossy().into_owned(),
+        }];
+        let id = h.command(
+            1,
+            Command::Prompt {
+                text: text.into(),
+                attachments,
+                origin: person(),
+            },
+        );
+        answer(h, id)
+    };
+    assert_eq!(with_file(&mut h, "/timer soon"), Some(Rejection::Other));
+    assert!(h.session.turn.is_none());
+    assert_eq!(with_file(&mut h, "/timer 1h"), None);
+    assert!(h.transcript().time_limit.is_some());
+    assert!(h.session.turn.is_some(), "the file goes as a prompt");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_limit_that_cannot_be_taken_off_disk_says_it_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    limit(&mut h, Some(3600), true);
+    let file = dir.path().join(format!("time-limits-v1/{id}.json"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    limit(&mut h, None, true);
+    assert_eq!(h.transcript().time_limit, None);
+    let notices = h.notices();
+    assert!(notices.last().unwrap().1.contains("is off, but returns"));
 }

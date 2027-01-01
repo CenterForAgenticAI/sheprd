@@ -36,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.sheprd.model.AppAppearance
+import org.sheprd.model.ChatCommand
 import org.sheprd.model.TimeLimit
 import org.sheprd.remote.ui.chat.component.composeRule
 import org.sheprd.remote.ui.chat.component.declared
@@ -137,6 +138,21 @@ class TimeLimitTests {
         answer = CompletableDeferred()
         timer.follow(null)
         assertNull(timer.limit)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `more time counts from the computer's end whatever this phone's clock says`() = runTest(UnconfinedTestDispatcher()) {
+        val sent = mutableListOf<ChatCommand>()
+        // This phone is 20 minutes ahead: by its clock the limit has passed.
+        val timer = ChatTimer(this, now = { NOW + 1_200_000 }) { sent += it; null }
+        timer.extend()
+        timer.follow(left(600))
+        timer.extend()
+        assertEquals(left(1500), timer.limit)
+        timer.follow(TimeLimit(NOW, reached = true))
+        timer.extend()
+        assertEquals(listOf<ChatCommand>(ChatCommand.ExtendTimeLimit(900)), sent)
     }
 
     @Test

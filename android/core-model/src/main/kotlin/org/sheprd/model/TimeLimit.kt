@@ -17,8 +17,8 @@ data class TimeLimit(
     /** Whole seconds left, counting a started second as one. */
     fun left(nowMs: Long): Long = ((endsMs - nowMs).coerceAtLeast(0) + 999) / 1000
 
-    /** The length to ask for to stop [step] seconds later than now set. */
-    fun extended(nowMs: Long, step: Long = STEP): Long = (left(nowMs) + step).coerceAtMost(LONGEST)
+    /** This limit as it is once the computer moved its end [step] seconds later. */
+    fun extended(step: Long = STEP): TimeLimit = copy(endsMs = endsMs + step * 1000)
 
     companion object {
         /** The lengths a phone offers, in seconds. */
@@ -27,8 +27,6 @@ data class TimeLimit(
         const val USUAL = 3600L
         /** What the line's menu adds at a tap. */
         const val STEP = 15 * 60L
-        /** The longest one the computer takes: a week. */
-        const val LONGEST = 7 * 24 * 3600L
         /** From here on the countdown is drawn as urgent. */
         const val URGENT = 60L
 

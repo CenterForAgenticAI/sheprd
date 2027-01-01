@@ -15,7 +15,7 @@ use sheprd_chat_protocol::{
     time_limit::{self, MAX_SECONDS, MIN_SECONDS, TimeLimit},
 };
 
-use super::{ConnId, Session, Speaker, ThreadStart, Update, now_ms};
+use super::{ConnId, HarnessId, Session, Speaker, ThreadStart, Update, now_ms};
 
 /// How long the agent may take to end its turn before its process is.
 const GRACE: Duration = Duration::from_secs(5);
@@ -137,6 +137,7 @@ impl State {
         let person = match command {
             _ if self.agents.contains(&conn) => false,
             Command::SetTimeLimit { loosen, .. } => *loosen,
+            Command::ExtendTimeLimit { .. } | Command::Restart => true,
             Command::Prompt { origin, .. } => origin.as_ref().is_some_and(Origin::is_person),
             Command::DeliverPrompt { origin, .. } => origin.is_person(),
             // Only clients with a button for it send it.
@@ -238,6 +239,13 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// There was no process to end, as while one was still to start.
     pub(crate) fn nothing_to_kill(&mut self) {
+        if self.stopping_agent() && matches!(self.transcript.status, Status::Starting) {
+            // Its launch may still wait for the agent before it to end, and
+            // is not for the chat's agent any more once that changes.
+            self.harness = HarnessId(self.harness.0 + 1);
+            self.exited(None, &[]);
+            return;
+        }
         if self.time_limit.agent_gone() {
             self.next_queued();
         }
@@ -245,10 +253,11 @@ impl<R: FnMut(Update)> Session<R> {
 
     fn change_time_limit(&mut self, limit: Option<TimeLimit>) {
         if let Err(error) = self.time_limit.write(limit) {
-            self.notice(
-                NoticeLevel::Warning,
-                format!("The time limit holds, but not if this chat's program restarts: {error}"),
-            );
+            let said = match limit {
+                Some(_) => "The time limit holds, but not if this chat's program restarts",
+                None => "The time limit is off, but returns if this chat's program restarts",
+            };
+            self.notice(NoticeLevel::Warning, format!("{said}: {error}"));
         }
         self.time_limit.until = None;
         if let Some(limit) = limit {
@@ -283,8 +292,28 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
+    /// Moves the end of a running limit `seconds` later, at most
+    /// [`MAX_SECONDS`] from now. Counted from the end itself, so the clock of
+    /// the device that asks does not matter.
+    pub(super) fn extend_time_limit(&mut self, seconds: u32, word: Word) -> Result<(), Rejection> {
+        if !(1..=MAX_SECONDS).contains(&seconds) {
+            return Err(Rejection::Other);
+        }
+        let limit = self.transcript.time_limit.ok_or(Rejection::Other)?;
+        if word == Word::Other || limit.reached {
+            return Err(Rejection::TimeLimit);
+        }
+        let latest = now_ms().saturating_add(u64::from(MAX_SECONDS) * 1000);
+        let later = limit.ends_ms.saturating_add(u64::from(seconds) * 1000);
+        self.change_time_limit(Some(TimeLimit {
+            ends_ms: later.min(latest),
+            ..limit
+        }));
+        Ok(())
+    }
+
     /// Sets a reached limit aside while `command` runs, when the person
-    /// writes or sends a held prompt with it: they are back. What an
+    /// writes, sends a held prompt, or restarts the agent: they are back. What an
     /// automation, an agent, a guest, or Auto sends lifts nothing.
     /// [`Self::settle_lift`] must follow with the limit returned.
     pub(super) fn begin_lift(&mut self, command: &Command, word: Word) -> Option<TimeLimit> {
@@ -295,7 +324,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::Prompt { text, .. } | Command::DeliverPrompt { text, .. } => {
                 !matches!(text.split_whitespace().next(), Some("/timer" | "/budget"))
             }
-            Command::SendNow { .. } => true,
+            Command::SendNow { .. } | Command::Restart => true,
             _ => false,
         };
         if writes {
@@ -333,19 +362,21 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Runs `/timer`, and returns the prompt to send: what follows the time,
-    /// or `text` itself when it is no such command; `None` for nothing.
+    /// or `text` itself when it is no such command; `None` for nothing. Files
+    /// sent along (`attached`) go as a prompt even with no words.
     pub(super) fn timer_command(
         &mut self,
         text: String,
         origin: Option<&Origin>,
         word: Word,
-    ) -> Option<String> {
+        attached: bool,
+    ) -> Result<Option<String>, Rejection> {
         if origin.is_some_and(|origin| origin.guest.is_some()) {
-            return Some(text);
+            return Ok(Some(text));
         }
         let mut parts = text.trim_start().splitn(3, char::is_whitespace);
         if parts.next() != Some("/timer") {
-            return Some(text);
+            return Ok(Some(text));
         }
         let (time, rest) = (
             parts.next().unwrap_or(""),
@@ -365,24 +396,25 @@ impl<R: FnMut(Update)> Session<R> {
                     });
                     let text = format!("{}{HELP}", left.unwrap_or_default());
                     self.notice(NoticeLevel::Info, text);
-                    return None;
+                    // Refused, the sender still has the files.
+                    return if attached {
+                        Err(Rejection::Other)
+                    } else {
+                        Ok(None)
+                    };
                 }
             },
         };
-        let (level, said, send) = match (self.set_time_limit(seconds, word), seconds) {
-            (Err(error), _) => (NoticeLevel::Warning, error.to_string(), false),
-            (Ok(()), None) => (NoticeLevel::Info, "Time limit lifted.".into(), false),
-            (Ok(()), Some(seconds)) => {
+        self.set_time_limit(seconds, word)?;
+        let said = match seconds {
+            None => "Time limit lifted.".into(),
+            Some(seconds) => {
                 let left = time_limit::clock(u64::from(seconds));
-                (
-                    NoticeLevel::Info,
-                    format!("Sheprd stops this chat in {left}, whatever it is doing."),
-                    !rest.is_empty(),
-                )
+                format!("Sheprd stops this chat in {left}, whatever it is doing.")
             }
         };
-        self.notice(level, said);
-        send.then(|| rest.to_owned())
+        self.notice(NoticeLevel::Info, said);
+        Ok((attached || !rest.is_empty()).then(|| rest.to_owned()))
     }
 
     /// The prompts the person sent while the agent was being stopped, which

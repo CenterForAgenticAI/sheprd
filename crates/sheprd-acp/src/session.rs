@@ -957,7 +957,7 @@ impl<R: FnMut(Update)> Session<R> {
             message: message.to_owned(),
             restarts,
         });
-        self.clear_queue();
+        self.clear_queue(false);
         self.drop_guests(Rejection::NotReady);
     }
 }

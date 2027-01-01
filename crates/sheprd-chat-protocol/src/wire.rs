@@ -48,7 +48,8 @@ pub const VERSION: u32 = 1;
 /// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
 /// `Command::SetRole` and `Command::UpdateRole`.
 /// Revision 23 adds time limits: `Transcript::time_limit`,
-/// `Change::TimeLimit`, and `Command::SetTimeLimit`.
+/// `Change::TimeLimit`, `Command::SetTimeLimit`, and
+/// `Command::ExtendTimeLimit`.
 pub const REVISION: u32 = 23;
 
 /// The longest prompt a client may send, in bytes.
@@ -461,6 +462,11 @@ pub enum Command {
         seconds: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         loosen: bool,
+    },
+    /// Moves the end of a running time limit `seconds` later, by the clock of
+    /// the chat's computer: another device's may differ. Only the person's.
+    ExtendTimeLimit {
+        seconds: u32,
     },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with

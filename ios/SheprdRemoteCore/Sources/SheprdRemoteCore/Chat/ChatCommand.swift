@@ -45,6 +45,10 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Stops the agent `seconds` from now, whatever it is doing, or never;
     /// only for a chat that `offersTimeLimit`.
     case setTimeLimit(seconds: Int?)
+    /// Moves the end of the running `limit` `TimeLimit.step` later. The
+    /// computer counts from the end it keeps, as this phone's clock may
+    /// differ; `limit` only tells what to show meanwhile.
+    case extendTimeLimit(TimeLimit)
     /// What this phone's composer now holds unsent (`DraftSync`), shared
     /// with the chat's other composers; empty text clears it.
     case setDraft(text: String, editor: UUID)
@@ -171,6 +175,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
             try c.encodeIfPresent(seconds, forKey: .seconds)
             // The person asked, who may also push the end back or lift it.
             try c.encode(true, forKey: .loosen)
+        case .extendTimeLimit:
+            try c.encode("extend_time_limit", forKey: .command)
+            try c.encode(TimeLimit.step, forKey: .seconds)
         case let .setDraft(text, editor):
             try c.encode("set_draft", forKey: .command)
             try c.encode(text, forKey: .text)

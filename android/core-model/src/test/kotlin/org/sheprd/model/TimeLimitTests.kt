@@ -21,9 +21,12 @@ class TimeLimitTests {
     }
 
     @Test
-    fun `adding time keeps what is left, within a week`() {
-        assertEquals(960, TimeLimit(1_060_000).extended(1_000_000))
-        assertEquals(TimeLimit.LONGEST, TimeLimit(TimeLimit.LONGEST * 1000).extended(0))
+    fun `adding time counts from the end, not from this phone's clock`() {
+        assertEquals(TimeLimit(1_960_000), TimeLimit(1_060_000).extended())
+        assertEquals(
+            """{"command":"extend_time_limit","seconds":900}""",
+            ChatCommand.ExtendTimeLimit(TimeLimit.STEP).toJsonObject().toString(),
+        )
     }
 
     @Test

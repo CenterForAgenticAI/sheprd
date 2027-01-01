@@ -298,6 +298,8 @@ sealed class ChatCommand {
     data class SetRole(val role: RoleBrief?) : ChatCommand()
     /** Stops the agent [seconds] from now, whatever it is doing, or never; only for a chat with [Transcript.offersTimeLimit]. */
     data class SetTimeLimit(val seconds: Long?) : ChatCommand()
+    /** Moves the end of a running limit [seconds] later. The computer counts from the end it keeps, as this phone's clock may differ. */
+    data class ExtendTimeLimit(val seconds: Long) : ChatCommand()
 
     /** Starts a failed agent again; only for a chat whose status says it restarts. */
     data object Restart : ChatCommand()
@@ -442,6 +444,11 @@ sealed class ChatCommand {
                 if (seconds != null) put("seconds", seconds)
                 // The person asked, who may also push the end back or lift it.
                 put("loosen", true)
+            }
+
+            is ExtendTimeLimit -> {
+                put("command", "extend_time_limit")
+                put("seconds", seconds)
             }
 
             is Restart -> put("command", "restart")
