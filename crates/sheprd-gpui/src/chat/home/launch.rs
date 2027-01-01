@@ -44,6 +44,8 @@ enum Step {
 }
 
 pub(super) struct Job {
+    /// Sent from the first screen, which has no chat to come from.
+    pub(super) first: bool,
     source: Option<Source>,
     creator: Option<EndpointId>,
     host: String,
@@ -54,8 +56,11 @@ pub(super) struct Job {
     step: Step,
     deadline: Instant,
     mismatch: bool,
+    /// The agent wants a sign-in, which only its chat can show: that opens
+    /// with the prompt still unsent.
+    unsent: bool,
     created: Option<KeptCreated>,
-    workspace: Option<String>,
+    pub(super) workspace: Option<String>,
     answer: KeptAnswer,
 }
 
@@ -72,7 +77,16 @@ pub(super) fn task(prompt: &str) -> String {
 }
 
 impl Job {
-    fn status(&self) -> String {
+    /// Whether the prompt is on its way to the agent, past calling back.
+    pub(super) fn sent(&self) -> bool {
+        matches!(self.step, Step::Sending(..))
+    }
+
+    pub(super) fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+
+    pub(super) fn status(&self) -> String {
         match &self.step {
             Step::Creating(_) => fl!("chat-home-creating"),
             Step::Dispatching(job) => job.status(),
@@ -256,6 +270,10 @@ impl Job {
             return Ok(None);
         }
         let transcript = pane.session.transcript();
+        if self.first && transcript.auth.is_some() {
+            self.unsent = true;
+            return Ok(Some(pane.target.pane_id.clone()));
+        }
         // Never apply a remembered default over an explicit source choice,
         // even while the destination still reports Starting.
         if self.carry.is_some() {
@@ -364,6 +382,30 @@ impl Job {
         window: &mut Window,
         cx: &mut Context<SheprdWindow>,
     ) {
+        if self.first {
+            let (result, destination) = match result {
+                Ok(destination) => (Ok(self.agent), Some(destination)),
+                Err(reason) => (Err(reason), None),
+            };
+            if !view.first_prompt_answered(result, window, cx) {
+                return;
+            }
+            let Some(destination) = destination else {
+                return;
+            };
+            if self.unsent {
+                view.chats.home.unsent = self.prompt.map(|prompt| (destination.clone(), prompt));
+            }
+            if let Some(workspace) = self.workspace
+                && let Some(tab) = view.core_chat_tab(&destination)
+                && view.select_worktree_host(&self.host, &self.target, cx)
+                && view.focus_kept_workspace(&workspace, cx)
+            {
+                view.show_browser_tab(tab, window, cx);
+                view.focus_chat_surface(&destination, cx);
+            }
+            return;
+        }
         let Some(source) = self.source else {
             self.answer.tell(match (self.created, result) {
                 (Some(created), Ok(_)) => Ok(created),
@@ -531,7 +573,7 @@ impl SheprdWindow {
         if !pane
             .place
             .as_ref()
-            .is_some_and(|place| place.worktree || place.host.is_some())
+            .is_some_and(|place| place.worktree || place.host.is_some() || place.folder.is_some())
         {
             return false;
         }
@@ -568,6 +610,27 @@ impl SheprdWindow {
                 .option(sheprd_chat_protocol::OptionCategory::Mode)
                 .map(|mode| mode.id.clone()),
         };
+        if let Some(folder) = pane.place.as_ref().and_then(|place| place.folder.clone()) {
+            let made = pane
+                .place
+                .as_ref()
+                .and_then(|place| place.made.as_ref())
+                .filter(|(at, _)| *at == folder.path)
+                .map(|(_, workspace)| workspace.clone());
+            let path = folder.path.clone();
+            let mut job = self.launch_in_folder(folder.path, made, agent, &carry, text, cx)?;
+            if let Some(place) = self
+                .chats
+                .pane_mut(key)
+                .and_then(|pane| pane.place.as_mut())
+            {
+                place.made = job.workspace.clone().map(|workspace| (path, workspace));
+            }
+            job.source = Some(source);
+            job.carry = Some(carry);
+            self.chats.home.jobs.push(job);
+            return Ok(());
+        }
         let id = self.home_workspace(pane).ok_or_else(unavailable)?;
         let project = self.home_project(pane).ok_or_else(unavailable)?;
         let place = pane.place.as_ref().ok_or_else(unavailable)?;
@@ -626,6 +689,64 @@ impl SheprdWindow {
         job.carry = Some(carry);
         self.chats.home.jobs.push(job);
         Ok(())
+    }
+
+    /// Starts `agent` in another project's folder on the selected computer,
+    /// in the workspace `made` for it before when that is still there.
+    pub(super) fn launch_in_folder(
+        &mut self,
+        folder: PathBuf,
+        made: Option<String>,
+        agent: Agent,
+        carry: &Settings,
+        prompt: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<Job, String> {
+        let endpoint = &self.endpoints[self.selected_endpoint];
+        let (host, target) = (endpoint.id.clone(), endpoint.connection.target.clone());
+        self.check_chat_host(&target, agent)?;
+        self.chats.home.task = Some(task(prompt));
+        let made = made.filter(|made| {
+            self.sessions(self.selected_endpoint)
+                .workspaces()
+                .any(|space| space.id == *made)
+        });
+        let started = match made {
+            Some(made) => self
+                .start_chat_in_existing_workspace_with_settings(
+                    &host,
+                    &target,
+                    &made,
+                    agent,
+                    Some(carry),
+                    false,
+                    cx,
+                )
+                .map(|started| started.map(|(_, endpoint)| (made, endpoint))),
+            None => self.new_kept_chat_workspace_with_settings(
+                &host,
+                &target,
+                agent,
+                None,
+                folder,
+                Some(carry),
+                false,
+                cx,
+            ),
+        };
+        self.chats.home.task = None;
+        let (workspace, endpoint) = started
+            .map_err(|error| error.to_string())?
+            .ok_or_else(unavailable)?;
+        let mut job = Job::new(
+            host,
+            target,
+            agent,
+            Some(prompt.to_owned()),
+            Step::Starting(endpoint),
+        );
+        job.workspace = Some(workspace);
+        Ok(job)
     }
 
     fn check_chat_host(&self, target: &ConnectTarget, agent: Agent) -> Result<(), String> {
@@ -734,6 +855,22 @@ impl SheprdWindow {
 }
 
 impl Job {
+    /// Hands `prompt` to the chat just started at `endpoint`.
+    pub(super) fn first(
+        host: String,
+        target: ConnectTarget,
+        agent: Agent,
+        prompt: String,
+        workspace: String,
+        endpoint: EndpointId,
+    ) -> Self {
+        Self {
+            first: true,
+            workspace: Some(workspace),
+            ..Self::new(host, target, agent, Some(prompt), Step::Starting(endpoint))
+        }
+    }
+
     fn new(
         host: String,
         target: ConnectTarget,
@@ -742,6 +879,7 @@ impl Job {
         step: Step,
     ) -> Self {
         Self {
+            first: false,
             source: None,
             creator: None,
             host,
@@ -751,6 +889,7 @@ impl Job {
             step,
             deadline: Instant::now() + LAUNCH_WAIT,
             mismatch: false,
+            unsent: false,
             created: None,
             workspace: None,
             answer: Default::default(),
@@ -762,6 +901,18 @@ impl Job {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 impl SheprdWindow {
+    /// The first screen's own start, in the chat `endpoint` names.
+    pub(in crate::chat) fn track_first_for_test(&mut self, endpoint: EndpointId, text: &str) {
+        self.chats.home.jobs.push(Job::first(
+            self.endpoints[self.selected_endpoint].id.clone(),
+            ConnectTarget::Local,
+            Agent::Claude,
+            text.to_owned(),
+            "made".into(),
+            endpoint,
+        ));
+    }
+
     /// Replace only Git and spawning in tests. Discovery, delivery and
     /// acknowledgements still use the two real chat connections.
     pub(in crate::chat) fn track_home_for_test(

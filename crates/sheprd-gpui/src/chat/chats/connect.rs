@@ -98,6 +98,10 @@ impl super::ChatPane {
         if let Command::Prompt {
             origin: Some(origin),
             ..
+        }
+        | Command::PromptOnce {
+            origin: Some(origin),
+            ..
         } = &mut command
         {
             origin.space.clone_from(&self.space);

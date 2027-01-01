@@ -18,6 +18,8 @@ impl Supervisor {
             // their own answer.
             plan_firewall: |_| Ok(Plan::Unchanged),
             apply_firewall: |_, _| Ok(()),
+            check_lan: |_, _| None,
+            dismiss_lan: |_| Ok(()),
             send,
             ..Self::default()
         });
@@ -39,6 +41,10 @@ impl Supervisor {
         cx.global_mut::<Self>().approval = approval;
     }
 
+    pub(crate) fn set_firewall_notice_for_tests(cx: &mut App, notice: Option<Notice>) {
+        cx.global_mut::<Self>().firewall_notice = notice;
+    }
+
     /// Takes a status and device list as a poll would have.
     pub(crate) fn set_health(cx: &mut App, health: Health, devices: Option<Vec<Device>>) {
         let supervisor = cx.global_mut::<Self>();
@@ -54,6 +60,7 @@ pub(super) fn status(connected: usize) -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),

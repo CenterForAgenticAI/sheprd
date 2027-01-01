@@ -19,7 +19,7 @@ use look::Look;
 use sheprd_chat_protocol::{Command as ChatCommand, CommandId};
 use sheprd_github::{
     ServerToken,
-    pr_actions::{Action, Actions},
+    pr_actions::{Action, Actions, Writes},
     pull_request::MergeMethod,
 };
 use sheprd_traces::day::{self, Change, Entry, Event, Place, Pull, Scroll, Settings, View};
@@ -175,15 +175,17 @@ pub(crate) fn app_event(kind: EventKind, subject: &str, detail: Option<&str>) {
 }
 
 /// Starts `action` on the pull request `actions` follows, for the person,
-/// recording it unless it was refused.
+/// recording it unless it was refused. Only merges and queue changes reserve
+/// anything in `writes`, so others may pass an empty one.
 pub(crate) fn start_pull_action(
     actions: &mut Actions,
     action: Action,
     allowed: &[MergeMethod],
     token: ServerToken,
+    writes: &mut Writes,
 ) -> sheprd_github::Result<()> {
     let name = look::pull_action(&action);
-    actions.start(action, allowed, token)?;
+    actions.start_with(action, allowed, token, writes)?;
     if let Some(target) = actions.target() {
         with(|recorder| {
             recorder.push(Event::PullAction {

@@ -87,6 +87,7 @@ fn history_recalls_prompts_from_every_client_and_the_queue() {
         with_files(3, "\u{1f4ce} only.png", 1),
     ];
     transcript.queued = vec![Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),
@@ -113,6 +114,7 @@ fn history_skips_what_the_person_did_not_send() {
         Automatic::PullRequests.header()
     );
     let queued = |guest, text: &str| Queued {
+        once: None,
         edit_token: None,
         guest,
         attachments: Vec::new(),
@@ -202,6 +204,7 @@ fn history_knows_a_sent_prompts_echo_after_the_transcript_trims() {
 #[test]
 fn history_knows_a_sent_prompt_that_waits_in_the_queue() {
     let waiting = |text: &str| Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),

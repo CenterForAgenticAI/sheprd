@@ -90,6 +90,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
+        ChatCommand::Fork { pane, entry } => ChatOp::Fork { pane, entry },
         ChatCommand::Resume {
             pane,
             cwd,
@@ -137,6 +138,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Watch(command) => return chat_watch(command),
         ChatCommand::Message { pane, text } => return chat_message(&pane, text),
+        ChatCommand::Once { once, text } => return chat_once(once, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -146,7 +148,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         } => Some(*agent),
         _ => None,
     };
-    match context.call(Request::Chat, op)? {
+    let response = match op {
+        ChatOp::Fork { .. } => context.call(Request::Chat, op).map_err(fork_error)?,
+        _ => context.call(Request::Chat, op)?,
+    };
+    match response {
         Response::Chat {
             reply: Reply::Inbox { pane_id, state },
         } => {
@@ -571,6 +577,27 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     )
 }
 
+fn chat_once(
+    once: sheprd_chat_protocol::Once,
+    text: crate::cli::control::BriefSource,
+) -> crate::Result<Output> {
+    let text = crate::control::brief::read(text)?;
+    let own = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    crate::chat::message::send_once(own.as_deref(), once.clone(), text)?;
+    let who = match (&once.model, once.agent) {
+        (Some(model), _) => model.as_str(),
+        (None, Some(agent)) => agent.display_name(),
+        (None, None) => "Another agent",
+    };
+    Output::data(
+        format!(
+            "{who} answers it once this turn ends, and the chat then goes back to you. \
+             End your turn: do not wait or poll"
+        ),
+        &serde_json::json!({ "queued": true, "once": once }),
+    )
+}
+
 /// What `chat watch` lists.
 pub(super) fn watching(watching: &pull_requests::Watching) -> crate::Result<Output> {
     let pull_requests::Watching { pulls, loads, disk } = watching;
@@ -724,3 +751,23 @@ pub(super) fn describe_pull_requests(pulls: &[sheprd_chat_protocol::PullRequest]
         .collect();
     lines.join("\n")
 }
+
+/// A pre-46 server rejects the unknown operation before dispatch. The
+/// typed fork request has no optional syntax to correct on the caller.
+fn fork_error(error: crate::Error) -> crate::Error {
+    use crate::control::{Error::Rejected, protocol::ErrorCode};
+    match error {
+        crate::Error::Control(Rejected {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }) => Rejected {
+            code: ErrorCode::Unsupported,
+            message: "Update Sheprd to fork a prompt (control protocol 46 or newer).".into(),
+        }
+        .into(),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests;

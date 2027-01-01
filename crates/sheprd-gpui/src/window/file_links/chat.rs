@@ -1,6 +1,7 @@
 //! Local chat links and file cards share a destination, including the
 //! thumbnail and the Open button. Terminal links keep their own policy.
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     browser::{self, LocalFile, Location},
@@ -167,7 +168,7 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let (link, destination) = found.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if this.chats.opening_file.as_ref() != Some(&link) {
                     return;
                 }

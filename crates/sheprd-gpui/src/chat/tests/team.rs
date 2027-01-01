@@ -19,6 +19,8 @@ use sheprd_chat_protocol::{
 use sheprd_client::{ConnectTarget, protocol::AgentStatus};
 use std::sync::Arc;
 
+mod rail;
+
 const PARENT: &str = "w1:p1";
 
 pub(super) fn target(id: &str) -> Target {
@@ -390,6 +392,7 @@ fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
         ended.entries.push(Entry {
             id: EntryId(2),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 1_000,
                 end: TurnEnd::Done,
                 ended_ms: Some(ago(7)),
@@ -465,8 +468,7 @@ fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext
         let quiet = view.chats.pane_mut("quiet").unwrap();
         quiet.connected_for_test(false);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
-        assert_eq!((member.standing, member.running), (Standing::Done, 0));
-        assert!(!member.known, "neither the chat nor the daemon says");
+        assert_eq!((member.standing, member.running), (Standing::Unknown, 0));
 
         transcript.status = Status::Working;
         hold(view, "quiet", transcript);
@@ -475,7 +477,7 @@ fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext
         let quiet = view.chats.pane_mut("quiet").unwrap();
         quiet.connected_for_test(false);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
-        assert_eq!((member.standing, member.known), (Standing::Working, false));
+        assert_eq!(member.standing, Standing::Unknown);
 
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         let mut agent = snapshot.agents[0].clone();
@@ -483,13 +485,12 @@ fn a_chat_without_a_connection_stands_as_the_daemon_says(cx: &mut TestAppContext
         agent.agent_status = AgentStatus::Unknown;
         snapshot.agents.push(agent);
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
-        assert_eq!((member.standing, member.known), (Standing::Working, false));
+        assert_eq!(member.standing, Standing::Unknown);
 
         let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         snapshot.agents.last_mut().unwrap().agent_status = AgentStatus::Done;
         let member = view.chat_member(view.chats.pane("quiet").unwrap(), cx);
         assert_eq!((member.standing, member.live), (Standing::Done, false));
-        assert!(member.known);
 
         // A detached blocked chat does not show a stale permission's buttons.
         let chat = view.chats.pane_mut("asks").unwrap();
@@ -521,6 +522,7 @@ fn the_board_gives_way_to_the_context_without_chats(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-board").is_none());
     assert!(cx.debug_bounds("chat-rail-tab-context").is_some());
+    assert!(cx.debug_bounds("chat-rail-customize").is_some());
 }
 
 /// A chat that edited code and tested it, then opened `url`.
@@ -598,6 +600,24 @@ fn only_the_pull_request_of_its_own_checkout_can_be_merged(cx: &mut TestAppConte
     });
     draw(cx);
     assert!(cx.debug_bounds("chat-team-merge-board-quiet").is_some());
+
+    // The host still knows the PR, but the detached chat's passing checks
+    // can no longer vouch for its contents.
+    view.update(cx, |view, cx| {
+        view.chats
+            .pane_mut("quiet")
+            .unwrap()
+            .connected_for_test(false);
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let mut agent = snapshot.agents[0].clone();
+        agent.pane_id = "quiet".into();
+        agent.agent_status = AgentStatus::Done;
+        snapshot.agents.push(agent);
+        assert_eq!(member(view, cx), (Standing::Done, true, true));
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-team-merge-board-quiet").is_none());
 }
 
 #[gpui::test]

@@ -26,7 +26,11 @@ impl<R: FnMut(Update)> Session<R> {
             self.replace_session(new);
         }
         self.context.forgot();
-        self.stop_note = false;
+        // One lent to forgets for itself, not for the chat's own agent.
+        if !self.lent() {
+            self.thread.reset_withdrawals();
+            self.sync_withdrawals();
+        }
         self.dismiss_failover();
         self.inbox = super::inbox::Local::default();
         self.emit(Change::Inbox {
@@ -55,6 +59,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// it, and the chat keeps and resumes it rather than the one it left.
     fn replace_session(&mut self, new: String) {
         self.acp_session = Some(wire::SessionId::new(new.as_str()));
+        if self.lent() {
+            return;
+        }
         self.open_history(&new, false);
         (self.report)(Update::Opened(new.clone()));
         self.keep_opened(&new);

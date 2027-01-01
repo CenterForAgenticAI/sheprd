@@ -423,7 +423,10 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout | Error::GitHub(sheprd_client::gh::Error::Timeout) => exit::TIMEOUT,
         Error::Rejected(
-            Rejection::Unsupported | Rejection::AgentMissing | Rejection::AgentFixed,
+            Rejection::Unsupported
+            | Rejection::AgentMissing
+            | Rejection::AgentFixed
+            | Rejection::OnceUnavailable,
         ) => exit::UNSUPPORTED,
         Error::Closed
         | Error::GitHub(_)

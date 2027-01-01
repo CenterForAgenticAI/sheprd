@@ -88,6 +88,7 @@ impl SheprdWindow {
                 action,
                 &[],
                 token,
+                &mut crate::pull_request::Writes::of(cx).borrow_mut(),
             )?)
         })();
         match result {

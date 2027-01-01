@@ -6,10 +6,10 @@
 
 use crate::{
     SheprdWindow,
-    github::{Server, ServerToken},
+    github::{Server, ServerToken, Tokens},
     i18n::{Localize, fl},
     pr_actions::{self, Action, Landing, Target},
-    pull_request::PullRequest,
+    pull_request::{PullRequest, Writes},
     window::Flash,
 };
 use gpui::{Context, Window};
@@ -183,7 +183,7 @@ impl RailMerge {
     fn begin(
         &mut self,
         target: Target,
-        url: &str,
+        writes: &mut pr_actions::Writes,
         action: Action,
         allowed: &[crate::pull_request::MergeMethod],
         token: ServerToken,
@@ -191,14 +191,11 @@ impl RailMerge {
         if self.actions.running().is_some() {
             return Err(pr_actions::Error::Busy.into());
         }
+        let url = target.url.clone();
         self.actions.track(Some(target));
-        self.url = Some(url.to_owned());
-        Ok(crate::day_journal::start_pull_action(
-            &mut self.actions,
-            action,
-            allowed,
-            token,
-        )?)
+        crate::day_journal::start_pull_action(&mut self.actions, action, allowed, token, writes)?;
+        self.url = Some(url);
+        Ok(())
     }
 
     /// Arms the `armed` button for `head` until [`CONFIRM_FOR`] from `now`.
@@ -277,14 +274,17 @@ impl SheprdWindow {
     /// and a check that failed since, on the same commit, would not stop
     /// GitHub, which only refuses a moved head.
     fn start_rail_merge(&mut self, url: &str, head: &str, use_cli: bool, cx: &mut Context<Self>) {
-        if self.rail_merge.checking.is_some() || self.rail_merge.actions.running().is_some() {
+        if self.rail_merge.checking.is_some()
+            || self.rail_merge.actions.running().is_some()
+            || Writes::of(cx).borrow().busy(url)
+        {
             self.show_flash(Flash::warning(pr_actions::Error::Busy.localize()), cx);
             return;
         }
         let account = crate::chat::rail_pulls::parts(url).and_then(|(owner, ..)| {
             let tokens = self.pr_tokens()?;
             let (token, login) = tokens.reader(&Server::GitHub, &owner)?;
-            Some((token.clone(), login.to_owned()))
+            Some((token.clone(), login.to_owned(), tokens))
         });
         self.rail_merge.checking = Some(url.to_owned());
         self.show_flash(
@@ -295,11 +295,13 @@ impl SheprdWindow {
         let cli_profile = self.rail_merge.cli_profile.take();
         let (url, head) = (url.to_owned(), head.to_owned());
         cx.spawn(async move |this, cx| {
+            let started = Instant::now();
             let asked = url.clone();
             let read = cx
                 .background_executor()
                 .spawn(async move {
-                    let (mut token, login) = account.ok_or(sheprd_github::Error::Authentication)?;
+                    let (mut token, login, requested) =
+                        account.ok_or(sheprd_github::Error::Authentication)?;
                     if use_cli {
                         #[cfg(not(test))]
                         let profile = sheprd_github::cli::profile()?;
@@ -311,12 +313,12 @@ impl SheprdWindow {
                     }
                     let pr = crate::chat::rail_pulls::read(&asked, &token)?
                         .ok_or(pr_actions::Error::MergeChanged)?;
-                    Ok((pr, token, login))
+                    Ok((pr, token, requested))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.rail_merge.checking = None;
-                this.merge_checked(&url, &head, use_cli, read, cx);
+                this.merge_checked(&url, &head, use_cli, started, read, cx);
                 cx.notify();
             });
         })
@@ -330,32 +332,35 @@ impl SheprdWindow {
         url: &str,
         head: &str,
         use_cli: bool,
-        read: crate::Result<(PullRequest, ServerToken, String)>,
+        started: Instant,
+        read: crate::Result<(PullRequest, ServerToken, Tokens)>,
         cx: &mut Context<Self>,
     ) {
         let result = (|| -> crate::Result<()> {
-            let (pr, token, login) = read?;
+            let (pr, token, requested) = read?;
+            if !pr.url.eq_ignore_ascii_case(url) || !self.rail_account_current(&requested) {
+                return Err(sheprd_github::Error::Authentication.into());
+            }
             if use_cli && !self.rail_merge.offers_cli(&pr) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
-            self.finish_rail_read(
-                crate::chat::rail_pulls::Key::new(url, &login),
-                Some(pr.clone()),
-            );
-            if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
+            // This read did not claim the regular poller's in-flight slot.
+            let current = self
+                .menu
+                .pr_cache
+                .record_read(pr.clone(), started, Instant::now());
+            if !(current && ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
                 return Err(pr_actions::Error::MergeChanged.into());
             }
             let action = merge_action(&pr).ok_or(pr_actions::Error::MergeMethod)?;
             let target = Target::try_from(&pr)?;
-            // A device or account change while checking must not redirect a write.
-            let tokens = self
-                .pr_tokens()
-                .ok_or(sheprd_github::Error::Authentication)?;
-            if tokens.login_for(&target.server, &target.owner) != Some(login.as_str()) {
-                return Err(sheprd_github::Error::Authentication.into());
-            }
-            self.rail_merge
-                .begin(target, &pr.url, action, &pr.merge_methods, token)
+            self.rail_merge.begin(
+                target,
+                &mut Writes::of(cx).borrow_mut(),
+                action,
+                &pr.merge_methods,
+                token,
+            )
         })();
         match result {
             Ok(()) => self.show_flash(

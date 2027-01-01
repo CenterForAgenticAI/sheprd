@@ -1,6 +1,6 @@
 # sheprd.org
 
-The page Netlify publishes at <https://sheprd.org>. It is plain HTML, CSS and
+The page Cloudflare serves at <https://sheprd.org>. It is plain HTML, CSS and
 JavaScript; the docs are generated from Markdown in GitHub Actions. The root
 `site/` is separate and stays with herdrui.dev.
 
@@ -29,7 +29,22 @@ netlify deploy --prod --dir=website/site --no-build
 
 This skips Netlify's build pipeline; production uploads are serialized.
 
-To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
+The Netlify copy is a spare: no domain points at it, and its step may fail. The
+same job then uploads the folder to the Cloudflare Worker `sheprd-org`
+([`wrangler.jsonc`](wrangler.jsonc)), which holds only static files and serves
+`sheprd.org`. It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+secrets of the same environment, and fails without them.
+
+These live in the Cloudflare zone, not in this repository:
+
+- a redirect rule from `www.sheprd.org` to `sheprd.org`, and Always Use HTTPS;
+- the relay and push servers' records, which must stay DNS only;
+- Browser Integrity Check, off: it refuses Python's `urllib`, which the tools use
+  to read the live site;
+- records that say the domain neither receives nor sends email.
+
+To deploy the Netlify spare by hand (not the live site; rerun the workflow for
+that), run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, resolves `/download/*` redirects into
 `site/_redirects` via `website/tools/download_redirects.py` (the desktop

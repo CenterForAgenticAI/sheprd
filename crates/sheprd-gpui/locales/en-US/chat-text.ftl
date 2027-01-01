@@ -21,3 +21,5 @@ chat-text-turn-time = { $turn } · { $time }
 # $input, $output, and $thought are counts such as "3.2k".
 chat-text-turn-tokens = { $turn } · { $input } in · { $output } out
 chat-text-turn-tokens-thinking = { $turn } · { $input } in · { $output } out · { $thought } thinking
+# $model answered, such as "Sonnet 5.6".
+chat-text-turn-model = { $model } · { $turn }

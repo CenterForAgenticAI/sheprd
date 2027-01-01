@@ -15,10 +15,13 @@ const GRACE: Duration = Duration::from_secs(1);
 const RECHECK: Duration = Duration::from_millis(50);
 static ARRIVAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+pub(crate) mod chat;
 mod context;
+pub(crate) mod desktop;
 mod history;
 #[cfg(test)]
 mod policy_tests;
+pub(crate) mod pr_ready;
 
 pub(crate) use history::{Alert, History, LIMIT as HISTORY_LIMIT};
 

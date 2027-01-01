@@ -94,7 +94,7 @@ fn file_locks_comment_text_and_refused_actions_stay_out() {
     let mut comment = || {
         let token = ServerToken::github(std::sync::Arc::new("fixture-token".into()));
         let action = Action::Comment("private words".into());
-        start_pull_action(&mut actions, action, &[], token)
+        start_pull_action(&mut actions, action, &[], token, &mut Writes::default())
     };
     comment().unwrap();
     // One runs already, so this one is refused and was never asked for.

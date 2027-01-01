@@ -13,7 +13,7 @@ use crate::{
             QueueInfo, QueueOp, Reply, StackInfo,
         },
     },
-    menu::{PrChange, snapshot_workspace_input},
+    menu::{DraftRequest, Page, PrChange, snapshot_workspace_input},
     pr_actions::{Comment, Target},
     pull_request::{MergeState, PullRequest, ReviewDecision, State, Verdict},
 };
@@ -230,7 +230,7 @@ pub(super) fn create(
             "A menu, dialog, or Git operation is open in the window; close it or wait first",
         );
     }
-    super::super::work::bring_forward(window, cx);
+    crate::control::server::work::bring_forward(window, cx);
     Response::Done {
         message: format!(
             "Opened Create pull request for {} in Sheprd; the user confirms with a click. Nothing has been pushed or created",
@@ -438,6 +438,122 @@ pub(super) fn open(
     })
 }
 
+/// An explicit URL is authoritative. Never fall back to the branch if the
+/// mentioned pull request has not been read yet.
+pub(super) fn draft(
+    view: &mut SheprdWindow,
+    caller: &Caller,
+    url: Option<&str>,
+    draft: bool,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    let target = match resolve_draft(view, caller, url, draft) {
+        Ok(target) => target,
+        Err(response) => return response,
+    };
+    let tokens = view.pr_tokens();
+    let Some((token, account)) = tokens
+        .as_ref()
+        .and_then(|tokens| tokens.reader(&target.server, &target.owner))
+    else {
+        return Response::error(
+            ErrorCode::InvalidRequest,
+            "Sign in to GitHub for this repository first",
+        );
+    };
+    if view.menu.page.is_some() || window.has_active_prompt() || !view.open_menu(window, cx) {
+        return Response::error(ErrorCode::WindowBusy, "Close the open dialog first");
+    }
+    let action = if draft {
+        "Convert to draft"
+    } else {
+        "Mark ready for review"
+    };
+    let message = format!(
+        "Opened {action} for {} in Sheprd. Confirm there to change it.",
+        target.url
+    );
+    view.menu.pr_draft = Some(DraftRequest {
+        target,
+        draft,
+        caller: caller.clone(),
+        by_url: url.is_some(),
+        account: account.to_owned(),
+        token: std::sync::Arc::downgrade(&token.token),
+    });
+    view.menu.page = Some(Page::PrDraft);
+    view.menu.opened_without_user_gesture = true;
+    crate::control::server::work::bring_forward(window, cx);
+    Response::Done { message }
+}
+
+fn resolve_draft(
+    view: &SheprdWindow,
+    caller: &Caller,
+    url: Option<&str>,
+    draft: bool,
+) -> Result<Target, Response> {
+    if let Some(url) = url {
+        if !Place::of(view, caller)?.selected(view) {
+            return Err(Response::error(
+                ErrorCode::InvalidRequest,
+                "Select the caller's host first",
+            ));
+        }
+        let pull = sheprd_chat_protocol::PullRequest::parse(url).ok_or_else(|| {
+            Response::error(ErrorCode::InvalidUrl, "Expected a GitHub pull request URL")
+        })?;
+        let pr = view.rail_pull_request(&pull.url).ok_or_else(|| {
+            Response::error(
+                ErrorCode::NotFound,
+                "Sheprd has not read that pull request yet",
+            )
+        })?;
+        draft_target(&pr, draft)
+    } else {
+        match lookup(view, caller)? {
+            (_, Lookup::Found(pr)) => draft_target(&pr, draft),
+            (_, Lookup::Missing(note)) => Err(missing(note)),
+        }
+    }
+}
+
+fn draft_target(pr: &PullRequest, draft: bool) -> Result<Target, Response> {
+    let target = Target::try_from(pr).map_err(|_| {
+        Response::error(
+            ErrorCode::InvalidRequest,
+            "An open pull request with full GitHub details is required",
+        )
+    })?;
+    if pr.is_draft == draft {
+        let state = if draft { "a draft" } else { "ready for review" };
+        return Err(Response::error(
+            ErrorCode::InvalidRequest,
+            format!("#{} is already {state}", pr.number),
+        ));
+    }
+    Ok(target)
+}
+
+impl DraftRequest {
+    pub(crate) fn current(&self, view: &SheprdWindow) -> bool {
+        let url = self.by_url.then_some(self.target.url.as_str());
+        let Ok(target) = resolve_draft(view, &self.caller, url, self.draft) else {
+            return false;
+        };
+        target == self.target
+            && view.pr_tokens().is_some_and(|tokens| {
+                tokens
+                    .reader(&target.server, &target.owner)
+                    .is_some_and(|(token, account)| {
+                        account == self.account
+                            && self.token.ptr_eq(&std::sync::Arc::downgrade(&token.token))
+                    })
+            })
+    }
+}
+
 /// `pr merge` and `pr queue`: opens the Git popup's confirmation for the
 /// caller's pull request, which must be the focused workspace's, as the
 /// popup follows. Nothing is merged or queued until the user confirms.
@@ -479,7 +595,7 @@ pub(super) fn ask(
             "A menu or dialog is open in the window; close it first",
         );
     }
-    super::super::work::bring_forward(window, cx);
+    crate::control::server::work::bring_forward(window, cx);
     let what = match change {
         PrChange::Merge => "merge dialog",
         PrChange::Queue(QueueOp::Add) => "merge queue confirmation",

@@ -60,6 +60,7 @@ fn transcript_with_answer(text: &str) -> Transcript {
 
 fn turn(end: TurnEnd) -> Change {
     push(EntryKind::Turn(TurnSummary {
+        model: None,
         patch: None,
         ended_ms: None,
         duration_ms: 12_000,

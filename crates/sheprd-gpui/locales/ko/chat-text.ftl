@@ -17,3 +17,4 @@ chat-text-turn-time = { $turn } · { $time }
 # $input, $output, $thought는 "3.2k" 같은 토큰 수입니다.
 chat-text-turn-tokens = { $turn } · 입력 { $input } · 출력 { $output }
 chat-text-turn-tokens-thinking = { $turn } · 입력 { $input } · 출력 { $output } · 생각 { $thought }
+chat-text-turn-model = { $model } · { $turn }

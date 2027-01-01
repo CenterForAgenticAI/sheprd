@@ -53,6 +53,9 @@ impl SettingsWindow {
             "sidebar-change-counts" => {
                 c.sidebar_style.change_counts != d.sidebar_style.change_counts
             }
+            "sidebar-fold-older-worktrees" => {
+                c.sidebar_style.fold_older_worktrees != d.sidebar_style.fold_older_worktrees
+            }
             "sidebar-show-agents" => c.show_agents != d.show_agents,
             "sidebar-agents-placement" => c.agents_placement != d.agents_placement,
             "sidebar-agent-tab-names" => c.sidebar_style.show_agent_tab_names,

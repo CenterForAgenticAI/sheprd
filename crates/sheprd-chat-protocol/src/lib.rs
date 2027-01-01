@@ -38,6 +38,7 @@ pub mod mux;
 pub mod naming;
 pub mod next_step;
 pub mod nudge;
+mod once;
 mod origin;
 pub mod outline;
 pub mod picks;
@@ -95,6 +96,7 @@ pub use media::{
 };
 pub use model::*;
 pub use move_news::MoveNews;
+pub use once::{MAX_ONCE_MODEL, Once, OnceContext, OnceMark};
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
 pub use pull_author::PullAuthor;

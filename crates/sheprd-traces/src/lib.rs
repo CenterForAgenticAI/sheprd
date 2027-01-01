@@ -1,5 +1,5 @@
 //! Traces: an index of the agent sessions a host keeps (Claude Code, Codex,
-//! Pi, omp), so Sheprd can list, chart, and search them across machines.
+//! Pi, omp, OpenCode, Antigravity), so Sheprd can list, chart, and search them across machines.
 //!
 //! The index is one private SQLite file in the state directory
 //! (`location`). [`index`] scans the agents' native session files (`scan`),

@@ -145,7 +145,11 @@ extension Fleet {
         /// Changes even when a reconnect reaches the same address.
         var connectionID: UUID?
         var lastKnownStatus: LinkStatus?
-        var home: Home?
+        /// Distinguishes replacements and in-place edits without comparing every chat.
+        private(set) var homeRevision = UUID()
+        var home: Home? {
+            didSet { homeRevision = UUID() }
+        }
         /// `home` came from the cache and the link has not refreshed it.
         var stale = true
         /// When the computer last sent `home`.

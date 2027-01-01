@@ -61,6 +61,7 @@ fn mock(end: TurnEnd, foreign: bool) -> Result<String> {
             entry: Entry {
                 id: EntryId(4),
                 kind: EntryKind::Turn(TurnSummary {
+                    model: None,
                     end,
                     ended_ms: None,
                     duration_ms: 10,
