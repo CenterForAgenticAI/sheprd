@@ -93,6 +93,10 @@ final class AppModel {
     #if APP_INSTALL
     let installVerification = InstallVerification()
     #endif
+    private let readPairings: () throws -> [Computer]
+    private let writePairings: ([Computer]) throws -> Void
+    private(set) var pairingsLoaded = false
+    private var pairingError: String?
     private(set) var computers: [Computer] = [] {
         didSet {
             tokens.computers = computers
@@ -329,7 +333,7 @@ final class AppModel {
     func voiceCatalog() -> VoiceCatalog {
         VoiceCatalog(
             computers: fleet.machines.map { machine in
-                let online = if case .online = machine.status { machine.home?.connected != false } else { false }
+                let online = if case .online = machine.status { !machine.homeState.failed && machine.home?.connected != false } else { false }
                 return VoiceCatalog.Computer(
                     id: machine.id,
                     name: displayName(machine.computer),
@@ -394,7 +398,12 @@ final class AppModel {
     @ObservationIgnored private var network = NetworkMove()
     private(set) var networkUnavailable = false
 
-    init() {
+    init(
+        readPairings: @escaping () throws -> [Computer] = ComputerStore.load,
+        writePairings: @escaping ([Computer]) throws -> Void = ComputerStore.save
+    ) {
+        self.readPairings = readPairings
+        self.writePairings = writePairings
         let sessions = Sessions()
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
@@ -405,31 +414,7 @@ final class AppModel {
         agents = AgentControl()
         hostLinks = HostLinks(sessions: sessions)
         fleetMembership = FleetMembership(sessions: sessions)
-        var loaded = false
-        do {
-            computers = try ComputerStore.load()
-            loaded = true
-        } catch {
-            log.error("Could not read the paired computers: \(error.localizedDescription, privacy: .public)")
-            message = error.localizedDescription
-        }
-        // Property observers do not run during `init`.
-        tokens.computers = computers
         fleet.agentsAllowed = { [agents] in agents.allows($0) }
-        fleet.sync(computers)
-        // Every relay a paired computer named is kept, so it is there to
-        // pick from, and to dial, when that computer cannot be asked.
-        var relays = savedRelays
-        let named = computers.compactMap(\.relay).flatMap(\.relays)
-        // Which old relays were typed is decided only against the paired
-        // computers: read wrong, every relay would look typed.
-        if loaded {
-            relays.settle(named: Set(named))
-            relays.keepRemoved(named: Set(named))
-        }
-        relays.learn(named)
-        keep(relays)
-        // Unchanged, the property's observer did not run.
         fleet.savedRelays = savedRelays.dialing
         presence.onAddresses = { [weak self] fingerprint, origins in self?.update(fingerprint, origins: origins) }
         fleet.onRelay = { [weak self] device, record in self?.setRelay(device, record) }
@@ -438,7 +423,6 @@ final class AppModel {
             guard let self else { return }
             Task { await self.tokens.sync() }
         }
-        presence.computers = computers
         hostLinks.computers = { [weak self] in self?.computers ?? [] }
         hostLinks.onPaired = { [weak self] in self?.add($0) }
         fleetMembership.computers = { [weak self] in self?.computers ?? [] }
@@ -471,24 +455,8 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [weak self, spotlight] in
-            let summary = WidgetSummary.load()
-            spotlight.update(summary)
-            WatchLink.shared.publish(summary)
-            if let self {
-                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
-                for machine in self.fleet.machines {
-                    if let home = machine.home {
-                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
-                            ShareOptionsCache.CachedWorkspace.init(workspace:)
-                        )
-                    }
-                }
-                ShareOptionsCache.recordWorkspaces(snapshots)
-            }
-        }
-        // At launch too: Spotlight may hold chats from before the lock.
-        spotlight.update(WidgetSummary.load())
+        fleet.onSummary = { [spotlight] summary in spotlight.update(summary) }
+        loadPairingsIfNeeded()
         WatchLink.shared.start()
         paths.pathUpdateHandler = { [weak self] path in
             let unavailable = path.status == .unsatisfied
@@ -502,6 +470,38 @@ final class AppModel {
             }
         }
         paths.start(queue: .main)
+    }
+
+    /// A locked Keychain is different from a successful read of zero
+    /// pairings. Never sync an empty fleet or save over an unread list.
+    @discardableResult
+    func loadPairingsIfNeeded() -> Bool {
+        guard !pairingsLoaded else { return true }
+        do {
+            let saved = try readPairings()
+            var relays = savedRelays
+            let named = saved.compactMap(\.relay).flatMap(\.relays)
+            relays.settle(named: Set(named))
+            relays.keepRemoved(named: Set(named))
+            relays.learn(named)
+            keep(relays)
+            if message == pairingError { message = nil }
+            pairingError = nil
+            pairingsLoaded = true
+            // Assignment here runs the observer even on the initial load.
+            computers = saved
+            return true
+        } catch {
+            log.error("Could not read the paired computers: \(error.localizedDescription, privacy: .public)")
+            pairingError = error.localizedDescription
+            message = pairingError
+            return false
+        }
+    }
+
+    func retryPairings() {
+        guard !pairingsLoaded, loadPairingsIfNeeded(), !computers.isEmpty else { return }
+        Task { await AppDelegate.enableAlerts() }
     }
 
     /// The computers the lists show: the paired ones, or the demo's while
@@ -521,19 +521,26 @@ final class AppModel {
 
     func endDemo() {
         fleet.endDemo()
-        fleet.sync(computers)
+        if pairingsLoaded { fleet.sync(computers) }
     }
 
-    /// Keeps `computer`; whether it was saved.
-    @discardableResult
-    func add(_ computer: Computer) -> Bool {
+    /// Keep this update separate from registration, which requires alert
+    /// permission and contacting the newly paired computer.
+    func storePairing(_ computer: Computer) -> Bool {
+        guard loadPairingsIfNeeded() else { return false }
         var computer = computer
         computer.carryTags(from: computers)
         // A computer is its CA: pairing the same CA (or the same device id)
         // again replaces the old record. Names are display only.
         computers.removeAll { $0.fingerprint == computer.fingerprint || $0.device == computer.device }
         computers.append(computer)
-        let saved = save()
+        return save()
+    }
+
+    @discardableResult
+    func add(_ computer: Computer) -> Bool {
+        let saved = storePairing(computer)
+        guard pairingsLoaded else { return false }
         learnRelays(of: computer.relay)
         Task { await AppDelegate.enableAlerts() }
         Task { await tokens.sync(only: computer.fingerprint) }
@@ -688,6 +695,7 @@ final class AppModel {
     }
 
     func forget(_ computer: Computer) {
+        guard pairingsLoaded else { return }
         privateRelays.forget(computer)
         creations.removeAll { $0.device == computer.device && $0.issue != nil }
         draftContext = draftContext.filter { $0.key.device != computer.device }
@@ -709,8 +717,9 @@ final class AppModel {
     /// Saves the paired computers; whether that landed.
     @discardableResult
     private func save() -> Bool {
+        guard pairingsLoaded else { return false }
         do {
-            try ComputerStore.save(computers)
+            try writePairings(computers)
             return true
         } catch {
             log.error("Could not save the paired computers: \(error.localizedDescription, privacy: .public)")

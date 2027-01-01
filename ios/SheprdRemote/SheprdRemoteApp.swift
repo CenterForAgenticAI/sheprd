@@ -33,7 +33,9 @@ struct SheprdRemoteApp: App {
                 .onChange(of: model.fleet.signals.waiting, initial: true) { _, _ in
                     // While the app is in front, the badge follows the live
                     // counts; pushes set it otherwise, from the same counts.
-                    if phase == .active { UNUserNotificationCenter.current().setBadgeCount(model.fleet.recordBadge()) }
+                    if phase == .active, model.pairingsLoaded {
+                        UNUserNotificationCenter.current().setBadgeCount(model.fleet.recordBadge())
+                    }
                 }
                 .onChange(of: model.fleet.signals.recapItems) { _, _ in
                     if phase == .active { model.morning.collect(model.fleet) }
@@ -43,6 +45,7 @@ struct SheprdRemoteApp: App {
                     case .active:
                         model.tokens.refreshSharedTokens()
                         model.morning.state.resume(at: .now)
+                        model.retryPairings()
                         model.fleet.activate()
                         model.morning.collect(model.fleet)
                         model.nearby.start()

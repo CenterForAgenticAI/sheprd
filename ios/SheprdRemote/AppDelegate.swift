@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     }
 
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        model.retryPairings()
         model.fleet.restoreMissingHomes()
     }
 

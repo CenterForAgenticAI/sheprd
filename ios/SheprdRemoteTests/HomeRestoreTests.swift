@@ -10,13 +10,14 @@ final class HomeRestoreTests: XCTestCase {
 
     func testForegroundRestoresProtectedHomeWithoutAConnection() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let previous = WidgetSummary.load()
-        defer {
-            try? FileManager.default.removeItem(at: root)
-            previous.save()
-        }
+        defer { try? FileManager.default.removeItem(at: root) }
         let cache = Cache(folder: root)
-        let fleet = Fleet(sessions: Sessions(), cache: cache)
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let fleet = Fleet(sessions: Sessions(), cache: cache) { cache, unchecked, missing in
+            for await _ in gate { break }
+            return await FleetCache.details(cache, unchecked, missing)
+        }
         // Demo device ids never open a socket. Start with the pairing
         // readable and no accessible snapshot, as on a locked launch.
         fleet.sync([computer])
@@ -29,13 +30,14 @@ final class HomeRestoreTests: XCTestCase {
         // Reading the draft waits for both queued saves.
         XCTAssertNotNil(cache.draft(computer.device, pane: "c2"))
         XCTAssertEqual(Fleet.Machine.cached(computer, in: cache).home, home)
-        var published = 0
-        fleet.onSummary = { published += 1 }
         fleet.activate()
-        let deadline = ContinuousClock.now + .seconds(3)
-        while published == 0, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        let restore = try XCTUnwrap(fleet.restoringHomes)
+        await restore.value
+        // A slow transcript or draft scan must not delay the restored list.
+        let details = try XCTUnwrap(fleet.preparingChats)
+        XCTAssertEqual(fleet.chatItems.first { $0.chat.pane == "c2" }?.drafted, false)
+        release.finish()
+        await details.value
 
         let machine = try XCTUnwrap(fleet.machines.first)
         XCTAssertEqual(machine.home, home)
@@ -44,9 +46,8 @@ final class HomeRestoreTests: XCTestCase {
         XCTAssertFalse(machine.watching)
         XCTAssertEqual(fleet.signals.waiting, home.waiting)
         XCTAssertEqual(fleet.chatItems.first { $0.chat.pane == "c2" }?.drafted, true)
-        XCTAssertNil(HomeSummary.emptyState(for: fleet.machines))
+        XCTAssertFalse(fleet.chatItems.isEmpty)
         XCTAssertNil(fleet.restoreMissingHomes())
-        XCTAssertEqual(published, 1)
     }
 
     func testUnlockPreservesLinkStatusLearnedWhileReading() throws {
@@ -89,8 +90,7 @@ final class HomeRestoreTests: XCTestCase {
         var machine = Fleet.Machine(computer: computer, status: .online(origin: "demo"), home: home)
         XCTAssertNil(HomeSummary.emptyState(for: []))
         XCTAssertEqual(HomeSummary.emptyState(for: [machine]), .loading)
-        machine.stale = false
-        machine.watching = true
+        machine.homeState = .current
         XCTAssertEqual(HomeSummary.emptyState(for: [machine]), .noChats)
 
         var other = Fleet.Machine(computer: DemoData.laptop)
@@ -100,6 +100,7 @@ final class HomeRestoreTests: XCTestCase {
         other.status = .revoked
         XCTAssertNil(HomeSummary.emptyState(for: [machine, other]))
         machine.home?.connected = false
+        machine.homeState = .unreachable
         XCTAssertEqual(HomeSummary.emptyState(for: [machine]), .unavailable)
     }
 
@@ -117,7 +118,7 @@ final class HomeRestoreTests: XCTestCase {
         model.fleet.updateDemo { machines in
             machines[0].home?.workspaces = []
             machines[1].home = nil
-            machines[1].watching = false
+            machines[1].homeState = .waiting
             machines[1].status = .offline(reason: "Unreachable")
         }
 
@@ -146,6 +147,59 @@ final class HomeRestoreTests: XCTestCase {
         XCTAssertEqual(summary.emptyState, .noChats)
     }
 
+    func testFilteredHomeChoosesOneOverlayAfterBuildingRowsAndUnpairedCards() {
+        let model = AppModel(readPairings: { [] })
+        model.fleet.startDemo()
+        let filter = model.tagFilter
+        let scope = model.agentScopeStore
+        let saved = (filter.device, filter.tag, scope.onlineOnly, scope.scope, scope.label)
+        defer { (filter.device, filter.tag, scope.onlineOnly, scope.scope, scope.label) = saved }
+        filter.tag = nil
+        filter.device = computer.device
+        scope.onlineOnly = false
+        scope.scope = nil
+        scope.label = nil
+        let summary = HomeSummary()
+        let controller = HomeListController(model: model, window: nil)
+        controller.loadViewIfNeeded()
+        func show(unreadOnly: Bool = false) {
+            let feed = HomeListFeed(sort: .recent, summary: summary, unreadOnly: unreadOnly) {
+                HomeTab.sections(model, sort: .recent, unreadOnly: unreadOnly)
+            }
+            controller.show(feed, titleLines: 1, detailLines: 2)
+            controller.refresh()
+        }
+        model.fleet.updateDemo {
+            $0[0].home?.workspaces[0].chats[1].unread = false
+            $0[0].home?.workspaces[1].chats = []
+        }
+        show()
+        XCTAssertNil(summary.emptyState)
+        XCTAssertFalse(summary.sectionKeys.isEmpty)
+        show(unreadOnly: true)
+        XCTAssertEqual(summary.emptyState, .noUnread)
+        scope.scope = .workspace(device: computer.device, id: "w4")
+        show()
+        XCTAssertEqual(summary.emptyState, .noScopeMatches)
+        scope.scope = nil
+        scope.onlineOnly = true
+        model.fleet.updateDemo { $0[0].status = .connecting }
+        show()
+        XCTAssertEqual(summary.emptyState, .loading)
+        model.fleet.updateDemo { $0[0].status = .offline(reason: "Away") }
+        show()
+        XCTAssertEqual(summary.emptyState, .onlineOnly)
+        scope.onlineOnly = false
+        scope.label = "Missing"
+        model.fleet.updateDemo { $0[0].status = .online(origin: DemoData.origin) }
+        show()
+        XCTAssertEqual(summary.emptyState, .label("Missing"))
+        model.fleet.updateDemo { $0[0].status = .revoked }
+        show()
+        XCTAssertEqual(controller.state.unpaired.map(\.device), [computer.device])
+        XCTAssertNil(summary.emptyState)
+    }
+
     func testWorkspacesShowsHerdrFailureOnlyAfterALiveReport() throws {
         var home = try XCTUnwrap(DemoData.home(of: computer.device))
         home.workspaces = []
@@ -155,12 +209,12 @@ final class HomeRestoreTests: XCTestCase {
             WorkspacesListState.emptyMachineRow(for: machine, displayName: computer.name)
         }
         XCTAssertEqual(row().title, "Connecting…")
-        machine.stale = false
-        machine.watching = true
+        machine.homeState = .unreachable
         XCTAssertEqual(row().title, "Workspaces unavailable")
         XCTAssertEqual(row().action, .openDetails(device: computer.device))
         XCTAssertTrue(row().accessibilityLabel.contains("Herdr"))
         machine.home?.connected = true
+        machine.homeState = .current
         XCTAssertEqual(row().action, .newWorkspace(device: computer.device))
     }
 
@@ -176,7 +230,7 @@ final class HomeRestoreTests: XCTestCase {
         var home = try XCTUnwrap(DemoData.home(of: computer.device))
         home.workspaces = []
         machine.home = home
-        machine.watching = true
+        machine.homeState = .current
         XCTAssertEqual(row().action, .newWorkspace(device: computer.device))
     }
 
@@ -190,7 +244,24 @@ final class HomeRestoreTests: XCTestCase {
         )
         workspace.terminals = [terminal]
         home.workspaces = [workspace]
-        let cached = Fleet.Machine(computer: computer, home: home)
-        XCTAssertNil(HomeSummary.emptyState(for: [Fleet.Machine(computer: DemoData.laptop), cached]))
+        let model = AppModel(readPairings: { [] })
+        model.fleet.startDemo()
+        model.fleet.updateDemo {
+            $0[0].home = home
+            $0[1] = Fleet.Machine(computer: DemoData.laptop)
+        }
+        let filter = model.tagFilter
+        let scope = model.agentScopeStore
+        let saved = (filter.device, filter.tag, scope.onlineOnly, scope.scope)
+        defer { (filter.device, filter.tag, scope.onlineOnly, scope.scope) = saved }
+        filter.device = nil
+        filter.tag = nil
+        scope.onlineOnly = false
+        scope.scope = nil
+        let (sections, _) = HomeTab.sections(model, sort: .recent, unreadOnly: false)
+        XCTAssertFalse(sections.isEmpty)
+        XCTAssertNil(HomeSummary.presentation(
+            model: model, visible: model.fleet.machines, hasRows: !sections.isEmpty, unreadOnly: false
+        ))
     }
 }

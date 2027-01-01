@@ -10,6 +10,7 @@ struct HomeListFeed {
     var sort: AgentSort
     /// Where the list says what it shows, for the toolbar.
     var summary: HomeSummary?
+    var unreadOnly = false
     /// The sections, with the unread agents' panes among them.
     var read: @MainActor () -> ([AgentSort.Section<HomeRow>], [PaneKey])
 }
@@ -295,7 +296,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             hasMachines = !model.fleet.machines.isEmpty
             let shown = model.agentListDevices
             let machines = model.fleet.machines.filter { shown.contains($0.id) }
-            if sections.isEmpty { emptyState = HomeSummary.emptyState(for: machines) }
+            emptyState = HomeSummary.presentation(
+                model: model, visible: machines, hasRows: !sections.isEmpty, unreadOnly: feed.unreadOnly
+            )
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
                 unpaired: machines.filter { $0.status == .revoked }.map(\.computer),

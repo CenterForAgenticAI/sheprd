@@ -52,6 +52,9 @@ public struct DraftMarks<Key: Hashable & Sendable>: Equatable, Sendable {
         return true
     }
 
+    /// Skip disk reads for panes a composer or an earlier scan has covered.
+    public func needsDiscovery(_ key: Key) -> Bool { !known.contains(key) }
+
     /// Asks `saved` about the `keys` not known yet.
     public mutating func discover(_ keys: some Sequence<Key>, saved: (Key) -> Bool) {
         for key in keys where known.insert(key).inserted {

@@ -139,7 +139,15 @@ struct TerminalItem: Identifiable, Hashable {
 }
 
 extension Fleet {
-    struct Machine: Identifiable {
+    /// State of the subscription on this connection. A failure does not
+    /// invalidate the last usable list of workspaces.
+    enum HomeState: Sendable {
+        case waiting, current, unreachable, refused
+
+        var failed: Bool { self == .unreachable || self == .refused }
+    }
+
+    struct Machine: Identifiable, Sendable {
         /// A device id may be reused after a computer is forgotten and paired again.
         let pairingID = UUID()
         var computer: Computer
@@ -148,8 +156,8 @@ extension Fleet {
         var connectionID: UUID?
         var lastKnownStatus: LinkStatus?
         var home: Home?
-        /// `home` came from the cache and the link has not refreshed it.
-        var stale = true
+        var homeState: HomeState = .waiting
+        var stale: Bool { homeState != .current }
         /// When the computer last sent `home`.
         var updated: Date?
         /// When `updated` was last persisted to `last-seen.json`.
@@ -159,7 +167,7 @@ extension Fleet {
         var answers = AnswerTimes()
         /// `home` came over the link now up, so the next one shows what
         /// changed in between as it happened.
-        var watching = false
+        var watching: Bool { homeState == .current }
         var id: String { computer.device }
         var presentedStatus: LinkStatus { status.presented(lastKnown: lastKnownStatus) }
         /// A connected socket alone cannot confirm an empty workspace or chat list.
@@ -170,17 +178,22 @@ extension Fleet {
             return Self(
                 computer: computer,
                 lastKnownStatus: cache.lastLinkStatus(computer.device),
-                home: cache.home(computer.device),
+                home: cache.home(computer.device).flatMap { $0.connected || !$0.workspaces.isEmpty ? $0 : nil },
                 updated: lastSeen,
                 lastSeenSaved: lastSeen,
                 answers: cache.answers(computer.device)
             )
         }
 
-        /// Preserve link changes and ignore the read if a live home arrived
-        /// or the computer was paired again in the meantime.
+        /// Keep live reports and link changes. A replacement pairing must
+        /// never inherit the old pairing’s snapshot or answer dates.
         mutating func restore(_ snapshot: Self, for pairing: UUID) -> Bool {
-            guard pairingID == pairing, home == nil, status != .revoked, let saved = snapshot.home else { return false }
+            guard pairingID == pairing, status != .revoked else { return false }
+            if let home {
+                // The live list won the race. Older computers omit answer dates.
+                return answers.restoreMissing(from: snapshot.answers, in: home)
+            }
+            guard let saved = snapshot.home else { return false }
             home = saved
             answers = snapshot.answers
             updated = snapshot.updated
@@ -291,5 +304,68 @@ extension Fleet {
         } onCancel: {
             task.cancel()
         }
+    }
+}
+
+extension Fleet {
+    // MARK: Lists
+
+    var chatItems: [ChatItem] {
+        machines.flatMap { machine in
+            (machine.home?.workspaces ?? []).flatMap { workspace in
+                workspace.chats.map { chat in
+                    let key = PaneKey(device: machine.computer.device, pane: chat.pane)
+                    var chat = chat
+                    chat.favorite = pendingFavorites.favorite(for: key, server: chat.favorite == true)
+                    let answered = chat.summary?.question.map { pending.answered(key, permission: $0.id) } ?? false
+                    let ended = chat.summary?.lastTurnEndedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                    return ChatItem(
+                        computer: machine.computer,
+                        workspace: workspace,
+                        chat: chat,
+                        answered: answered,
+                        restarting: chat.summary?.status.restarts == true && pending.restarting(key),
+                        lastAnswer: ended ?? machine.answers[chat.pane],
+                        drafted: draftedPanes.contains(key)
+                    )
+                }
+            }
+        }
+    }
+
+    var terminalItems: [TerminalItem] {
+        machines.flatMap { machine in
+            (machine.home?.workspaces ?? []).flatMap { workspace in
+                workspace.terminals.map { terminal in
+                    var terminal = terminal
+                    if let pane = terminal.agent?.pane {
+                        let key = PaneKey(device: machine.computer.device, pane: pane)
+                        let favorite = pendingFavorites.favorite(for: key, server: terminal.agent?.favorite == true)
+                        terminal.agent?.favorite = favorite
+                    }
+                    return TerminalItem(computer: machine.computer, workspace: workspace, terminal: terminal)
+                }
+            }
+        }
+    }
+
+    /// Terminal tabs with an agent in them, listed beside the chats.
+    var agentTerminals: [TerminalItem] { terminalItems.filter { $0.agent != nil } }
+
+    var waiting: Int { machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) } }
+
+    /// Records each computer's waiting count where pushes find it, so a
+    /// push from one computer adds to the others' counts rather than
+    /// replacing them; the badge to show.
+    func recordBadge() -> Int {
+        guard !demo else { return 0 }
+        let defaults = UserDefaults(suiteName: "group.so.pen.herdr.remote")
+        var counts = BadgeCounts.load(from: defaults)
+        for machine in machines {
+            if let home = machine.home { counts.set(home.waiting, for: machine.computer.fingerprint.hex) }
+        }
+        counts.keep(only: Set(machines.map(\.computer.fingerprint.hex)))
+        counts.save(to: defaults)
+        return counts.total
     }
 }

@@ -21,6 +21,7 @@ final class FleetSignals {
         let presentedStatus: LinkStatus
         let status: LinkStatus
         var isOnline: Bool { if case .online = status { true } else { false } }
+        let homeFailed: Bool
         /// A fresh `home` says the computer's Sheprd is too old for this app.
         let needsUpdate: Bool
         /// Set only when offline, so online heartbeat timestamps never invalidate.
@@ -31,6 +32,7 @@ final class FleetSignals {
                 && lhs.computer.name == rhs.computer.name
                 && lhs.presentedStatus == rhs.presentedStatus
                 && lhs.status == rhs.status
+                && lhs.homeFailed == rhs.homeFailed
                 && lhs.needsUpdate == rhs.needsUpdate
                 && lhs.offlineSince == rhs.offlineSince
         }
@@ -51,6 +53,7 @@ final class FleetSignals {
     /// Use the last confirmed state during retries, just as the account sheet does.
     var offlineDevices: Set<String> {
         Set(connections.compactMap { connection in
+            if connection.homeFailed { return connection.id }
             if case .offline = connection.presentedStatus { return connection.id }
             return nil
         })
@@ -82,6 +85,7 @@ final class FleetSignals {
                 computer: machine.computer,
                 presentedStatus: presented,
                 status: machine.status,
+                homeFailed: machine.homeState.failed,
                 needsUpdate: machine.needsUpdate,
                 offlineSince: offlineSince
             )
@@ -134,7 +138,7 @@ extension Fleet {
     /// extension show, and reloads the widgets when it changed.
     func publishSummary() {
         // Widgets, Siri, and Spotlight offer only real computers' chats.
-        guard !demo else { return }
+        guard !demo, let onSummary else { return }
         let chats = chatItems.map { item in
             WidgetSummary.Chat(
                 device: item.computer.device,
@@ -156,9 +160,62 @@ extension Fleet {
                 }
             )
         }
-        if WidgetSummary(chats: chats, updated: .now).save() {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSummary.kind)
+        summaries.submit(FleetSummary(chats: chats, machines: machines), publish: onSummary)
+    }
+}
+
+struct FleetSummary: Sendable {
+    let chats: [WidgetSummary.Chat]
+    let machines: [Fleet.Machine]
+
+    /// Protected homes can be unreadable even though the widget file is
+    /// writable. Only carry forward chats that still belong to this pairing.
+    func merging(_ previous: WidgetSummary) -> WidgetSummary {
+        var unknown: [String: String] = [:]
+        for machine in machines where machine.home == nil && machine.status != .revoked {
+            unknown[machine.id] = machine.computer.fingerprint.hex
         }
-        onSummary?()
+        let kept = previous.chats.filter { unknown[$0.device] == $0.computerId }
+        return WidgetSummary(chats: chats + kept, updated: .now)
+    }
+
+    @concurrent
+    func write() async -> (WidgetSummary, Bool) {
+        let summary = merging(.load())
+        let changed = summary.save()
+        var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+        for machine in machines {
+            if let home = machine.home {
+                snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                    ShareOptionsCache.CachedWorkspace.init(workspace:)
+                )
+            }
+        }
+        ShareOptionsCache.recordWorkspaces(snapshots)
+        WatchLink.shared.publish(summary)
+        return (summary, changed)
+    }
+}
+
+/// Keep at most one write and one replacement in flight. An older
+/// background write must never finish after its successor.
+@MainActor
+final class FleetSummaries {
+    private var pending: FleetSummary?
+    private var writing = false
+
+    func submit(_ snapshot: FleetSummary, publish: @escaping (WidgetSummary) -> Void) {
+        pending = snapshot
+        guard !writing else { return }
+        writing = true
+        Task {
+            defer { writing = false }
+            while let next = pending {
+                pending = nil
+                let (summary, changed) = await next.write()
+                if changed { WidgetCenter.shared.reloadTimelines(ofKind: WidgetSummary.kind) }
+                if pending == nil { publish(summary) }
+            }
+        }
     }
 }

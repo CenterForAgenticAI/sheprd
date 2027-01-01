@@ -261,7 +261,7 @@ struct WorkspacesListState {
 
     /// Builds a fresh snapshot from the current model state.
     @MainActor
-    static func build(model: AppModel) -> WorkspacesListState {
+    static func build(model: AppModel, hostRows: ((Computer) -> [HostLink])? = nil) -> WorkspacesListState {
         let shown = model.tagFilter.shown(among: model.shownComputers)
         let machines = model.fleet.machines.filter { shown.contains($0.computer.device) }
         var state = WorkspacesListState()
@@ -383,7 +383,7 @@ struct WorkspacesListState {
 
             var sectionRows: [String] = []
             if !collapsed {
-                let hostLinks = model.hostLinks.rows(machine.computer)
+                let hostLinks = hostRows?(machine.computer) ?? model.hostLinks.rows(machine.computer)
                 for host in hostLinks {
                     let waiting = model.hostLinks.pairings[machine.computer.fingerprint]?.pending[host.host] != nil
                     let actionTitle: String? = if waiting {
@@ -410,7 +410,7 @@ struct WorkspacesListState {
                     sectionRows.append(row.id)
                     state.rows[row.id] = .host(row)
                 }
-                if sectionRows.isEmpty, workspaceCount == 0 {
+                if machine.homeState.failed || (sectionRows.isEmpty && workspaceCount == 0) {
                     let emptyRow = Self.emptyMachineRow(for: machine, displayName: displayName)
                     sectionRows.append(emptyRow.id)
                     state.rows[emptyRow.id] = .emptyMachine(emptyRow)
@@ -476,14 +476,15 @@ struct WorkspacesListState {
                 action: .newWorkspace(device: machine.id),
                 accessibilityLabel: "\(displayName), No workspaces yet, tap to open a chat or terminal"
             )
-        case .online where machine.watching && machine.home?.connected == false:
+        case .online where machine.homeState.failed:
+            let detail = machine.homeState == .refused ? "Workspace request declined" : "Can’t reach Herdr"
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
                 title: "Workspaces unavailable",
-                subtitle: "Can’t reach Herdr",
+                subtitle: detail,
                 action: .openDetails(device: machine.id),
-                accessibilityLabel: "\(displayName), Workspaces unavailable, can’t reach Herdr, tap for connection details"
+                accessibilityLabel: "\(displayName), Workspaces unavailable, \(detail), tap for connection details"
             )
         case .connecting, .online:
             return EmptyMachineRowData(

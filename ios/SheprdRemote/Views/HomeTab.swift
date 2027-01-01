@@ -80,7 +80,9 @@ struct HomeTab: View {
         // The list reads the sections itself as the model changes, not
         // through this view (`HomeListController`).
         return ChatList(
-            feed: HomeListFeed(sort: sort, summary: summary) { Self.sections(model, sort: sort, unreadOnly: unreadOnly) },
+            feed: HomeListFeed(sort: sort, summary: summary, unreadOnly: unreadOnly) {
+                Self.sections(model, sort: sort, unreadOnly: unreadOnly)
+            },
             shows: "\(sort.rawValue)/\(unreadOnly)",
             selectChat: { inbox = InboxSheet(folder: .active, first: $0) }
         )
@@ -89,19 +91,25 @@ struct HomeTab: View {
             .fleetOffer()
             .demoOffer(pairing: $pairing)
             .overlay {
-                // Unpaired computers' cards fill Home instead.
-                if summary.emptyState == .loading {
+                switch summary.emptyState {
+                case nil: EmptyView()
+                case .loading:
                     ProgressView("Loading chats…")
-                } else if summary.emptyState == .unavailable {
+                case .unavailable:
                     ContentUnavailableView("Chats unavailable", systemImage: "wifi.slash",
                                            description: Text("Open Workspaces to check your computers’ connections."))
-                } else if let label = model.agentScopeStore.label, summary.sectionKeys.isEmpty {
+                case .noUnread:
+                    ContentUnavailableView("No unread chats", systemImage: "envelope.open")
+                case .noScopeMatches:
+                    ContentUnavailableView("No matching agents", systemImage: "folder",
+                                           description: Text("No active chats or agents in this selection."))
+                case let .label(label):
                     ContentUnavailableView("No matching agents", systemImage: "tag",
                                            description: Text("No agents in this list have the label “\(label)”."))
-                } else if model.agentScopeStore.onlineOnly, model.hasComputers, summary.sectionKeys.isEmpty {
+                case .onlineOnly:
                     ContentUnavailableView("No matching agents", systemImage: "line.3.horizontal.decrease.circle",
                                            description: Text("Turn off Online Computers Only in Filter agents to include offline computers."))
-                } else if !model.shownComputers.isEmpty, summary.emptyState == .noChats {
+                case .noChats:
                     ContentUnavailableView("No chats", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("Chats and agents running in Sheprd on your computers appear here."))
                 }
