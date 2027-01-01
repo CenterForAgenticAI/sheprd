@@ -185,7 +185,9 @@ mod tests {
     }
 
     #[test]
-    fn history_only_restores_local_antigravity_sessions_in_the_project() {
+    fn history_only_restores_local_antigravity_sessions_in_the_project() -> std::io::Result<()> {
+        let project = std::path::absolute("project")?;
+        let roots = std::slice::from_ref(&project);
         let mut session = Session {
             id: "trace".into(),
             host_id: "local".into(),
@@ -195,7 +197,7 @@ mod tests {
             user: String::new(),
             title: None,
             model: None,
-            cwd: Some("/project/worktree".into()),
+            cwd: Some(project.join("worktree").display().to_string()),
             branch: None,
             agent_version: None,
             started_at: None,
@@ -208,17 +210,19 @@ mod tests {
             tokens_out: 0,
             visibility: Default::default(),
         };
-        let roots = [PathBuf::from("/project")];
-        assert_eq!(allowed(&session, "local", &roots), Some(Agent::Antigravity));
-        assert_eq!(allowed(&session, "peer", &roots), None);
+        assert_eq!(allowed(&session, "local", roots), Some(Agent::Antigravity));
+        assert_eq!(allowed(&session, "peer", roots), None);
+        assert_eq!(allowed(&session, "local", &[project.join("work")]), None);
+        session.cwd = Some(project.join("../outside").display().to_string());
+        assert_eq!(allowed(&session, "local", roots), None);
+        session.cwd = Some("project/worktree".into());
         assert_eq!(
-            allowed(&session, "local", &[PathBuf::from("/project/work")]),
+            allowed(&session, "local", &[PathBuf::from("project")]),
             None
         );
-        session.cwd = Some("/project/../outside".into());
-        assert_eq!(allowed(&session, "local", &roots), None);
-        session.cwd = Some("/project".into());
+        session.cwd = Some(project.display().to_string());
         session.native_id = "-flag".into();
-        assert_eq!(allowed(&session, "local", &roots), None);
+        assert_eq!(allowed(&session, "local", roots), None);
+        Ok(())
     }
 }
