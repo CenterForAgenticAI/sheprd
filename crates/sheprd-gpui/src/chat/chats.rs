@@ -623,6 +623,7 @@ impl ChatPane {
 pub(crate) struct Chats {
     /// Scoped to the synchronous spawn, like the initial brief.
     pub(crate) creator: Option<sheprd_chat_protocol::EndpointId>,
+    pub(super) forking: bool,
     pub(super) home: super::home::Cache,
     pub(crate) audio: Option<crate::chat::audio::Playback>,
     pub(crate) opening_file: Option<crate::window::FileLink>,

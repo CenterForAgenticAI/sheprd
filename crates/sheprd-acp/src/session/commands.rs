@@ -59,6 +59,11 @@ impl<R: FnMut(Update)> Session<R> {
                 },
             );
         }
+        if let Command::LoadHistory { before, .. } | Command::LoadOutline { before } = &command
+            && self.wait_for_replay(*before)
+        {
+            return self.defer_history(conn, id, command);
+        }
         if let Command::LoadHistory { before, limit } = command {
             self.load_history(conn, id, before, limit);
             self.send_to(
@@ -454,8 +459,12 @@ impl<R: FnMut(Update)> Session<R> {
             if !shown.is_empty() {
                 shown.push('\n');
             }
+            // Unix filenames can contain line breaks. Keep each label on one line.
             shown.push_str(sheprd_chat_protocol::ATTACHED);
-            shown.push_str(attachment.name());
+            shown.extend(attachment.name().chars().map(|c| match c {
+                '\r' | '\n' | '\u{2028}' | '\u{2029}' => ' ',
+                _ => c,
+            }));
         }
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
@@ -651,14 +660,12 @@ impl<R: FnMut(Update)> Session<R> {
         if self.request("session/prompt", &request, Pending::Prompt) {
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.
-            let handed_over = handoff.is_some();
             self.thread
                 .prompted(&shown, guest.as_ref(), handoff, withdraw);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
-            if handed_over {
-                self.keep_entries();
-            }
+            // Make this boundary available to forks before the reply arrives.
+            self.keep_entries();
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && kind == PromptKind::Message;
             self.report_prompt(&shown, files, guest.is_some());

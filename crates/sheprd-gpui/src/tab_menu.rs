@@ -1,5 +1,6 @@
 // i18n: migrated
 use crate::i18n::{Localize, fl};
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     agent_favorites::{AgentFavorites, Starred},
@@ -462,7 +463,7 @@ impl SheprdWindow {
             .spawn(async move { request.run(&host, &AtomicBool::new(false)) });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 this.finish_tab_move(id, result, window, cx)
             });
         })

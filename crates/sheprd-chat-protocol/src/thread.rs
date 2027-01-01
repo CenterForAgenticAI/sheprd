@@ -193,6 +193,10 @@ pub struct Thread {
     pub withdrawals: Option<Withdrawals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<continuation::Parent>,
+    /// Last entry whose original provider has been folded away. Legacy
+    /// records at the segment cap lack this and have an uncertain first segment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributed_after: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_points: Vec<continuation::CodexPoint>,
     pub id: ThreadId,
@@ -210,6 +214,7 @@ impl Thread {
             id,
             withdrawals: None,
             parent: None,
+            attributed_after: None,
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
             space_title: None,
@@ -230,9 +235,13 @@ impl Thread {
     /// began.
     pub fn switch(&mut self, agent: Agent, after: Option<EntryId>) {
         self.segments.push(Segment::new(agent, after));
+        if self.segments.len() == MAX_SEGMENTS {
+            self.attributed_after = Some(EntryId(0));
+        }
         while self.segments.len() > MAX_SEGMENTS {
             let oldest = self.segments.remove(0);
             if let Some(next) = self.segments.first_mut() {
+                self.attributed_after = next.after.or(self.attributed_after);
                 next.after = oldest.after;
             }
         }

@@ -66,3 +66,31 @@ fn resume_replies_round_trip() {
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), response);
     }
 }
+
+#[test]
+fn fork_requires_a_prompt_id_and_preserves_the_target() {
+    let text = r#"{"op":"fork","pane":"core:t7","entry":42}"#;
+    let op: ChatOp = serde_json::from_str(text).unwrap();
+    assert_eq!(
+        op,
+        ChatOp::Fork {
+            pane: Some("core:t7".into()),
+            entry: 42
+        }
+    );
+    assert_eq!(serde_json::to_string(&op).unwrap(), text);
+    assert!(serde_json::from_str::<ChatOp>(r#"{"op":"fork"}"#).is_err());
+}
+
+#[test]
+fn parked_fork_detects_a_caller_leaving_during_preparation() {
+    const { assert!(crate::protocol::PROTOCOL_VERSION >= 46) };
+    let request =
+        serde_json::from_str(r#"{"method":"chat","caller":{},"op":{"op":"fork","entry":1}}"#)
+            .unwrap();
+    let (incoming, answer) = crate::socket::Incoming::relayed(request);
+    let live = incoming.liveness();
+    assert!(live());
+    drop(answer);
+    assert!(!live());
+}

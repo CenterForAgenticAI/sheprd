@@ -89,6 +89,14 @@ struct ChatContinuations: View {
     @State private var resuming = false
     @State private var launched: PaneKey?
 
+    private var fromPrompt: Bool { selection.point?.isPrompt == true }
+
+    private var title: String {
+        if fromPrompt { return "Fork from prompt" }
+        if selection.point != nil { return "Fork from response" }
+        return previous != nil ? "Continue session" : "Agent history"
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -114,7 +122,7 @@ struct ChatContinuations: View {
                 }
             }
             .disabled(busy != nil)
-            .navigationTitle(selection.point != nil ? "Fork from response" : previous != nil ? "Continue session" : "Agent history")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -242,21 +250,15 @@ struct ChatContinuations: View {
                 .onChange(of: agent) { _, value in
                     if value != plan.agent && provider { mode = "context" }
                 }
-                Picker("Context", selection: $mode) {
-                    Text(previous == nil ? "Visible transcript" : "Indexed transcript").tag("context")
-                    Text("Last recorded reply").tag("status")
-                    if plan.worktrees == true {
-                        Text("New worktree · After this turn").tag("worktree_turn")
-                        Text("New worktree · Current tracked files").tag("worktree_current")
-                    }
-                    if plan.native == true && agent == "codex" {
-                        Text("Codex session fork").tag("provider")
-                    }
+                if !fromPrompt {
+                    contextPicker(plan)
                 }
                 if provider {
                     Text("Codex keeps provider history through this turn, including private tool data or media absent from the preview. Usage may count toward your plan. Requires a compatible Codex version.")
                 }
-                if selection.point != nil {
+                if fromPrompt {
+                    Text("Includes this prompt and stops before its reply. The new tab waits for your next message.")
+                } else if selection.point != nil {
                     Text("Through this response only. Later messages, pending sends and drafts stay in the original.")
                 }
                 if agent != plan.agent { Text("A different provider will receive this text. Check for private details.") }
@@ -287,6 +289,20 @@ struct ChatContinuations: View {
         }.disabled(locked)
     }
 
+    private func contextPicker(_ plan: ContinuationReply) -> some View {
+        Picker("Context", selection: $mode) {
+            Text(previous == nil ? "Visible transcript" : "Indexed transcript").tag("context")
+            Text("Last recorded reply").tag("status")
+            if plan.worktrees == true {
+                Text("New worktree · After this turn").tag("worktree_turn")
+                Text("New worktree · Current tracked files").tag("worktree_current")
+            }
+            if plan.native == true && agent == "codex" {
+                Text("Codex session fork").tag("provider")
+            }
+        }
+    }
+
     private func load(_ row: ContinuationReply.Previous?) async {
         previous = row
         problem = nil
@@ -295,7 +311,12 @@ struct ChatContinuations: View {
         do {
             let request: ContinuationRequest
             if let point = selection.point {
-                request = .init(action: "response", pane: pane, session: selection.session, through: point.id, ended: point.ended)
+                switch point {
+                case let .userPrompt(id):
+                    request = .init(action: "prompt", pane: pane, session: selection.session, through: id)
+                case let .response(id, ended):
+                    request = .init(action: "response", pane: pane, session: selection.session, through: id, ended: ended)
+                }
             } else if let row {
                 request = .init(action: "session", workspace: workspace.workspace, id: row.id)
             } else {

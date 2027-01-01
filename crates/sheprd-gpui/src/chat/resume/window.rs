@@ -29,7 +29,7 @@ const CLAIM: Duration = Duration::from_secs(30);
 /// Sessions a chat was started for in any window, and when, so a second
 /// start waits until that chat shows rather than writing the same session.
 #[derive(Default)]
-struct Claims(HashMap<String, Instant>);
+struct Claims(HashMap<super::SessionStart, Instant>);
 
 impl Global for Claims {}
 
@@ -315,10 +315,7 @@ impl SheprdWindow {
                 }
             }
             None => {
-                let resume = Resume {
-                    session: row.session,
-                    cwd: PathBuf::from(row.cwd),
-                };
+                let resume = Resume::provider(row.session, PathBuf::from(row.cwd));
                 if let Err(error) = self.start_resumed_chat(row.agent, beside, resume, true, cx) {
                     self.flash_chat_error(&error, cx);
                 }
@@ -434,10 +431,7 @@ impl SheprdWindow {
             }) {
                 return self.show_running_chat(running, window, cx);
             }
-            let resume = Resume {
-                session: session.clone(),
-                cwd: PathBuf::from(cwd),
-            };
+            let resume = Resume::provider(session.clone(), PathBuf::from(cwd));
             self.with_resume(resume, cx, start)
         } else {
             start(self, cx)

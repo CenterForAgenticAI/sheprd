@@ -2,6 +2,7 @@
 //! approved ([`Approved`]), such as one another host changed.
 
 use super::SheprdWindow;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     i18n::fl, notifications::safe_text, text_shortcuts::approved::Approved, window::Flash,
 };
@@ -39,7 +40,7 @@ impl SheprdWindow {
         // Asked once this click is over: from the inbox, the chat is only then
         // in front, and would take the keyboard from the question.
         cx.spawn_in(window, async move |this, cx| {
-            let answer = this.update_in(cx, |_, window, cx| {
+            let answer = this.update_here(cx, |_, window, cx| {
                 (!window.has_active_prompt()).then(|| {
                     window.prompt(
                         PromptLevel::Warning,
@@ -59,7 +60,7 @@ impl SheprdWindow {
             if answer.await != Ok(1) {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 Approved::approve(cx, &id, &text);
                 let shown = this.chats.pane(&pane_id).map(|chat| &chat.target);
                 if shown.is_none() || shown != asked_in.as_ref() {

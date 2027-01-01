@@ -150,10 +150,10 @@ fn the_command_is_asked_for_alone_and_offered_while_typed() {
 
 #[test]
 fn a_resume_goes_before_the_agents_name() {
-    let resume = Resume {
-        session: "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".into(),
-        cwd: PathBuf::from("/code/app"),
-    };
+    let resume = Resume::provider(
+        "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".into(),
+        PathBuf::from("/code/app"),
+    );
     let mut argv = vec![
         "sheprd-acp".to_owned(),
         "--choose".to_owned(),
