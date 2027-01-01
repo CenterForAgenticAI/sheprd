@@ -1,0 +1,33 @@
+name: Release notices
+description: Use this run's locked workspace report or generate it if metadata is still queued.
+runs:
+  using: composite
+  steps:
+    # A pattern may match zero artifacts. Transport and digest errors still
+    # fail the build. Never take a report from a different workflow run.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: release-notices
+        path: ${{ runner.temp }}/release-notices
+        merge-multiple: true
+    - id: report
+      shell: bash
+      run: |
+        report="$RUNNER_TEMP/release-notices/THIRD-PARTY-NOTICES.txt"
+        if [[ -f "$report" ]]; then
+          test -s "$report"
+          cp "$report" "target/$TARGET/release/THIRD-PARTY-NOTICES.txt"
+        else
+          echo 'generate=true' >> "$GITHUB_OUTPUT"
+        fi
+    - if: steps.report.outputs.generate == 'true'
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: cargo-about@0.9.2
+        fallback: none
+    - if: steps.report.outputs.generate == 'true'
+      shell: bash
+      run: |
+        python=python3
+        if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+        "$python" scripts/release/generate-notices.py "target/$TARGET/release/THIRD-PARTY-NOTICES.txt"

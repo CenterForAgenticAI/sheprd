@@ -61,3 +61,18 @@ pub use error::{Error, Result};
 /// `sheprd-remote-control relays --offer`: relays another computer shares.
 #[cfg(feature = "server")]
 pub use relay::shared as shared_relays;
+
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_version.rs"]
+mod release_version;
+
+pub(crate) fn version() -> &'static str {
+    #[cfg(sheprd_linked_release)]
+    {
+        release_version::VERSION
+    }
+    #[cfg(not(sheprd_linked_release))]
+    {
+        option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    }
+}
