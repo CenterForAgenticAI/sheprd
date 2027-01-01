@@ -125,6 +125,7 @@ const LABELS: &[(&str, usize)] = &[
     ("queue", 2),
     ("reason", 40),
     ("resource", 12),
+    ("scope", 3),
     ("stage", 8),
     ("version", 1),
     ("window", 2),
