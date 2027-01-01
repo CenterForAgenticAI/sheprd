@@ -842,7 +842,9 @@ impl SheprdWindow {
         cx: &mut App,
     ) -> bool {
         // The demo opens on its own made-up projects, with no extra shell.
+        // Nor does the first screen: its prompt makes the first workspace.
         if !missing_installation
+            || self.first_screen_open()
             || crate::demo::active()
             || cx
                 .try_global::<Store>()

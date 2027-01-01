@@ -55,7 +55,7 @@ impl SheprdWindow {
                     self.core_terminals.record_tmux_state(&host, true);
                 }
                 match self.core_terminals.infos_of_mut(&host) {
-                    Some(infos) => infos.insert(info),
+                    Some(infos) => infos.insert_started(info),
                     None => info,
                 }
             }

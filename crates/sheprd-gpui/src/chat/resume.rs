@@ -85,30 +85,33 @@ impl ClosedChat {
     }
 }
 
-/// What a chat starts with to continue a session: `--resume` and the
-/// session's folder, which its tab opens in.
+pub(crate) use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
-    pub(crate) session: String,
+    pub(crate) session: SessionStart,
     pub(crate) cwd: PathBuf,
 }
 
 impl Resume {
-    /// The program's arguments, before the agent's name.
-    pub(crate) fn args(&self) -> [&str; 2] {
-        ["--resume", self.session.as_str()]
+    pub(crate) fn provider(session: String, cwd: PathBuf) -> Self {
+        Self {
+            session: SessionStart::Resume(session),
+            cwd,
+        }
     }
 
-    /// Puts [`Self::args`] before the agent's name, the last word of `argv`.
+    /// Puts [`SessionStart::args`] before the agent's name, the last word of `argv`.
     pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
         let at = argv.len().saturating_sub(1);
-        argv.splice(at..at, self.args().map(str::to_owned));
+        argv.splice(at..at, self.session.args());
     }
 
-    /// [`Self::args`] as a typed line words them. The id needs no quoting:
+    /// [`SessionStart::args`] as a typed line words them. The id needs no quoting:
     /// only plain ids are offered.
     pub(crate) fn line_words(&self) -> String {
-        format!("--resume {} ", self.session)
+        let [option, id] = self.session.args();
+        format!("{option} {id} ")
     }
 }
 

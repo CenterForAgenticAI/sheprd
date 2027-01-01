@@ -22,6 +22,7 @@ pub struct DemoGitHub {
     journal: Journal,
     host: String,
     merged: Arc<Mutex<HashSet<(String, u64)>>>,
+    drafts: Arc<Mutex<HashMap<String, bool>>>,
     added_comments: CommentStore,
     /// When true (the `pr-failing-checks` scenario), every repo's active
     /// checkout PR has failing CI checks.
@@ -40,6 +41,7 @@ impl DemoGitHub {
             journal,
             host: host.into(),
             merged: Arc::new(Mutex::new(HashSet::new())),
+            drafts: Arc::default(),
             added_comments: Arc::new(Mutex::new(HashMap::new())),
             failing_primary,
         }
@@ -325,6 +327,28 @@ impl DemoGitHub {
             None,
             format!("Would have run GitHub mutation ({target_id}): {label}"),
         );
+        for (action, draft) in [
+            ("convertPullRequestToDraft", true),
+            ("markPullRequestReadyForReview", false),
+        ] {
+            if !query.contains(action) {
+                continue;
+            }
+            let Some((repo, number)) = parsed_target.as_ref() else {
+                return Reply::Json(404, Value::Null);
+            };
+            self.drafts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(target_id.to_owned(), draft);
+            // Return the same head and merge status as the next read, including
+            // the scenario's failing checks and its repository-specific state.
+            let pr = self
+                .prs_for(OWNER, repo)
+                .into_iter()
+                .find(|pr| pr["number"] == *number);
+            return Reply::Json(200, json!({"data": {(action): {"pullRequest": pr}}}));
+        }
         Reply::Json(
             200,
             json!({
@@ -332,8 +356,6 @@ impl DemoGitHub {
                     "mergePullRequest": { "pullRequest": { "state": "MERGED", "url": pr_url } },
                     "addComment": { "commentEdge": { "node": { "id": "IC_demo_1", "url": comment_url } } },
                     "dequeuePullRequest": { "mergeQueueEntry": { "pullRequest": { "url": pr_url } } },
-                    "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } },
-                    "convertPullRequestToDraft": { "pullRequest": { "isDraft": true } },
                     "closePullRequest": { "pullRequest": { "state": "CLOSED" } },
                     "reopenPullRequest": { "pullRequest": { "state": "OPEN" } }
                 }
@@ -449,7 +471,11 @@ impl DemoGitHub {
                 now - Duration::hours(18),
             ),
         ];
+        let drafts = self.drafts.lock().unwrap_or_else(PoisonError::into_inner);
         for pr in &mut prs {
+            if let Some(draft) = pr["id"].as_str().and_then(|id| drafts.get(id)) {
+                pr["isDraft"] = json!(draft);
+            }
             if let Some(number) = pr["number"].as_u64() {
                 let extra = extra_of(number);
                 if !extra.is_empty()

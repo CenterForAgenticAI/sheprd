@@ -3,8 +3,13 @@ package org.sheprd.remote.ui.chat
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -16,7 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.onLongClick
@@ -30,16 +38,22 @@ import org.sheprd.remote.ui.components.copyText
 @Composable
 internal fun ChatPrompt(
     text: String,
-    guest: Boolean = false,
+    onFork: (() -> Unit)? = null,
     /** Set when an update from Sheprd woke the turn: its line stands for the prompt. */
     line: UpdateLine? = null,
     onRun: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
-    val hold = if (text.isBlank()) Modifier else Modifier
+    val hold = if (text.isBlank() && onFork == null) Modifier else Modifier
         .pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
         .semantics {
+            if (onFork != null) {
+                customActions = listOf(CustomAccessibilityAction("Fork from this prompt") {
+                    onFork()
+                    true
+                })
+            }
             onLongClick("Prompt actions") {
                 actions = true
                 true
@@ -53,16 +67,23 @@ internal fun ChatPrompt(
             shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                modifier = Modifier.fillMaxWidth().then(hold).padding(14.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    modifier = Modifier.weight(1f).then(hold).padding(14.dp),
+                )
+                if (onFork != null) {
+                    IconButton(onClick = { actions = true }) {
+                        Icon(Icons.Default.MoreHoriz, "Prompt actions")
+                    }
+                }
+            }
         }
     }
     if (actions) {
         ModalBottomSheet(onDismissRequest = { actions = false }) {
-            TextButton(onClick = {
+            if (text.isNotBlank()) TextButton(onClick = {
                 actions = false
                 if (!copyText(context, "Prompt", text)) {
                     Toast.makeText(context, "Couldn't copy prompt", Toast.LENGTH_SHORT).show()
@@ -70,6 +91,10 @@ internal fun ChatPrompt(
                     Toast.makeText(context, "Prompt copied", Toast.LENGTH_SHORT).show()
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text("Copy prompt") }
+            if (onFork != null) TextButton(onClick = {
+                actions = false
+                onFork()
+            }, modifier = Modifier.fillMaxWidth()) { Text("Fork from this prompt") }
         }
     }
 }

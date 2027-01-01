@@ -519,6 +519,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.guest,
             outgoing.role,
         );
+        self.keep_entries();
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }
 

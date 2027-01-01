@@ -6,7 +6,7 @@
 use crate::{
     Host, Report, Result, Root, Store, StoreWriterHandle,
     redact::Redactor,
-    scan::{Backend, Batch, reported_file, session_file},
+    scan::{Backend, Batch, reported_file, session_file, stored},
 };
 use notify::{RecursiveMode, Watcher};
 use std::{
@@ -371,7 +371,8 @@ impl Follower {
     fn follow(&mut self, roots: &[Root]) -> bool {
         let mut grew = false;
         for (root, watched) in roots.iter().zip(self.watched.iter_mut()) {
-            if *watched {
+            // A database's folder can hold tens of thousands of other files.
+            if *watched || stored(root.agent) {
                 continue;
             }
             if root.dir.is_dir() {
@@ -445,14 +446,15 @@ fn collect(
     {
         return Seen::Files;
     }
+    let roots = || roots.iter().filter(|root| !stored(root.agent));
     let mut seen = Seen::Files;
     for path in event.paths {
         // Translate only the registered prefix. Canonicalizing each event
         // would follow links inside the root and bypass the no-follow opener.
         let path = configured_path(path, aliases);
-        if roots.iter().any(|root| session_file(&root.dir, &path)) {
+        if roots().any(|root| session_file(&root.dir, &path)) {
             paths.insert(path);
-        } else if roots.iter().any(|root| root.dir.starts_with(&path)) {
+        } else if roots().any(|root| root.dir.starts_with(&path)) {
             seen = Seen::Parent;
         }
     }

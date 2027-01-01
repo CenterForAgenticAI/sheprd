@@ -71,6 +71,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 mod error;
+pub mod nixos;
 mod record;
 mod undo;
 
@@ -125,6 +126,8 @@ pub enum Plan {
     Unchanged,
     /// A change is needed, and needs the person's approval before it runs.
     Approval(Change),
+    /// A NixOS firewall that needs a scoped runtime exception.
+    Blocked(nixos::LanRule),
 }
 
 /// The change an approval grants.
@@ -157,7 +160,7 @@ pub fn plan(state_dir: &Path, config: &RemoteConfig) -> Result<Plan> {
     #[cfg(target_os = "linux")]
     {
         if !Path::new(FIREWALL_CMD).is_file() {
-            return Ok(Plan::NotApplicable);
+            return nixos::plan(state_dir, config);
         }
         plan_with(state_dir, config, &arrival_interfaces(config.bind), state)
     }
@@ -180,6 +183,9 @@ pub fn plan(state_dir: &Path, config: &RemoteConfig) -> Result<Plan> {
 pub fn apply(state_dir: &Path, config: &RemoteConfig, approved: &Change) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
+        if !Path::new(FIREWALL_CMD).is_file() {
+            return nixos::apply(state_dir, config, approved);
+        }
         // The rule goes into the zones of the interfaces its traffic
         // arrives on, which the bind names: the ones holding a bound
         // address, or for a daemon on every interface every interface

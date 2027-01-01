@@ -16,6 +16,7 @@ fn status() -> Status {
         version: "20261022.1".into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: vec![
             "https://192.168.1.20:7443".into(),
             "https://100.64.0.3:7443".into(),
@@ -67,6 +68,7 @@ fn status_prints_where_it_serves_and_who_is_connected() {
 fn status_names_who_holds_the_port_while_it_serves_through_relays() {
     let held = Status {
         port_held_by: Some("PID 74093 (python3)".into()),
+        local_reached: Vec::new(),
         ..status()
     };
     let output = remote::output(&Reply::Status {

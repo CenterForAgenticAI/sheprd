@@ -146,7 +146,7 @@ fn a_second_merge_while_one_runs_changes_nothing() {
     merge
         .begin(
             Target::try_from(&first).unwrap(),
-            &first.url,
+            &mut pr_actions::Writes::default(),
             action.clone(),
             &allowed,
             token(),
@@ -157,7 +157,7 @@ fn a_second_merge_while_one_runs_changes_nothing() {
         merge
             .begin(
                 Target::try_from(&second).unwrap(),
-                &second.url,
+                &mut pr_actions::Writes::default(),
                 action,
                 &allowed,
                 token(),
@@ -171,4 +171,39 @@ fn a_second_merge_while_one_runs_changes_nothing() {
         Some(first.number),
         "the running merge keeps its pull request and label"
     );
+}
+
+#[gpui::test]
+fn a_pending_conversion_blocks_a_green_preflight(cx: &mut gpui::TestAppContext) {
+    use crate::{github::Auth, sidebar::layout_tests::fixture_window};
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        view.menu.github = Auth::connected_fixture();
+        let requested = view.pr_tokens().unwrap();
+        let token = requested.main().unwrap().clone();
+        let mut pr = green_fixture().unwrap();
+        pr.merge_methods = vec![MergeMethod::Squash];
+        let target = Target::try_from(&pr).unwrap();
+        let started = Instant::now();
+        let pending = Writes::of(cx).borrow_mut().draft(&target).unwrap();
+        view.merge_checked(
+            &target.url,
+            target.head(),
+            false,
+            started,
+            Ok((pr.clone(), token.clone(), requested.clone())),
+            cx,
+        );
+        assert!(view.rail_merge.actions.running().is_none());
+        drop(pending);
+        view.merge_checked(
+            &target.url,
+            target.head(),
+            false,
+            Instant::now(),
+            Ok((pr, token, requested)),
+            cx,
+        );
+        assert!(view.rail_merge.actions.running().is_some());
+    });
 }

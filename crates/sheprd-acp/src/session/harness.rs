@@ -112,6 +112,13 @@ impl<R: FnMut(Update)> Session<R> {
             }
             return Ok(());
         }
+        if self.thread.waiting_for_first_prompt() {
+            self.notice(
+                NoticeLevel::Warning,
+                "Send the first message with the quoted context before switching agents.".into(),
+            );
+            return Err(Rejection::AgentFixed);
+        }
         if self.turn.is_some() {
             if !when_idle {
                 return Err(Rejection::AgentFixed);
