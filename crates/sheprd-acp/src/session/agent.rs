@@ -423,7 +423,8 @@ impl<R: FnMut(Update)> Session<R> {
                 can_steer: self.can_steer,
                 continued,
                 cwd: Some(self.config.cwd.display().to_string()),
-                id: id.0.to_string(),
+                // What a later start continues: never a session lent to.
+                id: self.once_session().unwrap_or_else(|| id.0.to_string()),
                 title: None,
             }),
         });
@@ -528,6 +529,7 @@ impl<R: FnMut(Update)> Session<R> {
         };
         let Some((joining, handoff)) = self.thread.opened(agent, loaded, entries, tool, trimmed)
         else {
+            self.sync_unheard();
             return;
         };
         if self.once_handed(handoff.kept, handoff.omitted) {
@@ -858,6 +860,7 @@ impl<R: FnMut(Update)> Session<R> {
         // carried, so the next prompt carries it again.
         let arrived = self.thread.turn_ended(id, end);
         self.sync_withdrawals();
+        self.sync_unheard();
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());

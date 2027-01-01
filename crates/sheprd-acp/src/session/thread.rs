@@ -206,6 +206,29 @@ impl Thread {
             && !self.replaying
     }
 
+    /// The last entry the agent's session knows, 0 for none, while it has
+    /// yet to be told what followed. A move's quote is kept by its own fence.
+    pub(super) fn unheard_after(&self) -> Option<EntryId> {
+        if self.arrival.is_some() {
+            return None;
+        }
+        self.undelivered.map(|joining| match joining {
+            Joining::Fresh => EntryId(0),
+            Joining::Resume { seen } => seen,
+        })
+    }
+
+    /// The chat starts again with a session that an earlier run had yet to
+    /// tell what followed `seen`: it is told once the session opens.
+    pub(super) fn rejoin(&mut self, seen: EntryId) {
+        let joining = match seen {
+            EntryId(0) => Joining::Fresh,
+            seen => Joining::Resume { seen },
+        };
+        self.joining = Some(joining);
+        self.undelivered = Some(joining);
+    }
+
     /// What a settled thread holds; `saved` gives the id an entry has in the
     /// kept thread, which stays when the shown ones change.
     pub(super) fn carried(&self, saved: impl Fn(EntryId) -> EntryId) -> Carried {

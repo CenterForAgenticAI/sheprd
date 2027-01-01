@@ -1359,7 +1359,8 @@ leaves one whose text you changed as it is.
 A quick job in a chat on a large model can go to a faster one: a shortcut set
 to **Another, once** sends its prompt to the agent and model it names, and the
 chat then goes back to its own. The chat's agent keeps its session, and only
-hears a short account of the result with your next message.
+hears a short account of the result with your next message. That still
+happens if the chat closes or the computer restarts in between.
 
 **What it sees** decides most of the cost, as the other model reads all of it
 for the first time:

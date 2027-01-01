@@ -481,6 +481,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.picks.role_model = None;
         }
 
+        self.note_unheard();
         self.replace_snapshot();
         self.thread_changed();
         if restart {

@@ -439,7 +439,7 @@ impl<R: FnMut(Update)> Session<R> {
         });
         known::seed(&config.known, config.harness, &mut transcript);
         let budget = budget::State::new(config.thread.as_ref());
-        let thread = thread::Thread::starting(&config, &mut transcript);
+        let mut thread = thread::Thread::starting(&config, &mut transcript);
         let opened = config
             .thread
             .take()
@@ -458,6 +458,9 @@ impl<R: FnMut(Update)> Session<R> {
         let mut last = transcript.last_entry_id();
         let (keep, thread_lock) = opened
             .map(|opened| {
+                if let Some(seen) = opened.thread.unheard_after {
+                    thread.rejoin(seen);
+                }
                 transcript.thread = Some(opened.thread);
                 transcript.truncated |= opened.has_earlier;
                 // The thread's file goes on from its newest entry, so ids never

@@ -62,6 +62,8 @@ pub(super) struct Lent {
     expected: Option<Settings>,
     /// The chat's own session, unless no prompt reached it.
     session: Option<String>,
+    /// The session clients were told the chat has, prompted or not.
+    shown: Option<String>,
     seen: Option<EntryId>,
     settings: Settings,
     label: Option<String>,
@@ -160,6 +162,20 @@ impl<R: FnMut(Update)> Session<R> {
             .is_some_and(|lent| lent.phase != Phase::Returning)
     }
 
+    /// The chat's own session while another agent has the chat.
+    pub(super) fn once_session(&self) -> Option<String> {
+        let lent = self.once.as_ref().filter(|_| self.lent())?;
+        lent.shown.clone()
+    }
+
+    /// The last entry the chat's own agent knows while another has the chat,
+    /// 0 for none; `None` when the chat is not lent.
+    pub(super) fn once_unheard(&self) -> Option<EntryId> {
+        let lent = self.once.as_ref().filter(|_| self.lent())?;
+        let seen = lent.session.as_ref().and(lent.seen).unwrap_or(EntryId(0));
+        Some(lent.thread.unheard_after().unwrap_or(seen))
+    }
+
     /// Why `command` cannot run while another agent has the chat: it would
     /// change that agent, which is gone after the prompt, and not the
     /// chat's.
@@ -241,6 +257,7 @@ impl<R: FnMut(Update)> Session<R> {
                 .as_ref()
                 .filter(|_| started)
                 .map(|id| id.0.to_string()),
+            shown: self.transcript.session.as_ref().map(|s| s.id.clone()),
             seen: self.transcript.last_entry_id(),
             settings,
             label: self.transcript.model_label(),

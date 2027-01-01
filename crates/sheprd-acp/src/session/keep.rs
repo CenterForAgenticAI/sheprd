@@ -886,6 +886,25 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    /// Notes in the thread's record what the chat's own agent has yet to
+    /// hear, so a restart does not lose it; `true` when that changed.
+    pub(super) fn note_unheard(&mut self) -> bool {
+        let unheard = self.once_unheard().or_else(|| self.thread.unheard_after());
+        match &mut self.transcript.thread {
+            Some(thread) if thread.unheard_after != unheard => {
+                thread.unheard_after = unheard;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn sync_unheard(&mut self) {
+        if self.note_unheard() {
+            self.thread_changed();
+        }
+    }
+
     pub(super) fn sync_withdrawals(&mut self) {
         if let Some(thread) = &mut self.transcript.thread
             && (thread.withdrawals.is_some()
