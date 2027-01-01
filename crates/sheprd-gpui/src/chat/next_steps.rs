@@ -15,7 +15,7 @@ use sheprd_chat_protocol::{
     run_step,
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
-use sheprd_remote_control::control::shortcuts::TextShortcuts;
+use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -386,14 +386,20 @@ pub(crate) fn current(
     (!result.is_empty()).then_some((offer, result))
 }
 
+pub(super) fn hint_shortcut<'a>(
+    hint: &Hint,
+    shortcuts: &'a TextShortcuts,
+) -> Option<&'a TextShortcut> {
+    let name = hint.shortcut.as_ref()?;
+    shortcuts
+        .visible()
+        .find(|item| item.title.eq_ignore_ascii_case(name))
+}
+
 /// `hint` as its chip: a text shortcut it names shows its title and sends
 /// its text, and a command it `runs` stays in the text, for editing.
 pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts, runs: bool) -> Chip {
-    let shortcut = hint.shortcut.as_ref().and_then(|name| {
-        shortcuts
-            .visible()
-            .find(|item| item.title.eq_ignore_ascii_case(name))
-    });
+    let shortcut = hint_shortcut(hint, shortcuts);
     let run = hint.run.clone().filter(|_| runs && shortcut.is_none());
     Chip {
         label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),

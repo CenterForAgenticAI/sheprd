@@ -200,6 +200,16 @@ impl Transcript {
                 let index = self
                     .position(entry.id)
                     .ok_or(Error::UnknownEntry(entry.id))?;
+                if let EntryKind::Tool(tool) = &entry.kind
+                    && tool.is_user_command()
+                    && matches!(
+                        tool.status,
+                        crate::ToolStatus::Completed | crate::ToolStatus::Failed
+                    )
+                    && crate::proof::may_edit(tool)
+                {
+                    self.checks_stale_through = self.entries.last().map(|last| last.id);
+                }
                 self.entries[index] = entry.clone();
             }
             Change::Truncate { before } => {

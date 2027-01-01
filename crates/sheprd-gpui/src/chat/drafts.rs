@@ -132,7 +132,7 @@ fn bounded_to(text: &str, limit: usize) -> &str {
 /// Recognize even incomplete or invalid commands so they never become
 /// messages, persisted drafts, or edits sent to other devices.
 pub(super) fn command_line(text: &str) -> Option<&str> {
-    text.trim_start().strip_prefix("$ ").map(str::trim)
+    text.trim_start().strip_prefix("$ ")
 }
 
 /// The part of a draft that can be saved on disk.

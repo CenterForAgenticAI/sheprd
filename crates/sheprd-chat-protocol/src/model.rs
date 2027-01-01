@@ -72,6 +72,10 @@ pub struct Transcript {
     /// agent context. Older runners only advertise `runs_commands`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private_commands: bool,
+    /// Last row present when a potentially editing personal command ended.
+    /// Its row stays at its start position, before any overlapping checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_stale_through: Option<EntryId>,
     /// The model this chat was started with by name, for itself alone, until
     /// another is picked ([`crate::Settings::model`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]

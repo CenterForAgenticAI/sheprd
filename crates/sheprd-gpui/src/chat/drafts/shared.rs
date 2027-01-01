@@ -21,6 +21,8 @@ pub(crate) struct SharedDraft {
     sync: DraftSync,
     /// A send waits out [`SEND_EVERY`].
     waiting: bool,
+    /// Resume from the latest shared draft when private composition ends.
+    private: bool,
 }
 
 impl SharedDraft {
@@ -40,13 +42,20 @@ impl SheprdWindow {
             let Some(composer) = pane.composer.clone() else {
                 continue;
             };
-            if !pane.attached() {
+            let input = composer.read(cx);
+            if crate::chat::drafts::command_line(input.text()).is_some() {
+                pane.shared_draft.private = true;
                 continue;
             }
-            let input = composer.read(cx);
-            // Leave local command drafts and input method composition alone.
-            if input.is_composing() || crate::chat::drafts::command_line(input.text()).is_some() {
+            if !pane.attached()
+                || input.is_composing()
+                || crate::chat::view::sign_in::wants_code(pane)
+            {
                 continue;
+            }
+            // An empty composer after a command is not a shared deletion.
+            if std::mem::take(&mut pane.shared_draft.private) {
+                pane.shared_draft.sync = DraftSync::new();
             }
             let typed = input.text().to_owned();
             let draft = pane.session.transcript().draft.as_ref();
@@ -55,8 +64,7 @@ impl SheprdWindow {
                 composer.update(cx, |input, cx| input.set_text_at(&text, text.len(), cx));
                 continue;
             }
-            // A code or key the sign-in asked for stays on this computer.
-            if pane.shared_draft.waiting || super::super::view::sign_in::wants_code(pane) {
+            if pane.shared_draft.waiting {
                 continue;
             }
             if let Some(command) = pane.shared_draft.sync.edited(&typed) {
@@ -78,6 +86,9 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
+        pane.shared_draft.private |= pane.composer.as_ref().is_some_and(|input| {
+            crate::chat::drafts::command_line(input.read(cx).text()).is_some()
+        });
         if std::mem::replace(&mut pane.shared_draft.waiting, true) {
             return;
         }

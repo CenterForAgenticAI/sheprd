@@ -95,8 +95,15 @@ impl Proof {
         // Newest first, back to the last change of code.
         let mut events = Vec::new();
         // Whether what comes before may not be the code as it stands.
-        let mut changed = false;
+        let mut changed = transcript.entries.iter().any(|entry| {
+            matches!(&entry.kind, EntryKind::Tool(tool) if tool.is_user_command()
+                && matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress)
+                && may_edit(tool))
+        });
         for entry in transcript.entries.iter().rev() {
+            changed |= transcript
+                .checks_stale_through
+                .is_some_and(|last| entry.id <= last);
             if proof.edited && proof.earlier {
                 break;
             }
@@ -113,19 +120,16 @@ impl Proof {
             {
                 continue;
             }
-            let steps = steps(tool);
-            // A personal command can invalidate earlier checks, but it is
-            // never evidence of work to report to the parent agent.
-            // A legacy ID is ambiguous. A successful call with that ID
-            // cannot prove the worker's work or supersede a failure.
-            if tool.is_user_command()
-                || (tool.status == ToolStatus::Completed && tool.has_private_command_text())
-            {
-                changed |= steps
-                    .iter()
-                    .any(|step| matches!(step, Step::Edit | Step::HiddenOrEdit | Step::Unknown));
+            // A personal command runs in a separate shell. Its edits can
+            // invalidate checks, but its directory never changes the agent's.
+            if tool.is_user_command() {
+                changed |= may_edit(tool);
                 continue;
             }
+            // A legacy-shaped Execute may be an agent call. Keep its shell
+            // effects and failures, without crediting successful checks.
+            let ambiguous = tool.has_private_command_text();
+            let steps = steps(tool);
             let beside = Beside::of(&steps);
             for step in steps.into_iter().rev() {
                 match step {
@@ -136,6 +140,7 @@ impl Proof {
                     Step::HiddenOrEdit | Step::Unknown => changed = true,
                     Step::Hidden => {}
                     Step::Move(folder) => events.push(Event::Move(folder)),
+                    Step::Check(_) if ambiguous && tool.status == ToolStatus::Completed => {}
                     Step::Check(_) if changed => proof.earlier = true,
                     Step::Check(found) => events.push(Event::Run(Run {
                         check: found.check,
@@ -260,6 +265,12 @@ fn summed(runs: &[Run]) -> Vec<(Check, Outcome)> {
         }
     }
     checks
+}
+
+pub(crate) fn may_edit(tool: &Tool) -> bool {
+    steps(tool)
+        .iter()
+        .any(|step| matches!(step, Step::Edit | Step::HiddenOrEdit | Step::Unknown))
 }
 
 /// What `tool`'s command did. Its title quotes only the first line of a

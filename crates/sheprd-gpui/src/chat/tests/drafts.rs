@@ -186,3 +186,13 @@ fn an_unsent_draft_comes_back_and_goes_once_sent(cx: &mut TestAppContext) {
     let marked = cx.update(|_, cx| Drafts::current(cx));
     assert!(!marked.contains(&place), "a sent draft is not kept");
 }
+
+#[test]
+fn command_bodies_keep_escaped_spaces_and_boundary_newlines() {
+    for line in ["echo a\\ ", "\necho b", "echo c\r", "echo d\n"] {
+        assert_eq!(
+            crate::chat::drafts::command_line(&format!("  $ {line}")),
+            Some(line)
+        );
+    }
+}

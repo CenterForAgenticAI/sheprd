@@ -210,11 +210,57 @@ fn typed_command_requires_confirmation_and_never_sends_a_prompt(cx: &mut TestApp
     cx.simulate_keystrokes("enter");
     answer(cx, fl!("chat-run-button"));
     poll(&view, &program, cx);
-    assert_eq!(
-        next_command(&mut stream),
-        Command::RunCommand {
-            line: "echo hello".into()
+    let Some(ClientMessage::Command {
+        id,
+        command: Command::RunCommand { line },
+    }) = read(&mut stream)
+    else {
+        panic!("expected the confirmed command");
+    };
+    assert_eq!(line, "echo hello");
+    assert_eq!(draft(&view, cx), "$ echo hello");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    wait_until(|| {
+        poll(&view, &program, cx);
+        draft(&view, cx).is_empty()
+    });
+}
+
+#[gpui::test]
+fn a_rejected_command_and_edits_during_acceptance_survive(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(true), cx);
+    cx.simulate_input("$ echo hello");
+    for rejected in [Some(sheprd_chat_protocol::Rejection::TooManyCommands), None] {
+        cx.simulate_keystrokes("enter");
+        answer(cx, fl!("chat-run-button"));
+        poll(&view, &program, cx);
+        let Some(ClientMessage::Command {
+            id,
+            command: Command::RunCommand { .. },
+        }) = read(&mut stream)
+        else {
+            panic!("expected a shell command");
+        };
+        if rejected.is_none() {
+            cx.simulate_input(" again");
         }
-    );
-    assert_eq!(draft(&view, cx), "");
+        send(&mut stream, &ServerMessage::Ack { id, rejected });
+        wait_until(|| {
+            poll(&view, &program, cx);
+            view.read_with(cx, |view, _| {
+                view.chats.pane("w1:p1").unwrap().pending_command.is_none()
+            })
+        });
+        let expected = if rejected.is_some() {
+            "$ echo hello"
+        } else {
+            "$ echo hello again"
+        };
+        assert_eq!(draft(&view, cx), expected);
+    }
 }

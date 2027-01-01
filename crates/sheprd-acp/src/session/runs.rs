@@ -154,7 +154,6 @@ fn content(text: String) -> Vec<ToolContent> {
 impl<R: FnMut(Update)> Session<R> {
     /// Runs `line` as the person asked, whatever the agent is doing.
     pub(super) fn run_command(&mut self, line: &str) -> Result<(), Rejection> {
-        let line = line.trim();
         if !self.transcript.runs_commands {
             return Err(Rejection::Unsupported);
         }

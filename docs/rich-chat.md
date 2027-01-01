@@ -1350,8 +1350,10 @@ variable or `&&`, runs as a command. Auto never runs one.
 On desktop you can also type `$ ` followed by one command in the chat and
 confirm it before it runs. The command must fit on one line and contain at
 most 600 characters so the confirmation can show it in full. Command drafts
-stay in the composer, even when invalid. Sheprd skips saving and syncing
-them. Personal commands do not start automatic pull request watches.
+stay in the composer until the runner accepts them. A refusal leaves the
+command editable. Sheprd skips saving and syncing command drafts. When you
+clear one, the latest shared draft returns. Auto leaves command shortcuts
+for you to run. Personal commands do not start automatic pull request watches.
 If the runner predates private commands, start a new chat with an updated
 runner. The desktop refuses to run the command and keeps a typed draft in
 place. Older clients and phones may send the text to the agent.

@@ -600,3 +600,60 @@ fn a_quoted_word_is_one_word() {
     let tools = vec![edit("a.rs"), run("pytest -k 'not --help or slow'", OK)];
     assert_eq!(verdict(tools), Verdict::Proven);
 }
+
+#[test]
+fn legacy_command_directory_changes_keep_failures_in_other_folders() {
+    let change_folder = Tool {
+        call_id: "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into(),
+        ..run("cd /work/b", OK)
+    };
+    let after = |cd| {
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test", FAILED),
+            cd,
+            run("cargo test", OK),
+        ])
+    };
+    assert_eq!(after(change_folder.clone()), Verdict::Failed);
+    assert_eq!(
+        after(Tool {
+            kind: ToolKind::UserCommand,
+            ..change_folder
+        }),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn overlapping_personal_edits_require_a_fresh_check_after_completion() -> crate::Result<()> {
+    use crate::Change;
+    let personal = |status| Tool {
+        kind: ToolKind::UserCommand,
+        ..run("cargo fmt", status)
+    };
+    let mut chat = transcript(vec![
+        edit("a.rs"),
+        personal(ToolStatus::InProgress),
+        run("cargo test", OK),
+    ]);
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Stale);
+    chat.apply(&Change::Replace {
+        entry: Entry {
+            id: EntryId(2),
+            kind: EntryKind::Tool(personal(OK)),
+        },
+    })?;
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Stale);
+    let mut snapshot = transcript(vec![edit("a.rs"), personal(OK), run("cargo test", OK)]);
+    snapshot.apply_meta(chat.meta());
+    assert_eq!(Proof::of(&snapshot).verdict(), Verdict::Stale);
+    chat.apply(&Change::Push {
+        entry: Entry {
+            id: EntryId(4),
+            kind: EntryKind::Tool(run("cargo test", OK)),
+        },
+    })?;
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+    Ok(())
+}

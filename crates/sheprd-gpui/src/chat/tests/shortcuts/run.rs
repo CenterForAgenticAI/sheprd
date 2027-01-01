@@ -161,7 +161,10 @@ fn staging_a_command_shortcut_puts_it_in_the_draft_to_edit(cx: &mut TestAppConte
     poll(&view, &program, cx);
     click_with(cx, "chat-shortcut-0", crate::keymap::secondary_key());
     poll(&view, &program, cx);
-    assert_eq!(draft(&view, cx), "$ just test\n");
+    assert_eq!(draft(&view, cx), "$ just test");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
 }
 
 #[gpui::test]

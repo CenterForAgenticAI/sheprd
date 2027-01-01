@@ -129,3 +129,20 @@ fn long_output_keeps_its_end() {
     assert!(text.ends_with("\nlast"));
     assert!(output.bytes.len() <= MAX_OUTPUT);
 }
+
+#[test]
+fn command_validation_preserves_shell_whitespace_and_rejects_newlines() {
+    let mut harness = harness();
+    for line in ["\necho hidden", "echo hidden\n", "echo hidden\r"] {
+        assert_eq!(
+            harness.session.run_command(line),
+            Err(Rejection::InvalidCommand)
+        );
+    }
+    let line = r"printf '<%s>' x\ ";
+    run(&mut harness, line);
+    settle(&mut harness);
+    let shown = tools(&harness);
+    assert_eq!(shown[0].title, format!("`{line}`"));
+    assert_eq!(text(&shown[0]), "<x >");
+}

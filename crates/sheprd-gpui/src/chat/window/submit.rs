@@ -10,7 +10,52 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE, run_step};
 
+/// Keep an unaccepted command editable until the runner acknowledges it.
+pub(in crate::chat) struct PendingCommand {
+    id: sheprd_chat_protocol::CommandId,
+    line: String,
+    uses: Vec<String>,
+}
+
 impl SheprdWindow {
+    pub(super) fn settle_chat_commands(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
+        let mut used = Vec::new();
+        for pane in self.chats.all_panes_mut() {
+            let Some(pending) = &pane.pending_command else {
+                continue;
+            };
+            let Some(rejection) = pane.session.take_ack(pending.id) else {
+                continue;
+            };
+            let Some(mut pending) = pane.pending_command.take() else {
+                continue;
+            };
+            changed = true;
+            if rejection.is_some() {
+                continue;
+            }
+            used.append(&mut pending.uses);
+            if let Some(input) = &pane.composer
+                && !sign_in::wants_code(pane)
+                && pane.attachments.is_empty()
+                && pane.uploading == 0
+                && !input.read(cx).is_composing()
+                && command_line(input.read(cx).text()) == Some(pending.line.as_str())
+            {
+                pane.long_form.close();
+                input.update(cx, |field, cx| {
+                    field.clear(cx);
+                    field.set_fill(false, cx);
+                });
+            }
+        }
+        if !used.is_empty() {
+            crate::text_shortcuts::Store::record_uses(cx, &used);
+        }
+        changed
+    }
+
     /// Typed commands belong to the window. Programmatic sends (e.g. forms)
     /// still go directly to the agent.
     pub(in crate::chat) fn submit_chat_draft(
@@ -63,7 +108,7 @@ impl SheprdWindow {
             cx.notify();
             return;
         }
-        if window.has_active_prompt() {
+        if pane.pending_command.is_some() || window.has_active_prompt() {
             return;
         }
         let target = pane.target.clone();
@@ -82,13 +127,14 @@ impl SheprdWindow {
                 return;
             }
             let _ = this.update_here(cx, |this, _, cx| {
-                let Some(pane) = this.chats.pane(&target.pane_id) else {
+                let Some(pane) = this.chats.pane_mut(&target.pane_id) else {
                     return;
                 };
                 let Some(input) = pane.composer.clone() else {
                     return;
                 };
                 if pane.target != target
+                    || pane.pending_command.is_some()
                     || sign_in::wants_code(pane)
                     || !pane.session.transcript().runs_private_commands()
                     || !pane.attachments.is_empty()
@@ -97,20 +143,18 @@ impl SheprdWindow {
                 {
                     return;
                 }
-                this.chat_send(&target.pane_id, Command::RunCommand { line }, cx);
-                if let Some(pane) = this.chats.pane_mut(&target.pane_id)
-                    && pane.error.is_none()
-                {
-                    pane.long_form.close();
-                    let used = std::mem::take(&mut pane.pending_shortcut_uses);
-                    input.update(cx, |field, cx| {
-                        field.clear(cx);
-                        field.set_fill(false, cx);
-                    });
-                    if !used.is_empty() {
-                        crate::text_shortcuts::Store::record_uses(cx, &used);
+                match pane.send(Command::RunCommand { line: line.clone() }) {
+                    Ok(id) => {
+                        pane.error = None;
+                        pane.pending_command = Some(PendingCommand {
+                            id,
+                            line,
+                            uses: std::mem::take(&mut pane.pending_shortcut_uses),
+                        });
                     }
+                    Err(error) => pane.error = Some(error.localize()),
                 }
+                cx.notify();
             });
         })
         .detach();
