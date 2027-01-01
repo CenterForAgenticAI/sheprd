@@ -125,8 +125,7 @@ final class FleetSignals {
         if signatures != nextSignatures { signatures = nextSignatures }
 
         let requests = machines.compactMap { machine -> HostRequest? in
-            guard machine.homeState.receivedReport, case .online = machine.status,
-                  let id = machine.home?.hostRequest else { return nil }
+            guard machine.canReviewHostSharing, let id = machine.home?.hostRequest else { return nil }
             return HostRequest(id: id, device: machine.id, name: machine.computer.name)
         }
         if requests != hostRequests { hostRequests = requests }

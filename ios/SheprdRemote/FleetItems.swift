@@ -159,13 +159,6 @@ extension Fleet {
         case waiting, current, unreachable, refused
 
         var failed: Bool { self == .unreachable || self == .refused }
-
-        var receivedReport: Bool {
-            switch self {
-            case .current, .unreachable: true
-            case .waiting, .refused: false
-            }
-        }
     }
 
     struct Machine: Identifiable, Sendable {
@@ -183,6 +176,15 @@ extension Fleet {
         }
         var homeState: HomeState = .waiting
         var stale: Bool { homeState != .current }
+        /// Sheprd can answer Host Sharing requests even when Herdr's
+        /// workspace list is stale. A cached report alone is insufficient.
+        var canReviewHostSharing: Bool {
+            guard case .online = status else { return false }
+            return switch homeState {
+            case .current, .unreachable: true
+            case .waiting, .refused: false
+            }
+        }
         /// When the computer last sent `home`.
         var updated: Date?
         /// When `updated` was last persisted to `last-seen.json`.

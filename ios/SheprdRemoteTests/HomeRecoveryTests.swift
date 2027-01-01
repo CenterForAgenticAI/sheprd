@@ -75,6 +75,33 @@ final class HomeRecoveryTests: XCTestCase {
         }
     }
 
+    func testHostSharingNoticeAndReviewUseTheSameLiveReportDuringAnOutage() throws {
+        let signals = FleetSignals()
+        let online = LinkStatus.online(origin: DemoData.origin)
+        var machine = Fleet.Machine(computer: computer, status: online)
+        let request = UUID()
+        machine.home = try XCTUnwrap(DemoData.home(of: computer.device))
+        machine.home?.hostRequest = request
+
+        func check(_ expected: Bool, line: UInt = #line) {
+            signals.update(from: [machine])
+            XCTAssertEqual(machine.canReviewHostSharing, expected, line: line)
+            XCTAssertEqual(signals.hostRequests.map(\.id), expected ? [request] : [], line: line)
+        }
+
+        check(false) // An online link with only a cached request.
+        machine.homeState = .current
+        check(true)
+        machine.home?.connected = false
+        machine.homeState = .unreachable
+        check(true)
+        machine.status = .offline(reason: "Away")
+        check(false)
+        machine.status = online
+        machine.homeState = .refused
+        check(false)
+    }
+
     func testLiveHomeWinsButGetsItsUndatedChatTimesFromDisk() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
