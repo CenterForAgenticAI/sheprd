@@ -120,6 +120,7 @@ fn a_button_runs_the_command_it_shows(cx: &mut TestAppContext) {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.runs_commands = true;
+    transcript.private_commands = true;
     transcript.entries = vec![agent(
         1,
         "```sheprd-luau\nlocal ui = require(\"@sheprd/ui\")\n\

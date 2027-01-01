@@ -414,6 +414,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(config.agent.clone());
         transcript.prompt_delivery_v1 = true;
         transcript.runs_commands = cfg!(unix);
+        transcript.private_commands = transcript.runs_commands;
         transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
         transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the

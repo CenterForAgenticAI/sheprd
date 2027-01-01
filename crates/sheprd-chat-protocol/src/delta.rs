@@ -32,6 +32,14 @@ pub struct TranscriptMeta {
     /// Runs the person's commands without the agent ([`crate::Command::RunCommand`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_commands: bool,
+    /// The runner distinguishes personal commands and keeps them out of
+    /// agent context. Older runners only advertise `runs_commands`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_commands: bool,
+    /// Last row present when a potentially editing personal command ended.
+    /// Its row stays at its start position, before any overlapping checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_stale_through: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -134,6 +142,8 @@ impl Transcript {
             idle_sleep,
             prompt_delivery_v1,
             runs_commands,
+            private_commands,
+            checks_stale_through,
             named_model,
             auth,
             auto_accept,
@@ -175,6 +185,8 @@ impl Transcript {
             idle_sleep: *idle_sleep,
             prompt_delivery_v1: *prompt_delivery_v1,
             runs_commands: *runs_commands,
+            private_commands: *private_commands,
+            checks_stale_through: *checks_stale_through,
             named_model: named_model.clone(),
             auth: auth.clone(),
             auto_accept: *auto_accept,
@@ -219,6 +231,8 @@ impl Transcript {
             idle_sleep,
             prompt_delivery_v1,
             runs_commands,
+            private_commands,
+            checks_stale_through,
             named_model,
             auth,
             auto_accept,
@@ -258,6 +272,8 @@ impl Transcript {
         self.idle_sleep = idle_sleep;
         self.prompt_delivery_v1 = prompt_delivery_v1;
         self.runs_commands = runs_commands;
+        self.private_commands = private_commands;
+        self.checks_stale_through = checks_stale_through;
         self.named_model = named_model;
         self.auth = auth;
         self.auto_accept = auto_accept;

@@ -116,3 +116,37 @@ fn a_repeated_command_still_counts() {
         "the same call again"
     );
 }
+
+#[test]
+fn private_commands_stay_out_of_live_activity_and_previous_steps() {
+    let mut before = running();
+    let mut kind = tool("echo private-argument", ToolStatus::InProgress);
+    let EntryKind::Tool(command) = &mut kind else {
+        panic!("expected tool")
+    };
+    command.kind = ToolKind::UserCommand;
+    let entry = Entry {
+        id: EntryId(2),
+        kind,
+    };
+    assert!(
+        decide(
+            &before,
+            &Change::Push {
+                entry: entry.clone()
+            }
+        )
+        .is_none()
+    );
+    before.entries.push(entry.clone());
+    assert!(decide(&before, &Change::Replace { entry }).is_none());
+    assert_eq!(current_step(&before), DEFAULT_STEP);
+    let next = push(3, tool("cargo check", ToolStatus::InProgress));
+    let live = decide(&before, &next).unwrap();
+    assert_eq!(live.state.detail.steps, Some(1));
+    assert!(
+        !serde_json::to_string(&live.state)
+            .unwrap()
+            .contains("private-argument")
+    );
+}

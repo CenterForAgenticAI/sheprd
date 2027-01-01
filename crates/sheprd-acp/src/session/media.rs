@@ -400,6 +400,8 @@ pub(crate) fn tail_snapshot(
         idle_sleep: transcript.idle_sleep,
         prompt_delivery_v1: transcript.prompt_delivery_v1,
         runs_commands: transcript.runs_commands,
+        private_commands: transcript.private_commands,
+        checks_stale_through: transcript.checks_stale_through,
         named_model: transcript.named_model.clone(),
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,

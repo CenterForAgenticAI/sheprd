@@ -68,6 +68,14 @@ pub struct Transcript {
     /// Runs the person's commands without the agent ([`crate::Command::RunCommand`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_commands: bool,
+    /// The runner distinguishes personal commands and keeps them out of
+    /// agent context. Older runners only advertise `runs_commands`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_commands: bool,
+    /// Last row present when a potentially editing personal command ended.
+    /// Its row stays at its start position, before any overlapping checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_stale_through: Option<EntryId>,
     /// The model this chat was started with by name, for itself alone, until
     /// another is picked ([`crate::Settings::model`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +183,11 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// Require both capabilities before sending a personal command.
+    pub fn runs_private_commands(&self) -> bool {
+        self.runs_commands && self.private_commands
+    }
+
     pub fn new(agent: impl Into<String>) -> Self {
         Self {
             agent: agent.into(),
@@ -444,6 +457,9 @@ pub enum ToolKind {
     /// A task delegated to a sub-agent, whose own steps name it as their
     /// parent.
     Subagent,
+    /// Only the session's command runner creates this kind. Agent-supplied
+    /// tool IDs and titles cannot establish who ran a command.
+    UserCommand,
     #[default]
     #[serde(other)]
     Other,

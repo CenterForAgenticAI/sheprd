@@ -418,6 +418,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.idle_sleep = self.transcript.idle_sleep;
         transcript.runs_commands = self.transcript.runs_commands;
+        transcript.private_commands = self.transcript.private_commands;
         transcript.named_model = named;
         // The role is the person's choice, whichever agent acts in it.
         transcript.roles = self.transcript.roles.take();
@@ -443,6 +444,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.briefs = std::mem::take(&mut self.transcript.briefs);
         transcript.agent_prompts_through = self.transcript.agent_prompts_through;
         transcript.entries = std::mem::take(&mut self.transcript.entries);
+        transcript.checks_stale_through = self.transcript.checks_stale_through;
         transcript.truncated = self.transcript.truncated;
         transcript.thread = self.transcript.thread.take();
         // What the conversation worked on stays listed, added by hand too.
