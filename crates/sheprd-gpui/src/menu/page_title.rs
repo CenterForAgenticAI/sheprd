@@ -97,7 +97,7 @@ impl Page {
             Self::PrComment => fl!("menu-page-comment-on-pull-request"),
             Self::PrMerge => fl!("menu-page-merge-pull-request"),
             Self::PrQueue => fl!("menu-page-merge-queue"),
-            Self::PrReview => fl!("menu-page-pull-request"),
+            Self::PrDraft | Self::PrReview => fl!("menu-page-pull-request"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
             Self::PurgeLibrary => fl!("menu-page-purge-library"),

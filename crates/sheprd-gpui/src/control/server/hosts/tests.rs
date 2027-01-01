@@ -21,6 +21,7 @@ mod pr;
 mod pr_change;
 mod pr_create;
 mod pr_create_core;
+mod pr_draft;
 mod quota;
 mod quota_accounts;
 mod rank;
