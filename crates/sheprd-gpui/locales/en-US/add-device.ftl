@@ -101,4 +101,5 @@ add-device-add-to-fleet-unchecked = Unchecked SSH hosts cannot be added to your 
 add-device-suite = Install Sheprd and its tools if missing, including sheprd-acp for chats
 add-device-suite-unverified = Verify the SSH host key to install Sheprd and its tools.
 add-device-stop-suite = Stop installation
-add-device-suite-failed = Device saved. Sheprd setup could not finish. Try again from Host updates.
+add-device-suite-failed = Device saved. Sheprd setup could not finish.
+add-device-suite-retry = Retry setup

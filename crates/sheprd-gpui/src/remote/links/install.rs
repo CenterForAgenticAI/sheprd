@@ -129,7 +129,14 @@ pub(crate) fn update_helper(target: &sheprd_client::ConnectTarget) -> Result<(),
             });
         }
     };
-    install_helper(&host, &path, crate::APP_VERSION, cancelled)
+    install_helper(&host, &path, crate::APP_VERSION, cancelled)?;
+    // Use the same non-secret probe as signing, including its PATH ordering.
+    host.capture(
+        concat!(sheprd_client::find_remote_control!(@signing),
+            r#"[ -n "$program" ] || { echo "Signing operations unavailable after repair" >&2; exit 1; }"#),
+        cancelled,
+    ).map_err(Error::Run)?;
+    Ok(())
 }
 
 fn install_helper(
@@ -215,6 +222,16 @@ pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Erro
 /// for a Linux host from a release, else this app's own when it runs
 /// there. Never a source build, which takes minutes. Blocks.
 pub(crate) fn ensure_chats(host: &Host, cancelled: &AtomicBool) -> Result<(), Error> {
+    install_chats(host, cancelled)?;
+    let probe = crate::chat::remote_daemon_probe_script()
+        + r#"
+[ -n "$daemon_acp" ] || { echo "Chat daemon unavailable after repair" >&2; exit 1; }
+"#;
+    host.capture(&probe, cancelled).map_err(Error::Run)?;
+    Ok(())
+}
+
+fn install_chats(host: &Host, cancelled: &AtomicBool) -> Result<(), Error> {
     let uname = host.capture("uname -sm\n", cancelled).map_err(Error::Run)?;
     let platform = Platform::parse(&String::from_utf8_lossy(&uname))?;
     if crate::RELEASE_BUILD && platform.os == "linux" {
@@ -304,15 +321,7 @@ pub(crate) fn chat_dir(version: &str) -> String {
 
 /// Prints the SHA-256 of the `sheprd-acp` beside the daemon of `version`.
 pub(crate) fn chat_probe_script(version: &str) -> String {
-    format!(
-        // i18n: data
-        "file={}\n\
-         if [ -f \"$file\" ]; then\n\
-         if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum \"$file\"); else sum=$(shasum -a 256 \"$file\"); fi\n\
-         echo \"${{sum%% *}}\"\n\
-         fi\n",
-        chat_path(version)
-    )
+    executable_digest(&chat_path(version))
 }
 
 /// Takes `sheprd-acp` on stdin, checks it against `sha256`, and puts it
@@ -573,14 +582,18 @@ ln -sfn "$dir/{PROGRAM}" "$HOME/.local/bin/sheprd-remote-control"
 
 /// Prints the SHA-256 of the build of `version` the host holds, or nothing.
 pub(crate) fn probe_script(version: &str) -> String {
+    executable_digest(&installed_path(version))
+}
+
+fn executable_digest(path: &str) -> String {
     format!(
         // i18n: data
         "file={}\n\
-         if [ -f \"$file\" ]; then\n\
+         if [ -f \"$file\" ] && [ -x \"$file\" ]; then\n\
          if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum \"$file\"); else sum=$(shasum -a 256 \"$file\"); fi\n\
          echo \"${{sum%% *}}\"\n\
          fi\n",
-        installed_path(version)
+        path
     )
 }
 

@@ -235,6 +235,7 @@ impl SheprdWindow {
         } else {
             self.displayed_devices()
         };
+        let missing = self.missing_suite_machines(cx);
         for (endpoint_index, endpoint) in displayed {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))
@@ -263,7 +264,7 @@ impl SheprdWindow {
                     (selected, mark),
                     look,
                     width,
-                    (false, attention.counts[endpoint_index]),
+                    (false, attention.counts[endpoint_index], &missing),
                     cx,
                 );
                 spaces = self.place_host_row(
@@ -961,7 +962,9 @@ impl SheprdWindow {
         }
         let pinned_host = sticky::pinned(&headers)
             .filter(|_| device_plan.is_none() && !unfolding)
-            .and_then(|pinned| self.pinned_host_row(pinned, look, width, &attention.counts, cx));
+            .and_then(|pinned| {
+                self.pinned_host_row(pinned, look, width, &attention.counts, &missing, cx)
+            });
         self.reveal_sidebar_row(0, highlighted, cover, headed, window);
         let spaces = self.spaces_section(
             header::SpacesFrame {

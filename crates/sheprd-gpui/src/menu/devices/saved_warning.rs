@@ -49,7 +49,7 @@ impl SheprdWindow {
                 }
                 true
             }
-            Some(Step::SavedWarning(_)) => {
+            Some(Step::SavedWarning(_) | Step::SuiteFailed { .. }) => {
                 // The summary replaced the input fields. Focus its menu so
                 // Enter/Escape work, without taking focus from another source.
                 if self.add_device_shows(Page::AddDevice) {
@@ -64,9 +64,23 @@ impl SheprdWindow {
 
     pub(super) fn render_device_saved_warning(
         &self,
-        warning: &'static str,
+        warning: Option<&'static str>,
+        retry: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let button = |id: &'static str, label: String| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .p(px(8.))
+                .rounded(px(crate::config::corners::CONTROL))
+                .bg(rgb(self.theme.active))
+                .cursor_pointer()
+                .hover(|s| {
+                    s.bg(rgb(self.theme.active).blend(rgba((self.theme.foreground << 8) | 0x20)))
+                })
+                .child(label)
+        };
         div()
             .flex_1()
             .min_h_0()
@@ -87,7 +101,17 @@ impl SheprdWindow {
                             .w_full()
                             .whitespace_normal()
                             .text_color(rgb(self.theme.ink(self.theme.palette[3])))
-                            .child(crate::i18n::message(warning, &[]))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .children(warning.map(|key| {
+                                div()
+                                    .debug_selector(|| "device-existing-server-advice".into())
+                                    .child(crate::i18n::message(key, &[]))
+                            }))
+                            .when(retry, |body| {
+                                body.child(div().child(fl!("add-device-suite-failed")))
+                            })
                             .children(
                                 self.menu
                                     .add
@@ -106,22 +130,25 @@ impl SheprdWindow {
                     .border_color(rgb(self.theme.active))
                     .flex()
                     .justify_end()
+                    .gap(px(8.))
+                    .when(retry, |footer| {
+                        footer.child(
+                            button("device-suite-retry", fl!("add-device-suite-retry")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    let Some(Step::SuiteFailed { target, outcome }) =
+                                        this.menu.add.device_setup.as_ref().map(|form| &form.step)
+                                    else {
+                                        return;
+                                    };
+                                    this.start_device_suite(target.clone(), *outcome, cx);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    })
                     .child(
-                        div()
-                            .id("device-saved-done")
-                            .debug_selector(|| "device-saved-done".into())
-                            .p(px(8.))
-                            .rounded(px(crate::config::corners::CONTROL))
-                            .bg(rgb(self.theme.active))
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(rgb(self.theme.active)
-                                    .blend(rgba((self.theme.foreground << 8) | 0x20)))
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_add_device(cx);
-                            }))
-                            .child(fl!("devices-setup-done")),
+                        button("device-saved-done", fl!("devices-setup-done"))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_add_device(cx))),
                     ),
             )
     }

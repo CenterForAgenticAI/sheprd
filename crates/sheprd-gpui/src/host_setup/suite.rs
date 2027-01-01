@@ -1,5 +1,10 @@
 //! The same per-user installation for Add Device and later repairs.
 // i18n: migrated
+use crate::host_setup::{
+    install::{self, Failed},
+    plan::{self, Cell, Item, Method, Wanted},
+    survey::Survey,
+};
 use crate::{
     host_build::Platform,
     i18n::fl,
@@ -69,6 +74,12 @@ pub(crate) fn discovery() -> String {
     )
 }
 
+// Only an approved setup may recreate links. Update checks can run the
+// managed binary directly even before the launcher is repaired.
+fn installer() -> String {
+    discovery() + include_str!("suite/repair.sh")
+}
+
 fn archive(system: &str, extractor: &str) -> Result<(SuiteArchive, String), Error> {
     let platform = Platform::parse(system)?;
     if platform.os == "macos" {
@@ -90,7 +101,7 @@ fn script(kind: SuiteArchive, digest: &str) -> String {
     };
     format!(
         "{}format={format}\nsum={}\n{}",
-        discovery(),
+        installer(),
         shell_quote(digest),
         include_str!("suite/install.sh")
     )
@@ -133,45 +144,81 @@ impl Read for Transfer<'_> {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct AddFailure(Vec<(Item, Failed)>);
+
+impl crate::i18n::Localize for AddFailure {
+    fn localize(&self) -> String {
+        use std::fmt::Write;
+        let mut message = String::new();
+        for (item, error) in &self.0 {
+            let name = crate::host_setup::view::item_text(*item, None);
+            let detail = crate::notifications::safe_text(&error.localize(), 180);
+            let _ = writeln!(message, "{name}: {detail}");
+        }
+        message
+    }
+}
+
 /// The SSH form approves the suite only. An existing desktop may still
 /// lack a compatible chat helper or terminal server.
 pub(crate) fn on_add(
     target: &sheprd_client::ConnectTarget,
     cancel: &AtomicBool,
     tx: &Reporter,
-) -> Result<(), crate::host_setup::install::Failed> {
-    use crate::host_setup::{
-        install::{self, Failed},
-        plan::{self, Cell, Item, Wanted},
-    };
-    let host = Host::new(target).map_err(|err| Failed::Suite(Error::Host(err)))?;
-    let survey = install::survey(&host, None, cancel).map_err(Failed::Script)?;
+) -> Result<(), AddFailure> {
+    let suite_failed = |error| AddFailure(vec![(Item::Suite, error)]);
+    let host = Host::new(target).map_err(|err| suite_failed(Failed::Suite(Error::Host(err))))?;
+    let survey =
+        install::survey(&host, None, cancel).map_err(|err| suite_failed(Failed::Script(err)))?;
     if survey.missing_suite {
-        return install(&host, cancel, tx).map_err(Failed::Suite);
+        return install(&host, cancel, tx).map_err(|err| suite_failed(Failed::Suite(err)));
     }
-    for (item, cell) in plan::plan(&Wanted::default(), &survey) {
+    install_tools(&survey, cancel, tx, |item, method| {
+        install::install(target, &host, item, method, &[], cancel, tx)
+    })
+}
+
+fn install_tools(
+    survey: &Survey,
+    cancel: &AtomicBool,
+    tx: &Reporter,
+    mut apply: impl FnMut(Item, Method) -> Result<(), Failed>,
+) -> Result<(), AddFailure> {
+    let mut failures = Vec::new();
+    for (item, cell) in plan::plan(&Wanted::default(), survey) {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
         let status = match item {
             Item::Chats => Status::Chats,
             Item::Core => Status::Core,
             _ => continue,
         };
-        match cell {
+        let result = match cell {
             Cell::Have => continue,
-            Cell::Blocked(_) => return Err(Failed::Unsupported),
+            Cell::Blocked(need) => Err(Failed::Blocked(need)),
             Cell::Install(method) => {
                 report(tx, status);
-                install::install(target, &host, item, method, &[], cancel, tx)?;
+                apply(item, method)
             }
+        };
+        if let Err(error) = result {
+            failures.push((item, error));
         }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(AddFailure(failures))
+    }
 }
 
 pub(crate) fn install(host: &Host, cancel: &AtomicBool, tx: &Reporter) -> Result<(), Error> {
     report(tx, Status::Checking);
-    let probe = discovery()
+    let probe = installer()
         // i18n: data
-        + r#"if has_sheprd; then echo present; exit 0; fi
+        + r#"if ready_or_repaired; then echo present; exit 0; fi
 uname -sm
 if command -v dpkg-deb >/dev/null 2>&1; then echo deb
 elif command -v bsdtar >/dev/null 2>&1 || command -v zstd >/dev/null 2>&1; then echo arch

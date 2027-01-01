@@ -168,6 +168,10 @@ pub(super) enum Step {
     Saved,
     /// Already saved; keep the recovery advice readable until dismissed.
     SavedWarning(&'static str),
+    SuiteFailed {
+        target: sheprd_client::ConnectTarget,
+        outcome: setup::SaveOutcome,
+    },
     /// SSH refused an unknown host key; fetching it for the user to approve.
     FetchingKey(setup::Request),
     /// The user compares the host key's fingerprint before trusting it.
@@ -288,11 +292,10 @@ impl SheprdWindow {
             }
             return true;
         }
-        if matches!(form.step, Step::SavedWarning(_)) {
+        if matches!(form.step, Step::SavedWarning(_) | Step::SuiteFailed { .. }) {
             if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
                 self.close_add_device(cx);
             }
-            // The completed form has no editable fields or further setup action.
             return true;
         }
         if form
@@ -362,8 +365,20 @@ impl SheprdWindow {
         if let Step::Running(request, progress) = &setup.step {
             return frame(self.render_device_progress(request, progress, cx), cx);
         }
-        if let Step::SavedWarning(warning) = setup.step {
-            return frame(self.render_device_saved_warning(warning, cx), cx);
+        match &setup.step {
+            Step::SavedWarning(warning) => {
+                return frame(
+                    self.render_device_saved_warning(Some(warning), false, cx),
+                    cx,
+                );
+            }
+            Step::SuiteFailed { outcome, .. } => {
+                return frame(
+                    self.render_device_saved_warning(outcome.warning(), true, cx),
+                    cx,
+                );
+            }
+            _ => {}
         }
         let ghost = matches!(setup.step, Step::Form)
             .then(|| {
@@ -464,7 +479,7 @@ impl SheprdWindow {
                 Some(fl!("add-device-installing-core", target = request.target()))
             }
             Step::Suite { status, .. } => Some(status.label()),
-            Step::Saved | Step::SavedWarning(_) => None,
+            Step::Saved | Step::SavedWarning(_) | Step::SuiteFailed { .. } => None,
             Step::FetchingKey(request) => {
                 Some(fl!("add-device-fetching-key", target = request.target()))
             }

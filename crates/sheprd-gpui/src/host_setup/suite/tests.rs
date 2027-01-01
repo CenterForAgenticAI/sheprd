@@ -23,6 +23,42 @@ fn suite_uses_a_full_signed_build_and_requires_an_extractor() {
     assert_eq!(percent(1, 0), 0);
 }
 
+#[test]
+fn blocked_or_failed_core_does_not_skip_chats() {
+    use crate::host_setup::{
+        install::Failed,
+        plan::{Item, Need},
+        suite::{Status, install_tools},
+        survey::Survey,
+    };
+    use std::sync::atomic::AtomicBool;
+
+    for curl in [false, true] {
+        let mut survey = Survey::default();
+        survey.tools.curl = curl;
+        let (tx, rx) = async_channel::bounded(1);
+        let result = install_tools(
+            &survey,
+            &AtomicBool::new(false),
+            &tx,
+            |item, _| match item {
+                Item::Core => Err(Failed::Unsupported),
+                Item::Chats => Ok(()),
+                _ => panic!("unexpected tool"),
+            },
+        );
+        let Err(result) = result else {
+            panic!("Core must report a failure")
+        };
+        assert_eq!(rx.try_recv(), Ok(Status::Chats));
+        match result.0.as_slice() {
+            [(Item::Core, Failed::Blocked(Need::Curl))] => assert!(!curl),
+            [(Item::Core, Failed::Unsupported)] => assert!(curl),
+            _ => panic!("unexpected tool failures"),
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn suite_install_verifies_before_publishing_and_preserves_existing_tools() -> anyhow::Result<()> {
@@ -90,6 +126,27 @@ fn suite_install_verifies_before_publishing_and_preserves_existing_tools() -> an
     assert!(links.join("sheprd-acp").is_file());
     assert!(links.join("sheprd-remote-control").is_file());
     assert_eq!(fs::read(links.join("herdr-core"))?, b"custom");
+    let marker = root.join(".local/share/sheprd/desktop/marker");
+    fs::write(&marker, "original")?;
+    fs::remove_file(&app)?;
+    fs::remove_file(links.join("sheprd-acp"))?;
+    let status = crate::remote_update::script(&["update", "status"]).replace(
+        crate::remote_update::APP_CANDIDATES,
+        r#""$HOME/.local/bin/sheprd""#,
+    );
+    let output = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", root)
+        .args(["-ec", &status])
+        .output()?;
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"update status\n");
+    assert!(!app.exists());
     assert!(run(&sum)?);
+    assert!(run(&sum)?);
+    assert!(app.is_file());
+    assert!(links.join("sheprd-acp").is_file());
+    assert_eq!(fs::read(marker)?, b"original");
+    assert_eq!(fs::read(links.join("herdr-core"))?, b"custom");
     Ok(())
 }

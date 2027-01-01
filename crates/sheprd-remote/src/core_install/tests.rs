@@ -120,6 +120,22 @@ fn the_pinned_release_has_a_checked_build_for_every_posix_machine() {
 }
 
 #[test]
+fn standalone_install_preserves_custom_files_and_dangling_links() {
+    let machine = Machine::new();
+    let pinned = machine.pinned(&machine.checksum());
+    let bin = machine.home().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let core = bin.join("herdr-core");
+    std::fs::write(&core, b"custom").unwrap();
+    assert!(matches!(machine.install(&pinned), Err(Error::Occupied)));
+    assert_eq!(std::fs::read(&core).unwrap(), b"custom");
+    std::fs::remove_file(&core).unwrap();
+    std::os::unix::fs::symlink("missing", &core).unwrap();
+    assert!(matches!(machine.install(&pinned), Err(Error::Occupied)));
+    assert_eq!(std::fs::read_link(&core).unwrap(), Path::new("missing"));
+}
+
+#[test]
 fn a_machine_without_a_core_gets_the_pinned_one_and_hc() {
     let machine = Machine::new();
     let pinned = machine.pinned(&machine.checksum());

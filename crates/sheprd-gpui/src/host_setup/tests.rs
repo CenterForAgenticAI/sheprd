@@ -196,13 +196,12 @@ fn host(label: &str, survey: Survey, rows: Vec<Row>) -> HostRow {
 
 fn run(hosts: Vec<HostRow>) -> Run {
     Run {
-        suite_only: false,
         id: 1,
         stage: Stage::Installing,
-        wanted: Some(Wanted {
+        scope: crate::host_setup::SetupScope::Mirror(Some(Arc::new(Wanted {
             agents: vec![Agent::Claude, Agent::Codex],
             repos: Vec::new(),
-        }),
+        }))),
         local_failed: None,
         hosts,
         sign_ins: Vec::new(),

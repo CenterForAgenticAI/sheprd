@@ -2,8 +2,8 @@
 //! the hosts, installing on them a few at a time, and the sign-ins after.
 
 use crate::host_setup::{
-    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SignIn, Stage, install, local, plan,
-    view::HostSetupWindow,
+    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SetupScope, SignIn, Stage, install, local,
+    plan, view::HostSetupWindow,
 };
 use crate::{core_terminals, window::main_window::MainWindow};
 use gpui::Context;
@@ -15,7 +15,7 @@ impl HostSetupWindow {
     pub(super) fn start(
         &mut self,
         hosts: Vec<HostRow>,
-        roots: Option<Vec<String>>,
+        scope: SetupScope<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         self.next_id += 1;
@@ -23,9 +23,8 @@ impl HostSetupWindow {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut run = Run {
             id,
-            suite_only: roots.is_none(),
+            scope: SetupScope::Suite,
             stage: Stage::Checking,
-            wanted: None,
             local_failed: None,
             hosts,
             sign_ins: Vec::new(),
@@ -33,13 +32,13 @@ impl HostSetupWindow {
             cancelled: cancelled.clone(),
             tasks: Vec::new(),
         };
-        let Some(roots) = roots else {
-            run.wanted = Some(plan::Wanted::default());
+        let SetupScope::Mirror(roots) = scope else {
             self.run = Some(run);
             self.pump(cx);
             cx.notify();
             return;
         };
+        run.scope = SetupScope::Mirror(None);
         let home = std::env::home_dir().unwrap_or_default();
         let work = cx
             .background_executor()
@@ -51,7 +50,10 @@ impl HostSetupWindow {
                     return;
                 };
                 match read {
-                    Ok(survey) => run.wanted = Some(plan::Wanted::from_local(&survey)),
+                    Ok(survey) => {
+                        run.scope =
+                            SetupScope::Mirror(Some(Arc::new(plan::Wanted::from_local(&survey))))
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "Host setup could not read this computer");
                         run.local_failed = Some(Arc::new(error));
@@ -76,7 +78,7 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let (stage, read_this_computer) = (run.stage, run.wanted.is_some());
+        let (stage, read_this_computer) = (run.stage, run.scope.wanted().is_some());
         match stage {
             Stage::Checking if read_this_computer => {
                 let busy = (run.hosts.iter())
@@ -122,27 +124,32 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let Some(wanted) = run.wanted.clone() else {
-            return;
+        let mirror = match &run.scope {
+            SetupScope::Suite => None,
+            SetupScope::Mirror(Some(wanted)) => Some(wanted.clone()),
+            SetupScope::Mirror(None) => return,
         };
         let (id, cancelled) = (run.id, run.cancelled.clone());
         let host = &mut run.hosts[index];
         host.read = Read::Reading;
         let script_host = host.host.clone();
-        let repos = (!run.suite_only).then(|| wanted.repos.clone());
-        let work = cx
-            .background_executor()
-            .spawn(async move { install::survey(&script_host, repos.as_deref(), &cancelled) });
+        let work = cx.background_executor().spawn(async move {
+            let repos = mirror.as_ref().map(|wanted| wanted.repos.as_slice());
+            install::survey(&script_host, repos, &cancelled)
+        });
         run.tasks.push(cx.spawn(async move |this, cx| {
             let read = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(run) = this.run_of(id) else {
                     return;
                 };
+                let Some(wanted) = run.scope.wanted() else {
+                    return;
+                };
                 let host = &mut run.hosts[index];
                 match read {
                     Ok(survey) => {
-                        host.rows = Row::choices(&wanted, &survey);
+                        host.rows = Row::choices(wanted, &survey);
                         host.read = Read::Ready(survey);
                     }
                     Err(error) => host.read = Read::Failed(Arc::new(error)),
@@ -192,9 +199,7 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let repos = (run.wanted.as_ref())
-            .map(|wanted| wanted.repos.clone())
-            .unwrap_or_default();
+        let scope = run.scope.clone();
         let (id, cancelled) = (run.id, run.cancelled.clone());
         let host = &mut run.hosts[index];
         host.installing = true;
@@ -218,10 +223,14 @@ impl HostSetupWindow {
                     return;
                 }
                 let (target, script_host) = (target.clone(), script_host.clone());
-                let (repos, cancelled) = (repos.clone(), cancelled.clone());
+                let (scope, cancelled) = (scope.clone(), cancelled.clone());
                 let (tx, rx) = async_channel::bounded(1);
                 let work = cx.background_executor().spawn(async move {
-                    install::install(&target, &script_host, item, method, &repos, &cancelled, &tx)
+                    let repos = scope
+                        .wanted()
+                        .map(|wanted| wanted.repos.as_slice())
+                        .unwrap_or_default();
+                    install::install(&target, &script_host, item, method, repos, &cancelled, &tx)
                 });
                 while let Ok(status) = rx.recv().await {
                     if this
@@ -369,7 +378,7 @@ impl HostSetupWindow {
 
 /// Lists the sign-ins every host still needs, and asks for the first.
 pub(super) fn ask_sign_ins(run: &mut Run) {
-    let Some(wanted) = &run.wanted else {
+    let Some(wanted) = run.scope.wanted() else {
         run.stage = Stage::Done;
         return;
     };

@@ -7,7 +7,7 @@ cat > "$work/archive"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum < "$work/archive")
 else got=$(shasum -a 256 < "$work/archive"); fi
 if [ "${got%% *}" != "$sum" ]; then echo 'Sheprd transfer checksum mismatch' >&2; exit 1; fi
-if has_sheprd; then exit 0; fi
+if ready_or_repaired; then exit 0; fi
 case "$format" in
     mac)
         tar -xzf "$work/archive" -C "$work"
@@ -33,7 +33,6 @@ case "$format" in
         ;;
     *) exit 1 ;;
 esac
-programs='sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby sheprd-notify sheprd-machine-broker herdr-core sheprd'
 for name in $programs; do
     if [ ! -x "$tree/$bin/$name" ]; then echo "Missing $name in Sheprd package" >&2; exit 1; fi
 done
@@ -59,7 +58,7 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
-if has_sheprd; then exit 0; fi
+if ready_or_repaired; then exit 0; fi
 if [ -e "$dest" ] || [ -L "$dest" ]; then echo "Already exists: $dest" >&2; exit 1; fi
 for name in $programs; do
     link="$HOME/.local/bin/$name"

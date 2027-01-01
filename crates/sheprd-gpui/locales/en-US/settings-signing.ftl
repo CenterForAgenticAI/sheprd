@@ -80,3 +80,7 @@ settings-signing-helper-review = Update helpers…
 settings-signing-helper-confirm = Install sheprd-remote-control in your home folder over SSH on { $hosts }? Sheprd will check signing again.
 settings-signing-helper-install = Install helpers
 settings-signing-helper-progress = Updating signing helpers… { $done } of { $total } complete
+settings-signing-helper-updated = { $host } · Signing helper updated.
+settings-signing-helper-skipped = { $host } · Skipped because the connection or signing status changed.
+settings-signing-helper-failed = { $host } · Update failed. { $error }
+settings-signing-helper-dismiss = Dismiss

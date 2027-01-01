@@ -226,6 +226,18 @@ fn signing_helper_repairs_cached_links_and_preserves_custom_installs() {
     let legacy = home.path().join(".local/bin/herdr-remote-control");
     install_helper(&host, path, "1", &cancelled).unwrap();
     let original = std::fs::read_link(&link).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&original, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        host.capture(&probe_script("1"), &cancelled)
+            .unwrap()
+            .is_empty()
+    );
+    install_helper(&host, path, "1", &cancelled).unwrap();
+    assert_ne!(
+        std::fs::metadata(&original).unwrap().permissions().mode() & 0o111,
+        0
+    );
     install_helper(&host, path, "2", &cancelled).unwrap();
     assert_ne!(std::fs::read_link(&link).unwrap(), original);
     install_helper(&host, path, "1", &cancelled).unwrap();

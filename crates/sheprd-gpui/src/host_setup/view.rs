@@ -3,11 +3,11 @@
 //! a time; then what happened. It is a window of its own, so the main
 //! window stays in use while hosts are read and set up.
 
-use super::{
-    Answer, HostRow, Progress, Read, Row, Run, Stage,
+use crate::fonts::StyledFont;
+use crate::host_setup::{
+    Answer, HostRow, Progress, Read, Row, Run, SetupScope, Stage,
     plan::{Cell, Item, Method, Need, Wanted},
 };
-use crate::fonts::StyledFont;
 use crate::{
     config::Theme,
     i18n::{Localize, fl},
@@ -55,26 +55,26 @@ pub(crate) struct HostSetupWindow {
 /// is open. An open window whose setup ended starts again.
 pub(super) fn open(
     hosts: Vec<HostRow>,
-    roots: Option<Vec<String>>,
+    scope: SetupScope<Vec<String>>,
     origin: Option<MainWindow>,
     cx: &mut App,
 ) {
-    crate::opening::settled(move |cx| open_settled(hosts, roots, origin, cx), cx);
+    crate::opening::settled(move |cx| open_settled(hosts, scope, origin, cx), cx);
 }
 
 fn open_settled(
     hosts: Vec<HostRow>,
-    roots: Option<Vec<String>>,
+    scope: SetupScope<Vec<String>>,
     origin: Option<MainWindow>,
     cx: &mut App,
 ) {
-    let mirror = roots.is_some();
+    let mirror = matches!(scope, SetupScope::Mirror(_));
     if mirror && let Some(handle) = cx.default_global::<Handle>().0 {
-        let (again, roots_again, origin_again) = (hosts.clone(), roots.clone(), origin.clone());
+        let (again, scope_again, origin_again) = (hosts.clone(), scope.clone(), origin.clone());
         let shown = handle.update(cx, |this, window, cx| {
             if this.run.as_ref().is_none_or(|run| run.stage == Stage::Done) {
                 this.origin = origin_again;
-                this.start(again, roots_again, cx);
+                this.start(again, scope_again, cx);
             }
             window.activate_window();
         });
@@ -94,7 +94,7 @@ fn open_settled(
             crate::taskbar::mark(window, cx);
             cx.new(|cx| {
                 let mut this = HostSetupWindow::new(window, origin, cx);
-                this.start(hosts, roots, cx);
+                this.start(hosts, scope, cx);
                 this
             })
         },
@@ -164,7 +164,9 @@ impl Render for HostSetupWindow {
             return root;
         };
         let title = match run.stage {
-            Stage::Checking | Stage::Review if run.suite_only => fl!("host-setup-suite-title"),
+            Stage::Checking | Stage::Review if matches!(run.scope, SetupScope::Suite) => {
+                fl!("host-setup-suite-title")
+            }
             Stage::Checking | Stage::Review => fl!("host-setup-title"),
             Stage::Installing => fl!("host-setup-installing-title"),
             Stage::SignIn => fl!("host-setup-sign-in-title"),
@@ -223,11 +225,13 @@ impl HostSetupWindow {
         for (index, host) in run.hosts.iter().enumerate() {
             list = list.child(self.render_host(index, host, run, editable, cx));
         }
-        list.child(div().text_color(rgb(theme.muted)).child(if run.suite_only {
-            fl!("host-setup-suite-note")
-        } else {
-            fl!("host-setup-note")
-        }))
+        list.child(div().text_color(rgb(theme.muted)).child(
+            if matches!(run.scope, SetupScope::Suite) {
+                fl!("host-setup-suite-note")
+            } else {
+                fl!("host-setup-note")
+            },
+        ))
     }
 
     fn render_host(
@@ -267,7 +271,7 @@ impl HostSetupWindow {
             );
         for (at, row) in host.rows.iter().enumerate() {
             if row.cell != Cell::Have {
-                let wanted = run.wanted.as_ref();
+                let wanted = run.scope.wanted();
                 block = block.child(self.render_row(index, at, row, wanted, editable, cx));
             }
         }
@@ -420,14 +424,14 @@ fn muted(theme: &Theme, text: String) -> Div {
 
 /// What the window reads from this computer, and how far reading went.
 fn summary(run: &Run) -> String {
-    let Some(wanted) = &run.wanted else {
+    let Some(wanted) = run.scope.wanted() else {
         return fl!("host-setup-reading-local");
     };
     let (read, total) = run.read_count();
     if run.stage == Stage::Checking {
         return fl!("host-setup-reading-hosts", read = read, total = total);
     }
-    if run.suite_only {
+    if matches!(run.scope, SetupScope::Suite) {
         return fl!("host-setup-suite-summary");
     }
     // Agent names are product names, listed as they are.
@@ -527,7 +531,7 @@ fn render_done(theme: &Theme, run: &Run) -> Div {
                 body = body.child(div().text_color(rgb(theme.ink(FAILED))).child(fl!(
                     "host-setup-done-failure",
                     host = host.label.as_str(),
-                    item = item_text(row.item, run.wanted.as_ref()),
+                    item = item_text(row.item, run.scope.wanted()),
                     error = error.localize()
                 )));
             }
@@ -552,7 +556,7 @@ pub(super) fn tally(run: &Run) -> (usize, usize) {
     (installed, failed + unread)
 }
 
-fn item_text(item: Item, wanted: Option<&Wanted>) -> String {
+pub(super) fn item_text(item: Item, wanted: Option<&Wanted>) -> String {
     match item {
         Item::Suite => fl!("host-setup-item-suite"),
         Item::Core => fl!("host-setup-item-core"),
@@ -566,6 +570,7 @@ fn item_text(item: Item, wanted: Option<&Wanted>) -> String {
 
 fn method_text(method: Method) -> String {
     match method {
+        Method::SignedSuite => fl!("host-setup-method-signed-suite"),
         Method::Pinned => fl!("host-setup-method-pinned"),
         Method::Bundled => fl!("host-setup-method-bundled"),
         Method::Mise => fl!("host-setup-method-mise"),
@@ -575,7 +580,7 @@ fn method_text(method: Method) -> String {
     }
 }
 
-fn need_text(need: Need) -> String {
+pub(super) fn need_text(need: Need) -> String {
     match need {
         Need::Curl => fl!("host-setup-need-curl"),
         Need::NodeOrMise => fl!("host-setup-need-node"),

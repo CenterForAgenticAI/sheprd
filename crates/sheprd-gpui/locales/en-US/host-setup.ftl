@@ -34,6 +34,7 @@ host-setup-item-core = herdr-core
 host-setup-item-chats = Chats (sheprd-acp)
 
 # How an item would install, beside it.
+host-setup-method-signed-suite = Signed Sheprd release
 host-setup-method-pinned = Sheprd's pinned build
 host-setup-method-bundled = This Sheprd's build
 host-setup-method-mise = With mise

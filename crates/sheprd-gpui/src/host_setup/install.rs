@@ -28,6 +28,7 @@ pub(crate) enum Failed {
     Chats(crate::remote::links::Error),
     Script(sheprd_client::Error),
     /// The host's survey said this cannot be done there.
+    Blocked(crate::host_setup::plan::Need),
     Unsupported,
 }
 
@@ -39,6 +40,7 @@ impl Localize for Failed {
             // Its messages are English only, as pairing shows them.
             Self::Chats(error) => error.to_string(),
             Self::Script(error) => error.localize(),
+            Self::Blocked(need) => crate::host_setup::view::need_text(*need),
             Self::Unsupported => fl!("host-setup-unsupported"),
         }
     }

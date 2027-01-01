@@ -48,12 +48,18 @@ impl SettingsWindow {
         let theme = &self.theme;
         let helpers = CommitKeys::outdated_helpers(cx);
         let progress = CommitKeys::helper_progress(cx);
+        let report = CommitKeys::helper_report(cx);
         let apps = self
             .lagging_host
             .as_ref()
             .filter(|_| self.source.upgrade().is_some());
         let missing = !self.missing_hosts.is_empty() && self.source.upgrade().is_some();
-        if !missing && apps.is_none() && helpers.is_empty() && progress.is_none() {
+        if !missing
+            && apps.is_none()
+            && helpers.is_empty()
+            && progress.is_none()
+            && report.is_none()
+        {
             return None;
         }
         let row = |id: &'static str, text: String| {
@@ -138,6 +144,19 @@ impl SettingsWindow {
                 ),
             )));
         }
+        if let Some(message) = report {
+            banner = banner.child(
+                row("settings-helper-report", message).child(
+                    ui::button(
+                        theme,
+                        "settings-dismiss-helper-report",
+                        fl!("settings-signing-helper-dismiss"),
+                        true,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| CommitKeys::dismiss_helper_report(cx))),
+                ),
+            );
+        }
         if helpers.is_empty() {
             return Some(banner);
         }
@@ -168,8 +187,6 @@ impl SettingsWindow {
                     cx.notify();
                 })),
             );
-        } else if let Some(error) = CommitKeys::helper_failure(cx) {
-            banner = banner.child(safe_text(error, 180));
         }
         let label = if confirming {
             fl!("settings-signing-helper-install")

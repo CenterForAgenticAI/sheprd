@@ -61,6 +61,7 @@ impl SheprdWindow {
         let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
+        form.clear_failure();
         let cancel = CancelFlag::new();
         let flag = cancel.flag();
         form.step = Step::Suite {
@@ -68,9 +69,10 @@ impl SheprdWindow {
             _cancel: cancel,
         };
         let (tx, rx) = async_channel::bounded(1);
+        let destination = target.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { suite::on_add(&target, &flag, &tx) });
+            .spawn(async move { suite::on_add(&destination, &flag, &tx) });
         form.task = Some(cx.spawn(async move |this, cx| {
             while let Ok(next) = rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
@@ -85,9 +87,8 @@ impl SheprdWindow {
                 });
             }
             let result = work.await;
-            if result.is_ok() {
-                cx.update(suite::refresh);
-            }
+            // A partial install can still change the host's capabilities.
+            cx.update(suite::refresh);
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = &mut this.menu.add.device_setup else {
                     return;
@@ -96,9 +97,8 @@ impl SheprdWindow {
                     return;
                 }
                 form.step = if let Err(error) = result {
-                    let reason = crate::notifications::safe_text(&error.localize(), 300);
-                    form.record(Some(reason), None);
-                    Step::SavedWarning("add-device-suite-failed")
+                    form.record(Some(error.localize()), None);
+                    Step::SuiteFailed { target, outcome }
                 } else {
                     outcome.warning().map_or(Step::Saved, Step::SavedWarning)
                 };

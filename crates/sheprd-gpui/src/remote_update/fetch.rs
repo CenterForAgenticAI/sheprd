@@ -61,7 +61,7 @@ pub(crate) fn script(args: &[&str]) -> String {
     let args = args.join(" ");
     format!(
         // i18n: data
-        r#"for sheprd in {APP_CANDIDATES}; do
+        r#"for sheprd in {APP_CANDIDATES} "$HOME/.local/share/sheprd/desktop/bin/sheprd"; do
   if command -v "$sheprd" >/dev/null 2>&1; then
     exec "$sheprd" {args}
   fi

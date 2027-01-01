@@ -170,13 +170,32 @@ pub(crate) struct SignIn {
     pub(crate) answer: Answer,
 }
 
+/// Suite repairs never read local projects or third-party agent settings.
+/// A mirror starts with local roots, then carries the resulting survey.
+#[derive(Clone)]
+enum SetupScope<T> {
+    Suite,
+    Mirror(T),
+}
+
+impl SetupScope<Option<Arc<Wanted>>> {
+    fn wanted(&self) -> Option<&Wanted> {
+        static SUITE: Wanted = Wanted {
+            agents: Vec::new(),
+            repos: Vec::new(),
+        };
+        match self {
+            Self::Suite => Some(&SUITE),
+            Self::Mirror(wanted) => wanted.as_deref(),
+        }
+    }
+}
+
 /// One setup, from opening the dialog to its last sign-in.
 pub(crate) struct Run {
     id: u64,
-    suite_only: bool,
+    scope: SetupScope<Option<Arc<Wanted>>>,
     pub(crate) stage: Stage,
-    /// From this computer, once read.
-    pub(crate) wanted: Option<Wanted>,
     /// Why this computer could not be read.
     pub(crate) local_failed: Option<Arc<sheprd_client::Error>>,
     pub(crate) hosts: Vec<HostRow>,

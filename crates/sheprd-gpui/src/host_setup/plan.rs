@@ -87,6 +87,7 @@ pub(crate) enum Item {
 pub(crate) enum Method {
     /// The release's pinned, checked build: herdr-core.
     Pinned,
+    SignedSuite,
     /// This app's own build, or the release's for the host: `sheprd-acp`.
     Bundled,
     Mise,
@@ -123,7 +124,7 @@ pub(crate) fn plan(wanted: &Wanted, survey: &Survey) -> Vec<(Item, Cell)> {
         .ok()
         .filter(|_| survey.missing_suite);
     if suite.is_some() {
-        cells.push((Item::Suite, Cell::Install(Method::Bundled)));
+        cells.push((Item::Suite, Cell::Install(Method::SignedSuite)));
     }
     // A Linux host can run the standalone tools even when it lacks the
     // desktop runtime or a package extractor.

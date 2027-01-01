@@ -19,6 +19,7 @@ impl SheprdWindow {
         endpoint: &Endpoint,
         prefix: &str,
         font: &FontConfig,
+        missing: &std::collections::HashSet<crate::automations::Machine>,
         cx: &mut Context<Self>,
     ) -> Option<(f32, Stateful<Div>)> {
         let machine = crate::automations::Machine::of(&endpoint.connection.target)?;
@@ -27,7 +28,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let host = endpoint.label.as_str();
         let (text, tooltip, color) = match &pill {
-            None if update.missing_suite() => (
+            None if endpoint.enabled && missing.contains(&machine) => (
                 fl!("host-setup-repair"),
                 fl!("host-setup-suggest", host = host),
                 theme.primary(),
