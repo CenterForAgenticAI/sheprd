@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Activity, ConfigOption, Entry, EntryId, EntryKind, Error, Harnesses, MAX_ACTIVITIES,
     MAX_PULL_REQUESTS, Modes, Permission, PermissionId, PlanEntry, PullRequest, Queued, Result,
-    SessionInfo, SlashCommand, Status, Transcript, Turn, Usage, valid_question_answers,
+    SessionInfo, SlashCommand, Status, ToolStatus, Transcript, Turn, Usage, valid_question_answers,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -200,11 +200,16 @@ impl Transcript {
                 let index = self
                     .position(entry.id)
                     .ok_or(Error::UnknownEntry(entry.id))?;
+                // Clipping old output also replaces the row. Only the transition
+                // to a finished command can invalidate overlapping checks.
                 if let EntryKind::Tool(tool) = &entry.kind
                     && tool.is_user_command()
+                    && matches!(tool.status, ToolStatus::Completed | ToolStatus::Failed)
+                    && let EntryKind::Tool(previous) = &self.entries[index].kind
+                    && previous.is_user_command()
                     && matches!(
-                        tool.status,
-                        crate::ToolStatus::Completed | crate::ToolStatus::Failed
+                        previous.status,
+                        ToolStatus::Pending | ToolStatus::InProgress
                     )
                     && crate::proof::may_edit(tool)
                 {

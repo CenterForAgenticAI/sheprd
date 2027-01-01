@@ -657,3 +657,30 @@ fn overlapping_personal_edits_require_a_fresh_check_after_completion() -> crate:
     assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
     Ok(())
 }
+
+#[test]
+fn clipping_finished_personal_commands_preserves_fresh_checks() -> crate::Result<()> {
+    use crate::Change;
+    for status in [OK, FAILED] {
+        let personal = |output: &str| Tool {
+            kind: ToolKind::UserCommand,
+            ..printed("cargo fmt", status, output)
+        };
+        let mut chat = transcript(vec![
+            edit("a.rs"),
+            personal(&"x".repeat(8192)),
+            run("cargo test", OK),
+        ]);
+        chat.checks_stale_through = Some(EntryId(2));
+        assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+        chat.apply(&Change::Replace {
+            entry: Entry {
+                id: EntryId(2),
+                kind: EntryKind::Tool(personal("x… (truncated)")),
+            },
+        })?;
+        assert_eq!(chat.checks_stale_through, Some(EntryId(2)));
+        assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+    }
+    Ok(())
+}
