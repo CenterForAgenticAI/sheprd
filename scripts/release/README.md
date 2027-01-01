@@ -460,9 +460,8 @@ the rename can be validated before transfer; release/promotion dispatch and
 publication are restricted to `sheprd-labs/sheprd`, with the same `penso` owner
 checks and protected environments. Before publication, configure the successor's
 environment approvals, secrets, Azure OIDC federation and provenance trust policy.
-This source change performs no transfer or deployment. Netlify's Git integration
-and the root `netlify.toml` now own website publication; there is no Cloudflare
-Actions deploy job.
+This source change performs no transfer or deployment. The `Deploy website`
+workflow publishes sheprd.org ([`website/README.md`](../../website/README.md)).
 
 The compatibility exceptions are intentional:
 
