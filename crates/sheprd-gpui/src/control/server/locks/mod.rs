@@ -380,7 +380,7 @@ fn serve_claim(
                     provenance,
                     reason: reason.clone(),
                     ttl: ClaimRequest::default_ttl(),
-                    waiter_sequence: None,
+                    waiter: None,
                 },
                 now,
             ) {
@@ -410,7 +410,7 @@ fn serve_claim(
                         ));
                     }
                     match table.register_waiter(&endpoint, owner.clone(), owner_meta, paths, now) {
-                        Ok((guard, _)) => {
+                        Ok(guard) => {
                             waiting = Some(WaitingClaim {
                                 guard,
                                 revision: table.revision,
@@ -462,7 +462,7 @@ impl WaitingClaim {
             provenance: self.provenance,
             reason: self.reason.clone(),
             ttl: ClaimRequest::default_ttl(),
-            waiter_sequence: Some(waiter.sequence),
+            waiter: Some(&self.guard),
         };
         if now >= self.deadline {
             // A delayed UI tick may see a release after the deadline. Report
@@ -471,7 +471,7 @@ impl WaitingClaim {
                 &request.endpoint,
                 &request.owner,
                 &request.paths,
-                request.waiter_sequence,
+                Some(waiter.sequence),
                 now,
             );
             let sequence = waiter.sequence;

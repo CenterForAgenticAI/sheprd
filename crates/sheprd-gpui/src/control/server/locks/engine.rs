@@ -320,10 +320,10 @@ impl LockTable {
     }
 
     /// Attempts an atomic all-or-nothing claim of `req.paths`.
-    pub(crate) fn try_claim(&mut self, req: ClaimRequest, now: Instant) -> ClaimOutcome {
+    pub(crate) fn try_claim(&mut self, req: ClaimRequest<'_>, now: Instant) -> ClaimOutcome {
         self.prune_expired(now);
         let paths = collapse_paths(req.paths);
-        let effective_seq = req.waiter_sequence.or_else(|| {
+        let effective_seq = req.waiter.map(|guard| guard.sequence).or_else(|| {
             self.recent_sequences
                 .get(&(req.endpoint.clone(), req.owner.clone(), paths.clone()))
                 .filter(|(_, exp)| *exp > now)
@@ -404,10 +404,9 @@ impl LockTable {
 
         self.recent_sequences
             .remove(&(req.endpoint.clone(), req.owner.clone(), paths.clone()));
-        if let Some(seq) = req.waiter_sequence {
-            self.waiters.retain(|w| {
-                !(w.endpoint == req.endpoint && w.owner == req.owner && w.sequence == seq)
-            });
+        if let Some(guard) = req.waiter {
+            self.waiters
+                .retain(|w| !Arc::ptr_eq(&w.alive, &guard.alive));
         }
         self.refresh_waiter_edges(now);
 
@@ -442,7 +441,7 @@ impl LockTable {
         owner_meta: OwnerMeta,
         paths: Vec<NormalizedPath>,
         now: Instant,
-    ) -> Result<(WaiterGuard, u64), Box<DeadlockReport>> {
+    ) -> Result<WaiterGuard, Box<DeadlockReport>> {
         self.prune_expired(now);
         self.refresh_waiter_edges(now);
         let paths = collapse_paths(paths);
@@ -517,7 +516,7 @@ impl LockTable {
         );
         self.bump_revision();
         self.refresh_waiter_edges(now);
-        Ok((WaiterGuard { alive }, sequence))
+        Ok(WaiterGuard { alive, sequence })
     }
 
     /// Refreshes the 2s FIFO grace window when a 5s progress chunk expires so

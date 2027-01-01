@@ -1,10 +1,10 @@
 //! Core data structures for the lock table and Wait-For Graph.
 
-use super::super::path::NormalizedPath;
 use crate::control::protocol::{
     Caller,
     locks::{DEFAULT_TTL_SECONDS, LockConflict, LockEntry, LockOwnerInfo, LockProvenance},
 };
+use crate::control::server::locks::path::NormalizedPath;
 use std::{
     sync::{
         Arc,
@@ -95,6 +95,8 @@ pub(in crate::control::server::locks) struct WaitEntry {
 /// waiter inactive so the Wait-For Graph never retains stale edges.
 pub(crate) struct WaiterGuard {
     pub(super) alive: Arc<AtomicBool>,
+    /// FIFO priority can be shared by concurrent retries from the same owner.
+    pub(super) sequence: u64,
 }
 
 impl Drop for WaiterGuard {
@@ -111,7 +113,7 @@ pub(crate) struct LockEvent {
 }
 
 /// Inputs for a single atomic claim attempt.
-pub(crate) struct ClaimRequest {
+pub(crate) struct ClaimRequest<'a> {
     pub endpoint: String,
     pub owner: OwnerKey,
     pub owner_meta: OwnerMeta,
@@ -120,10 +122,10 @@ pub(crate) struct ClaimRequest {
     pub reason: Option<String>,
     pub ttl: Duration,
     /// Present when this attempt is a parked waiter checking whether it can now proceed.
-    pub waiter_sequence: Option<u64>,
+    pub waiter: Option<&'a WaiterGuard>,
 }
 
-impl ClaimRequest {
+impl ClaimRequest<'_> {
     pub(crate) fn default_ttl() -> Duration {
         Duration::from_secs(DEFAULT_TTL_SECONDS)
     }
