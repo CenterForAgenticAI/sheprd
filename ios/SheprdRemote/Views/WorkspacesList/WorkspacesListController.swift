@@ -39,6 +39,9 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
     var actions = Actions()
     let model: AppModel
     var summary: WorkspacesSummary?
+    var sort = WorktreeSort.standard {
+        didSet { if sort != oldValue { refreshNow() } }
+    }
     let table = UITableView(frame: .zero, style: .insetGrouped)
     private let follower = ModelFollower()
     var covered = false {
@@ -148,7 +151,7 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
 
     private func readModel() {
         guard isViewLoaded else { return }
-        let next = WorkspacesListState.build(model: model)
+        let next = WorkspacesListState.build(model: model, sort: sort)
         let shown = model.shownComputers
         let hasMachines = !model.fleet.machines.isEmpty
         let isEmpty = shown.isEmpty && !model.serverDeploy.hasWorkspaceEntry && !model.sshInstall.hasWorkspaceEntry

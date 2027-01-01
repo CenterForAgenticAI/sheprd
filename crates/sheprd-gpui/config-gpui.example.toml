@@ -496,6 +496,9 @@ project_roots = []
 # Whether other open folders group themselves once two Git projects (or two
 # `<folder>_` names) are open beneath them. Default: true.
 # auto_workspace_groups = false
+# Whether two or more of a repository's worktrees with no new commit for a
+# week collapse into an "N older" row. Default: true.
+# fold_older_worktrees = false
 # Font family. Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).

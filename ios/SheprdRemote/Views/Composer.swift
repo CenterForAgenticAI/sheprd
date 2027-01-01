@@ -145,6 +145,7 @@ struct Composer: View {
     @State private var terminalSend: Task<Void, Never>?
     /// This composer's side of the draft every client of the chat shares.
     @State private var shared = DraftSync()
+    @State private var sharedDraftGate = ComposerField.SharedDraftGate()
     /// Whether the keyboard is composing marked text, which a draft from
     /// elsewhere waits for.
     @State private var composing = false
@@ -257,7 +258,8 @@ struct Composer: View {
             // dictation and the voice, send, or stop circle at its end.
             HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
-                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused, composing: $composing, cursor: $cursor, insertion: $insertion) { images in
+                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused,
+                              composing: $composing, cursor: $cursor, insertion: $insertion, sharedDraftGate: sharedDraftGate) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
@@ -353,6 +355,8 @@ struct Composer: View {
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) {
+            // Reconsider the latest remote draft with the local keystroke included.
+            if sharedDraftGate.waiting { observeSharedDraft() }
             if let nextDraft, nextDraft.text != draft { self.nextDraft = nil }
             ignoredTrigger = nil
             shareDraftSoon()
@@ -652,7 +656,7 @@ struct Composer: View {
     /// changed it and nothing typed here waits to be shared. Only the words
     /// are shared, never the pictures.
     private func observeSharedDraft() {
-        guard destination == .chat, !composing, !saving else { return }
+        guard destination == .chat, !composing, !saving, sharedDraftGate.canObserve() else { return }
         if let remote = store.transcript?.draft, !remote.text.isEmpty,
            let machine = model.fleet.machines.first(where: { $0.id == key.device }),
            model.fleet.outbox.items(key, machine.computer.fingerprint).contains(where: {

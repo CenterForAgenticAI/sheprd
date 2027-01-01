@@ -14,6 +14,8 @@ struct AgentPanel: View {
     /// The pull request of the branch the workspace has out, as the
     /// computer's badge colors it.
     let branchPullRequest: Home.PullRequest?
+    let workers: [Home.ChatRow]
+    let openWorker: (Home.ChatRow) -> Void
     /// Activities a Stop was sent for, until they end or `stopWait`
     /// passes without them ending.
     @State private var stopping: Set<String> = []
@@ -58,7 +60,7 @@ struct AgentPanel: View {
     }
 
     private func overview(_ transcript: Transcript) -> some View {
-        let sections = PanelSection.allCases.filter { $0.shows(in: transcript) }
+        let sections = PanelSection.allCases.filter { $0.shows(in: transcript, workers: workers) }
         let panels = store.rail.listed
         return scroll {
             if let verdict = RailVerdict(rail: store.rail, branch: branchPullRequest) {
@@ -76,8 +78,11 @@ struct AgentPanel: View {
                     ForEach(Array(sections.enumerated()), id: \.element) { index, section in
                         if index > 0 { Divider().padding(.leading, 50) }
                         NavigationLink(value: PanelPage.section(section)) {
-                            PanelLine(symbol: section.symbol, tint: section.tint, title: section.title, live: section.live(in: transcript)) {
-                                Text(section.summary(of: transcript)).monospacedDigit()
+                            PanelLine(
+                                symbol: section.symbol, tint: section.tint, title: section.title,
+                                live: section.live(in: transcript, workers: workers)
+                            ) {
+                                Text(section.summary(of: transcript, workers: workers)).monospacedDigit()
                             }
                         }
                     }
@@ -104,7 +109,7 @@ struct AgentPanel: View {
         switch page {
         case let .section(section):
             scroll {
-                if let transcript, section.shows(in: transcript) { sectionContent(section, transcript: transcript) }
+                if let transcript, section.shows(in: transcript, workers: workers) { sectionContent(section, transcript: transcript) }
                 else { gone }
                 if let problem = problems[section] {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.red)
@@ -150,13 +155,38 @@ struct AgentPanel: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private var workerRows: some View {
+        LazyVStack(spacing: Tokens.Space.s) {
+            ForEach(workers) { worker in
+                Button { openWorker(worker) } label: {
+                    HStack(spacing: Tokens.Space.m) {
+                        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+                            Text(worker.title.isEmpty ? (worker.agent ?? "Chat") : worker.title)
+                                .lineLimit(2).multilineTextAlignment(.leading)
+                            StatusLine(line: .of(worker))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(Tokens.Space.l)
+                    .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Tokens.Radius.md))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     @ViewBuilder
     private func sectionContent(_ section: PanelSection, transcript: Transcript) -> some View {
         switch section {
         case .subagents, .shells, .monitors:
-            if let kind = section.kind {
+            if section == .subagents, !workers.isEmpty {
+                workerRows
+            }
+            if let group = section.kind.map({ transcript.activityGroup($0) }), !group.isEmpty {
                 ActivityList(
-                    group: transcript.activityGroup(kind),
+                    group: group,
                     canStop: !transcript.readOnly,
                     stopping: stopping,
                     stop: { stop($0, on: section) }
@@ -277,8 +307,9 @@ enum PanelSection: CaseIterable, Identifiable, Hashable {
         }
     }
 
-    func shows(in transcript: Transcript) -> Bool {
-        switch self {
+    func shows(in transcript: Transcript, workers: [Home.ChatRow]) -> Bool {
+        if self == .subagents, !workers.isEmpty { return true }
+        return switch self {
         case .subagents, .shells, .monitors: kind.map { !transcript.activityGroup($0).isEmpty } ?? false
         case .plan: !transcript.plan.isEmpty
         case .changed: !transcript.changedFiles.isEmpty
@@ -287,16 +318,20 @@ enum PanelSection: CaseIterable, Identifiable, Hashable {
     }
 
     /// Something in it runs now.
-    func live(in transcript: Transcript) -> Bool {
-        kind.map { !transcript.activityGroup($0).running.isEmpty } ?? false
+    func live(in transcript: Transcript, workers: [Home.ChatRow]) -> Bool {
+        if self == .subagents, workers.contains(where: \.workerRunning) { return true }
+        return kind.map { !transcript.activityGroup($0).running.isEmpty } ?? false
     }
 
-    func summary(of transcript: Transcript) -> String {
+    func summary(of transcript: Transcript, workers: [Home.ChatRow]) -> String {
         switch self {
         case .subagents, .shells, .monitors:
             guard let kind else { return "" }
             let group = transcript.activityGroup(kind)
-            return group.running.isEmpty ? "\(group.ended.count) ended" : "\(group.running.count) running"
+            let chats = self == .subagents ? workers : []
+            let running = group.running.count + chats.count(where: \.workerRunning)
+            if running > 0 { return "\(running) running" }
+            return chats.isEmpty ? "\(group.ended.count) ended" : "\(group.ended.count + chats.count)"
         case .plan:
             return "\(transcript.plan.count { $0.status == .completed }) of \(transcript.plan.count)"
         case .changed:
@@ -314,7 +349,7 @@ enum PanelPage: Hashable {
     case section(PanelSection)
     /// A panel, by `ChatRail.Listed.id`.
     case panel(String)
-    /// Where a panel's merge button leads.
+    /// Detail opened from the pull request list or a panel's merge button.
     case pull(ChatPullRequest)
 }
 
