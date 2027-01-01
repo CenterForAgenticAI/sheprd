@@ -50,6 +50,7 @@ impl Drawn {
                 self.0 += 1;
                 Line::Button(Button {
                     label: crate::chat::rich::screens::replacement(button.label, &url)
+                        .map(|(label, _)| label)
                         .unwrap_or_else(|| button.label.to_owned()),
                     url,
                     expires: button.expires,

@@ -270,10 +270,12 @@ fn screen_buttons_in_remote_replies_need_an_explicit_host() {
     let Block::Paragraph { content, .. } = &blocks[0] else {
         panic!("paragraph")
     };
-    assert!(matches!(&content[0], Inline::Text(_, style) if style.screen && !style.code));
+    assert!(matches!(&content[0], Inline::Text(_, style) if style.screen.is_some() && !style.code));
     let remote = rich::remote_content(content);
-    assert!(matches!(&remote[0], Inline::Text(_, style) if !style.screen && style.link.is_none()));
     assert!(
-        matches!(remote.last(), Some(Inline::Text(text, style)) if text == "Review" && style.screen && style.link.as_deref() == Some("sheprd://chat/core:t8?on=studio"))
+        matches!(&remote[0], Inline::Text(text, style) if text == "core:t7" && style.screen.is_none() && style.link.is_none())
+    );
+    assert!(
+        matches!(remote.last(), Some(Inline::Text(text, style)) if text == "Review" && style.screen.is_some() && style.link.as_deref() == Some("sheprd://chat/core:t8?on=studio"))
     );
 }

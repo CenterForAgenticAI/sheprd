@@ -4,7 +4,7 @@
 //! the label; the drawn text and the selectable text both come from here,
 //! so a copy matches what is on screen byte for byte.
 
-use super::{Inline, Style};
+use crate::chat::rich::{Inline, Style};
 use crate::{browser::WebUrl, terminal::file_target};
 use std::borrow::Cow;
 
@@ -44,12 +44,14 @@ fn inert_content(content: &[Inline], inert: impl Fn(&str) -> bool) -> Cow<'_, [I
         };
         let mut plain = style.clone();
         plain.link = None;
-        plain.screen = false;
+        if let Some(label) = plain.screen.take() {
+            shown.push(Inline::Text(label.inert_text(text, target), plain));
+            continue;
+        }
         shown.push(Inline::Text(text.clone(), plain));
         // Emphasis/code can split one label into several styled text spans.
         // Keep their formatting, then show its destination once at the end.
-        if !style.screen
-            && !matches!(content.get(index + 1), Some(Inline::Text(_, next))
+        if !matches!(content.get(index + 1), Some(Inline::Text(_, next))
             if next.link.as_deref() == Some(target))
         {
             shown.push(Inline::Text(format!(" ({target})"), Style::default()));

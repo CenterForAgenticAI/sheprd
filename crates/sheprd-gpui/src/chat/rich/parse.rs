@@ -1,5 +1,5 @@
 use super::{
-    Block, Fence, Inline, Kind, MathMode, Scale, Style, formula,
+    Block, Fence, Inline, Kind, MathMode, Scale, ScreenLabel, Style, formula,
     math_input::Normalized,
     size::{Size, Sizes},
 };
@@ -284,7 +284,7 @@ impl<'a> Builder<'a> {
                     return Some(());
                 }
                 let mut style = self.style.clone();
-                style.code = !style.screen;
+                style.code = style.screen.is_none();
                 push_text(
                     &mut self.content,
                     &text.replace('\t', &" ".repeat(super::TAB_WIDTH)),
@@ -410,14 +410,15 @@ impl<'a> Builder<'a> {
                     if let Some(target) = literal {
                         self.text(&format!("]({target})"));
                     }
-                    if self.style.screen
-                        && let Some([Inline::Text(text, _)]) = self.content.get_mut(start..)
+                    if self.style.screen.is_some()
+                        && let Some([Inline::Text(text, style)]) = self.content.get_mut(start..)
                         && let Some(url) = &self.style.link
-                        && let Some(label) = super::screens::replacement(text, url)
+                        && let Some((label, source)) = super::screens::replacement(text, url)
                     {
+                        style.screen = Some(source);
                         *text = label;
                     }
-                    self.style.screen = false;
+                    self.style.screen = None;
                     self.style.link = previous;
                 }
             }
@@ -466,10 +467,11 @@ impl<'a> Builder<'a> {
         if literal.is_some() {
             self.text("[");
         }
-        self.style.screen = self.mode == Markdown::Reply
+        self.style.screen = (self.mode == Markdown::Reply
             && self.style.link.as_deref().is_some_and(|url| {
                 url.starts_with("sheprd://") && crate::chat::screen_link::parse(url).is_some()
-            });
+            }))
+        .then_some(ScreenLabel::Named);
         self.links.push(OpenLink {
             previous,
             literal,

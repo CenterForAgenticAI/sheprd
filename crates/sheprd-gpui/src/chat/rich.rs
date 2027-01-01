@@ -39,9 +39,18 @@ pub(crate) struct Style {
     pub code: bool,
     pub strike: bool,
     pub link: Option<String>,
-    pub screen: bool,
+    pub(in crate::chat) screen: Option<ScreenLabel>,
     /// A step larger or smaller than the prose, as `:big[text]` asks.
     pub size: Option<Size>,
+}
+
+/// What to show when a screen link cannot be opened on this computer.
+/// The link itself already holds the URL and the original identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScreenLabel {
+    Named,
+    Id,
+    Url,
 }
 
 /// How much larger than the text a heading is set. Deeper levels are set

@@ -1579,6 +1579,7 @@ Standalone pane IDs like `core:t6kxx` and generated space IDs like
 `space-0123456789abcdef` also become buttons, even inside inline backticks.
 Commands and fenced code stay literal. In SSH chats, links without an
 explicit host stay inert because those IDs belong to the remote computer.
+Standalone IDs and URLs then stay visible and selectable as written.
 
 The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the

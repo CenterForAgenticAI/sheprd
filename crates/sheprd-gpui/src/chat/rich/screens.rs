@@ -4,7 +4,7 @@
 use crate::{
     NavigationTarget,
     chat::{
-        rich::{Inline, Style},
+        rich::{Inline, ScreenLabel, Style},
         screen_link::{self, Link},
     },
     i18n::fl,
@@ -32,20 +32,22 @@ fn address(token: &str) -> Option<String> {
 }
 
 pub(super) fn bare(token: &str, style: &Style) -> Option<Inline> {
-    if token.len() > crate::release_notes::MAX_URL || token.contains(char::is_whitespace) {
+    if token.len() > crate::release_notes::MAX_URL
+        || token.contains(|ch: char| ch.is_whitespace() || crate::notifications::unsafe_char(ch))
+    {
         return None;
     }
-    let url = if token.starts_with("sheprd://") {
-        token.to_owned()
+    let (url, source) = if token.starts_with("sheprd://") {
+        (token.to_owned(), ScreenLabel::Url)
     } else {
-        address(token)?
+        (address(token)?, ScreenLabel::Id)
     };
     let link = screen_link::parse(&url)?;
     Some(Inline::Text(
         label(&link),
         Style {
             link: Some(url),
-            screen: true,
+            screen: Some(source),
             ..style.clone()
         },
     ))
@@ -62,17 +64,40 @@ fn label(link: &Link) -> String {
     }
 }
 
-/// Preserve an agent's descriptive name, even when it carries emphasis.
-pub(in crate::chat) fn replacement(text: &str, url: &str) -> Option<String> {
-    let link = screen_link::parse(url)?;
-    let text = text.trim();
-    let is_id = match &link {
+fn screen_id(link: Link) -> Option<String> {
+    match link {
         Link::Screen {
             target:
                 NavigationTarget::Pane(id) | NavigationTarget::Workspace(id) | NavigationTarget::Tab(id),
             ..
-        } => text == id,
-        Link::Thread { .. } => address(text).is_some(),
+        } => Some(id),
+        Link::Thread { .. } => None,
+    }
+}
+
+impl ScreenLabel {
+    pub(super) fn inert_text(self, text: &str, url: &str) -> String {
+        match self {
+            Self::Named => text.to_owned(),
+            Self::Url => url.to_owned(),
+            Self::Id => screen_link::parse(url)
+                .and_then(screen_id)
+                .unwrap_or_else(|| url.to_owned()),
+        }
+    }
+}
+
+/// Preserve an agent's descriptive name, even when it carries emphasis.
+pub(in crate::chat) fn replacement(text: &str, url: &str) -> Option<(String, ScreenLabel)> {
+    let link = screen_link::parse(url)?;
+    let text = text.trim();
+    if text == url || text.is_empty() {
+        return Some((label(&link), ScreenLabel::Url));
+    }
+    let button = label(&link);
+    let is_id = match screen_id(link) {
+        Some(id) => text == id,
+        None => address(text).is_some(),
     };
-    (is_id || text == url || text.is_empty()).then(|| label(&link))
+    is_id.then_some((button, ScreenLabel::Id))
 }

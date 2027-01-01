@@ -283,7 +283,7 @@ impl SheprdWindow {
                 .collect();
             let buttons: Vec<_> = spans
                 .iter()
-                .filter(|(_, style)| style.screen)
+                .filter(|(_, style)| style.screen.is_some())
                 .map(|(range, _)| range.clone())
                 .collect();
             let view = div()
@@ -345,7 +345,9 @@ impl SheprdWindow {
                                     })
                                     .rounded(px(2.))
                             })
-                            .when(style.screen, |item| item.bg(button_fill).rounded(px(4.)))
+                            .when(style.screen.is_some(), |item| {
+                                item.bg(button_fill).rounded(px(4.))
+                            })
                             .when_some(style.size, |item, size| {
                                 item.text_size(px(context.size * size.scale()))
                                     .line_height(relative(size.line_height()))
@@ -641,7 +643,7 @@ impl SheprdWindow {
             font_weight: if style.size.is_some_and(Size::heavy) {
                 Some(FontWeight::BOLD)
             } else {
-                (style.bold || style.screen).then_some(FontWeight::SEMIBOLD)
+                (style.bold || style.screen.is_some()).then_some(FontWeight::SEMIBOLD)
             },
             font_style: style.italic.then_some(FontStyle::Italic),
             color: if style.code && page {
@@ -661,7 +663,7 @@ impl SheprdWindow {
             underline: style
                 .link
                 .as_ref()
-                .filter(|_| !style.screen)
+                .filter(|_| style.screen.is_none())
                 .map(|_| UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
