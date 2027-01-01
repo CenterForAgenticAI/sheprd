@@ -243,9 +243,8 @@ impl Builder<'_> {
         self.spaces.apply(Edit::KeepWorkspace(Workspace {
             id: id.clone(),
             label: project.to_owned(),
-            custom: false,
+            named: sheprd_session::NamedBy::Nobody,
             cwd: cwd.clone(),
-            titled: false,
         }))?;
         Ok((id, cwd))
     }

@@ -3,33 +3,15 @@
 //! Memory SQLite entries, and a sample sandboxed Luau mod.
 
 use super::Profile;
-use sheprd_demo::{
-    Journal,
-    beads::DemoBeads,
-    github::{DemoGitHub, Reply},
-};
-use sheprd_github::{Transport, TransportMethod, TransportRequest, TransportResponse};
+use sheprd_demo::{Journal, beads::DemoBeads, github::DemoGitHub};
 use std::{
     path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-struct GitHubAdapter(DemoGitHub);
-
-impl Transport for GitHubAdapter {
-    fn send(&self, request: TransportRequest<'_>) -> sheprd_github::Result<TransportResponse> {
-        let method = match request.method {
-            TransportMethod::Get => "GET",
-            TransportMethod::Post => "POST",
-            TransportMethod::Put => "PUT",
-        };
-        Ok(match self.0.handle(method, request.path, request.body) {
-            Reply::Json(status, value) => TransportResponse::json(status, &value),
-            Reply::Text(status, text) => TransportResponse::text(status, text),
-        })
-    }
-}
+mod github;
+use github::GitHubAdapter;
 
 struct BeadsAdapter(DemoBeads);
 

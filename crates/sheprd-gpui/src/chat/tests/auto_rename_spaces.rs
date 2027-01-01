@@ -534,7 +534,7 @@ fn kept_space_renames_in_store_after_first_round_trip(cx: &mut TestAppContext) {
     let renamed = cx.update(|_, cx| {
         cx.global::<Store>()
             .kept_workspace(&scope, &space_id)
-            .map(|w| (w.label.clone(), w.custom))
+            .map(|w| (w.label.clone(), w.named.custom()))
     });
     assert_eq!(renamed, Some(("Auto named space".into(), true)));
 }
@@ -591,7 +591,7 @@ fn manual_rename_while_background_job_is_running_is_not_overwritten(cx: &mut Tes
     let kept = cx.update(|_, cx| {
         cx.global::<Store>()
             .kept_workspace(&scope, &space_id)
-            .map(|w| (w.label.clone(), w.custom))
+            .map(|w| (w.label.clone(), w.named.custom()))
     });
     assert_eq!(kept, Some(("My manual name".into(), true)));
 }
@@ -831,9 +831,13 @@ fn a_space_named_from_its_first_prompt_is_still_renamed_after_the_answer(cx: &mu
     // As `name_generated_core_spaces` names a new worktree from its prompt.
     cx.update(|_, cx| {
         Store::update(cx, |store| {
-            store.rename_kept(&scope, &space_id, "Design API")
+            store.name_kept(
+                &scope,
+                &space_id,
+                "Design API",
+                sheprd_session::NamedBy::Prompt,
+            )
         });
-        SheprdWindow::note_prompt_name(&scope, &space_id, "Design API", cx);
     });
     view.update(cx, |view, _| {
         view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {

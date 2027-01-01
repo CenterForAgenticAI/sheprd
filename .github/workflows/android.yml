@@ -35,7 +35,7 @@ on:
       - 'design/components/**'
       - '.github/workflows/android.yml'
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - 'android/**'
       - '!android/**/*.md'
@@ -67,7 +67,13 @@ concurrency:
 
 jobs:
   check:
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     name: Android tests and APK build
     # Share one Tart slot, its SDK and its build caches with the iOS and Rust checks.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"ubuntu-24.04"') }}

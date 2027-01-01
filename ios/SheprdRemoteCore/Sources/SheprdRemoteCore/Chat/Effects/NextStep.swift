@@ -229,7 +229,11 @@ public enum NextStep {
         public var entry: EntryId
         public var texts: [String]
 
-        public init(entry: EntryId, texts: [String]) {
+        /// The person's words to edit separately from the suggestion that resumes work.
+        public let stoppedPrompt: String?
+
+        public init(entry: EntryId, texts: [String], stoppedPrompt: String? = nil) {
+            self.stoppedPrompt = stoppedPrompt
             self.entry = entry
             self.texts = texts
         }
@@ -314,16 +318,19 @@ public enum NextStep {
     /// the conversation, it is `continuing` alone, as on the computer.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
-        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered
+        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered,
+        isAutomatic: (String) -> Bool = { _ in false }
     ) -> Offer? {
         guard transcript.status == .idle, transcript.turn == nil, !transcript.readOnly,
-              transcript.permissions.isEmpty, transcript.queued.isEmpty
+              transcript.permissions.isEmpty, transcript.queued.allSatisfy(\.held)
         else { return nil }
-        for entry in transcript.entries.reversed() {
+        for index in transcript.entries.indices.reversed() {
+            let entry = transcript.entries[index]
             switch entry.kind {
             case .user, .image(author: .user, _, _):
                 return nil
             case let .agent(text):
+                guard transcript.queued.isEmpty else { return nil }
                 let agent = entry.id == dismissed ? [] : AgentMessage.nextSteps(in: text)
                 let next = live?.merge(
                     agent, answers: !agent.isEmpty && AgentMessage.asks(text), hidden: hidden, shortcuts: shortcuts, limit: limit
@@ -331,15 +338,43 @@ public enum NextStep {
                 guard !next.isEmpty else { return nil }
                 return Offer(entry: entry.id, texts: next)
             case let .turn(summary) where summary.end == .cancelled:
-                return entry.id == dismissed ? nil : Offer(entry: entry.id, texts: [continuing])
+                guard entry.id != dismissed else { return nil }
+                // The composer supplies the fleet library's full update reader.
+                let prompt = stoppedPrompt(in: transcript.entries[..<index])
+                return Offer(entry: entry.id, texts: [continuing], stoppedPrompt: prompt.flatMap { isAutomatic($0) ? nil : $0 })
             case let .notice(notice):
                 guard let agent = tookOver(notice) else { continue }
                 // One to another agent, since switched away from, is not
                 // this agent's to continue.
-                guard agent == transcript.agent, entry.id != dismissed else { return nil }
+                guard transcript.queued.isEmpty, agent == transcript.agent, entry.id != dismissed else { return nil }
                 return Offer(entry: entry.id, texts: [continuing])
             case .thought, .image, .tool, .turn:
                 continue
+            }
+        }
+        return nil
+    }
+
+    /// Only the latest user message in this turn. As in assist::typed, remove
+    /// just the file captions the transcript added, bounded by the actual text.
+    private static func stoppedPrompt(in entries: ArraySlice<Entry>) -> String? {
+        for entry in entries.reversed() {
+            switch entry.kind {
+            case let .user(text, files):
+                guard entry.guest == nil else { return nil }
+                var words = text[...]
+                for _ in 0..<max(0, files) {
+                    guard let end = words.lastIndex(of: "\n") else {
+                        if words.hasPrefix("📎 ") { return nil }
+                        break
+                    }
+                    guard words[words.index(after: end)...].hasPrefix("📎 ") else { break }
+                    words = words[..<end]
+                }
+                return words.allSatisfy(\.isWhitespace) ? nil : String(words)
+            case .turn: return nil
+            case let .notice(notice) where tookOver(notice) != nil: return nil
+            default: continue
             }
         }
         return nil

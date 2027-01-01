@@ -43,9 +43,20 @@ pub(crate) struct Arrival {
     /// The last attempt ended for want of room, not for a fault.
     queued: bool,
     stage: Option<Stage>,
+    /// This window just started the chat's program, which may not listen yet.
+    starts: bool,
 }
 
 impl Arrival {
+    /// Notes whether this window just started the chat's program itself.
+    pub(super) fn set_starts(&mut self, starts: bool) {
+        self.starts = starts;
+    }
+
+    pub(super) fn is_start(&self) -> bool {
+        self.starts
+    }
+
     /// What the wait shows, or `None` while there is none.
     pub(crate) fn stage(&self) -> Option<Stage> {
         self.stage
@@ -105,11 +116,15 @@ impl ChatPane {
     /// Visual only: input stays with the original pane until `available`.
     /// Local `herdr-acp` chats wait out [`LOCAL_LOADING_GRACE`] so instant
     /// local attaches never flash; remote chats and observed agents show
-    /// immediately. A remote chat keeps showing it between attempts, until
+    /// immediately. One this window just started keeps showing it while its program
+    /// starts ([`Self::starting`]). A remote chat keeps showing it between attempts, until
     /// it gives up: over a slow relay the first ones often fail.
     pub(crate) fn loading_at(&self, now: Instant) -> bool {
         if self.session.synced() || self.permanent {
             return false;
+        }
+        if self.starting(now) {
+            return self.past_loading_grace(now);
         }
         let remote = !self.target.is_local();
         if self.failures > 0 {
@@ -129,6 +144,17 @@ impl ChatPane {
         if self.target.existing.is_some() || remote {
             return true;
         }
+        self.past_loading_grace(now)
+    }
+
+    /// Whether a new local chat is still inside [`LOCAL_LOADING_GRACE`]:
+    /// too early to say it is loading, and its terminal is not what was
+    /// asked for either.
+    pub(crate) fn settling_at(&self, now: Instant) -> bool {
+        self.starting(now) && !self.past_loading_grace(now)
+    }
+
+    fn past_loading_grace(&self, now: Instant) -> bool {
         self.loading_since
             .is_some_and(|since| now.saturating_duration_since(since) >= LOCAL_LOADING_GRACE)
     }

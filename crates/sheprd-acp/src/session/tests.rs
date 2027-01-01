@@ -20,6 +20,7 @@ mod carry;
 mod checkpoint;
 mod chunk_cost;
 mod commands;
+mod commits;
 mod component;
 mod continued;
 mod delivery;

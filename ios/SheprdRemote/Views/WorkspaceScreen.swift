@@ -11,6 +11,7 @@ struct WorkspaceScreen: View {
     @Environment(\.stackPush) private var stackPush
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: WorkspaceKey
+    @State private var linkFeedback: ChatLinkFeedback?
     @State private var history: ConversationDestination?
     @State private var liveTab: Home.Browser?
     @State private var agents: [AgentChoice] = []
@@ -61,6 +62,7 @@ struct WorkspaceScreen: View {
         let machine = model.fleet.machines.first { $0.id == key.device }
         if let machine, let workspace = machine.home?.workspaces.first(where: { $0.id == key.workspace }) {
             content(machine, workspace)
+                .chatLinkFeedback($linkFeedback)
                 .sheet(item: $history) { request in
                     ChatContinuations(workspace: key, selection: request) { target, title, _ in
                         guard request.finish(ifPresented: &history) else { return }
@@ -162,7 +164,9 @@ struct WorkspaceScreen: View {
             .navigationLinkIndicatorVisibility(.hidden)
             Section {
                 ForEach(chats) { item in
-                    RouteLink(.chat(item.key, title: item.chat.title), manageLabels: manageLabels(item.key)) {
+                    RouteLink(.chat(item.key, title: item.chat.title), manageLabels: manageLabels(item.key), copyChatLink: { [selection = item.linkSelection] in
+                        linkFeedback = ChatLinkFeedback.copy(model.fleet.chatReference(selection))
+                    }) {
                         WorkspaceRowLabel(showsDisclosure: opener == nil) {
                             ChatRowLabel(item: item, showsWorkspace: false, showsPullRequest: false)
                         }

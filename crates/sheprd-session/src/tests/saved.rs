@@ -127,7 +127,7 @@ fn a_workspace_saved_before_names_were_marked_keeps_its_name() {
         .unwrap(),
     )
     .unwrap();
-    let custom: Vec<_> = saved.workspaces("s").map(|w| w.custom).collect();
+    let custom: Vec<_> = saved.workspaces("s").map(|w| w.named.custom()).collect();
     assert_eq!(custom, [true, false]);
     let written = serde_json::to_value(saved.workspaces("s").nth(1).unwrap()).unwrap();
     assert_eq!(written["custom"], false, "always written");

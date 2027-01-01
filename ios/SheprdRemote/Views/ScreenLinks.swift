@@ -1,6 +1,39 @@
 import SheprdRemoteCore
 import SwiftUI
 
+extension Fleet {
+    func liveChatSummary(_ key: PaneKey) -> Home.Summary? {
+        guard let machine = machines.first(where: { $0.id == key.device }), machine.watching else { return nil }
+        return machine.home?.workspaces.lazy.flatMap(\.chats).first { $0.pane == key.pane }?.summary
+    }
+
+    func screenDestination(_ url: URL, own: String) -> ScreenLink.Destination? {
+        let rows = machines.lazy.filter(\.watching).flatMap { machine in
+            (machine.home?.workspaces ?? []).lazy.flatMap(\.chats).map { row -> ScreenLink.Candidate in
+                (row.summary, machine.id, row.pane)
+            }
+        }
+        return ScreenLink.destination(url, own: own, among: machines.map(\.computer), chats: rows)
+    }
+}
+
+extension AppModel {
+    func openScreenLink(_ link: ScreenLink.Destination, in window: WindowRoutes? = nil) -> Bool {
+        let route: Route
+        if let id = link.thread {
+            guard case let .chat(pane) = link.screen else { return false }
+            route = .linkedChat(PaneKey(device: link.device, pane: pane), thread: id)
+        } else if window == nil {
+            return agents.open(link.screen, on: link.device, model: self)
+        } else {
+            guard let target = AgentControl.route(for: link.screen, on: link.device, fleet: fleet) else { return false }
+            route = target
+        }
+        if let window { window.push(route) } else { pendingRoute = route }
+        return true
+    }
+}
+
 extension View {
     /// Opens a tapped `ScreenLink` on the computer `device`, the one whose
     /// chat shows it, or the other paired one it names; opens `SharedFileLink`s
@@ -38,23 +71,16 @@ private struct ScreenLinkOpening: ViewModifier {
                 file = shared
                 return .handled
             }
-            if let screen = ScreenLink.screen(url) {
-                let computers = model.fleet.machines.map(\.computer)
-                guard let target = ScreenLink.device(url, own: device, among: computers) else {
-                    model.message = "That is on a computer this phone is not paired with."
+            if ScreenLink.screen(url) != nil {
+                guard let destination = model.fleet.screenDestination(url, own: device) else {
+                    model.message = "That link doesn’t match a single screen on your paired computers."
                     return .handled
                 }
                 // The person's own tap: no banner, and no need for "Let agents
                 // open screens", which is about agents acting on their own.
-                let opened: Bool
-                if let windowRoutes {
-                    let route = AgentControl.route(for: screen, on: target, fleet: model.fleet)
-                    if let route { windowRoutes.push(route) }
-                    opened = route != nil
-                } else {
-                    opened = model.agents.open(screen, on: target, model: model)
+                if !model.openScreenLink(destination, in: windowRoutes) {
+                    model.message = "That is no longer on \(computerName(destination.device))."
                 }
-                if !opened { model.message = "That is no longer on \(computerName(target))." }
                 return .handled
             }
             if let fileLink = FileLink.parse(url) {
@@ -104,5 +130,55 @@ private struct ScreenLinkOpening: ViewModifier {
 
     private func computerName(_ device: String) -> String {
         model.fleet.machines.first { $0.id == device }?.computer.name ?? "your computer"
+    }
+}
+
+extension ChatItem {
+    var linkSelection: ScreenLink.ChatSelection {
+        .init(pane: chat.pane, computer: computer, summary: chat.summary)
+    }
+}
+
+extension Fleet {
+    /// A list action must not open the transcript or mark this chat read.
+    func chatReference(_ row: ScreenLink.ChatSelection) -> String? {
+        guard let machine = machines.first(where: { $0.id == row.device }), machine.watching,
+              !machine.stale, case .online = machine.status else { return nil }
+        let current = machine.home?.workspaces.lazy.flatMap(\.chats).first { $0.pane == row.pane }
+        return row.reference(on: machine.computer, current: current?.summary)
+    }
+}
+
+/// Keep feedback on the surface that handled the action, including the session sheet.
+struct ChatLinkFeedback: Identifiable {
+    let id = UUID()
+    let copied: Bool
+
+    @MainActor
+    static func copy(_ reference: String?) -> Self {
+        guard let reference, !LockState.shared.hidesNames else { return Self(copied: false) }
+        UIPasteboard.general.string = reference
+        return Self(copied: true)
+    }
+}
+
+extension View {
+    func chatLinkFeedback(_ feedback: Binding<ChatLinkFeedback?>) -> some View {
+        overlay(alignment: .top) {
+            if let result = feedback.wrappedValue {
+                ToastCapsule(
+                    lead: result.copied ? .symbol("checkmark", Tokens.Status.done) : .symbol("exclamationmark.triangle", Tokens.Tone.attention),
+                    title: result.copied ? "Chat link copied" : "Reconnect to copy this link",
+                    compact: true
+                )
+                .accessibilityIdentifier(result.copied ? "chat-link-copied" : "chat-link-unavailable")
+                .allowsHitTesting(false)
+                .padding(.top, Tokens.Space.s)
+                .task(id: result.id) {
+                    try? await Task.sleep(for: .seconds(result.copied ? 2 : 4))
+                    if !Task.isCancelled, feedback.wrappedValue?.id == result.id { feedback.wrappedValue = nil }
+                }
+            }
+        }
     }
 }

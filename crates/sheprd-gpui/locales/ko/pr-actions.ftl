@@ -20,3 +20,5 @@ pr-actions-method = 방식
 pr-actions-merge = 병합
 pr-actions-merge-title = 풀 리퀘스트 병합
 pr-actions-merge-stack = 병합하면 { $numbers }도 아래부터 함께 병합됩니다.
+pr-actions-draft-account = GitHub 계정: { $account }
+pr-actions-draft-changed = 풀 리퀘스트 또는 GitHub 계정이 변경되었습니다. 작업을 다시 요청하세요.

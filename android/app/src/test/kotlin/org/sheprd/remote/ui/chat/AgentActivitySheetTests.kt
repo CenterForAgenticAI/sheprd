@@ -22,6 +22,32 @@ class AgentActivitySheetTests {
     )
 
     @Test
+    fun `the header includes running workers alongside all native activities`() {
+        val chat = Transcript(agent = "Codex")
+        val workers = (1..9).map {
+            Home.ChatRow(pane = "p$it", tab = "t$it", title = "Worker $it", status = Home.AgentStatus.WORKING)
+        }
+        val meta = ChatScreenMeta(workers = workers + workers.first().copy(pane = "done", status = Home.AgentStatus.DONE))
+        assertEquals(9, meta.runningActivities(chat))
+        val mixed = chat.copy(activities = listOf(activity(AgentActivityKind.SHELL)))
+        assertEquals(10, meta.runningActivities(mixed))
+        assertEquals("9 running", ActivitySection.SUBAGENTS.summary(mixed, meta.workers))
+        assertEquals(1, ChatScreenMeta().runningActivities(mixed))
+    }
+
+    @Test
+    fun `worker chats open Sub-agents alone and count alongside native tasks only there`() {
+        val chat = Transcript(agent = "Codex")
+        val worker = Home.ChatRow(pane = "p", tab = "t", title = "Check", status = Home.AgentStatus.WORKING)
+        val workers = listOf(worker, worker.copy(pane = "idle", status = Home.AgentStatus.IDLE))
+        assertEquals(listOf(ActivitySection.SUBAGENTS), ActivitySection.shown(chat, workers))
+        assertEquals("1 running", ActivitySection.SUBAGENTS.summary(chat, workers))
+        val mixed = chat.copy(activities = listOf(activity(AgentActivityKind.SUBAGENT), activity(AgentActivityKind.SHELL)))
+        assertEquals("2 running", ActivitySection.SUBAGENTS.summary(mixed, workers))
+        assertEquals("1 running", ActivitySection.SHELLS.summary(mixed, workers))
+    }
+
+    @Test
     fun `every kind that opens the sheet has a section in it`() {
         AgentActivityKind.entries.forEach { kind ->
             val transcript = Transcript(agent = "Claude", activities = listOf(activity(kind)))

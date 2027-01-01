@@ -284,7 +284,25 @@ impl SheprdWindow {
                         .absolute()
                         .size_full(),
                 );
-                let mut root = root.child(AnyView::from(self.mark_layer.clone()));
+                // From the window's first frame, before the layout has heard
+                // that it should clear its own parts away.
+                let first = self.render_first_screen(cx).map(|screen| {
+                    self.region_root()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .bg(rgb(self.theme.background))
+                        .children(crate::titlebar::zen_inset(
+                            rgb(self.theme.background).into(),
+                            window,
+                        ))
+                        .child(screen)
+                });
+                let mut root = root
+                    .children(first)
+                    .child(AnyView::from(self.mark_layer.clone()));
                 self.append_overlays(&mut root, window, cx);
                 root.into_any_element()
             }
@@ -441,6 +459,8 @@ impl SheprdWindow {
         self.tick_menu_appear(window);
         // The same foreground workspace as the sidebar, even when a kept
         // workspace hides the daemon's focus. Never light for a background agent.
+        let card = self.sidebar_card(window, cx);
+        root.extend(card.map(IntoElement::into_any_element));
         let sessions = self.sessions(self.selected_endpoint);
         let kept = self.kept_in_front();
         // Active semantic interaction cue temporarily overrides Edge Light tint.

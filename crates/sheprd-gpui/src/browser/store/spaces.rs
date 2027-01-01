@@ -113,10 +113,9 @@ impl Store {
             .shared_workspaces(scope)
             .map(|workspace| spaces::Workspace {
                 cwd: workspace.cwd.clone(),
-                custom: workspace.custom,
                 id: workspace.id.clone(),
                 label: workspace.label.clone(),
-                titled: workspace.titled,
+                named: workspace.named,
             })
             .collect();
         let tabs = self

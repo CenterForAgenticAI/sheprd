@@ -335,16 +335,22 @@ impl Store {
     }
 
     /// Whether `name` has any record of delivery `id`: it came, or catching
-    /// up asked for it in the [`REQUEST_SECONDS`] before `now`. One refused as
+    /// up asked for it after `asked_since`. One refused as
     /// too many (429) or before GitHub's addresses were known (503), or asked
     /// for longer ago and still lost, may be asked for.
     #[cfg(unix)]
-    pub fn delivery_known(&self, path: &str, name: &str, id: &str, now: i64) -> Result<bool> {
+    pub fn delivery_known(
+        &self,
+        path: &str,
+        name: &str,
+        id: &str,
+        asked_since: i64,
+    ) -> Result<bool> {
         Ok(self.connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM hook_deliveries
              WHERE path = ?1 AND name = ?2 AND delivery = ?3 AND status NOT IN (429, 503)
              AND (outcome != 'requested' OR received_at > ?4))",
-            params![path, name, id, now - REQUEST_SECONDS],
+            params![path, name, id, asked_since],
             |row| row.get(0),
         )?)
     }

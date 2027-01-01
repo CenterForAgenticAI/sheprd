@@ -142,47 +142,58 @@ impl SheprdWindow {
         let written = write_brief(prompt, kept.target.clone(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let brief = written.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                // A checkout landing in front lands on the device it was made
-                // on, which another may have replaced while the brief was
-                // written; one in the background names its own.
-                if kept.background.is_none()
-                    && !this.select_worktree_host(&kept.endpoint, &kept.target, cx)
-                {
-                    this.local_error = Some(crate::Error::StaleWorkspace.localize());
-                    if let Ok(brief) = brief {
+            // In the window that made the checkout: `update_in` finds none for
+            // the view right after the dialog closed, and nothing would land.
+            let unread = brief.as_ref().ok().cloned();
+            let landed = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    // A checkout landing in front lands on the device it was made
+                    // on, which another may have replaced while the brief was
+                    // written; one in the background names its own.
+                    if kept.background.is_none()
+                        && !this.select_worktree_host(&kept.endpoint, &kept.target, cx)
+                    {
+                        this.local_error = Some(crate::Error::StaleWorkspace.localize());
+                        if let Ok(brief) = brief {
+                            cx.background_spawn(async move { brief.discard() }).detach();
+                        }
+                        return;
+                    }
+                    let brief = match brief {
+                        Ok(brief) => Some(brief),
+                        Err(error) => {
+                            this.prompt_lost(&error, cx);
+                            None
+                        }
+                    };
+                    this.chats.brief.clone_from(&brief);
+                    let started = match kept.backend {
+                        Some(backend) => this.land_worktree_backend(
+                            backend,
+                            Some(chosen),
+                            kept.label,
+                            kept.checkout,
+                            kept.background,
+                            window,
+                            cx,
+                        ),
+                        None => {
+                            this.land_kept(Some(chosen), kept.label, kept.checkout, window, cx);
+                            true
+                        }
+                    };
+                    this.chats.brief = None;
+                    if !started && let Some(brief) = brief {
                         cx.background_spawn(async move { brief.discard() }).detach();
                     }
-                    return;
-                }
-                let brief = match brief {
-                    Ok(brief) => Some(brief),
-                    Err(error) => {
-                        this.prompt_lost(&error, cx);
-                        None
-                    }
-                };
-                this.chats.brief.clone_from(&brief);
-                let started = match kept.backend {
-                    Some(backend) => this.land_worktree_backend(
-                        backend,
-                        Some(chosen),
-                        kept.label,
-                        kept.checkout,
-                        kept.background,
-                        window,
-                        cx,
-                    ),
-                    None => {
-                        this.land_kept(Some(chosen), kept.label, kept.checkout, window, cx);
-                        true
-                    }
-                };
-                this.chats.brief = None;
-                if !started && let Some(brief) = brief {
+                })
+            });
+            if !matches!(landed, Ok(Ok(()))) {
+                tracing::warn!("The new worktree's window closed before its chat started");
+                if let Some(brief) = unread {
                     cx.background_spawn(async move { brief.discard() }).detach();
                 }
-            });
+            }
         })
         .detach();
     }

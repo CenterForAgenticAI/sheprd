@@ -59,6 +59,8 @@ Accepting the setup opens a new workspace on your local Herdr and runs the setup
 
 **Skip host key verification (dangerous)**, off by default, connects without checking the host's key, now and on every later connection. It is meant for hosts that keep no key to check, such as the `*.coder` aliases `coder config-ssh` writes. The choice is saved under `[ssh] skip_host_key_verification` in the local config, by target. To verify the host again, delete the target from that list, or remove the device and add it again with the box clear.
 
+**Let my other computers reach it too**, off by default, adds the host to your fleet (**Settings > Fleet**), so your other computers open terminals on it through your [relays](relays.md) without setting up SSH on each. This computer keeps using its own SSH either way. A server gets `sheprd-relay-agent` in your own account, which connects out and opens no port; a computer running Sheprd joins the fleet instead, and each can then open terminals on the other. The connection is encrypted end to end: a relay sees network addresses, public keys, timing and sizes. Every computer in the fleet can open a terminal on the host, so remove a lost one in **Settings > Fleet**. Until this computer is in a fleet, the form only explains the choice.
+
 ## Another computer running Sheprd, on another network
 
 You can pair two computers sitting next to each other even if they use different Wi-Fi networks. Bluetooth finds the other computer. A [relay](relays.md) carries the connection over the internet. The computer you add needs SSH listening on port 22 (**Remote Login** on macOS). Windows can connect to another computer but cannot be added this way.

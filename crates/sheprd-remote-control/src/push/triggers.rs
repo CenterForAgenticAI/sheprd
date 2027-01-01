@@ -284,7 +284,7 @@ pub(crate) fn decide(
     match change {
         Change::PermissionAsked { permission } => {
             // Answered by itself at once; nobody needs to look.
-            if before.auto_accept {
+            if before.auto_accept && !permission.waits_for_person() {
                 return None;
             }
             let (question, status) = match &permission.question {

@@ -168,6 +168,8 @@ struct IPadRoot: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case let .linkedChat(key, thread)?:
+            NavigationStack { ChatScreen(key: key, title: "Sheprd chat", expectedThread: thread).withRoutes() }.id(thread)
         case let .chat(key, title)?:
             ChatWithTerminal(key: key, title: title).id(key)
         case let .term(key, title)?:
@@ -224,7 +226,9 @@ struct IPadRoot: View {
             sidebar
                 .frame(width: 360)
                 .frame(width: sidebarShown ? 360 : 0, alignment: .trailing)
-                .clipped()
+                // Cut at the sides only: iPhone Duo's inner screen puts the
+                // toolbar and tab bar in the safe areas above and below.
+                .mask { Rectangle().ignoresSafeArea(edges: .vertical) }
                 .opacity(sidebarShown ? 1 : 0)
                 .allowsHitTesting(sidebarShown)
                 .accessibilityHidden(!sidebarShown)
@@ -306,6 +310,7 @@ struct IPadRoot: View {
 /// The sidebar: the agents in the order the person chose, then terminals,
 /// narrowed as Home on a phone is (`AgentFilterMenu`), backed by UIKit `UITableView`.
 private struct AttentionList: View {
+    @State private var linkFeedback: ChatLinkFeedback?
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
@@ -318,12 +323,14 @@ private struct AttentionList: View {
             selection: listed,
             actions: IPadSidebarController.Actions(
                 select: { selection = $0 },
+                copyLink: { linkFeedback = ChatLinkFeedback.copy(model.fleet.chatReference($0)) },
                 openWindow: { openWindow(value: $0) },
                 refresh: { model.fleet.networkChanged() }
             )
         )
         .equatable()
         .ignoresSafeArea()
+        .chatLinkFeedback($linkFeedback)
     }
 
     /// What the list has a row for: a tab's row stands for all its panes.

@@ -94,3 +94,54 @@ fn home_holds_the_draft_until_the_new_chat_accepts_it(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// The sign-in buttons are in the chat, so that is what has to show.
+#[gpui::test]
+fn an_agent_that_wants_a_sign_in_opens_its_chat_with_the_prompt_unsent(cx: &mut TestAppContext) {
+    const DESTINATION: &str = "fedcba9876543210fedcba9876543210";
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _other = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
+    view.update_in(cx, |view, window, cx| {
+        view.core_terminals.show_for_test(
+            TabId::test(DRIVEN),
+            Panes::single(id("t1")),
+            false,
+            vec![info("t1", Some(DESTINATION))],
+        );
+        view.open_first_screen(window, cx);
+        view.track_first_for_test(DESTINATION.parse().unwrap(), "first task");
+    });
+    overlay::poll(&view, &program, cx);
+    let (mut dest, _) = program.accept();
+    send(&mut dest, &welcome());
+    let mut asks = snapshot(cursor(1, 0), vec![]);
+    if let ServerMessage::Snapshot { transcript, .. } = &mut asks {
+        transcript.status = Status::Failed {
+            message: "Sign in to Claude".into(),
+            restarts: true,
+        };
+        transcript.auth = Some(sheprd_chat_protocol::AuthPrompt {
+            agent: "claude".into(),
+            agent_name: "Claude".into(),
+            methods: Vec::new(),
+            state: sheprd_chat_protocol::AuthState::Required {
+                message: "Sign in to Claude".into(),
+            },
+        });
+    }
+    send(&mut dest, &asks);
+    wait_until(|| {
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |view, _| !view.first_screen_open())
+    });
+    view.read_with(cx, |view, _| assert!(view.first_chat_alone()));
+    wait_until(|| {
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane(&key(&id("t1"))).unwrap();
+            let composer = pane.composer.as_ref();
+            composer.is_some_and(|composer| composer.read(cx).text() == "first task")
+        })
+    });
+}

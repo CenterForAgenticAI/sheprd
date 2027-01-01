@@ -1,8 +1,9 @@
 //! Commits no device signs: the person's own signing program does, as it
 //! would without Sheprd.
 
-use super::{Computer, commit_text, finish};
+use super::{Computer, commit_text, finish, post};
 use crate::control::signing::{Answer, Ask};
+use axum::http::StatusCode;
 use sheprd_client::new_command;
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -167,7 +168,11 @@ async fn a_tag_the_persons_own_program_fails_to_sign_is_not_made() {
 /// does a commit only Sheprd wanted signed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
-    use sheprd_client::{commit_key, link::ops::CommitKeyHeld, private_file};
+    use sheprd_client::{
+        commit_key,
+        link::ops::{CommitKeyHeld, HeldKey},
+        private_file,
+    };
     let computer = Computer::new();
     settings(
         &computer,
@@ -188,8 +193,8 @@ async fn a_key_kept_elsewhere_leaves_commits_unsigned() {
         let known = public.is_some();
         let held = CommitKeyHeld {
             updated_ms: 1,
-            public,
-            protection: None,
+            key: public.map_or(HeldKey::NONE, |public| HeldKey::Known { public }),
+            mode: Default::default(),
         };
         std::fs::write(&record, serde_json::to_vec(&held).unwrap()).unwrap();
         let output = git(&["commit", "-q", "--allow-empty", "-m", "feat: one"]);
@@ -225,4 +230,52 @@ async fn a_repository_that_declines_signatures_gets_none() {
     assert!(output.status.success(), "{output:?}");
     let commit = computer.text(&["cat-file", "commit", "HEAD"]);
     assert!(!commit.contains("gpgsig"), "{commit}");
+}
+
+/// A phone reads the shared key and changes the choice, never the key. Only
+/// the record is touched: removing one would reach this computer's keychain.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_reads_the_shared_key_and_chooses() {
+    use crate::control::signing::Shared;
+    use sheprd_client::link::ops::Approval;
+    let computer = Computer::new();
+    let shared = |method, body: Option<serde_json::Value>| {
+        let mut request = post("/api/v2/signing/shared", body.unwrap_or_default());
+        *request.method_mut() = method;
+        computer.call(request)
+    };
+    let read = |(status, body): (StatusCode, String)| {
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str::<Shared>(&body).unwrap()
+    };
+    let none = read(shared(axum::http::Method::GET, None).await);
+    assert_eq!(none, Shared::default());
+    let choice = |approval, at| Some(serde_json::json!({ "approval": approval, "updated_ms": at }));
+    let put = axum::http::Method::PUT;
+    let chosen = read(shared(put.clone(), choice("ask", 9)).await);
+    assert_eq!(chosen.mode.approval, Approval::Ask);
+    let stale = read(shared(put, choice("at_once", 8)).await);
+    assert_eq!(
+        stale.mode.approval,
+        Approval::Ask,
+        "an earlier choice loses"
+    );
+    assert!(!stale.holds);
+
+    let phone = read(shared(axum::http::Method::PUT, choice("phone", 10)).await);
+    assert_eq!(
+        (phone.mode.approval, phone.signers),
+        (Approval::Phone, vec![])
+    );
+    computer.enroll().await;
+    let signs = read(shared(axum::http::Method::GET, None).await);
+    assert_eq!(signs.signers.len(), 1);
+
+    // A removal says which key it means.
+    let delete = axum::http::Method::DELETE;
+    let (status, _) = shared(delete.clone(), None).await;
+    assert!(status.is_client_error(), "{status}");
+    let named = serde_json::json!({ "key": "not a key" });
+    let (status, _) = shared(delete, Some(named)).await;
+    assert!(status.is_client_error() || status.is_server_error());
 }

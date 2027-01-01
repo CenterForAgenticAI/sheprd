@@ -47,7 +47,7 @@ extension HomeRowContent {
         ].joined(separator: ", ")
         return HomeRowContent(
             id: row.id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
-            favorite: row.favoriteTarget, close: .chat(item.key, title: item.chat.title), summarize: item.key, card: nil
+            favorite: row.favoriteTarget, close: .chat(item.key, title: item.chat.title), chatSelection: item.linkSelection, card: nil
         )
     }
 
@@ -59,7 +59,7 @@ extension HomeRowContent {
         face.accessibility = [title, latest.spoken, state].joined(separator: ", ")
         return HomeRowContent(
             id: "workers/\(caller.id)", face: face, status: .unknown, route: nil, read: nil, favorite: nil, close: nil,
-            summarize: nil, card: nil, folds: HomeRow.chat(caller).id
+            chatSelection: nil, card: nil, folds: HomeRow.chat(caller).id
         )
     }
 }

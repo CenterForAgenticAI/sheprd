@@ -110,7 +110,9 @@ pub(crate) fn decide(
                 && (state.plan_done, state.plan_total) == plan_counts(&before.plan);
             (!unchanged).then(|| update(chat, state, None))
         }
-        Change::PermissionAsked { permission } if running && !before.auto_accept => {
+        Change::PermissionAsked { permission }
+            if running && (!before.auto_accept || permission.waits_for_person()) =>
+        {
             let mut state = state(before, Phase::Question, now(before, &before.plan));
             state.question = Some(excerpt(&permission.title));
             asking(&mut state, permission);

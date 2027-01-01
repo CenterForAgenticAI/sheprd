@@ -48,6 +48,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 - **New Workspace** remembers **Create in background** on this device (off by default). Turn it on to stay on the current screen while the workspace starts. Tap **Open** on the completion notice to visit it. Older computers keep the form open until creation finishes.
 - **Usage → Machines** shows CPU and memory history as heatmaps, lines or bars. Hardware advice uses daily peaks even when you change the chart range.
 - **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.
+- **Sort worktrees.** In Workspaces or a repository’s worktree list, tap the up and down arrows and choose **Last Updated**. Each repository shows the newest chat or terminal agent activity first. Worktrees with no recorded activity appear last. The device remembers your choice until you switch back to **Default Order**.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
 - **[Review changes](../docs/mobile-design-system.md#reviewing-a-response):** Compare a completed response with other turns or browse live Git changes. Hide test files, quote lines into a draft, or send comments and up to four images in one prompt to that chat. Sending a review preserves the composer draft.
@@ -249,7 +250,9 @@ and nothing goes through your phone.
    - `-newWorkspace YES` opens the new workspace form.
    - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
      signature, which cannot be signed there. `-tab settings -openSigning YES`
-     opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
+     opens Settings > Commit Signing, and `-signingDemo key` or
+     `confirm` gives it a shared key that signs at once or asks. `phone` has this
+     device sign instead, and `setup` opens the steps to switch to that.
    - `-tab settings -openRendererDemo agent|top|flood` opens the Labs terminal
      renderer's demo on that recording, `-rendererDemoSpeed 10` plays it
      faster (0 all at once), and its bar shows the frame timing, which

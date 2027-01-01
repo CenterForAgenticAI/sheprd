@@ -5,12 +5,16 @@
 //! Herdr 1 spaces are named by the chat program itself. Here are those kept
 //! in a core's shared document or by Sheprd's own daemon. The rules are the
 //! desktop's (`naming/agent_title.rs`): only a linked worktree's space is
-//! named, over a name nobody gave or the agent's title it was asked to
-//! replace, and never over one the person gave.
+//! named, over a name that only stands in or the agent's title it was asked
+//! to replace ([`Space::takes`]), and never over one the person gave.
 
 use super::{Event, Hub, core, on_core, sheprd};
-use sheprd_chat_protocol::{Change, SpaceTitle, naming::generated_workspace, space};
-use sheprd_session::spaces::{Edit, Workspace};
+use sheprd_chat_protocol::{Change, Space, SpaceTitle, naming::made_up_for};
+use sheprd_daemon::client::DaemonClient;
+use sheprd_session::{
+    NamedBy,
+    spaces::{Edit, Spaces, Workspace},
+};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -35,35 +39,45 @@ struct Offer {
 
 /// The titles dealt with so far.
 #[derive(Default)]
-struct Titles {
+pub(super) struct Titles {
     /// What each chat's title was last tried over, by pane: tried again only
     /// for another title, or once the space is called something else.
     asked: HashMap<String, (Offer, String)>,
     /// When to try again the spaces that could not be renamed.
-    retry_at: HashMap<String, Instant>,
+    pub(super) retry_at: HashMap<String, Instant>,
     /// Each names its space once: two chats naming each other's title would
     /// not end.
     taken: HashSet<Offer>,
 }
 
-/// Whether `given` should name `workspace`.
-fn takes(workspace: &Workspace, given: &SpaceTitle) -> bool {
-    if !workspace.custom || generated_workspace(&workspace.label) {
-        return true;
+/// What `workspace` is called now, and whether a title may replace that.
+fn standing(workspace: &Workspace) -> Space {
+    let title = workspace.label.clone();
+    match workspace.named {
+        NamedBy::Nobody | NamedBy::Prompt => Space::Unnamed,
+        NamedBy::Agent => Space::Titled { title },
+        NamedBy::Person if made_up_for(&title, &workspace.cwd) => Space::Unnamed,
+        NamedBy::Person => Space::Named { title },
     }
-    workspace.titled
-        && workspace.label != given.title
-        && given.over.as_ref() == Some(&workspace.label)
 }
 
-/// The edit calling `workspace` what `given` says, when it should be.
-pub(super) fn rename(workspace: Option<&Workspace>, given: &SpaceTitle) -> Option<Edit> {
-    let workspace = workspace.filter(|workspace| takes(workspace, given))?;
-    Some(Edit::RenameWorkspace {
-        id: workspace.id.clone(),
-        label: given.title.clone(),
-        titled: true,
-    })
+/// The edit calling `workspace` what `given` says, when it should be. A name
+/// the person gives before the edit lands stays.
+fn rename(workspace: &Workspace, given: &SpaceTitle) -> Option<Edit> {
+    standing(workspace)
+        .takes(given)
+        .then(|| Edit::RenameWorkspace {
+            id: workspace.id.clone(),
+            label: given.title.clone(),
+            by: NamedBy::Agent,
+            over: Some(workspace.name()),
+        })
+}
+
+/// Whether `spaces` calls the workspace `id` what `given` says.
+fn took(spaces: &Spaces, id: &str, given: &SpaceTitle) -> bool {
+    (spaces.workspace(id))
+        .is_some_and(|kept| kept.named == NamedBy::Agent && kept.label == given.title)
 }
 
 /// Whether `event` may bring a title. A change of the chat's thread reaches
@@ -104,7 +118,7 @@ impl Hub {
     }
 
     /// Takes every listed chat's title not dealt with yet.
-    async fn name_spaces(&self, titles: &mut Titles) {
+    pub(super) async fn name_spaces(&self, titles: &mut Titles) {
         let now = Instant::now();
         titles.retry_at.retain(|_, at| now < *at);
         let layout = self.layout();
@@ -118,15 +132,15 @@ impl Hub {
                 if titles.retry_at.contains_key(&workspace.id) {
                     break;
                 }
-                let Some(given) = self.chat(&chat.pane).and_then(|chat| chat.space_title()) else {
-                    continue;
-                };
-                let Some(title) = space::title(&given.title) else {
+                let given = (self.chat(&chat.pane))
+                    .and_then(|chat| chat.space_title())
+                    .and_then(|given| given.cleaned());
+                let Some(given) = given else {
                     continue;
                 };
                 let offer = Offer {
                     workspace: workspace.id.clone(),
-                    given: SpaceTitle { title, ..given },
+                    given,
                 };
                 let asked = (offer.clone(), workspace.label.clone());
                 if titles.taken.contains(&offer) || titles.asked.get(&chat.pane) == Some(&asked) {
@@ -156,7 +170,11 @@ impl Hub {
     async fn title_space(&self, offer: Offer) -> super::Result<bool> {
         let Offer { workspace, given } = offer;
         if sheprd::is_workspace(&workspace) {
-            return on_core(move || sheprd::title_space(&workspace, &given)).await;
+            let Some(id) = sheprd::raw_workspace_id(&workspace) else {
+                return Ok(false);
+            };
+            return on_core(move || title_on_daemon(&sheprd::connect_client(false)?, &id, &given))
+                .await;
         }
         let Some(core) = self.core.clone() else {
             return Ok(false);
@@ -165,13 +183,27 @@ impl Hub {
     }
 }
 
+/// [`Hub::title_space`] for the workspace `id` of Sheprd's own daemon.
+fn title_on_daemon(client: &DaemonClient, id: &str, given: &SpaceTitle) -> super::Result<bool> {
+    let (spaces, _) = client.spaces_get()?;
+    let Some(edit) = (spaces.workspace(id)).and_then(|kept| rename(kept, given)) else {
+        return Ok(false);
+    };
+    let (spaces, _) = client.spaces_edit(&[edit])?;
+    Ok(took(&spaces, id, given))
+}
+
 impl core::Source {
-    /// Checked and renamed in one write of the document, so a name the
-    /// person gives at the same moment stays.
+    /// [`Hub::title_space`] for a workspace of the shared document. One
+    /// this core does not keep is left without asking the core, which may
+    /// not even run beside a Herdr 1.
     fn title_space(&self, workspace: &str, given: &SpaceTitle) -> super::Result<bool> {
+        if !self.keeps_workspace(workspace) {
+            return Ok(false);
+        }
         let mut renamed = false;
         self.change_spaces(|spaces| {
-            let edit = rename(spaces.workspace(workspace), given);
+            let edit = (spaces.workspace(workspace)).and_then(|kept| rename(kept, given));
             renamed = edit.is_some();
             edit.map_or(Ok(()), |edit| Ok(spaces.apply(edit)?))
         })?;

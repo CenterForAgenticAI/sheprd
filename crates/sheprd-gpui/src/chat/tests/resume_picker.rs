@@ -239,12 +239,8 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
     cx.simulate_input("make it faster");
     assert!(cx.debug_bounds("chat-home").is_some());
     for selector in ["chat-home-host", "chat-home-worktree", "chat-home-here"] {
-        assert!(cx.debug_bounds(selector).is_none());
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
-    view.update(cx, |view, _| {
-        view.chats.pane_mut("w1:p1").unwrap().place = Some(Default::default())
-    });
-    settle(&view, &program, cx);
     for (selector, selected) in [("chat-home-worktree", true), ("chat-home-here", false)] {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());

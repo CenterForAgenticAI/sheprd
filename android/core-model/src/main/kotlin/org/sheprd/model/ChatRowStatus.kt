@@ -123,7 +123,7 @@ data class ChatRowStatus(
         }
 
         /** What the computer says of the chat, else what its status and question say; never `OTHER`. */
-        private fun standing(chat: Home.ChatRow): Home.Standing {
+        internal fun standing(chat: Home.ChatRow): Home.Standing {
             val summary = chat.summary ?: return standing(chat.status)
             val told = summary.standing?.takeIf { it != Home.Standing.OTHER } ?: when {
                 summary.question != null -> Home.Standing.ASKING

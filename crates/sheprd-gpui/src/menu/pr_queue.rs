@@ -83,7 +83,12 @@ impl SheprdWindow {
                 QueueOp::Add => Action::Land(Landing::Queue),
                 QueueOp::Remove => Action::Dequeue,
             };
-            Ok(self.pr_actions.start(action, &[], token)?)
+            Ok(self.pr_actions.start_with(
+                action,
+                &[],
+                token,
+                &mut crate::pull_request::Writes::of(cx).borrow_mut(),
+            )?)
         })();
         match result {
             Ok(()) => {

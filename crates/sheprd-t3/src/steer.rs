@@ -230,6 +230,7 @@ pub fn dispatch(
             origin: Some(Origin { guest: Some(_), .. }),
             ..
         }
+        | Command::SignCommit { .. }
         | Command::GuestPrompt { .. } => return Err(Rejection::Unsupported),
         // T3 threads keep no drafts, and their transcripts offer none.
         Command::Inbox { .. }

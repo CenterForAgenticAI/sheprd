@@ -19,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -71,12 +70,13 @@ fun AnswerCard(
     offline: Boolean = false,
     fileFleet: org.sheprd.remote.data.FleetController? = null,
     onManageLabels: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
     onFilterLabel: ((String) -> Unit)? = null,
 ) {
     val fileToken = question.question?.fileToken
     val file = remember(item.key, question.id, fileToken) { QuestionFileState() }
     val scope = rememberCoroutineScope()
-    var menuOpen by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
+    var menuOpen by remember(item.key, question.id, item.chat.summary?.threadId, item.chat.summary?.epoch) { mutableStateOf(false) }
     var sending by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
     var problem by remember(item.key, question.id, fileToken) { mutableStateOf<String?>(null) }
     var chosenOptions by remember(item.key, question.id, fileToken) { mutableStateOf<Set<String>>(emptySet()) }
@@ -118,8 +118,8 @@ fun AnswerCard(
                 Column(
                     modifier = Modifier.fillMaxWidth().combinedClickable(
                         onClick = onOpenChat,
-                        onLongClickLabel = "Manage labels",
-                        onLongClick = onManageLabels?.let { { menuOpen = true } },
+                        onLongClickLabel = "Chat actions",
+                        onLongClick = if (onManageLabels != null || onCopyLink != null) ({ menuOpen = true }) else null,
                     ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -146,10 +146,11 @@ fun AnswerCard(
                         PlaceText(parts = placeParts, modifier = Modifier.weight(1f, fill = false))
                         if (offline) MachineStatusBadge(MachineLinkState.OFFLINE)
                     }
-                    if (onManageLabels != null) {
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            ManageLabelsItem { menuOpen = false; onManageLabels() }
-                        }
+                    if (onManageLabels != null || onCopyLink != null) {
+                        ChatRowMenu(
+                            item, menuOpen, { menuOpen = false },
+                            onManageLabels = onManageLabels, onCopyLink = onCopyLink,
+                        )
                     }
                 }
 
