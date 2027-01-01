@@ -65,6 +65,7 @@ mod suggestions;
 mod summary;
 pub(crate) mod team;
 mod text;
+mod timer;
 mod tool_pane;
 mod uploads;
 pub(crate) mod viewer;

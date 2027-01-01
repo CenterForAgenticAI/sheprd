@@ -18,6 +18,7 @@ mod error;
 mod guest_io;
 mod history;
 pub mod install;
+pub mod inventory;
 pub mod mcp;
 pub mod server;
 pub mod service;

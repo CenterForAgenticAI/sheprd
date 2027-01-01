@@ -1,7 +1,7 @@
 //! Asking before a text shortcut runs something this computer has not
 //! approved ([`Approved`]), such as one another host changed.
 
-use super::SheprdWindow;
+use crate::SheprdWindow;
 use crate::window::update_here::UpdateHere as _;
 use crate::{
     i18n::fl, notifications::safe_text, text_shortcuts::approved::Approved, window::Flash,
@@ -10,8 +10,12 @@ use gpui::{Context, PromptButton, PromptLevel, Window};
 
 /// The most characters and lines the question shows. It cannot scroll, and
 /// must show all of what would run; Settings shows a longer one.
-const MAX_ASKED: usize = 600;
+pub(in crate::chat) const MAX_ASKED: usize = 600;
 const MAX_LINES: usize = 12;
+
+pub(in crate::chat) fn fits_prompt(text: &str) -> bool {
+    text.chars().count() <= MAX_ASKED && text.lines().count() <= MAX_LINES
+}
 
 impl SheprdWindow {
     /// Whether the shortcut `id`, named `label`, has to be allowed before it
@@ -29,7 +33,7 @@ impl SheprdWindow {
         if Approved::allows(cx, id, text) {
             return false;
         }
-        if text.chars().count() > MAX_ASKED || text.lines().count() > MAX_LINES {
+        if !fits_prompt(text) {
             self.show_flash(Flash::warning(fl!("chat-shortcuts-approve-long")), cx);
             return true;
         }

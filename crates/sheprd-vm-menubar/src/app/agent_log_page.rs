@@ -119,7 +119,9 @@ impl AppView {
 
     /// What goes beside the title.
     pub(super) fn log_header(&self, colors: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.log_is_new() || self.data.agent_log.is_none() {
+        let shown = self.data.agent_log.as_ref();
+        // Nobody can be set up while nothing is logged.
+        if self.log_is_new() || shown.is_none_or(|shown| shown.log.problem.is_some()) {
             return Vec::new();
         }
         let view = cx.entity().downgrade();

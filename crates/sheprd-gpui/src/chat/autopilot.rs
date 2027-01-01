@@ -4,12 +4,16 @@
 //! prompt once a turn ends, and announces a pull request ready to merge.
 //! The band over the composer shows what it does (`view::autopilot`).
 
-use super::next_steps::{Chip, hint_chip};
+use crate::chat::next_steps::{Chip, hint_chip};
 use crate::{SheprdWindow, i18n::fl};
 use gpui::Context;
 use sheprd_chat_protocol::{Command, Status};
 use sheprd_chat_protocol::{EntryKind, Transcript};
 use sheprd_remote_control::control::autopilot::{Action, Input, Prompt};
+use sheprd_remote_control::control::{
+    recommendations::{Hint, Step},
+    shortcuts::TextShortcuts,
+};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -94,6 +98,14 @@ fn latest(transcript: &Transcript) -> (Option<(u64, String, bool)>, bool) {
     (None, newest.unwrap_or(false))
 }
 
+/// Auto may send prompts only. Resolve named shortcuts before the state
+/// machine spends a step or records a command as an automatic prompt.
+fn needs_person(hint: &Hint, shortcuts: &TextShortcuts) -> bool {
+    hint.run.is_some()
+        || crate::chat::next_steps::hint_shortcut(hint, shortcuts)
+            .is_some_and(|item| crate::chat::drafts::command_line(&item.text).is_some())
+}
+
 impl SheprdWindow {
     /// Runs every tick, acting at most every [`EVERY`].
     pub(super) fn poll_chat_autopilot(&mut self, now: Instant, cx: &mut Context<Self>) {
@@ -121,7 +133,13 @@ impl SheprdWindow {
             let busy = transcript.status != Status::Idle
                 || transcript.turn.is_some()
                 || !transcript.queued.is_empty();
-            let asking = !transcript.permissions.is_empty() || transcript.read_only;
+            let asking = !transcript.permissions.is_empty()
+                || transcript.read_only
+                || live
+                    .hints
+                    .iter()
+                    .find(|hint| hint.step == Step::Work)
+                    .is_some_and(|hint| needs_person(hint, &shortcuts));
             let composing = !chat.attachments.is_empty()
                 || chat.uploading > 0
                 || chat
@@ -133,6 +151,7 @@ impl SheprdWindow {
             let Some(pane) = self.chats.pane_mut(&id) else {
                 continue;
             };
+            changed |= pane.settle_timer();
             let before = pane.autopilot.phase();
             let action = pane.autopilot.tick(Input {
                 suggestions: &live,
@@ -180,6 +199,7 @@ impl SheprdWindow {
         };
         pane.history.push(&chip.text, pane.session.transcript());
         let mut origin = pane.target.origin(cx);
+        origin.auto = true;
         if let Some(id) = &chip.shortcut {
             origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
         }

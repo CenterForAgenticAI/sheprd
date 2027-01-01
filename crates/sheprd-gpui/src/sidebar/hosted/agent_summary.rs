@@ -407,7 +407,8 @@ fn running_tool_summary(transcript: &Transcript) -> Option<String> {
         .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. } | EntryKind::Turn(_)))
         .filter_map(|entry| match &entry.kind {
             EntryKind::Tool(tool)
-                if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) =>
+                if !tool.has_private_command_text()
+                    && matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) =>
             {
                 Some(tool)
             }

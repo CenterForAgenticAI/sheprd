@@ -427,6 +427,15 @@ impl SheprdWindow {
             return false;
         }
         if let Some(line) = &chip.run {
+            // Keep a legacy runner's chip a command. Falling back to a
+            // message here would send its shell text to the agent.
+            if !chat.session.transcript().runs_private_commands() {
+                self.show_flash(
+                    crate::window::Flash::warning(fl!("chat-run-unsupported")),
+                    cx,
+                );
+                return false;
+            }
             self.run_chat_next_step(pane_id, entry, line, live, cx);
             return false;
         }

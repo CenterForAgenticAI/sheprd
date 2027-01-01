@@ -104,6 +104,7 @@ error-chat-rejection-invalid-guest = 게스트의 이름이나 도구가 비었�
 error-chat-rejection-hidden-text = 게스트의 프롬프트에 제어 문자, 보이지 않는 문자, 방향을 바꾸는 문자가 있습니다
 error-chat-rejection-not-creator = 그 채팅을 시작한 채팅만 메시지를 보낼 수 있습니다
 error-chat-rejection-stopped-by-person = 사용자가 그 채팅을 중지했습니다. 사용자가 직접 쓰기 전에는 메시지를 받지 않습니다
+error-chat-rejection-time-limit = 채팅의 시간 제한은 직접 바꾸거나 채팅에 쓰기 전까지 유지됩니다
 error-chat-rejection-invalid-command = 명령이 비어 있거나 너무 길거나 숨은 문자를 포함합니다
 error-chat-rejection-too-many-commands = 실행 중인 명령이 너무 많습니다. 하나가 끝날 때까지 기다리세요
 error-chat-rejection-other = 프로그램이 명령을 거부했습니다

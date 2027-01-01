@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use super::resolve_broker_binary_from;
+use crate::resolve_broker_binary_from;
 use std::fs;
 
 #[test]
@@ -33,4 +33,25 @@ fn resolves_broker_binary_from_standalone_and_nested_sheprd_app_bundles() {
         resolve_broker_binary_from(&nested_menubar).as_deref(),
         Some(bundled_broker.as_path())
     );
+}
+
+#[test]
+fn remote_vm_install_requires_explicit_consent_and_a_valid_host() {
+    for args in [
+        "--install-host",
+        "--install-host office",
+        "--install-host office --no",
+        "--install-host -v --yes",
+        "--install-host office --yes extra",
+    ] {
+        assert!(
+            crate::run(
+                &args
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            )
+            .is_err()
+        );
+    }
 }

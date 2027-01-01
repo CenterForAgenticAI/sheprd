@@ -46,6 +46,22 @@ impl Connection {
         Ok(Self(UnixStream::connect(address)?))
     }
 
+    /// The process that connected, by the kernel's word; `None` where it
+    /// does not say, or has no number for it here.
+    pub fn peer_process(&self) -> Option<u32> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use nix::sys::socket::{getsockopt, sockopt};
+            #[cfg(target_os = "linux")]
+            let pid = getsockopt(&self.0, sockopt::PeerCredentials).ok()?.pid();
+            #[cfg(target_os = "macos")]
+            let pid = getsockopt(&self.0, sockopt::LocalPeerPid).ok()?;
+            u32::try_from(pid).ok().filter(|pid| *pid > 0)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        None
+    }
+
     pub fn split(self) -> io::Result<(Reader, Writer, Closer)> {
         let stream = Arc::new(self.0);
         Ok((

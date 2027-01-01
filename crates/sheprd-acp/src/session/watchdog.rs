@@ -174,6 +174,9 @@ impl<R: FnMut(super::Update)> super::Session<R> {
                 sheprd_chat_protocol::EntryKind::User { .. }
                 | sheprd_chat_protocol::EntryKind::Turn(_) => break,
                 sheprd_chat_protocol::EntryKind::Notice { .. } => continue,
+                sheprd_chat_protocol::EntryKind::Tool(tool) if tool.has_private_command_text() => {
+                    continue;
+                }
                 sheprd_chat_protocol::EntryKind::Tool(tool)
                     if matches!(
                         tool.status,
