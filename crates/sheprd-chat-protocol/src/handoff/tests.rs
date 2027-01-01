@@ -1,4 +1,4 @@
-use super::*;
+use crate::handoff::*;
 use crate::{EntryId, NoticeLevel, ToolKind};
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
@@ -195,6 +195,23 @@ fn a_resumed_agent_hears_only_what_happened_since() {
     assert!(handoff.text.contains("your earlier session"));
     assert!(handoff.text.contains("with Codex and Pi"));
     assert_eq!(handoff.kept, 2);
+}
+
+#[test]
+fn clipping_releases_the_large_buffer_without_copying_short_lines() {
+    let short = String::from("Agent: done");
+    let buffer = short.as_ptr();
+    let kept = cap(short, ENTRY_CAP);
+    assert_eq!(kept.as_ptr(), buffer);
+
+    let clipped = cap("🦀".repeat(ENTRY_CAP * 64), ENTRY_CAP);
+    assert!(clipped.ends_with(" [cut]"));
+    assert!(clipped.len() <= ENTRY_CAP);
+    assert!(
+        clipped.capacity() <= ENTRY_CAP * 2,
+        "{}",
+        clipped.capacity()
+    );
 }
 
 #[test]
