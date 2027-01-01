@@ -58,6 +58,20 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Parsed, 
     Ok(Parsed::Rewind(command))
 }
 
+/// Provider replay may include reconstructed prompts with private payloads.
+/// Only verified saved prompts are eligible for editing or quotation.
+fn history(dir: &Path, id: ThreadId, prompt: EntryId) -> anyhow::Result<Contents> {
+    let (mut contents, replayed) = Contents::read_with_replay(&thread::transcript_path(dir, &id))?;
+    ensure!(
+        !replayed.contains(&prompt),
+        "cannot verify a replayed prompt"
+    );
+    contents.entries.retain(|e| {
+        !replayed.contains(&e.id) || !matches!(e.kind, EntryKind::User { guest: None, .. })
+    });
+    Ok(contents)
+}
+
 /// Produce a fresh, reviewable continuation strictly before the prompt.
 /// This never initiates a turn or changes the source.
 fn before(
@@ -156,7 +170,7 @@ pub(crate) fn edit(
         record.thread.id == thread && record.cwd == cwd,
         "wrong thread or working directory"
     );
-    let contents = Contents::read(&thread::transcript_path(dir, &thread))?;
+    let contents = history(dir, thread, prompt)?;
     before(
         dir,
         &contents,
@@ -187,7 +201,7 @@ fn source(dir: &Path, cwd: &Path, command: &Command) -> anyhow::Result<(thread::
         !crate::session::durable::pending(dir, id)?,
         "review pending or uncertain prompts first"
     );
-    let contents = Contents::read(&thread::transcript_path(dir, &id))?;
+    let contents = history(dir, id, command.prompt)?;
     Ok((lock, before(dir, &contents, &record, command)?))
 }
 

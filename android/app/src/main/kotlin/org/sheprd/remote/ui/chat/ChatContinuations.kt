@@ -30,6 +30,12 @@ import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.design.Tokens
 
+internal fun promptFork(pane: String, session: String, entry: Long) =
+    ContinueRequest("prompt", pane = pane, session = session, through = entry)
+
+private fun ResponsePoint.fork(pane: String, session: String) =
+    ContinueRequest("response", pane = pane, session = session, through = through, ended = ended)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ResponseActions(
@@ -61,7 +67,7 @@ internal fun ResponseActions(
         ModalBottomSheet(onDismissRequest = { actions = false }) {
             TextButton(onClick = {
                 actions = false
-                onFork(ContinueRequest("response", pane = key.pane, session = session, through = point.through, ended = point.ended))
+                onFork(point.fork(key.pane, session))
             }, modifier = Modifier.fillMaxWidth()) { Text("Fork from this response") }
         }
     }
@@ -76,8 +82,9 @@ internal fun ChatContinuations(
     open: (PaneKey, String) -> Unit,
 ) {
     val (workspace, pane, initial, pending) = destination
+    val fromPrompt = initial.action == "prompt"
     val uncertain = pending != null
-    val editing = initial.action == "prompt"
+    val editing = initial.action == "edit_prompt"
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var rows by remember { mutableStateOf(emptyList<ContinueReply.Previous>()) }
@@ -199,7 +206,12 @@ internal fun ChatContinuations(
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::back) { Icon(Icons.Default.Close, "Close") }
-                    Text(if (editing) "Edit and rewind" else if (initial.action == "response") "Fork from response" else "Agent history", style = MaterialTheme.typography.titleLarge)
+                    Text(when (initial.action) {
+                        "edit_prompt" -> "Edit and rewind"
+                        "prompt" -> "Fork from prompt"
+                        "response" -> "Fork from response"
+                        else -> "Agent history"
+                    }, style = MaterialTheme.typography.titleLarge)
                 }
                 busy?.let {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -283,7 +295,7 @@ internal fun ChatContinuations(
                                     Text("No checkpoint is available for this prompt. The new chat shares the current files.")
                                 }
                             }
-                        } else {
+                        } else if (!fromPrompt) {
                             item {
                                 Text("Context", style = MaterialTheme.typography.titleSmall)
                                 Choice(if (previous == null) "Visible transcript" else "Indexed transcript", mode == "context") { mode = "context" }
@@ -299,7 +311,8 @@ internal fun ChatContinuations(
                             }
                         }
                         item {
-                            if (!editing && previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
+                            if (fromPrompt) Text("Includes this prompt and stops before its reply. The new tab waits for your next message.")
+                            else if (!editing && previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
                             if (agent != preview.agent) Text("A different provider will receive this text. Review private details first.")
                             if (!editing && isolated) {
                                 Text("New branch with the visible transcript. The original checkout stays in place.")

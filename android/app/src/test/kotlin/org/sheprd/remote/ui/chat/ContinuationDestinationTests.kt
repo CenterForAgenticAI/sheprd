@@ -33,7 +33,8 @@ class ContinuationDestinationTests {
         val response = ContinueRequest("response", pane = "pane", session = "source", through = 4, ended = 20)
         for (destination in listOf(
             ContinuationDestination(workspace, "pane", response),
-            ContinuationDestination(workspace, "pane", ContinueRequest("prompt", pane = "pane", session = "source", through = 1)),
+            ContinuationDestination(workspace, "pane", ContinueRequest("edit_prompt", pane = "pane", session = "source", through = 1)),
+            ContinuationDestination(workspace, "pane", ContinueRequest("prompt", pane = "pane", session = "source", through = 2)),
             ContinuationDestination(workspace, "pane"),
             ContinuationDestination(workspace),
         )) {

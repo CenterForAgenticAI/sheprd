@@ -318,7 +318,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 append("archive/\(entry.id)", .prompt(
                     turnId: entry.id, text: text, isLatest: false, collapsedMeta: nil,
                     spoken: entry.spoken, brief: nil, peeked: false
-                ), signature: [text.hashValue, transcript.session?.id.hashValue ?? 0, transcript.readOnly.hashValue].hashValue)
+                ), signature: [text.hashValue, transcript.readOnly.hashValue, transcript.session?.id.hashValue ?? 0].hashValue)
                 append("archive-divider/\(entry.id)", .divider, signature: 1)
             }
         }
@@ -360,6 +360,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 h.combine(transcript.session?.id); h.combine(transcript.readOnly)
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
+                h.combine(transcript.readOnly); h.combine(transcript.session?.id)
                 h.combine(openings[id])
                 append(id, .prompt(turnId: turnId, text: text, isLatest: isLatest, collapsedMeta: collapsedMeta, spoken: spoken, brief: brief, peeked: peeked), signature: h.finalize())
             case let .update(turnId, text, line):
@@ -572,13 +573,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 }
             }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
+            (cell as? ChatPromptCell)?.fork = promptAction(turnId)
             (cell as? ChatPromptCell)?.show(
                 text: text,
                 spoken: spoken,
                 promptsOnly: config.filter.promptsOnly,
                 peeked: peeked,
                 canPeek: !id.hasPrefix("archive/"),
-                edit: promptEditor(turnId, archived: id.hasPrefix("archive/")),
+                edit: promptEditor(turnId),
                 collapsedMeta: collapsedMeta,
                 bottomPadding: gap,
                 style: style

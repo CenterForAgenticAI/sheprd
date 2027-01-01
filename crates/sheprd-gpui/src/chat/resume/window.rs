@@ -258,7 +258,7 @@ impl SheprdWindow {
                 }
             }
             None => {
-                let resume = Resume::session(row.session, PathBuf::from(row.cwd));
+                let resume = Resume::provider(row.session, PathBuf::from(row.cwd));
                 if let Err(error) =
                     self.start_resumed_chat(row.agent, Some(pane_id), resume, true, cx)
                 {
@@ -328,7 +328,7 @@ impl SheprdWindow {
             }) {
                 return self.show_running_chat(running, window, cx);
             }
-            let resume = Resume::session(session.clone(), PathBuf::from(cwd));
+            let resume = Resume::provider(session.clone(), PathBuf::from(cwd));
             self.with_resume(resume, cx, |view, _| start(view))
         } else {
             start(self)

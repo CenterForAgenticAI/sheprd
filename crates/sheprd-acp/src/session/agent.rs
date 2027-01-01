@@ -413,6 +413,7 @@ impl<R: FnMut(Update)> Session<R> {
                 title: None,
             }),
         });
+        self.finish_history_reads(Ok(()));
         // The session's answer replaces whatever the chat showed while it
         // started, the agent's known settings included, even when it
         // offers none.

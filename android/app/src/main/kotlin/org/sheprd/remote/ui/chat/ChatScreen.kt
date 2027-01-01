@@ -630,11 +630,15 @@ fun ChatScreen(
                                     is ChatListItem.Prompt -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         row.role?.takeIf { it.switched }?.let { RoleSwitchLine(it) }
                                         val session = transcript.session?.id
-                                        ChatPrompt(row.text, row.guest, onEdit = if (session != null && !transcript.readOnly &&
-                                            workspace != null && transcript.brief(row.turnId) == null
-                                        ) {
-                                            { fork(org.sheprd.model.ContinueRequest("prompt", pane = key.pane, session = session, through = row.turnId)) }
-                                        } else null)
+                                        val onFork: (() -> Unit)? = if (row.guest || transcript.readOnly || session == null || workspace == null) {
+                                            null
+                                        } else {
+                                            { fork(promptFork(key.pane, session, row.turnId)) }
+                                        }
+                                        val onEdit: (() -> Unit)? = if (onFork != null && session != null && transcript.brief(row.turnId) == null) {
+                                            { fork(org.sheprd.model.ContinueRequest("edit_prompt", pane = key.pane, session = session, through = row.turnId)) }
+                                        } else null
+                                        ChatPrompt(row.text, onFork = onFork, onEdit = onEdit)
                                         row.role?.role?.takeIf { row.answered }?.let { RoleByline(it, transcript.agent) }
                                     }
 

@@ -215,7 +215,13 @@ internal fun rememberChatRows(
                 return@LaunchedEffect
             }
             // An update's turn has no footer when its line says it all.
-            val index = flatItems.indexOfFirst { it is ChatListItem.TurnFooter && it.point?.through == jump.second }
+            val index = flatItems.indexOfFirst {
+                when (it) {
+                    is ChatListItem.Prompt -> it.turnId == jump.second
+                    is ChatListItem.TurnFooter -> it.point?.through == jump.second
+                    else -> false
+                }
+            }
                 .takeIf { it >= 0 }
                 ?: flatItems.indexOfLast { it is ChatListItem.MarkdownRow && it.point?.through == jump.second }
             if (index >= 0) {

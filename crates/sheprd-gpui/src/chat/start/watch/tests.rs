@@ -259,3 +259,22 @@ fn a_chat_on_a_host_out_of_sight_is_settled_or_forgotten(cx: &mut gpui::TestAppC
         assert_eq!(told.seen(false, None, late), Seen::Settled);
     });
 }
+
+#[gpui::test]
+fn a_one_use_fork_never_retries_a_consumed_launch(cx: &mut gpui::TestAppContext) {
+    use crate::chat::resume::Resume;
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = launched(&mut peer, cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.chats.launched[0].starting.resume = Some(Resume::fork(
+                sheprd_chat_protocol::thread::ThreadId::random(),
+                "/example".into(),
+            ));
+            run_out(view, cx);
+            assert!(view.flash.is_some());
+            assert!(view.retry_offered().is_none());
+            assert!(view.chats.launched.is_empty());
+        });
+    });
+}

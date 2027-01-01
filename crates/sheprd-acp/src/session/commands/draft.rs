@@ -15,12 +15,13 @@ pub(super) fn shown_prompt(text: &str, attachments: &[Attachment]) -> (String, u
             shown.push('\n');
         }
         shown.push_str(ATTACHED);
-        shown.extend(
-            attachment
-                .name()
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c }),
-        );
+        shown.extend(attachment.name().chars().map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        }));
         if shown.len() > crate::project::MAX_ENTRY_TEXT {
             shown.truncate(text.len());
             return (shown, 0);

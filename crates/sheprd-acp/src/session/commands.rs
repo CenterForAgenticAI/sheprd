@@ -60,6 +60,11 @@ impl<R: FnMut(Update)> Session<R> {
                 },
             );
         }
+        if let Command::LoadHistory { before, .. } | Command::LoadOutline { before } = &command
+            && self.wait_for_replay(*before)
+        {
+            return self.defer_history(conn, id, command);
+        }
         if let Command::LoadHistory { before, limit } = command {
             self.load_history(conn, id, before, limit);
             self.send_to(

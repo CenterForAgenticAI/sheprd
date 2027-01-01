@@ -19,7 +19,7 @@ use sheprd_chat_protocol::{
     Agent, EntryId, Status,
     thread::{
         self, ThreadId,
-        continuation::{CodexPoint, Launch, Parent},
+        continuation::{CodexPoint, Launch, Parent, excerpt::Boundary},
     },
 };
 use std::{
@@ -39,6 +39,11 @@ pub(crate) enum Request {
     Session {
         workspace: String,
         id: String,
+    },
+    EditPrompt {
+        pane: String,
+        session: String,
+        through: EntryId,
     },
     Prompt {
         pane: String,
@@ -93,6 +98,14 @@ fn turn_key(
 
 impl Mode {
     fn files(self, plan: &Plan) -> Result<Option<Files>, ApiError> {
+        if plan
+            .source
+            .as_ref()
+            .is_some_and(|s| s.boundary == Boundary::Prompt)
+            && self != Self::Context
+        {
+            return Err(ApiError::Invalid("A prompt fork requires quoted context."));
+        }
         let editing = plan.context.draft.is_some();
         if editing && !matches!(self, Self::Context | Self::WorktreeBefore)
             || !editing && self == Self::WorktreeBefore
@@ -132,6 +145,7 @@ impl Mode {
 
 struct LiveSource {
     pane: String,
+    boundary: Boundary,
     root: PathBuf,
     cwd: PathBuf,
 }
@@ -331,31 +345,18 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
             pane,
             session,
             through,
-        } => {
-            live(
-                state,
-                pane,
-                session,
-                through,
-                context::Boundary::BeforePrompt,
-            )
-            .await?
-        }
+        } => live(state, pane, session, through, Boundary::Prompt).await?,
+        Request::EditPrompt {
+            pane,
+            session,
+            through,
+        } => live(state, pane, session, through, Boundary::BeforePrompt).await?,
         Request::Response {
             pane,
             session,
             through,
             ended,
-        } => {
-            live(
-                state,
-                pane,
-                session,
-                through,
-                context::Boundary::AfterResponse(ended),
-            )
-            .await?
-        }
+        } => live(state, pane, session, through, Boundary::Response { ended }).await?,
         _ => return Err(ApiError::NotFound),
     };
     plan.agents = super::installed_agents(state.hub.program().as_deref())
@@ -365,19 +366,47 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
 }
 
 impl LiveSource {
-    fn read(pane: String, folder: &std::path::Path, id: ThreadId) -> Result<Self, ApiError> {
+    fn read(
+        pane: String,
+        folder: &std::path::Path,
+        id: ThreadId,
+        boundary: Boundary,
+    ) -> Result<Self, ApiError> {
         let dir = thread::threads_dir().ok_or(ApiError::NotFound)?;
-        let record = thread::Record::read(&thread::record_path(&dir, &id))
-            .map_err(|_| ApiError::NotFound)?;
+        Self::read_from(&dir, pane, folder, id, boundary)
+    }
+
+    fn read_from(
+        dir: &std::path::Path,
+        pane: String,
+        folder: &std::path::Path,
+        id: ThreadId,
+        boundary: Boundary,
+    ) -> Result<Self, ApiError> {
+        let record =
+            thread::Record::read(&thread::record_path(dir, &id)).map_err(|_| ApiError::NotFound)?;
         if record.thread.id != id {
             return Err(ApiError::NotFound);
         }
-        Self::bind(pane, folder, record.cwd)
+        Self::bind(pane, folder, record.cwd, boundary)
     }
 
-    fn bind(pane: String, folder: &std::path::Path, cwd: PathBuf) -> Result<Self, ApiError> {
+    fn bind(
+        pane: String,
+        folder: &std::path::Path,
+        cwd: PathBuf,
+        boundary: Boundary,
+    ) -> Result<Self, ApiError> {
         let root = folder.canonicalize().map_err(|_| ApiError::Folder)?;
-        if !cwd.starts_with(&root)
+        // A resumed provider can fork in a different checkout. An edit
+        // must stay in the workspace whose files the preview offers.
+        let cwd = if boundary == Boundary::Prompt {
+            cwd.canonicalize().map_err(|_| ApiError::Folder)?
+        } else {
+            cwd
+        };
+        if (boundary != Boundary::Prompt && !cwd.starts_with(&root))
+            || cwd.to_str().is_none()
             || !cwd.is_dir()
             || cwd.canonicalize().map_err(|_| ApiError::Folder)? != cwd
         {
@@ -385,7 +414,12 @@ impl LiveSource {
                 "The chat folder no longer matches this workspace.",
             ));
         }
-        Ok(Self { pane, root, cwd })
+        Ok(Self {
+            pane,
+            root,
+            cwd,
+            boundary,
+        })
     }
 }
 
@@ -399,7 +433,7 @@ fn selection(
     chat: &Chat,
     session: &str,
     through: EntryId,
-    boundary: context::Boundary,
+    boundary: Boundary,
 ) -> Result<Selection, ApiError> {
     chat.read_continuation(|connected, t, thread| {
         let info = t
@@ -407,17 +441,18 @@ fn selection(
             .as_ref()
             .filter(|s| s.id == session)
             .ok_or(ApiError::NotFound)?;
-        if !connected || t.read_only || t.brief(through).is_some() {
+        if !connected
+            || t.read_only
+            || (boundary == Boundary::BeforePrompt && t.brief(through).is_some())
+        {
             return Err(ApiError::Invalid("Reconnect and choose the message again."));
         }
         let through = info.saved_entry(through);
         let thread = thread.ok_or(ApiError::Invalid("This chat has no saved thread."))?;
         let original = thread.agent_at(through).ok_or(ApiError::NotFound)?;
         let fork = match boundary {
-            context::Boundary::BeforePrompt => None,
-            context::Boundary::AfterResponse(_) => {
-                provider_point(thread, &t.status, session, through)
-            }
+            Boundary::Prompt | Boundary::BeforePrompt => None,
+            Boundary::Response { .. } => provider_point(thread, &t.status, session, through),
         };
         Ok(Selection {
             parent: Parent {
@@ -435,7 +470,7 @@ async fn live(
     pane: String,
     session: String,
     through: EntryId,
-    boundary: context::Boundary,
+    boundary: Boundary,
 ) -> Result<Plan, ApiError> {
     let workspace = state
         .hub
@@ -456,11 +491,13 @@ async fn live(
         thread: id,
         through,
     } = parent;
-    let eligible =
-        !state.demo && !crate::hub::in_wsl(&workspace) && state.hub.fork_root().is_some();
+    let eligible = boundary != Boundary::Prompt
+        && !state.demo
+        && !crate::hub::in_wsl(&workspace)
+        && state.hub.fork_root().is_some();
     let path = folder.clone();
     let (context, checkout, baseline, source) = blocking(move || {
-        let source = LiveSource::read(pane, &path, id)?;
+        let source = LiveSource::read(pane, &path, id, boundary)?;
         let context = context::load(id, through, boundary)?;
         let checkout = if eligible {
             workspace::resolve(&path, id)
@@ -561,7 +598,12 @@ async fn execute(
             .chat(&source.pane)
             .ok_or(ApiError::NotFound)?
             .read_continuation(|connected, t, thread| {
-                if !connected || t.read_only || thread.map(|t| t.id) != Some(parent.thread) {
+                if !connected
+                    || t.read_only
+                    || thread.is_none_or(|t| {
+                        t.id != parent.thread || t.agent_at(parent.through) != Some(plan.original)
+                    })
+                {
                     return Err(ApiError::Invalid(
                         "The original chat changed. Preview again.",
                     ));
@@ -638,7 +680,7 @@ async fn execute(
                 ));
             }
             let cwd = if let (Some(source), Some(parent)) = (plan.source, &plan.parent) {
-                let current = LiveSource::read(source.pane, &cwd, parent.thread)?;
+                let current = LiveSource::read(source.pane, &cwd, parent.thread, source.boundary)?;
                 if current.root != source.root || current.cwd != source.cwd {
                     return Err(ApiError::Invalid("Source folder changed. Preview again."));
                 }

@@ -61,7 +61,7 @@ impl SheprdWindow {
         id: u64,
         text: &str,
         placement: CopyPlacement,
-        pane: Option<&str>,
+        fork: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -89,7 +89,7 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(fl!("chat-copy"))
             .when(!compact, |b| b.child(fl!("chat-copy")));
-        let edit = pane.and_then(|pane| self.edit_prompt_button(pane, EntryId(id), compact, cx));
+        let edit = fork.and_then(|pane| self.edit_prompt_button(pane, EntryId(id), compact, cx));
         let actions = div()
             .id(("chat-message-actions", id))
             .flex()
@@ -97,7 +97,34 @@ impl SheprdWindow {
             .opacity(0.)
             .group_hover("chat-agent-message", |row| row.opacity(1.))
             .children(edit)
-            .child(button);
+            .child(button)
+            .when_some(fork, |row, pane| {
+                let pane = pane.to_owned();
+                let label = fl!("chat-fork-prompt");
+                row.child(
+                    div()
+                        .id(("chat-fork", id))
+                        .debug_selector(move || format!("chat-fork-{id}"))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .tooltip(self.chat_hint(label))
+                        .cursor_pointer()
+                        .px(px(4.))
+                        .rounded(px(corners::SMALL))
+                        .hover(|button| button.bg(rgb(theme.active)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            view.fork_prompt_or_flash(pane.clone(), EntryId(id), cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("icons/git-branch.svg")
+                                .size(px(12.))
+                                .text_color(rgb(theme.muted)),
+                        ),
+                )
+            });
         layout_for(self.config.chat.layout)
             .copy(actions, placement, &self.chat_look())
             .when(placement == CopyPlacement::Footer, |copy| {

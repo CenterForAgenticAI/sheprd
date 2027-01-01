@@ -85,10 +85,12 @@ impl ClosedChat {
     }
 }
 
+use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+
 /// The source of a new tab. Editing opens a fresh provider session.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
-    Session(String),
+    Session(SessionStart),
     Prompt(
         sheprd_chat_protocol::thread::ThreadId,
         sheprd_chat_protocol::EntryId,
@@ -102,11 +104,23 @@ pub(crate) struct Resume {
 }
 
 impl Resume {
-    pub(crate) fn session(session: String, cwd: PathBuf) -> Self {
+    pub(crate) fn provider(session: String, cwd: PathBuf) -> Self {
+        Self {
+            source: Source::Session(SessionStart::Resume(session)),
+            cwd,
+        }
+    }
+
+    pub(in crate::chat) fn fork(id: sheprd_chat_protocol::thread::ThreadId, cwd: PathBuf) -> Self {
+        let session = SessionStart::New(id);
         Self {
             source: Source::Session(session),
             cwd,
         }
+    }
+
+    pub(in crate::chat) fn one_use(&self) -> bool {
+        matches!(self.source, Source::Session(SessionStart::New(_)))
     }
 
     pub(in crate::chat) fn prompt(
@@ -123,7 +137,7 @@ impl Resume {
     /// Only plain session IDs or a UUID and a number enter the shell line.
     fn args(&self) -> [String; 2] {
         match &self.source {
-            Source::Session(id) => ["--resume".into(), id.clone()],
+            Source::Session(session) => session.args(),
             Source::Prompt(thread, entry) => [
                 sheprd_chat_protocol::thread::continuation::EDIT_OPTION.into(),
                 format!("{thread}/{}", entry.0),

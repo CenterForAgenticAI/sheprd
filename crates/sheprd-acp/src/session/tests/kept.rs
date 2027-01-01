@@ -12,6 +12,7 @@ use crate::session::tests::*;
 mod budget;
 mod continuation;
 mod durable;
+mod forks;
 mod rewind;
 mod shelf;
 mod space_title;
@@ -412,7 +413,12 @@ fn a_crashed_turn_is_recovered_from_history_without_overwriting_saved_ids() {
     first.respond(turn, json!({"stopReason": "end_turn"}));
     // The provider received a second prompt just before the local write.
     let before = contents(dir.path(), &id);
-    drop(first); // No Shutdown: model a killed chat.
+    let path = thread::transcript_path(dir.path(), &id);
+    let saved = std::fs::read(&path).unwrap();
+    prompt(&mut first, 2, "not flushed");
+    drop(first);
+    // Simulate a crash before the second prompt's append reached disk.
+    std::fs::write(path, saved).unwrap();
 
     let mut history = Transcript::new("Claude");
     // IDs in the agent log are unrelated to IDs allocated by the chat.

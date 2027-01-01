@@ -26,11 +26,7 @@ pub(crate) struct Launcher {
     pub(crate) pi_program: Option<PiProgram>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Continuation {
-    Resume(String),
-    New(sheprd_chat_protocol::thread::ThreadId),
-}
+pub(crate) use sheprd_chat_protocol::thread::continuation::Continuation;
 
 impl Launcher {
     /// The arguments after the program that start `agent`, as the program
@@ -45,13 +41,7 @@ impl Launcher {
                     .iter()
                     .flat_map(|file| [find::FILE_OPTION.to_owned(), file.clone()]),
             )
-            .chain(self.continuation.iter().flat_map(|mode| match mode {
-                Continuation::Resume(session) => ["--resume".to_owned(), session.clone()],
-                Continuation::New(id) => [
-                    sheprd_chat_protocol::thread::continuation::OPTION.to_owned(),
-                    id.to_string(),
-                ],
-            }))
+            .chain(self.continuation.iter().flat_map(Continuation::args))
             .chain([agent.to_string()])
             .collect()
     }

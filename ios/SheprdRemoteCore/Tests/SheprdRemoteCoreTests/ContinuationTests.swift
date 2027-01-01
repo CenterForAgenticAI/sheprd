@@ -14,9 +14,16 @@ struct ContinuationTests {
             {"id":6,"kind":{"type":"agent","text":"Live"}}
         ]
         """.utf8))
+        let steer = try #require(ResponsePoint.prompt(entries[1]))
+        #expect(steer.id == 2)
+        #expect(steer.isPrompt)
+        #expect(ResponsePoint.prompt(entries[0]) == nil)
+        var shared = entries[1]
+        shared.guest = Guest(name: "Guest", tool: "share")
+        #expect(ResponsePoint.prompt(shared) == nil)
         let points = ResponsePoint.points(entries)
         #expect(points[1]?.id == 3)
-        #expect(points[3]?.ended == 12)
+        #expect(points[3] == .response(id: 3, ended: 12))
         #expect(points.count == 2)
     }
 }
