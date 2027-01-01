@@ -219,6 +219,8 @@ class WebsiteTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/site.yml").read_text()
         checkout = workflow.split("\n  deploy:\n", 1)[1].split("actions/checkout@", 1)[1].split("- uses:", 1)[0]
         self.assertIn("lfs: true", checkout)
+        recipe = (ROOT / "justfile").read_text().split("\nsite-deploy *flags:", 1)[1]
+        self.assertLess(recipe.index("git-lfs.github.com/spec/v1"), recipe.index('"${deploy[@]}"'))
 
     def test_scripts_are_served_as_text(self):
         headers = (WEBSITE / "_headers").read_text()

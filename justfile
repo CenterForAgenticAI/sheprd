@@ -650,6 +650,13 @@ site-deploy *flags:
         fi
         echo "Deploying anyway (--allow-unpublished)." >&2
     fi
+    # Without its Git LFS files, a checkout would publish text pointers as videos.
+    pointers="$(grep -rl '^version https://git-lfs.github.com/spec/v1' website/site || true)"
+    if [ -n "$pointers" ]; then
+        echo "error: Git LFS files are missing: run git lfs pull" >&2
+        echo "$pointers" >&2
+        exit 1
+    fi
     venv="$(mktemp -d "${TMPDIR:-/tmp}/sheprd-docs-venv.XXXXXX")"
     trap 'rm -rf "$venv"' EXIT
     python3 -m venv "$venv"
