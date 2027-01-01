@@ -4,7 +4,7 @@
 use super::{MAX_LIMIT, Store, search::fts_query};
 use crate::{Event, EventKind, Result, redact::Redactor};
 use rusqlite::{OptionalExtension, params};
-use sheprd_chat_protocol::{Agent, EntryKind, Transcript, restore, thread};
+use sheprd_chat_protocol::{Agent, EntryKind, Transcript, continuation, restore, thread};
 use std::path::{Path, PathBuf};
 
 /// Match the spelling of imported sessions at the join boundary only.
@@ -75,11 +75,17 @@ impl ChatClose {
             let (kind, text) = match &entry.kind {
                 EntryKind::User {
                     text,
-                    files: 0,
+                    files,
                     guest: None,
                     ..
-                } => (EventKind::User, text),
-                EntryKind::Agent { text } => (EventKind::Agent, text),
+                } => {
+                    omitted |= *files > 0;
+                    let Some(prompt) = continuation::prompt_text(text, *files) else {
+                        continue;
+                    };
+                    (EventKind::User, prompt)
+                }
+                EntryKind::Agent { text } => (EventKind::Agent, text.as_str()),
                 EntryKind::User { .. } => {
                     omitted = true;
                     continue;
@@ -96,7 +102,7 @@ impl ChatClose {
                 at: None,
                 kind,
                 tool: None,
-                text: text.clone(),
+                text: text.to_owned(),
             });
         }
         messages.reverse();
@@ -147,12 +153,28 @@ pub struct PreparedChat {
 
 impl PreparedChat {
     pub fn close(self, store: &mut Store) -> Result<()> {
-        self.write(store, true)
+        self.write(store, None)
     }
 
-    pub(crate) fn write(self, store: &mut Store, closed: bool) -> Result<()> {
+    pub(crate) fn write(
+        self,
+        store: &mut Store,
+        source: Option<(thread::ThreadId, &str)>,
+    ) -> Result<()> {
         let tx = store.connection.transaction()?;
-        if closed {
+        if let Some((id, revision)) = source {
+            // Advance the per-thread cursor in the same transaction as the
+            // index. Several threads may refer to one provider session.
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS saved_chat_imports (
+                    thread_id TEXT PRIMARY KEY, revision TEXT NOT NULL
+                )",
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO saved_chat_imports(thread_id,revision) VALUES (?1,?2)",
+                params![id.to_string(), revision],
+            )?;
+        } else {
             super::closed::record(&tx, self.chat.agent, &self.chat.session, self.at)?;
         }
         if in_scope(&self.chat.cwd, None) {
@@ -276,24 +298,21 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn has_saved_chat(&self, agent: Agent, session: &str, at: i64) -> Result<bool> {
-        if !self.has_chats()? {
+    pub(crate) fn imported_thread(&self, id: thread::ThreadId, revision: &str) -> Result<bool> {
+        if !self.has_chat_table("saved_chat_imports")? {
             return Ok(false);
         }
         let mut stmt = self.connection.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM saved_chats WHERE id=?1 AND updated_ms>=?2)",
+            "SELECT EXISTS(SELECT 1 FROM saved_chat_imports WHERE thread_id=?1 AND revision=?2)",
         )?;
-        Ok(stmt.query_row(
-            params![format!("chat:{}:{session}", agent.name()), at],
-            |r| r.get(0),
-        )?)
+        Ok(stmt.query_row(params![id.to_string(), revision], |r| r.get(0))?)
     }
 
-    fn has_chats(&self) -> Result<bool> {
+    fn has_chat_table(&self, table: &str) -> Result<bool> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_chats')",
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
         )?;
-        Ok(stmt.query_row([], |r| r.get(0))?)
+        Ok(stmt.query_row([table], |r| r.get(0))?)
     }
 
     fn saved_messages(&self, id: &str) -> Result<(Vec<Event>, bool)> {
@@ -315,7 +334,7 @@ impl Store {
         closed: bool,
         limit: usize,
     ) -> Result<Vec<SavedChat>> {
-        if !self.has_chats()? {
+        if !self.has_chat_table("saved_chats")? {
             return Ok(Vec::new());
         }
         if closed && !self.has_closes()? {

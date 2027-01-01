@@ -55,15 +55,37 @@ impl Backend<'_> {
             let Some(cwd) = record.cwd.to_str() else {
                 continue;
             };
-            let at = i64::try_from(record.updated_ms).unwrap_or(i64::MAX);
-            if record.thread.id != id
-                || self.store().has_saved_chat(segment.agent, session, at)?
-                || continuation::path(dir, id).exists()
-            {
+            if record.thread.id != id || continuation::path(dir, id).exists() {
                 continue;
             }
+            // Turns append to the transcript without touching the record.
+            // Include length for appends within one filesystem clock tick
+            // and mtime for rewrites. A later append will invalidate this
+            // pre-read snapshot even if it races the import.
             let transcript = thread::transcript_path(dir, &id);
-            remaining = remaining.saturating_sub(transcript.metadata().map_or(0, |m| m.len()));
+            let (modified, len) = match transcript.symlink_metadata() {
+                Ok(meta) if meta.is_file() => (
+                    meta.modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .unwrap_or_default(),
+                    meta.len(),
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), 0),
+                _ => continue,
+            };
+            let revision = format!(
+                "{}:{}:{}:{len}:{session}",
+                segment.agent.name(),
+                record.updated_ms,
+                modified.as_nanos()
+            );
+            if self.store().imported_thread(id, &revision)? {
+                continue;
+            }
+            let at = i64::try_from(modified.as_millis().max(u128::from(record.updated_ms)))
+                .unwrap_or(i64::MAX);
+            remaining = remaining.saturating_sub(len);
             let Ok(contents) = Contents::read(&transcript) else {
                 continue;
             };
@@ -76,9 +98,9 @@ impl Backend<'_> {
             );
             let saved = chat.prepare(redactor, at);
             match self {
-                Self::Direct(store) => saved.write(store, false)?,
+                Self::Direct(store) => saved.write(store, Some((id, &revision)))?,
                 Self::Writer { writer, .. } => {
-                    writer.write_low(move |store| saved.write(store, false))?
+                    writer.write_low(move |store| saved.write(store, Some((id, &revision))))?
                 }
             }
             added += 1;
@@ -142,6 +164,48 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].agent, Agent::Gemini);
         assert_eq!(rows[0].session, "older");
-        assert_eq!(rows[0].updated_at, Some(22));
+        let transcript = thread::transcript_path(&dir, &id);
+        let mtime = transcript.metadata().unwrap().modified().unwrap();
+        let millis = mtime
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        assert_eq!(rows[0].updated_at, Some(millis as i64));
+        drop(store);
+
+        // Normal turns append without rewriting the record. Even a filesystem
+        // with coarse timestamps must notice the additional bytes.
+        let mut writer = Writer::open(&dir, &id).unwrap();
+        writer
+            .append(&[&Entry {
+                id: EntryId(2),
+                kind: EntryKind::Agent {
+                    text: "Newly added turbine".into(),
+                },
+            }])
+            .unwrap();
+        drop(writer);
+        std::fs::File::options()
+            .write(true)
+            .open(&transcript)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+
+        let mut store = Store::open(&temp.path().join("db/index")).unwrap();
+        Backend::Direct(&mut store)
+            .import_chats(&dir, &Redactor::new(None))
+            .unwrap();
+        let rows = store
+            .conversations(None, "turbine", None, false, 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].messages, 2);
+        assert!(rows[0].closed_at.is_none());
+        let writes = store.connection.total_changes();
+        Backend::Direct(&mut store)
+            .import_chats(&dir, &Redactor::new(None))
+            .unwrap();
+        assert_eq!(store.connection.total_changes(), writes);
     }
 }

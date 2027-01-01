@@ -78,10 +78,11 @@ fn local_and_imported_sessions_merge_without_leaking_private_text() {
         Entry {
             id: EntryId(2),
             kind: EntryKind::User {
-                text: "attached\n/private/attachmentname".into(),
-                files: 1,
+                text: "Check the diagram\nattached here\n/private/attachmentname\n📎 otherfile.png"
+                    .into(),
+                files: 2,
                 guest: None,
-                note: None,
+                note: Some("privatenote".into()),
             },
         },
         Entry {
@@ -103,7 +104,15 @@ fn local_and_imported_sessions_merge_without_leaking_private_text() {
         .close(&mut store)
         .unwrap();
     }
-    for query in ["hiddenvalue", "attachmentname"] {
+    for closed in [false, true] {
+        let found = store
+            .conversations(None, "attached", None, closed, 10)
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        let snippet = found[0].snippet.as_deref().unwrap();
+        assert!(snippet.contains("Check the diagram\nattached here"));
+    }
+    for query in ["hiddenvalue", "attachmentname", "otherfile", "privatenote"] {
         assert!(
             store
                 .conversations(None, query, None, false, 10)
