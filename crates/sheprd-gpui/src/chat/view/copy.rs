@@ -59,6 +59,7 @@ impl SheprdWindow {
         id: u64,
         text: &str,
         placement: CopyPlacement,
+        agree: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -86,12 +87,41 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(fl!("chat-copy"))
             .when(!compact, |b| b.child(fl!("chat-copy")));
+        let hover = theme.active;
         let actions = div()
             .id(("chat-message-actions", id))
             .flex()
             .items_center()
-            .opacity(0.)
-            .group_hover("chat-agent-message", |row| row.opacity(1.))
+            .gap(px(4.))
+            .when(agree.is_none(), |row| {
+                row.opacity(0.)
+                    .group_hover("chat-agent-message", |b| b.opacity(1.))
+            })
+            .when_some(agree, |row, pane_id| {
+                let pane_id = pane_id.to_owned();
+                let label = fl!("chat-agree");
+                row.child(
+                    div()
+                        .id(("chat-agree", id))
+                        .debug_selector(move || format!("chat-agree-{id}"))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .tooltip(self.chat_hint(label))
+                        .cursor_pointer()
+                        .rounded_full()
+                        .px(px(6.))
+                        .text_size(px(13.))
+                        .hover(move |style| style.bg(rgb(hover)))
+                        .active(|style| style.opacity(0.65))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.agree_with_reply(&pane_id, sheprd_chat_protocol::EntryId(id), cx);
+                        }))
+                        .text_color(rgb(theme.muted))
+                        .child(fl!("chat-agree-button")),
+                )
+            })
             .child(button);
         layout_for(self.config.chat.layout)
             .copy(actions, placement, &self.chat_look())

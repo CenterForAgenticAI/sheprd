@@ -403,6 +403,61 @@ mod window {
     }
 
     #[gpui::test]
+    fn reactions_send_agreement_once_and_show_the_agents_badge(cx: &mut TestAppContext) {
+        use sheprd_chat_protocol::{TurnEnd, TurnSummary};
+
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let entries = vec![
+            Entry {
+                id: EntryId(1),
+                kind: EntryKind::User {
+                    text: "What's next?".into(),
+                    files: 0,
+                    note: None,
+                    guest: None,
+                },
+            },
+            agent(2, "::react 👀\nChecking."),
+            agent(3, "Should I fix it?"),
+            Entry {
+                id: EntryId(4),
+                kind: EntryKind::Turn(TurnSummary {
+                    duration_ms: 10,
+                    ended_ms: None,
+                    end: TurnEnd::Done,
+                    patch: None,
+                    tokens: None,
+                }),
+            },
+        ];
+        let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-reaction-1").is_some());
+        assert!(cx.debug_bounds("chat-agree-2").is_none());
+        let button = cx.debug_bounds("chat-agree-3").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command:
+                    Command::Prompt {
+                        text,
+                        origin,
+                        attachments,
+                    },
+                ..
+            }) => {
+                assert_eq!(text, sheprd_chat_protocol::reaction::AGREE);
+                assert_eq!(origin, Some(TYPED_HERE));
+                assert!(attachments.is_empty());
+            }
+            other => panic!("expected a prompt, got {other:?}"),
+        }
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-agree-3").is_none());
+    }
+
+    #[gpui::test]
     fn a_chip_with_a_command_runs_it_without_a_prompt(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();

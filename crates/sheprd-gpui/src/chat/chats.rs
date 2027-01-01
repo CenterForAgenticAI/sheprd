@@ -113,6 +113,7 @@ pub(crate) struct ChatPane {
     pub(crate) error: Option<String>,
     /// Thoughts shown in full.
     pub(crate) expanded: HashSet<EntryId>,
+    pub(super) reactions: sheprd_chat_protocol::reaction::Reactions,
     pub(crate) updates: super::updates::Updates,
     /// The queued prompt opened above the composer.
     pub(crate) queue_open: Option<super::view::QueueOpen>,
@@ -326,6 +327,7 @@ impl ChatPane {
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
+            reactions: Default::default(),
             updates: Default::default(),
             queue_open: None,
             failures: 0,

@@ -834,7 +834,9 @@ remain required; unit tests alone do not establish full parity.
 
 ## What the agent is doing
 
-While a turn runs, the row above the composer says what the agent is doing.
+While the agent thinks, three dots appear after the latest message where
+the reply will land. Hover for elapsed time or click for details. When the
+agent starts writing or runs a step, the row above the composer shows it.
 A step that names a file says what it does to it (`Editing server/purpose.ts`);
 any other step shows its title, usually the command. After it come how long
 that step has run and how many others run beside it, and the turn's own time
@@ -842,8 +844,7 @@ stays at the far right, as in `Editing server/purpose.ts… · 42s +1 more 11m 1
 Click the row to list the running steps in full, each with its own time; click
 again to close the list. It keeps the newest 16 and says how many more run. A chat from an older `sheprd-acp` has no step times.
 
-The row's dot pulses in a color for what the agent does: thinking, writing, or
-running a step. When the agent stops on your answer, the dot gives way to a
+The row's dot pulses while the agent writes or runs a step. When the agent stops on your answer, the dot gives way to a
 still mark and the row says where to answer. The header gives the same state in
 a word and a mark: **Working**, **Needs input**, and once the agent is idle how
 its last turn ended, **Completed**, **Stopped** (cancelled, refused, or out of
@@ -1587,6 +1588,20 @@ The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
+
+### Desktop reactions
+
+Click 👍 beside Copy on the latest completed reply to send “👍 I agree.
+Proceed with the proposed next step.” The prompt goes through normal chat
+delivery and stays in the conversation. Your draft stays in the composer.
+For a choice between alternatives, use a specific suggested answer instead.
+The button cannot answer a permission request or run a suggested command.
+
+An agent can begin a message with a standalone `::react 👀`, `::react 👍`,
+`::react ❤️` or `::react 🎉` line. Desktop shows the emoji on the latest
+personal prompt in that turn. A later reaction replaces it. The rest of
+the reply follows on the next line and may be empty. Other clients may
+show the original text.
 
 ### Suggested next message
 

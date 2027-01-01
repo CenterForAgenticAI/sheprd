@@ -19,6 +19,7 @@ use sheprd_remote_control::control::shortcuts::TextShortcuts;
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) agreement: Option<EntryId>,
     pub(crate) dismissed: Option<EntryId>,
     pub(crate) hidden_hints: Vec<String>,
     pub(super) draft: Option<Draft>,

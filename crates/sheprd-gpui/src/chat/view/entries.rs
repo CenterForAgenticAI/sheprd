@@ -120,6 +120,18 @@ impl SheprdWindow {
                 self.render_chat_automatic(pane_id, entry.id, line, text, open, None, cx)
             }
             EntryKind::User { text, .. } | EntryKind::Agent { text } => {
+                let agent = matches!(entry.kind, EntryKind::Agent { .. });
+                let offered = chat.next.agreement == Some(entry.id);
+                let agree = (offered && chat.can_agree(entry.id)).then_some(pane_id);
+                let text = if agent {
+                    let (reaction, rest) = sheprd_chat_protocol::reaction::split(text);
+                    if reaction.is_some() && rest.trim().is_empty() {
+                        return div().into_any_element();
+                    }
+                    rest
+                } else {
+                    text.as_str()
+                };
                 // A layout may set the user's prompts in a quieter voice.
                 let voice = match &entry.kind {
                     EntryKind::User { .. } => Voice::message(
@@ -159,6 +171,7 @@ impl SheprdWindow {
                                 entry.id.0,
                                 text,
                                 CopyPlacement::Footer,
+                                agree,
                                 cx,
                             ));
                         return self.render_chat_entry_row(chat, index, card, cx);
@@ -168,20 +181,46 @@ impl SheprdWindow {
                         entry.id,
                         Region::Body(0),
                         Cell::default(),
-                        text.clone(),
+                        text.to_owned(),
                         cx,
                     ),
                 };
-                let message =
-                    div()
-                        .group("chat-agent-message")
-                        .child(message)
-                        .child(self.render_chat_copy(
-                            entry.id.0,
-                            text,
-                            copy_placement(body.as_deref()),
-                            cx,
-                        ));
+                let message = div()
+                    .group("chat-agent-message")
+                    .child(message)
+                    .child(self.render_chat_copy(
+                        entry.id.0,
+                        text,
+                        if offered {
+                            CopyPlacement::Footer
+                        } else {
+                            copy_placement(body.as_deref())
+                        },
+                        agree,
+                        cx,
+                    ))
+                    .when_some(chat.reactions.badge(entry.id), |message, emoji| {
+                        let label = fl!("chat-agent-reaction", emoji = emoji);
+                        message.child(
+                            div().flex().justify_end().child(
+                                div()
+                                    .id(("chat-reaction", entry.id.0))
+                                    .debug_selector({
+                                        let id = entry.id.0;
+                                        move || format!("chat-reaction-{id}")
+                                    })
+                                    .rounded_full()
+                                    .px(px(7.))
+                                    .text_size(px(14.))
+                                    .bg(rgb(self.theme.background))
+                                    .border_1()
+                                    .border_color(rgb(self.theme.active))
+                                    .aria_label(label.clone())
+                                    .tooltip(self.chat_hint(label))
+                                    .child(emoji),
+                            ),
+                        )
+                    });
                 match chat.updates.line(entry.id) {
                     Some(line) => self.render_chat_automatic(
                         pane_id,
@@ -759,7 +798,13 @@ impl SheprdWindow {
                                     cx,
                                 )),
                         )
-                        .child(self.render_chat_copy(id.0, details, CopyPlacement::Footer, cx)),
+                        .child(self.render_chat_copy(
+                            id.0,
+                            details,
+                            CopyPlacement::Footer,
+                            None,
+                            cx,
+                        )),
                 )
             })
     }
