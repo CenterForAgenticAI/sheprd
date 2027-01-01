@@ -74,7 +74,7 @@ fn personal_prompts_are_identified_before_truncation() {
     let mut rows = turns(&[
         user(1, &update),
         user(2, &format!("{update}\nMy own question")),
-        user(3, WorkerMessage::HEADER),
+        user(3, Relayed::Creator.header()),
     ]);
     assert!(!rows[0].is_personal());
     assert!(rows[1].is_personal());

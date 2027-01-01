@@ -421,6 +421,36 @@ fn an_agent_that_cannot_start_gives_the_chat_back() {
     held(&mut harness, 2);
 }
 
+/// Stop cannot save the hold either, so nothing else would end it.
+#[test]
+fn a_prompt_that_cannot_be_recorded_as_sent_gives_the_chat_back() {
+    let mut harness = talked();
+    ask_once(&mut harness, "small thing", sonnet(OnceContext::Short));
+    harness.session.break_turn_store();
+    let (_outbox, sent) = answers_as(&mut harness, 1);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert_eq!(harness.session.take_launch(), None);
+    assert!(!harness.session.lent(), "it is on its way back");
+    held(&mut harness, 2);
+}
+
+/// The program of a headless chat ends with the chat's agent, not with the
+/// one that answers a single prompt.
+#[test]
+fn a_headless_chat_ends_with_its_own_agent_even_on_its_way_back() {
+    let mut harness = talked();
+    harness.session.config.exit_with_agent = true;
+    let exits = |agent| Input::AgentExited {
+        code: Some(1),
+        harness: HarnessId(agent),
+        stderr: Vec::new(),
+    };
+    ask_once(&mut harness, "small thing", sonnet(OnceContext::Short));
+    answers_as(&mut harness, 1);
+    assert_eq!(harness.input(exits(1)), launches(2, Some("s1")));
+    assert_eq!(harness.input(exits(2)), Flow::Exit);
+}
+
 #[test]
 fn an_agent_that_exits_while_answering_gives_the_chat_back() {
     let mut harness = talked();

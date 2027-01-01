@@ -4,6 +4,7 @@ chat-automatic-pull-requests = Обновление запроса на слия
 # То же для отчёта из чата, который запустил агент этого чата.
 chat-automatic-workers = Отчёт агента
 chat-automatic-creator = Чат, запустивший этот
+chat-automatic-own = Агент этого чата
 chat-automatic-move = Сообщение о перемещении
 # Рядом с таким сообщением мелким шрифтом: его ввёл не человек.
 chat-automatic-by = отправлено Sheprd
