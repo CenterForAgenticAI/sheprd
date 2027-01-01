@@ -54,7 +54,9 @@ fn inert_content(content: &[Inline], inert: impl Fn(&str) -> bool) -> Cow<'_, [I
         if !matches!(content.get(index + 1), Some(Inline::Text(_, next))
             if next.link.as_deref() == Some(target))
         {
-            shown.push(Inline::Text(format!(" ({target})"), Style::default()));
+            let mut suffix = format!(" ({target})");
+            suffix.retain(|ch| !crate::notifications::unsafe_char(ch));
+            shown.push(Inline::Text(suffix, Style::default()));
         }
     }
     Cow::Owned(shown)

@@ -77,16 +77,16 @@ fn screen_id(link: Link) -> Option<String> {
 
 impl ScreenLabel {
     pub(super) fn inert_text(self, text: &str, url: &str) -> String {
-        let mut address = match self {
-            Self::Named => return text.to_owned(),
+        let mut shown = match self {
+            Self::Named => text.to_owned(),
             Self::Url => url.to_owned(),
             Self::Id => screen_link::parse(url)
                 .and_then(screen_id)
                 .unwrap_or_else(|| url.to_owned()),
         };
         // Decoding a path segment can introduce controls absent from the URL.
-        address.retain(|ch| !crate::notifications::unsafe_char(ch));
-        address
+        shown.retain(|ch| !crate::notifications::unsafe_char(ch));
+        shown
     }
 }
 
@@ -118,6 +118,10 @@ mod tests {
         assert_eq!(
             ScreenLabel::Url.inert_text("", "sheprd://chat/a\u{202e}b"),
             "sheprd://chat/ab"
+        );
+        assert_eq!(
+            ScreenLabel::Named.inert_text("Re\u{2066}view", "sheprd://chat/core:t7"),
+            "Review"
         );
     }
 }

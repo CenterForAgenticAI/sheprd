@@ -621,7 +621,11 @@ fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style, infer:
                             .map(|_| (start, candidate))
                     })
             });
-        if let Some((start, url)) = found {
+        // Inferred links bypass link_target. Never make a different address
+        // clickable from the one left after push_text filters the prose.
+        if let Some((start, url)) = found
+            && !url.contains(crate::notifications::unsafe_char)
+        {
             push_text(content, &token[..start], style);
             let mut linked = style.clone();
             linked.link = Some(url.to_owned());
