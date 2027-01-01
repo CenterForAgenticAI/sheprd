@@ -34,30 +34,21 @@ pub struct ChatClose {
 impl ChatClose {
     /// Bound the copy on the close path. Redaction and indexing run on a worker.
     pub fn capture(t: &Transcript) -> Option<Self> {
-        let info = t.session.as_ref()?;
-        if t.read_only || !restore::session_id_is_plain(&info.id) {
+        let (agent, session) = restore::own_session(t)?;
+        let session = session?;
+        if t.read_only || !restore::session_id_is_plain(session) {
             return None;
         }
-        let agent = t
-            .harnesses
-            .as_ref()
-            .and_then(|h| h.current)
-            .or_else(|| t.thread.as_ref()?.current().map(|s| s.agent))
-            .or_else(|| t.agent.parse().ok())
-            .or_else(|| {
-                Agent::ALL
-                    .iter()
-                    .copied()
-                    .find(|a| a.display_name() == t.agent)
-            })?;
+        let info = t.session.as_ref();
         // A kept thread's live snapshot has no replay markers. Its title
         // can also be derived from a reconstructed prompt. Leave both to
         // the importer and record just the close until it runs.
         let (title, entries) = match &t.thread {
             Some(_) => (None, &[][..]),
-            None => (info.title.as_deref(), t.entries.as_slice()),
+            None => (info?.title.as_deref(), t.entries.as_slice()),
         };
-        let mut chat = Self::from_entries(agent, &info.id, info.cwd.as_deref(), title, entries);
+        let cwd = info.and_then(|info| info.cwd.as_deref());
+        let mut chat = Self::from_entries(agent, session, cwd, title, entries);
         chat.omitted |= t.truncated || (t.thread.is_some() && !t.entries.is_empty());
         Some(chat)
     }

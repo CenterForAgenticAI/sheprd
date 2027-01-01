@@ -25,6 +25,7 @@ fn done(end: TurnEnd) -> Entry {
     entry(
         4,
         EntryKind::Turn(TurnSummary {
+            model: None,
             duration_ms: 9,
             ended_ms: Some(123),
             end,

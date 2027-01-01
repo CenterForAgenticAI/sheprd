@@ -77,7 +77,7 @@ for reproducible builds and matching cross-architecture PR metadata.
 The release workflow's `ci-gate` job runs `scripts/release/check-ci.py` against
 the exact release SHA, waiting for a CI run that is still going. A successful
 CI workflow alone is insufficient: every platform check (both its
-default-features and all-features legs), native Windows test job, and Linux
+default-features and all-features legs), both native Windows jobs, and each Linux
 optimized build must have completed successfully in the same owner-triggered
 run: the manual run `just release` starts on the commit's `release/<sha>`
 branch, or a push or manual run on `main`. Skipped or missing jobs fail the gate. CI runs
@@ -86,11 +86,74 @@ them: on `main` they would hold the account-wide macOS runners this workflow's
 own macOS builds wait for. `just release` dispatches without waiting, so the
 release builds overlap CI; `sign`, `windows-sign`, and everything after them
 wait behind `ci-gate`, so nothing is signed or published before CI passes.
+While CI runs, the gate checks required jobs every 30 seconds. A completed
+failure, timeout or cancellation on the first attempt rules out that run
+immediately. Another eligible run for the same SHA can still qualify. Reruns
+wait for completion because GitHub may still list the previous failure.
 When the gate or any pre-signing build/metadata job fails or times out for a
 merge's beta, its `stop-failed-beta*` job cancels the run immediately so
-remaining builds do not hold up the next beta (and matrix builds fail fast on
-pushes). A dispatched release keeps its builds, so only the failed job can be
-rerun.
+remaining builds do not hold up the next beta. Each automatic beta matrix,
+including Windows signing and installer checks, stops its siblings on failure.
+Standalone Nix checks do the same. A manually dispatched release keeps its
+other builds so the failed job can be rerun on its own.
+
+On a push to main, the standalone Nix workflow uses `scripts/ci-changes.sh`
+to check whether the release already builds the same commit. A flake-only
+push still runs the standalone matrix. A lockfile update that also changes
+the flake runs the matrix once, inside the release. If the previous commit
+is missing from the shallow checkout, both builds can run.
+
+The flake builds `sheprd-deps` from the workspace manifests, lockfile, pinned
+toolchain, native inputs and local patches. It uses placeholder entry points
+to select the same Cargo features, then cleans every placeholder package
+before archiving the target directory. The application builds from real
+sources in a fresh sandbox. Shared Macs reuse the dependency store path
+locally. Hosted Linux releases use the same trusted ancestor and artifact
+checks as the compiler cache below, keyed by the exact Nix store path.
+Only the dependency output with no store references is exported. A new
+dependency set or an expired cache needs a cold build.
+
+The flake and the Linux and macOS optimized CI jobs use
+[`test-built-cli.sh`](../../.cargo/test-built-cli.sh) to compile just the CLI
+test harness with `rustc --test`. CI selects libraries from Cargo's JSON
+output so a warm target directory cannot supply stale libraries. Nix builds
+in a clean sandbox. Both run the full CLI suite against the optimized
+executable without building another copy with GPUI test support.
+
+The hosted test matrix shares dependency caches across feature sets on
+each OS and architecture. Only the default leg on main saves them. Windows
+runs the GUI and updater tests in parallel with the optimized performance
+build on main and in manual CI. They use separate Cargo caches. Pull requests
+keep the GUI and updater checks when selected and omit the performance build.
+The two Linux host jobs build the static remote helpers alongside the desktop builds.
+Apple and updater signing wait for both host builds, all desktop builds, Nix,
+CI and, when enabled, Windows signing. Authenticode signing can start as soon
+as validation, both Windows builds and CI pass for the same commit.
+
+The release builds have a separate compiler cache. The six desktop targets
+and two static Linux targets each get an isolated sccache directory of up to
+2 GB, retained as a workflow artifact for two days. Only first-attempt pushes
+to main upload it. [The selector](release_cache.py) checks the most recent
+five successful main releases for this repository, workflow and owner. It
+requires a matching target, runner image, compiler and sccache version, a
+unique artifact with a digest, and a source commit at or before the commit
+being built in its ancestry. The pinned download action verifies the digest.
+Missing or unverifiable metadata gives a cold build. A download integrity
+failure stops the job. Cache uploads are optional. Check the per-job sccache
+statistics before changing the size or retention period. No signing job
+restores compiler outputs. The macOS relay agent bypasses sccache and uses
+its own Cargo target directory to keep its macOS 11 minimum separate from
+the desktop's 14.2 minimum. Native release jobs never import a PR cache or a
+Cargo target tree.
+
+These jobs set `--cfg sheprd_linked_release` for their Cargo target. The
+[executable](../../crates/release_stamp.rs) supplies the calendar version to
+[compiled libraries](../../crates/release_version.rs) at link time. Each
+executable consuming those libraries must include the stamp once. Both sides
+use the same Rust toolchain and target. The desktop omits source-only Git
+metadata, while Windows still embeds the numeric resource version. Credential
+storage depends on release mode. Ordinary builds without the flag keep their
+Git identity, development defaults and existing version overrides.
 
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and
@@ -122,7 +185,10 @@ introduced in 14.2, through rodio's cpal backend, so dyld refuses to launch it
 on 14.0 and 14.1. GPUI checks for macOS 15 at runtime before using its newer
 window behavior. The `macos-14` CI job that ran the workspace tests on that
 floor is commented out in `ci.yml` to save macOS runners; re-enable it if a
-macOS 14 regression appears. Release builds run on `macos-15` runners. Build release inputs with
+macOS 14 regression appears. Both release architectures and the macOS Nix
+check use [the same Macs as trusted PRs](../../docs/self-hosted-runners.md#desktop-release-macs)
+when `CI_MACOS_RUNNER` is set. Signing and notarization stay on a fresh
+hosted Mac. Build release inputs with
 `MACOSX_DEPLOYMENT_TARGET=14.2` to match the plist; do not supply binaries
 targeting a newer OS.
 
@@ -248,8 +314,9 @@ validated `HERDR_RELEASE_VERSION` before packaging.
 
 The Windows targets are `x86_64-pc-windows-msvc` and
 `aarch64-pc-windows-msvc`, built natively on `windows-2025` and
-`windows-11-arm`. CI runs clippy and the tests on `windows-2025` only; the ARM64
-build is smoke-tested and its installer installed here. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
+`windows-11-arm`. On `windows-2025`, CI runs Clippy in parallel with the tests
+and requires both jobs for each feature set. The ARM64 build is smoke-tested
+and its installer installed here. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
 OUTPUT_DIR THIRD_PARTY_NOTICES` (standard-library Python, since the runner has no
 zip tool) writes one `Sheprd-VERSION-TARGET.zip` per target with a same-named root
 containing `sheprd.exe`, the windowed `sheprd-launcher.exe` that the
@@ -545,8 +612,11 @@ any platform, signature, or checksum algorithm. Creation refuses sets of 128 or
 more assets. Older immutable releases retain their per-file SHA-512 contract
 and remain verifiable. Missing or additional files fail closed.
 `artifact-manifest.py base-names VERSION DIRECTORY` lists the twenty-nine base names.
-The publication job verifies downloaded draft bytes and the complete exact asset
-set before making it public; Homebrew still verifies and uses only the final DMG.
+The attestation job uploads only the new checksums, signatures and certificates.
+Publication downloads the original platform artifacts from the same run,
+checks the exact base set, adds the attestation files, and verifies the full
+manifest before creating the draft. It downloads and verifies the draft again
+before making it public. Homebrew still verifies and uses only the final DMG.
 
 ## Beta Channel
 
@@ -658,8 +728,11 @@ reuse. Neither Cargo.lock nor dependency versions are updated by this command.
 All package interfaces require a nonempty report. macOS includes it in
 `Contents/Resources/THIRD-PARTY-NOTICES.txt`; Linux includes it in
 `share/licenses/herdr-gpui/THIRD-PARTY-NOTICES.txt`; Windows includes it in
-`licenses/THIRD-PARTY-NOTICES.txt`. Secret-free build jobs generate
-reports before packaging. Each macOS binary artifact carries its report; assembly
+`licenses/THIRD-PARTY-NOTICES.txt`. The secret-free metadata job generates
+one report covering all six targets while the binaries build. If the report
+is still unavailable at packaging time, the platform job generates it with
+the same locked command. Download and digest failures stop the build.
+Each macOS binary artifact carries its report. Assembly
 requires the two reports to match byte-for-byte before signing. Local DMG builds
 also generate notices before sourcing signing configuration.
 

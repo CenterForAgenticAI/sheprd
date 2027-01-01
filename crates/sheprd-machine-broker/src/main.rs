@@ -2,6 +2,10 @@
 //! MCP server (stdio & authenticated Streamable HTTP), token manager, and
 //! background service installer.
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 use sheprd_machine_broker::{
     BrokerEngine, HostBackend, HttpMcpConfig, TokenStore, mcp, server, service,
     setup_prompt::{Server, machines},

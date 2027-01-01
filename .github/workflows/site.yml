@@ -201,6 +201,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Install Netlify CLI
+        continue-on-error: true # Only the spare copy needs it.
         run: npm install --global netlify-cli@27.16.3 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       - name: Generate static docs
         run: |
@@ -227,7 +228,9 @@ jobs:
       - name: Preserve verified release history when generation or signing failed
         if: needs.sign-relays.result != 'success' || needs.changelogs.result != 'success'
         run: python3 -B website/tools/preserve_changelogs.py
-      - name: Deploy production site without a Netlify build
+      # A spare copy while Cloudflare serves the domain, so it may fail.
+      - name: Deploy the spare copy to Netlify
+        continue-on-error: true
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
@@ -247,7 +250,7 @@ jobs:
           exit 1
       - name: Install Wrangler
         run: npm install --global wrangler@4.144.0 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
-      # Cloudflare beside Netlify until the domain moves (website/README.md).
+      # Cloudflare serves sheprd.org (website/README.md).
       # Last, because it rewrites _redirects: Cloudflare has no forced "!".
       - name: Deploy to Cloudflare
         env:
@@ -255,8 +258,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::Cloudflare secrets are not set; skipping Cloudflare"
-            exit 0
+            echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the website environment"
+            exit 1
           fi
           if [ -f website/site/_redirects ]; then
             sed -i -E 's/ ([0-9]{3})!$/ \1/' website/site/_redirects

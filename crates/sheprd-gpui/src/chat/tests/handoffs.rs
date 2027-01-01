@@ -4,6 +4,7 @@ use sheprd_chat_protocol::{Agent, HandedOver};
 
 fn handoff(kept: usize, omitted: usize, resumed: bool) -> HandedOver {
     HandedOver {
+        once: None,
         from: Some(Agent::Claude),
         kept,
         omitted,

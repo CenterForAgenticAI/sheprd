@@ -41,6 +41,7 @@ fn conversation() -> ServerMessage {
         Entry {
             id: EntryId(3),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 95_000,
                 ended_ms: Some(base_ms),
                 end: TurnEnd::Done,
@@ -53,6 +54,7 @@ fn conversation() -> ServerMessage {
         Entry {
             id: EntryId(12),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 5_000,
                 ended_ms: Some(base_ms + 60_000),
                 end: TurnEnd::Done,

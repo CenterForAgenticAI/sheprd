@@ -10,6 +10,7 @@ use std::{sync::TryLockError, task::Poll, time::Instant};
 
 mod badge;
 mod card;
+mod desktop_card;
 pub(crate) mod motion;
 
 use card::Look;
@@ -229,7 +230,27 @@ impl SheprdWindow {
         let visible_limit =
             ((viewport.height.to_f64() as usize).saturating_sub(108) / 108).clamp(1, VISIBLE_LIMIT);
         let narrow = viewport.width < px(720.);
-        let width = (viewport.width - px(24.)).max(px(0.)).min(px(340.));
+        let now = Instant::now();
+        if let Some(store) = cx.try_global::<crate::notifications::desktop::DesktopAlerts>()
+            && store.active_len() > 0
+            && cx
+                .global_mut::<crate::notifications::desktop::DesktopAlerts>()
+                .tick(now)
+        {
+            cx.notify();
+        }
+        let desktop_limit = ((viewport.height.to_f64() as usize).saturating_sub(120) / 118)
+            .clamp(1, crate::notifications::desktop::STACK_VISIBLE_LIMIT);
+        let (desktop_visible, desktop_overflow) = cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .map(|store| store.visible_stack(desktop_limit))
+            .unwrap_or_default();
+        let desktop_corner = if narrow {
+            ToastHerdrPosition::BottomRight
+        } else {
+            self.config.notifications.position
+        };
+        let width = (viewport.width - px(24.)).max(px(0.)).min(px(368.));
         let visible: Vec<_> = self
             .endpoints
             .iter()
@@ -342,6 +363,23 @@ impl SheprdWindow {
                     false => gone.before.min(cards.len()),
                 };
                 cards.insert(place, room.into_any_element());
+            }
+            if position == desktop_corner && !desktop_visible.is_empty() {
+                if bottom {
+                    if desktop_overflow > 0 {
+                        cards.insert(0, self.desktop_alert_overflow_pill(desktop_overflow, cx));
+                    }
+                    for alert in desktop_visible.iter().rev() {
+                        cards.push(self.desktop_alert_card(alert, cx));
+                    }
+                } else {
+                    for alert in &desktop_visible {
+                        cards.push(self.desktop_alert_card(alert, cx));
+                    }
+                    if desktop_overflow > 0 {
+                        cards.push(self.desktop_alert_overflow_pill(desktop_overflow, cx));
+                    }
+                }
             }
             if !cards.is_empty() {
                 corners.push(

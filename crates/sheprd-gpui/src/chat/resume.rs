@@ -16,7 +16,7 @@ pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, EndpointId, Transcript};
+use sheprd_chat_protocol::{Agent, EndpointId, Transcript, restore::own_session};
 use sheprd_traces::{ChatClose, MAX_LIMIT, SavedChat, StoreReadPool};
 
 /// The built-in slash command that opens the picker.
@@ -89,7 +89,7 @@ impl ClosedChat {
         let agent = saved
             .as_ref()
             .map(|s| s.agent)
-            .or_else(|| crate::SheprdWindow::home_agent(transcript))?;
+            .or_else(|| own_session(transcript).map(|(agent, _)| agent))?;
         let cwd = info
             .and_then(|info| info.cwd.clone())
             .filter(|cwd| !cwd.is_empty());

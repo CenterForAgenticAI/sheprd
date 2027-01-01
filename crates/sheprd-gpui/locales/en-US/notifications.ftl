@@ -13,3 +13,15 @@ notifications-preview-update = Update installed
 notifications-preview-update-body = QA preview only. No update was installed.
 notifications-preview-custom = Custom notification
 notifications-preview-custom-body = QA preview: a custom notification message.
+
+# Redesigned desktop notification categories, actions, and stack overflow.
+notifications-action-open-pr = Open PR
+notifications-category-approval = Needs approval
+notifications-category-question = Question
+notifications-category-error = Failed
+notifications-category-pr-ready = Ready to merge
+notifications-category-pr-watch = PR update
+notifications-category-automation = Automation
+notifications-overflow-more = +{ $count } more
+notifications-mute-chat = Mute notifications for this chat
+notifications-host-local = Local

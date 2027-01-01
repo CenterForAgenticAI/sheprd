@@ -1,7 +1,9 @@
 //! The HTTPS request that hands an encrypted push to the browser's push
 //! service (RFC 8030). Blocking: the server calls it from `spawn_blocking`.
 
-use super::{Error, Kind, Message, Notification, Result, Subscription, Vapid, encrypt, vapid};
+use super::{
+    Error, Kind, Message, Notification, Result, Subscription, Urgency, Vapid, encrypt, vapid,
+};
 use base64::Engine as _;
 use sha2::{Digest as _, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,22 +12,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `Topic` header RFC 8030 allows.
 const MAX_TOPIC: usize = 32;
-
-/// How soon the push service should wake the device (RFC 8030 section 5.3).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Urgency {
-    Normal,
-    High,
-}
-
-impl Urgency {
-    pub(crate) fn header(self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::High => "high",
-        }
-    }
-}
 
 /// A `Topic` header: at most 32 base64url characters. A push service keeps
 /// only the newest undelivered push of a topic.

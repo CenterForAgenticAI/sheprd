@@ -25,6 +25,19 @@ pub(super) struct PendingSwitch {
     pub(super) model: Option<String>,
 }
 
+/// How an agent comes to hold the conversation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Handover {
+    /// The one that held it starts again after it exited.
+    Restart,
+    /// The person chose another.
+    Switch,
+    /// Another answers one prompt ([`super::once`]).
+    Lend,
+    /// The chat's own agent has it back after that prompt.
+    Return,
+}
+
 /// The history a `session/load` replays: entries after `after`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Replay {
@@ -163,7 +176,7 @@ impl<R: FnMut(Update)> Session<R> {
         available: Vec<Agent>,
         model: Option<String>,
     ) {
-        self.switch(agent, available, false);
+        self.switch(agent, available, Handover::Switch);
         let Some(requested) = model else {
             return;
         };
@@ -265,7 +278,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let available = harnesses.available.clone();
-        self.switch(agent, available, true);
+        self.switch(agent, available, Handover::Restart);
     }
 
     /// Starts an agent that failed or exited again, as the person asked.
@@ -284,7 +297,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn switch_after_auth(&mut self, agent: Agent) {
-        self.switch(agent, vec![agent], true);
+        self.switch(agent, vec![agent], Handover::Restart);
     }
 
     pub(super) fn replace_snapshot(&mut self) {
@@ -310,9 +323,13 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Hands the conversation to `agent`; `restart` when it is the one
-    /// that held it, started again after it exited.
-    fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
+    /// Hands the conversation to `agent`.
+    pub(super) fn switch(&mut self, agent: Agent, available: Vec<Agent>, how: Handover) {
+        let restart = how == Handover::Restart;
+        let once = matches!(how, Handover::Lend | Handover::Return);
+        if how == Handover::Switch {
+            self.once = None;
+        }
         if !restart || self.idle.waking.is_none() {
             self.idle.switched();
         }
@@ -328,8 +345,13 @@ impl<R: FnMut(Update)> Session<R> {
             .config
             .harness
             .zip(self.acp_session.as_ref().map(|id| id.0.to_string()));
-        self.keep_leaving();
-        if !restart {
+        if how == Handover::Return {
+            // What the other agent showed is not what this chat's shows.
+            self.deferred.clear();
+        } else {
+            self.keep_leaving();
+        }
+        if how == Handover::Switch {
             self.thread.leaving(self.config.harness);
         }
         // An agent that exited before the conversation reached it is
@@ -337,7 +359,12 @@ impl<R: FnMut(Update)> Session<R> {
         // continue, if any, and as strictly.
         self.end_agent_text();
         let replay = self.loading.take();
-        if !restart || (self.thread.started() && self.idle.waking.is_none()) {
+        if once {
+            // The thread's record goes on naming the chat's own session.
+            self.keep_entries();
+            self.config.load = self.exchange_threads(how, agent);
+            self.config.require_load = false;
+        } else if !restart || (self.thread.started() && self.idle.waking.is_none()) {
             self.keep_switched(agent);
             let resume = self
                 .thread
@@ -394,13 +421,17 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.named_model = named;
         // The role is the person's choice, whichever agent acts in it.
         transcript.roles = self.transcript.roles.take();
-        self.inbox = super::inbox::Local::default();
-        transcript.inbox = Some(
-            self.transcript
-                .inbox
-                .unwrap_or_default()
-                .reset(uuid::Uuid::new_v4(), 0),
-        );
+        if once {
+            self.keep_shown(how, &mut transcript);
+        } else {
+            self.inbox = super::inbox::Local::default();
+            transcript.inbox = Some(
+                self.transcript
+                    .inbox
+                    .unwrap_or_default()
+                    .reset(uuid::Uuid::new_v4(), 0),
+            );
+        }
         transcript.auto_accept = self.transcript.auto_accept;
         transcript.clients = self.transcript.clients;
         // What the person is typing stays in their composers.
@@ -450,6 +481,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.picks.role_model = None;
         }
 
+        self.note_unheard();
         self.replace_snapshot();
         self.thread_changed();
         if restart {
@@ -458,7 +490,7 @@ impl<R: FnMut(Update)> Session<R> {
                 format!("Starting {} again.", self.config.agent),
             );
             self.emit(notice);
-        } else if self.thread.started() {
+        } else if !once && self.thread.started() {
             let notice = self.projector.notice(
                 NoticeLevel::Info,
                 format!("Switched to {}.", agent.display_name()),
@@ -468,7 +500,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.recall_picks();
         // The agent did not change: what records it, and its launch
         // arguments, stay.
-        if !restart {
+        if how == Handover::Switch {
             (self.report)(Update::Harness(agent));
         }
         self.report_standing();

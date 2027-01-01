@@ -111,6 +111,7 @@ error-chat-rejection-unknown-queued = эта подсказка больше н�
 error-chat-rejection-agent-unavailable = программа не смогла доставить команду агенту
 error-chat-rejection-agent-fixed = агент чата не может измениться во время работы
 error-chat-rejection-agent-missing = этот агент не установлен там, где выполняется чат
+error-chat-rejection-once-unavailable = в этом чате другой агент или модель не может ответить на один запрос
 error-chat-rejection-invalid-pull-request = это не адрес запроса на вытягивание GitHub, например https://github.com/OWNER/REPO/pull/7
 error-chat-rejection-too-many-pull-requests = в чате уже указано { $count } запросов на вытягивание
 error-chat-rejection-invalid-rail-panel = панель правой боковой панели неверна или превышает пределы размера и компонентов

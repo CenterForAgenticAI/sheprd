@@ -7,6 +7,9 @@
 //! shell, so it works beside a chat on any host, whether or not the `sheprd`
 //! command there reaches this app.
 //!
+//! `$ sheprd chat once …` prompts the chat too, but another agent or model
+//! answers that one prompt ([`Once`]).
+//!
 //! The command is kept as the shortcut's text, not in fields of its own: a
 //! phone or a computer that predates this keeps it whole, and sends the
 //! agent words it can act on.
@@ -15,7 +18,7 @@ use crate::cli::{
     LaunchMode, LaunchOptions,
     control::{BriefSource, ChatCommand, ControlCommand},
 };
-use sheprd_chat_protocol::{Agent, run_step};
+use sheprd_chat_protocol::{Agent, Once, OnceContext, run_step};
 
 /// What a command's text starts with.
 const PROMPT: &str = "$ ";
@@ -26,6 +29,8 @@ pub(crate) enum Action {
     Send,
     /// Start another chat beside this one.
     Chat(NewChat),
+    /// Send a prompt that another agent or model answers.
+    Once(OncePrompt),
     /// Run this command line where the chat runs.
     Run(String),
     /// A command holding characters that do not show as themselves, which
@@ -45,20 +50,28 @@ pub(crate) struct NewChat {
     pub(crate) muted: bool,
 }
 
+/// The prompt `sheprd chat once` sends, and who answers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OncePrompt {
+    pub(crate) once: Once,
+    pub(crate) prompt: String,
+}
+
 impl Action {
     /// What picking a shortcut with `text` does.
     pub(crate) fn of(text: &str) -> Self {
         let Some(line) = text.trim().strip_prefix(PROMPT).map(str::trim) else {
             return Self::Send;
         };
-        let chat = NewChat::parse(line);
-        // Several lines that start no chat are a prompt, whatever they hold.
-        if !sheprd_chat_protocol::shows_as_written(line) && (chat.is_some() || !line.contains('\n'))
+        let own = Self::parse(line);
+        // Several lines Sheprd does nothing with itself are a prompt,
+        // whatever they hold.
+        if !sheprd_chat_protocol::shows_as_written(line) && (own.is_some() || !line.contains('\n'))
         {
             return Self::Refused;
         }
-        if let Some(chat) = chat {
-            Self::Chat(chat)
+        if let Some(own) = own {
+            own
         } else if run_step::valid_line(line) {
             Self::Run(line.to_owned())
         } else {
@@ -72,15 +85,15 @@ impl Action {
         match self {
             Self::Send | Self::Refused => None,
             Self::Chat(chat) => Some(format!("{PROMPT}{}", chat.line())),
+            Self::Once(once) => Some(format!("{PROMPT}{}", once.line())),
             Self::Run(line) => Some(format!("{PROMPT}{}", line.trim())),
         }
     }
-}
 
-impl NewChat {
     /// `line` when it is a plain `sheprd chat new` for a tab beside this
-    /// chat. One that needs a shell, reads a file, or names a pane, space,
-    /// or window is `None`, and runs as any command does.
+    /// chat, or a plain `sheprd chat once` for it. One that needs a shell,
+    /// reads a file, or names a pane, space, or window is `None`, and runs
+    /// as any command does.
     fn parse(line: &str) -> Option<Self> {
         let words = words(line)?;
         let (program, args) = words.split_first()?;
@@ -93,29 +106,60 @@ impl NewChat {
         if invocation.window.is_some() {
             return None;
         }
-        let ControlCommand::Chat(ChatCommand::New {
-            agent,
-            pane: None,
-            model,
-            brief,
-            no_push,
-        }) = invocation.command
-        else {
-            return None;
-        };
-        let prompt = match brief {
-            None => None,
-            Some(BriefSource::Text(text)) => Some(text),
-            Some(BriefSource::File(_)) => return None,
-        };
-        Some(Self {
-            agent,
-            model,
-            prompt,
-            muted: no_push,
-        })
+        match invocation.command {
+            ControlCommand::Chat(ChatCommand::New {
+                agent,
+                pane: None,
+                model,
+                brief,
+                no_push,
+            }) => {
+                let prompt = match brief {
+                    None => None,
+                    Some(BriefSource::Text(text)) => Some(text),
+                    Some(BriefSource::File(_)) => return None,
+                };
+                Some(Self::Chat(NewChat {
+                    agent,
+                    model,
+                    prompt,
+                    muted: no_push,
+                }))
+            }
+            ControlCommand::Chat(ChatCommand::Once {
+                once,
+                text: BriefSource::Text(prompt),
+            }) => Some(Self::Once(OncePrompt { once, prompt })),
+            _ => None,
+        }
     }
+}
 
+impl OncePrompt {
+    fn line(&self) -> String {
+        let mut line = "sheprd chat once".to_owned();
+        let mut push = |word: &str| {
+            line.push(' ');
+            line.push_str(word);
+        };
+        if let Some(agent) = self.once.agent {
+            push(agent.name());
+        }
+        if let Some(model) = &self.once.model {
+            push("--model");
+            push(&quoted(model));
+        }
+        if self.once.context != OnceContext::default() {
+            push("--context");
+            push(self.once.context.name());
+        }
+        push("--prompt");
+        push(&sheprd_client::shell_quote(&self.prompt));
+        line
+    }
+}
+
+impl NewChat {
     fn line(&self) -> String {
         let mut line = "sheprd chat new".to_owned();
         let mut push = |word: &str| {
