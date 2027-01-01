@@ -164,6 +164,7 @@ impl<R: FnMut(Update)> Session<R> {
             auto_accept,
             mut briefs,
             agent_prompts_through,
+            checks_stale_through,
             commands,
             creator,
             creator_thread,
@@ -194,8 +195,10 @@ impl<R: FnMut(Update)> Session<R> {
         // A prompt before the retained history precedes every new id.
         let agent_prompts_through =
             agent_prompts_through.map(|old| shown(old).unwrap_or(EntryId(0)));
+        let checks_stale_through = checks_stale_through.and_then(shown);
         let transcript = &mut self.transcript;
         transcript.agent_prompts_through = agent_prompts_through;
+        transcript.checks_stale_through = checks_stale_through;
         transcript.activities = activities;
         transcript.auto_accept = auto_accept;
         transcript.briefs = briefs;

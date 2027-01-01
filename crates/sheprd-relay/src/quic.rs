@@ -15,7 +15,7 @@ use crate::{
     broker,
     bucket::Outcome,
     hub::{Accepted, Hub, Registration, invitations::Reading},
-    metrics::{Arrival, HandshakeFailure, Kind, Listen, Offense, Refusal, Refused, Stage},
+    metrics::{Arrival, HandshakeFailure, Kind, Listen, Offense, Refused, Stage},
     splice::{Peer, splice},
     web_share::{INCOMING_WEB, encode_visitor},
     wire::{
@@ -210,7 +210,6 @@ async fn stream(
     // Whatever the stream is for, its peer can already fill window that
     // ended sessions left; without budget for that it is not read at all.
     let Some(opened) = window.open(&hub) else {
-        hub.metrics.signals.refused(Refusal::BufferFull);
         drop(recv);
         return reply_and_end(&mut send, Status::Busy).await;
     };
@@ -256,7 +255,6 @@ async fn stream(
             // hears of them.
             drop(opened);
             let Some(widened) = window.widen(&hub) else {
-                hub.metrics.signals.refused(Refusal::BufferFull);
                 drop(recv);
                 return reply_and_end(&mut send, Status::Busy).await;
             };
@@ -592,7 +590,6 @@ async fn listen(
                 };
                 // Dropping the acceptance sender reports Busy.
                 let Some(widened) = window.widen(&hub) else {
-                    hub.metrics.signals.refused(Refusal::BufferFull);
                     continue;
                 };
                 let connection = connection.clone();

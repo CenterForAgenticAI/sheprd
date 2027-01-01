@@ -1,6 +1,7 @@
 //! A cached readable projection of prepared bodies, in transcript order.
 
-use super::{Caret, Cell, Key, Position, Region};
+use crate::chat::selection::{Caret, Cell, Key, Position, Region};
+use crate::chat::tool_pane::inline_tool;
 use crate::{
     chat::{
         page::PageKey,
@@ -248,7 +249,7 @@ impl Document {
             }
             let expanded = self.expanded.contains(&id);
             if let EntryKind::Tool(tool) = &entry.kind
-                && (tool.parent.is_some() || (!expanded && self.inspected_tool != Some(id)))
+                && !inline_tool(tool, expanded, self.inspected_tool == Some(id))
             {
                 continue;
             }

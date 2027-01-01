@@ -195,7 +195,7 @@ impl SheprdWindow {
             400,
         ));
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let runs = runs(&shortcut.text, chat.session.transcript());
+        let runs = runs(&shortcut.text);
         let (action_bg, action_border, action_ink) = mode_colors(theme, sends_shortcut || runs);
         let pill_size = (small - px(1.)).max(px(10.));
         let action_label = if runs {

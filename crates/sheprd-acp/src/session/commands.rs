@@ -778,6 +778,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if self.begin_dispatch(&next, origin.clone(), &queued).is_err() {
             self.refund_budget();
+            self.once_undispatched();
             return;
         }
         // A prompt steered into a turn that ended without it goes as it was

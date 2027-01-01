@@ -21,7 +21,7 @@ mod menu_keys;
 mod origin_pulls;
 pub(super) mod sign_in;
 pub(super) mod space_title;
-mod submit;
+pub(super) mod submit;
 pub(super) mod visuals;
 
 // A normal body render already drew current times. Check once per second
@@ -202,6 +202,7 @@ impl SheprdWindow {
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         self.sync_chat_notify_contexts(cx);
         changed |= self.chats.poll_targets(now, shown_target);
+        changed |= self.settle_chat_commands(cx);
         self.process_chat_notifications(window, cx);
         self.poll_home_launches(window, cx);
         self.poll_first_run(window, cx);

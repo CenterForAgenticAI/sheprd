@@ -17,6 +17,9 @@ use sheprd_machine_broker::{
 use sheprd_machine_broker_client::protocol::{AgentLog, LogQuery, MAX_LOG_LIMIT, Reply, Request};
 use std::sync::{Mutex, PoisonError};
 
+/// Why there is no log with a broker from before it.
+const OUTDATED: &str = "What runs your machines is older than this app and keeps no agent log. Update the app that runs them, then restart it";
+
 /// Whether a page shows the log, and what of it.
 #[derive(Default)]
 pub(super) struct Watch(Mutex<Option<View>>);
@@ -44,7 +47,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 Reply::AgentLog { log } => Ok(log),
                 _ => Err(CallError {
                     message: "unexpected reply to log_read".into(),
-                    invalid: false,
+                    outdated: false,
                 }),
             }
         });
@@ -55,7 +58,25 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         shown
     }
 
+    /// What keeps agents from logging, if that is known.
+    fn log_problem(&self) -> Option<String> {
+        let query = LogQuery {
+            limit: Some(1),
+            ..LogQuery::default()
+        };
+        match self.try_call_broker(Request::LogRead { query }) {
+            Ok(Reply::AgentLog { log }) => log.problem,
+            Err(error) if error.outdated => Some(OUTDATED.into()),
+            _ => None,
+        }
+    }
+
     pub(super) fn copy_log_prompt(&mut self, shared: &Mutex<SharedState>) {
+        // An agent would set itself up, only for its first entry to fail.
+        if let Some(problem) = self.log_problem() {
+            self.last_error = Some(format!("Agents cannot log yet. {problem}."));
+            return;
+        }
         let prompt = prompt_here(&self.config.broker_bin_path, &self.config.socket_path);
         set_clipboard(shared, prompt);
         self.notice = Some(format!(
@@ -68,7 +89,7 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
             owner: human_owner(),
             host: host.clone(),
         };
-        match self.call_broker(request) {
+        match self.try_call_broker(request) {
             Ok(Reply::LogConnected { computer, key }) => {
                 let server = Server::On {
                     computer: &computer,
@@ -78,7 +99,10 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 self.notice = Some(format!("Copied. Paste it into an agent on {host}."));
             }
             Ok(_) => self.last_error = Some("unexpected reply to log_connect".into()),
-            Err(error) => self.last_error = Some(error),
+            Err(error) if error.outdated => {
+                self.last_error = Some(format!("Agents cannot log yet. {OUTDATED}."));
+            }
+            Err(error) => self.last_error = Some(error.message),
         }
     }
 
@@ -125,11 +149,9 @@ fn shown(read: Result<AgentLog, CallError>, view: View, before: Option<&Shown>) 
             trouble: None,
             ..before
         },
-        Err(error) if error.invalid => Shown {
+        Err(error) if error.outdated => Shown {
             log: AgentLog {
-                problem: Some(
-                    "What runs your machines is older than this app and keeps no agent log".into(),
-                ),
+                problem: Some(OUTDATED.into()),
                 ..AgentLog::default()
             },
             ..Shown::default()
@@ -203,10 +225,10 @@ mod tests {
             view,
             None,
         );
-        let error = |invalid| {
+        let error = |outdated| {
             Err(CallError {
                 message: "database is locked".into(),
-                invalid,
+                outdated,
             })
         };
         let failed = shown(error(false), view, Some(&good));
