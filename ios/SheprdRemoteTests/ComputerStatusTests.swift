@@ -43,6 +43,12 @@ final class ComputerStatusTests: XCTestCase {
         XCTAssertNotEqual(signals.badges, cached)
         XCTAssertEqual(signals.recordBadge(in: defaults), 0)
         XCTAssertEqual(BadgeCounts.load(from: defaults).total, 0)
+
+        _ = BadgeCounts.update(2, for: fingerprint, in: defaults)
+        machine.status = .revoked
+        machine.homeState = .waiting
+        signals.update(from: [machine])
+        XCTAssertEqual(signals.recordBadge(in: defaults), 0)
     }
 
     func testConnectionDetailsDistinguishTheSocketFromTheWorkspaceList() throws {

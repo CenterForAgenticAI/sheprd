@@ -188,7 +188,7 @@ final class Fleet {
     @discardableResult
     func restoreMissingHomes() -> Task<Void, Never>? {
         if let restoringHomes { return restoringHomes }
-        let missing = machines.filter { $0.home == nil && $0.status != .revoked }
+        let missing = machines.filter { !$0.hasWorkspaceSnapshot && !$0.pairingRevoked }
         guard !demo, !missing.isEmpty else { return nil }
         restoringHomes = Task { [cache] in
             defer { restoringHomes = nil }
@@ -810,7 +810,8 @@ final class Fleet {
             }
             machines[index].homeState = .waiting
             machines[index].status = status
-            if status != .connecting, machines[index].lastKnownStatus != status {
+            if status != .connecting, machines[index].lastKnownStatus != status,
+               machines[index].lastKnownStatus != .revoked || Self.isOnline(status) {
                 machines[index].lastKnownStatus = status
                 cache.save(linkStatus: status, for: device)
             }
@@ -822,7 +823,12 @@ final class Fleet {
                 for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
-            if case .revoked = status { outbox.forget(device); stopLink(device) }
+            if case .revoked = status {
+                outbox.forget(device)
+                stopLink(device)
+                // A revoked link will not send another Home to refresh widgets.
+                publishSummary()
+            }
             // A race is over once the link is up or down: the addresses
             // still trying lost to the winner, which may then have failed.
             if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
@@ -851,10 +857,13 @@ final class Fleet {
                 enrollRelay(device, direct: origin != relayOrigins[device])
             }
             onShortcutsReported?(home.shortcutsMs, device)
-            // A failed Herdr read is not an authoritative deletion. Keep
-            // the last list and its timestamp, even if it is still loading.
-            guard home.connected || !home.workspaces.isEmpty else {
-                if machines[index].homeState != .unreachable { machines[index].homeState = .unreachable }
+            // Accept Sheprd's live fields without superseding a usable
+            // workspace snapshot or a protected read still in flight.
+            guard home.suppliesWorkspaces else {
+                var machine = machines[index]
+                machine.home = machine.home.map { home.keepingWorkspaces(from: $0) } ?? home
+                machine.homeState = .unreachable
+                machines[index] = machine
                 return
             }
             // The computer's load moves every few seconds; only the header

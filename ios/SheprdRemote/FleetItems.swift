@@ -138,6 +138,20 @@ struct TerminalItem: Identifiable, Hashable {
     }
 }
 
+extension Home {
+    /// Sheprd still reports signing requests, accounts and host sharing
+    /// when Herdr cannot supply the workspace list.
+    var suppliesWorkspaces: Bool { connected || !workspaces.isEmpty }
+
+    func keepingWorkspaces(from previous: Home) -> Self {
+        var report = self
+        report.workspaces = previous.workspaces
+        report.waiting = previous.waiting
+        report.working = previous.working
+        return report
+    }
+}
+
 extension Fleet {
     /// State of the subscription on this connection. A failure does not
     /// invalidate the last usable list of workspaces.
@@ -145,6 +159,13 @@ extension Fleet {
         case waiting, current, unreachable, refused
 
         var failed: Bool { self == .unreachable || self == .refused }
+
+        var receivedReport: Bool {
+            switch self {
+            case .current, .unreachable: true
+            case .waiting, .refused: false
+            }
+        }
     }
 
     struct Machine: Identifiable, Sendable {
@@ -174,15 +195,21 @@ extension Fleet {
         var watching: Bool { homeState == .current }
         var id: String { computer.device }
         var presentedStatus: LinkStatus { status.presented(lastKnown: lastKnownStatus) }
+        /// A failed reconnect says nothing about whether access was restored.
+        var pairingRevoked: Bool {
+            if case .online = status { return false }
+            return status == .revoked || lastKnownStatus == .revoked
+        }
         /// A connected socket alone cannot confirm an empty workspace or chat list.
         var hasCurrentHome: Bool { watching && home?.connected == true }
+        var hasWorkspaceSnapshot: Bool { home?.suppliesWorkspaces == true }
 
         static func cached(_ computer: Computer, in cache: Cache) -> Self {
             let lastSeen = cache.lastSeen(computer.device)
             return Self(
                 computer: computer,
                 lastKnownStatus: cache.lastLinkStatus(computer.device),
-                home: cache.home(computer.device).flatMap { $0.connected || !$0.workspaces.isEmpty ? $0 : nil },
+                home: cache.home(computer.device).flatMap { $0.suppliesWorkspaces ? $0 : nil },
                 updated: lastSeen,
                 lastSeenSaved: lastSeen,
                 answers: cache.answers(computer.device)
@@ -192,13 +219,13 @@ extension Fleet {
         /// Keep live reports and link changes. A replacement pairing must
         /// never inherit the old pairing’s snapshot or answer dates.
         mutating func restore(_ snapshot: Self, for pairing: UUID) -> Bool {
-            guard pairingID == pairing, status != .revoked else { return false }
-            if let home {
+            guard pairingID == pairing, !pairingRevoked else { return false }
+            if let home, home.suppliesWorkspaces {
                 // The live list won the race. Older computers omit answer dates.
                 return answers.restoreMissing(from: snapshot.answers, in: home)
             }
             guard let saved = snapshot.home else { return false }
-            home = saved
+            home = home?.keepingWorkspaces(from: saved) ?? saved
             answers = snapshot.answers
             updated = snapshot.updated
             lastSeenSaved = snapshot.lastSeenSaved

@@ -97,8 +97,9 @@ final class FleetSignals {
     func update(from machines: [Fleet.Machine]) {
         let nextWaiting = machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) }
         if waiting != nextWaiting { waiting = nextWaiting }
-        let nextBadges = machines.map { machine in
-            ComputerBadge(fingerprint: machine.computer.fingerprint, liveCount: machine.hasCurrentHome ? machine.home?.waiting : nil)
+        let nextBadges = machines.compactMap { machine -> ComputerBadge? in
+            guard !machine.pairingRevoked else { return nil }
+            return ComputerBadge(fingerprint: machine.computer.fingerprint, liveCount: machine.hasCurrentHome ? machine.home?.waiting : nil)
         }
         if badges != nextBadges { badges = nextBadges }
 
@@ -124,7 +125,8 @@ final class FleetSignals {
         if signatures != nextSignatures { signatures = nextSignatures }
 
         let requests = machines.compactMap { machine -> HostRequest? in
-            guard !machine.stale, case .online = machine.status, let id = machine.home?.hostRequest else { return nil }
+            guard machine.homeState.receivedReport, case .online = machine.status,
+                  let id = machine.home?.hostRequest else { return nil }
             return HostRequest(id: id, device: machine.id, name: machine.computer.name)
         }
         if requests != hostRequests { hostRequests = requests }
@@ -196,12 +198,18 @@ struct FleetSummary: Sendable {
     /// Protected homes can be unreadable even though the widget file is
     /// writable. Only carry forward chats that still belong to this pairing.
     func merging(_ previous: WidgetSummary) -> WidgetSummary {
-        var unknown: [String: String] = [:]
-        for machine in machines where machine.home == nil && machine.status != .revoked {
-            unknown[machine.id] = machine.computer.fingerprint.hex
+        var paired: [String: String] = [:]
+        var unknown = Set<String>()
+        for machine in machines where !machine.pairingRevoked {
+            paired[machine.id] = machine.computer.fingerprint.hex
+            if !machine.hasWorkspaceSnapshot { unknown.insert(machine.id) }
         }
-        let kept = previous.chats.filter { unknown[$0.device] == $0.computerId }
-        return WidgetSummary(chats: chats + kept, updated: .now)
+        // A revoked computer can still have a populated Home on the phone.
+        var shared = chats.filter { paired[$0.device] == $0.computerId }
+        shared.append(contentsOf: previous.chats.lazy.filter {
+            unknown.contains($0.device) && paired[$0.device] == $0.computerId
+        })
+        return WidgetSummary(chats: shared, updated: .now)
     }
 
     @concurrent
@@ -210,7 +218,9 @@ struct FleetSummary: Sendable {
         let changed = summary.save()
         var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
         for machine in machines {
-            if let home = machine.home {
+            if machine.pairingRevoked {
+                snapshots[machine.computer.fingerprint.hex] = []
+            } else if let home = machine.home, home.suppliesWorkspaces {
                 snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
                     ShareOptionsCache.CachedWorkspace.init(workspace:)
                 )
