@@ -519,6 +519,7 @@ pub(crate) fn chips(
     ranges: Vec<Range<usize>>,
     size: f32,
     color: Rgba,
+    padding: f32,
 ) -> impl IntoElement {
     canvas(
         |_, window, _| window.text_style().text_align,
@@ -533,6 +534,8 @@ pub(crate) fn chips(
                 let height = px(size * 1.4).min(chip.size.height);
                 chip.origin.y += (chip.size.height - height) * 0.5;
                 chip.size.height = height;
+                chip.origin.x -= px(padding);
+                chip.size.width += px(2. * padding);
                 window.paint_quad(fill(chip, color).corner_radii(px(size * 0.3)));
             }
         },

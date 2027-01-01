@@ -73,6 +73,15 @@ fn explicit_document_targets_reuse_path_and_line_rules_without_unsafe_schemes() 
 
 #[gpui::test]
 fn clicking_a_bare_chat_link_shows_the_named_core_tab(cx: &mut TestAppContext) {
+    click_tab_reference(cx, "[B · Usage analytics](sheprd://chat/t13d)");
+}
+
+#[gpui::test]
+fn clicking_an_inline_pane_id_shows_the_named_core_tab(cx: &mut TestAppContext) {
+    click_tab_reference(cx, "`core:t13d`");
+}
+
+fn click_tab_reference(cx: &mut TestAppContext, source: &str) {
     use crate::{
         browser::{Location, Shown, Store},
         core_terminals::panes::Panes,
@@ -83,10 +92,7 @@ fn clicking_a_bare_chat_link_shows_the_named_core_tab(cx: &mut TestAppContext) {
     let _stream = overlay::attach_with(
         &view,
         &program,
-        snapshot(
-            cursor(1, 0),
-            vec![agent(1, "[B · Usage analytics](sheprd://chat/t13d)")],
-        ),
+        snapshot(cursor(1, 0), vec![agent(1, source)]),
         cx,
     );
     cx.run_until_parked();
