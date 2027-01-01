@@ -76,6 +76,7 @@ chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below
 chat-pinned-prompt = Go to this prompt
 chat-first-prompt = First prompt
+chat-first-prompt-automated = Automated
 chat-first-prompt-go = Go to the first prompt
 chat-first-prompt-copied = First prompt copied
 
@@ -179,6 +180,8 @@ chat-next-add = Add to draft
 # conversation only with a prompt, or after the person stopped a turn:
 # sent as that prompt.
 chat-next-continue = Continue where you left off
+chat-next-edit-prompt = Edit prompt
+chat-next-keep-stopped = Keep stopped
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…
@@ -543,3 +546,6 @@ chat-settings-unmute-push = Unmute push notifications
 chat-queue-steering-note = the agent reads it at its next step
 chat-queue-waiting-note = sent after this turn
 chat-queue-held-note = held until you send it
+
+chat-copy-link = Copy chat link
+chat-copy-link-done = Chat link copied

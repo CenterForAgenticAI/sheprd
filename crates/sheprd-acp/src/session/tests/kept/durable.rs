@@ -339,3 +339,130 @@ fn restart_with_budget_holds_pending_until_explicit_send() {
     h.command(1, Command::SendNow { id: next });
     assert_eq!(*h.prompts.borrow(), ["later"]);
 }
+
+#[test]
+fn a_confirmed_stop_survives_reopening_until_the_agent_accepts_the_follow_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "withdraw this");
+    h.command(1, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    drop(h);
+
+    for end in ["refusal", "end_turn"] {
+        let mut h = kept(dir.path(), id, Some("s1"));
+        let agent = h.agent.clone();
+        let (turn, blocks) = sent_prompt(&mut h, &agent, "Commit");
+        assert!(blocks[0].contains("cancelled request"));
+        assert_eq!(blocks[1], "Commit");
+        h.respond(turn, json!({"stopReason":end}));
+    }
+    let mut h = kept(dir.path(), id, Some("s1"));
+    let agent = h.agent.clone();
+    assert_eq!(sent_prompt(&mut h, &agent, "next").1, ["next"]);
+}
+
+#[test]
+fn a_provider_interruption_is_not_a_withdrawal_on_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "still wanted");
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    drop(h);
+
+    let mut h = kept(dir.path(), id, Some("s1"));
+    let agent = h.agent.clone();
+    assert_eq!(sent_prompt(&mut h, &agent, "Commit").1, ["Commit"]);
+}
+
+#[test]
+fn a_kept_stop_repairs_only_the_matching_native_replay() {
+    for (text, matches) in [("withdraw this", true), ("new request", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let id = ThreadId::random();
+        let mut h = kept(dir.path(), id, None);
+        h.command(
+            1,
+            Command::Prompt {
+                text: "withdraw this".into(),
+                origin: Some(Origin::new(Device::PhoneApp, Via::Lan)),
+                attachments: Vec::new(),
+            },
+        );
+        let turn = h.last_request("session/prompt")["id"].as_i64().unwrap();
+        h.agent_says("started");
+        h.command(1, Command::Cancel);
+        h.respond(turn, json!({"stopReason":"cancelled"}));
+        drop(h);
+
+        let mut history = Transcript::new("Claude");
+        history.entries = vec![
+            user_entry(1, text),
+            sheprd_chat_protocol::Entry {
+                id: EntryId(2),
+                kind: EntryKind::Agent {
+                    text: "started".into(),
+                },
+            },
+        ];
+        let h = kept_with(dir.path(), id, Some("s1"), Some(history));
+        let entries = &h.transcript().entries;
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|e| matches!(e.kind, EntryKind::User { .. }))
+                .count(),
+            1
+        );
+        let stopped = entries.iter().any(|e| matches!(&e.kind, EntryKind::Turn(summary) if summary.end == sheprd_chat_protocol::TurnEnd::Cancelled));
+        assert_eq!(stopped, matches);
+        if matches {
+            drop(h);
+            let saved = contents(dir.path(), &id);
+            let mut users = saved
+                .entries
+                .iter()
+                .filter(|e| matches!(e.kind, EntryKind::User { .. }));
+            let user = users.next().unwrap();
+            assert!(matches!(user.kind, EntryKind::User { note: Some(_), .. }));
+            assert!(users.next().is_none());
+            assert!(
+                record(dir.path(), &id)
+                    .unwrap()
+                    .thread
+                    .withdrawals
+                    .unwrap()
+                    .contains(user.id)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_returning_thread_replaces_the_destinations_older_stop_decision() {
+    for pending in [true, false] {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let id = ThreadId::random();
+        for (dir, stop) in [(src.path(), pending), (dst.path(), !pending)] {
+            let mut h = kept(dir, id, None);
+            let turn = prompt(&mut h, 1, "task");
+            if stop {
+                h.command(1, Command::Cancel);
+                h.respond(turn, json!({"stopReason":"cancelled"}));
+            } else {
+                h.respond(turn, json!({"stopReason":"end_turn"}));
+            }
+        }
+        let mut bytes = Vec::new();
+        thread::transfer::export(src.path(), id, &mut bytes).unwrap();
+        thread::transfer::import(dst.path(), id, &work(), bytes.as_slice()).unwrap();
+        drop(kept(dst.path(), id, Some("s1")));
+        let mut h = kept(dst.path(), id, Some("s1"));
+        let agent = h.agent.clone();
+        let (_, blocks) = sent_prompt(&mut h, &agent, "Commit");
+        assert_eq!(blocks[0].contains("cancelled request"), pending);
+    }
+}

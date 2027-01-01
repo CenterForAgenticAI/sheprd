@@ -5,7 +5,7 @@
 
 use super::{Location, Scope, Store, Tab};
 use sheprd_session::{
-    SavedWorkspace,
+    NamedBy, SavedWorkspace,
     saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS},
 };
 use std::{
@@ -182,11 +182,10 @@ impl Store {
     ) -> Result<(), Refused> {
         let workspace = SavedWorkspace {
             cwd: cwd.to_owned(),
-            custom,
             id: id.to_owned(),
             label: clean_label(label),
             scope: scope.as_str().to_owned(),
-            titled: false,
+            named: NamedBy::person_if(custom),
         };
         if let Some(refused) = self.room_refusal(scope) {
             return Err(refused);
@@ -226,7 +225,7 @@ impl Store {
             && self.workspaces.iter().any(|workspace| {
                 workspace.scope == scope.as_str()
                     && workspace.id == id
-                    && !workspace.custom
+                    && !workspace.named.custom()
                     && workspace.label != label
             })
     }
@@ -270,16 +269,12 @@ impl Store {
     /// Renames a kept workspace; whether its name changed. One of the Herdr
     /// desktop app's spaces is renamed there.
     pub(crate) fn rename_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
-        self.name_kept(scope, id, label, false)
+        self.name_kept(scope, id, label, NamedBy::Person)
     }
 
-    /// [`Self::rename_kept`] with a title an agent gave, which another may
-    /// replace.
-    pub(crate) fn title_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
-        self.name_kept(scope, id, label, true)
-    }
-
-    fn name_kept(&mut self, scope: &Scope, id: &str, label: &str, titled: bool) -> bool {
+    /// Calls a kept workspace `label`, a name `by` gave; whether its name or
+    /// who gave it changed.
+    pub(crate) fn name_kept(&mut self, scope: &Scope, id: &str, label: &str, by: NamedBy) -> bool {
         if super::is_herdr_app(id) {
             return false;
         }
@@ -291,13 +286,11 @@ impl Store {
         else {
             return false;
         };
-        let same = workspace.custom && workspace.label == label && workspace.titled == titled;
-        if label.is_empty() || same {
+        if label.is_empty() || (workspace.named, &workspace.label) == (by, &label) {
             return false;
         }
         workspace.label = label;
-        workspace.custom = true;
-        workspace.titled = titled;
+        workspace.named = by;
         self.save();
         true
     }

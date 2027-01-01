@@ -52,6 +52,7 @@ extension HomeListController {
         guard let content = content(at: indexPath), content.folds == nil else { return nil }
         let model = model
         let select = actions.selectChat
+        let copyLink = actions.copyLink
         return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { [weak self] _ in
             var items: [UIMenuElement] = []
             if let select, let key = content.summarize {
@@ -75,6 +76,7 @@ extension HomeListController {
                     image: UIImage(systemName: favorite.favorite ? "star.slash" : "star")
                 ) { _ in model.toggleFavorite(favorite) })
             }
+            if let copy = content.copyLinkAction(copyLink) { items.append(copy) }
             // Chats offer Close here too; terminal tabs only by swiping.
             if content.summarize != nil, let target = content.close, !model.closing.contains(target.id) {
                 items.append(UIAction(
@@ -146,6 +148,15 @@ extension AppModel {
                 noticeTitle = String(localized: "No summary")
                 notice = error.localizedDescription
             }
+        }
+    }
+}
+
+extension HomeRowContent {
+    func copyLinkAction(_ copy: @escaping (ScreenLink.ChatSelection) -> Void) -> UIAction? {
+        guard let chatSelection, !LockState.shared.hidesNames else { return nil }
+        return UIAction(title: String(localized: "Copy chat link"), image: UIImage(systemName: "link")) { _ in
+            copy(chatSelection)
         }
     }
 }

@@ -68,9 +68,9 @@ impl Stamp {
     }
 }
 
-/// The program this chat runs, watched for a newly installed one.
+/// The program this chat runs, and what is installed in its place.
 #[derive(Debug)]
-pub(crate) struct Program {
+struct Program {
     path: PathBuf,
     started: Stamp,
     /// The file found in its place, and since when.
@@ -82,7 +82,7 @@ pub(crate) struct Program {
 
 impl Program {
     /// This program, when it is a released build that can become another.
-    pub(crate) fn running() -> Option<Self> {
+    fn running() -> Option<Self> {
         if !cfg!(unix) || option_env!("HERDR_RELEASE_VERSION").is_none() {
             return None;
         }
@@ -99,16 +99,7 @@ impl Program {
         })
     }
 
-    /// When to call [`Self::replaced`] next.
-    pub(crate) fn deadline(&self) -> Instant {
-        self.next
-    }
-
-    /// Whether another program that runs is installed in this one's place.
-    pub(crate) fn replaced(&mut self, now: Instant) -> bool {
-        self.replaced_with(now, answers)
-    }
-
+    /// Whether another program that `runs` is installed in this one's place.
     fn replaced_with(&mut self, now: Instant, runs: impl FnOnce(&Path) -> bool) -> bool {
         if now < self.next {
             return matches!(self.tried, Some((_, true)));
@@ -143,6 +134,43 @@ impl Program {
             self.next = now + LOOK;
         }
         ready
+    }
+}
+
+/// A chat that can move to an update, looking for one. Only this has a
+/// deadline, and only a look moves it on: a chat that cannot move has none to
+/// wait for, which would be due forever and keep its session thread spinning.
+#[derive(Debug)]
+pub(crate) struct Watch {
+    program: Program,
+    launch: Launch,
+}
+
+impl Watch {
+    /// `None` for a build that does not move, or a chat without a `launch`.
+    pub(crate) fn start(launch: Option<Launch>) -> Option<Self> {
+        Self::of(Program::running(), launch)
+    }
+
+    fn of(program: Option<Program>, launch: Option<Launch>) -> Option<Self> {
+        let (program, launch) = program.zip(launch)?;
+        Some(Self { program, launch })
+    }
+
+    /// When to call [`Self::replaced`] next.
+    pub(crate) fn deadline(&self) -> Instant {
+        self.program.next
+    }
+
+    /// Whether another program that runs is installed in this one's place.
+    pub(crate) fn replaced(&mut self, now: Instant) -> bool {
+        self.program.replaced_with(now, answers)
+    }
+
+    /// Writes `handover` for the program installed.
+    pub(crate) fn prepare(&self, handover: &Handover) -> anyhow::Result<Successor> {
+        let dir = dir().context("no chat state directory")?;
+        self.launch.prepare_in(&dir, &self.program.path, handover)
     }
 }
 
@@ -216,16 +244,7 @@ impl Launch {
         })
     }
 
-    /// Writes `handover` for the program at `path`.
-    pub(crate) fn prepare(
-        &self,
-        program: &Program,
-        handover: &Handover,
-    ) -> anyhow::Result<Successor> {
-        let dir = dir().context("no chat state directory")?;
-        self.prepare_in(&dir, &program.path, handover)
-    }
-
+    /// Writes `handover` to `dir` for the program at `program`.
     fn prepare_in(
         &self,
         dir: &Path,

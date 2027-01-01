@@ -251,6 +251,13 @@ pub struct CommitKeyStanding {
     pub held: Option<CommitKeyHeld>,
     /// `None` when nothing there protects a key: never send it one.
     pub can: Option<Protection>,
+    /// It asks before signing when told to ([`CommitKeyMode`]). One that
+    /// predates that would sign without asking.
+    #[serde(default)]
+    pub confirms: bool,
+    /// A paired phone signs for it, which [`Approval::Phone`] needs.
+    #[serde(default)]
+    pub phones: bool,
 }
 
 impl Operation for CommitKeyStatus {
@@ -269,6 +276,9 @@ pub struct CommitKeyOffer {
     /// The private half, standard base64: only for a computer that
     /// answered it can protect it.
     pub seed: Option<String>,
+    /// Only for a computer that answered `confirms`: others refuse it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<CommitKeyMode>,
 }
 
 /// Wiped from memory once sent or taken.
@@ -287,15 +297,136 @@ impl std::fmt::Debug for CommitKeyOffer {
     }
 }
 
-/// The key a computer knows, by its public half.
+/// How a commit gets its signature, the least strict first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Approval {
+    /// Signed at once.
+    #[default]
+    AtOnce,
+    /// Waits for the person's word.
+    Ask,
+    /// Signed on the person's phone, with a key of its own: no computer
+    /// keeps one, and without the phone there is no commit.
+    Phone,
+}
+
+/// The person's choice of [`Approval`]. It changes apart from the key, and
+/// the latest change wins.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitKeyMode {
+    pub approval: Approval,
+    /// When the person chose it, Unix milliseconds; 0 when they never did.
+    pub updated_ms: u64,
+}
+
+impl CommitKeyMode {
+    /// The later of two choices. Of two made at once, the stricter.
+    pub fn latest(self, other: Self) -> Self {
+        std::cmp::max_by_key(other, self, |mode| (mode.updated_ms, mode.approval))
+    }
+
+    /// The same choice, made at `limit` at the latest: a clock ahead, or a
+    /// made-up time, must not outlast later choices.
+    #[must_use]
+    pub fn made_by(self, limit: u64) -> Self {
+        Self {
+            updated_ms: self.updated_ms.min(limit),
+            ..self
+        }
+    }
+}
+
+/// What a computer has of the key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeldKey {
+    /// None: it was never there, or was removed.
+    Removed {
+        /// The public half of the key the person asked there, from a phone,
+        /// to have removed from every computer.
+        everywhere: Option<String>,
+    },
+    /// The public half alone, so commits there go unsigned.
+    Known { public: String },
+    /// The private half too, so it signs.
+    Holds {
+        public: String,
+        protection: Protection,
+    },
+}
+
+impl HeldKey {
+    pub const NONE: Self = Self::Removed { everywhere: None };
+
+    pub fn public(&self) -> Option<&str> {
+        match self {
+            Self::Removed { .. } => None,
+            Self::Known { public } | Self::Holds { public, .. } => Some(public),
+        }
+    }
+
+    /// What protects the private half, where it is kept.
+    pub fn protection(&self) -> Option<Protection> {
+        match self {
+            Self::Removed { .. } | Self::Known { .. } => None,
+            Self::Holds { protection, .. } => Some(*protection),
+        }
+    }
+}
+
+/// The key a computer knows, and the choice made about using it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "HeldWire", into = "HeldWire")]
 pub struct CommitKeyHeld {
     pub updated_ms: u64,
-    /// `None` once removed.
-    pub public: Option<String>,
-    /// What protects the private half; `None` where it is not kept, so
-    /// commits there go unsigned.
-    pub protection: Option<Protection>,
+    pub key: HeldKey,
+    pub mode: CommitKeyMode,
+}
+
+/// [`CommitKeyHeld`] as written, which every version since the first reads.
+#[derive(Serialize, Deserialize)]
+struct HeldWire {
+    updated_ms: u64,
+    public: Option<String>,
+    protection: Option<Protection>,
+    #[serde(default)]
+    mode: CommitKeyMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remove_everywhere: Option<String>,
+}
+
+impl From<HeldWire> for CommitKeyHeld {
+    fn from(wire: HeldWire) -> Self {
+        let key = match (wire.public, wire.protection) {
+            (None, _) => HeldKey::Removed {
+                everywhere: wire.remove_everywhere,
+            },
+            (Some(public), None) => HeldKey::Known { public },
+            (Some(public), Some(protection)) => HeldKey::Holds { public, protection },
+        };
+        Self {
+            updated_ms: wire.updated_ms,
+            key,
+            mode: wire.mode,
+        }
+    }
+}
+
+impl From<CommitKeyHeld> for HeldWire {
+    fn from(held: CommitKeyHeld) -> Self {
+        let (public, protection, remove_everywhere) = match held.key {
+            HeldKey::Removed { everywhere } => (None, None, everywhere),
+            HeldKey::Known { public } => (Some(public), None, None),
+            HeldKey::Holds { public, protection } => (Some(public), Some(protection), None),
+        };
+        Self {
+            updated_ms: held.updated_ms,
+            public,
+            protection,
+            mode: held.mode,
+            remove_everywhere,
+        }
+    }
 }
 
 impl Operation for CommitKeyOffer {

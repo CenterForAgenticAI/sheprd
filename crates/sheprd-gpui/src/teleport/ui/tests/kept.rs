@@ -63,7 +63,7 @@ fn a_new_checkout_gets_a_kept_workspace_with_its_tabs(cx: &mut TestAppContext) {
         let kept = store.kept_workspace(&scope, &named).unwrap();
         assert_eq!(kept.cwd, "/home/me/.herdr/worktrees/app/feature");
         assert_eq!(kept.label, "feature");
-        assert!(!kept.custom, "named after its folder");
+        assert!(!kept.named.custom(), "named after its folder");
         assert_eq!(tabs(cx, &scope, &named), [panes("t5"), panes("t6")]);
 
         // The user's own name for the source goes with it.
@@ -78,7 +78,7 @@ fn a_new_checkout_gets_a_kept_workspace_with_its_tabs(cx: &mut TestAppContext) {
             .kept_workspace(&scope, &custom)
             .unwrap();
         assert_eq!(kept.label, "Teleport work");
-        assert!(kept.custom);
+        assert!(kept.named.custom());
     });
 }
 

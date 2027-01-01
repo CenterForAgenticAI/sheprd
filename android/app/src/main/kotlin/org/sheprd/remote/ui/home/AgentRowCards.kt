@@ -149,6 +149,7 @@ internal fun ChatListCard(
     onToggleFavorite: () -> Unit,
     onToggleRead: () -> Unit,
     onSummarize: () -> Unit,
+    onCopyLink: (() -> Unit)? = null,
     onSelect: (() -> Unit)? = null,
     onOpenWorkspace: () -> Unit,
     onRestart: suspend () -> String?,
@@ -173,6 +174,7 @@ internal fun ChatListCard(
             onManageLabels = onManageLabels,
             onFilterLabel = onFilterLabel,
             onSummarize = onSummarize,
+            onCopyLink = onCopyLink,
             onSelect = onSelect,
             onToggleRead = onToggleRead,
             onOpenWorkspace = onOpenWorkspace,
@@ -235,6 +237,7 @@ internal fun WorkerCard(
     offline: Boolean,
     onSelect: () -> Unit,
     onSummarize: () -> Unit,
+    onCopyLink: () -> Unit,
     onOpenWorkspace: () -> Unit,
     onClick: () -> Unit,
     onManageLabels: () -> Unit,
@@ -250,7 +253,7 @@ internal fun WorkerCard(
         shape = shape,
         modifier = Modifier.agentDivider(position),
     ) { actionsModifier ->
-        var menuOpen by remember(item.key) { mutableStateOf(false) }
+        var menuOpen by remember(item.key, item.chat.summary?.threadId, item.chat.summary?.epoch) { mutableStateOf(false) }
         Box {
             WorkerRow(
                 item = item,
@@ -267,7 +270,7 @@ internal fun WorkerCard(
             )
             ChatRowMenu(
                 item, menuOpen, { menuOpen = false }, onManageLabels, onToggleFavorite,
-                onSelect, onSummarize, onToggleRead, onOpenWorkspace,
+                onSelect, onSummarize, onToggleRead, onOpenWorkspace, onCopyLink,
             )
         }
     }

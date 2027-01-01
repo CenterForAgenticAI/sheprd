@@ -1,4 +1,4 @@
-//! What an explicit Stop tells the agent on its next turn.
+//! Stopping the agent and withdrawing the stopped request.
 
 use super::*;
 
@@ -10,9 +10,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         // A storage fault must never prevent an emergency stop.
         let saved = self.save_hold(Some(receipt));
-        // Send Now and the watchdog can also interrupt a turn. Only an
-        // explicit stop withdraws the request, even if the reply races it.
-        self.stop_note |= self.turn.is_some();
+        // Send Now can interrupt the agent too, without withdrawing the task.
+        self.thread
+            .request_stop(self.turn, &self.transcript.entries);
         self.stop_turn()?;
         saved
     }
@@ -39,16 +39,15 @@ impl<R: FnMut(Update)> Session<R> {
 }
 
 impl Outgoing {
-    /// Apply at dispatch so a held prompt prepared for steering before the
-    /// stop also carries the note, without rereading any of its files.
+    /// Only inspect the app's own prefix. A person's text can look like
+    /// a Sheprd note and must never be replaced.
     pub(super) fn after_stop(&mut self) {
-        let note = crate::context::after_stop(self.sent.as_deref());
+        let note = crate::context::after_stop(self.note.as_deref());
         let block = wire::ContentBlock::Text(wire::TextContent::new(&note));
-        if self.sent.is_some() {
+        if self.note.replace(note).is_some() {
             self.blocks[0] = block;
         } else {
             self.blocks.insert(0, block);
         }
-        self.sent = Some(note);
     }
 }
