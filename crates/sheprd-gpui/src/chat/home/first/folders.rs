@@ -8,6 +8,7 @@
 
 use sheprd_client::herdr::AgentKind;
 use sheprd_memory::Checkout;
+use sheprd_orchestrator::repo::plain;
 use sheprd_traces::Root;
 use std::{
     collections::{HashSet, VecDeque},
@@ -90,7 +91,7 @@ impl Folder {
             && let Some(main) = checkout.common_dir.parent()
             && main.is_dir()
         {
-            path = main.to_owned();
+            path = plain(main.to_owned());
             checkout = read(main)?;
         }
         (!home.starts_with(&path) && !hidden(&path, home) && !temporary(&path, home)).then(|| {
@@ -380,7 +381,7 @@ impl Dir {
                     if guard.allows(&dir) && dir.is_dir() {
                         // One folder under two spellings, as on a disk that
                         // ignores case, is still one.
-                        places.insert(std::fs::canonicalize(&dir).unwrap_or(dir));
+                        places.insert(std::fs::canonicalize(&dir).map_or(dir, plain));
                     }
                 }
                 let mut places = places.into_iter();

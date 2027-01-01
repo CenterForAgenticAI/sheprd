@@ -8,7 +8,7 @@ impl Home {
     }
 
     fn path(&self) -> PathBuf {
-        std::fs::canonicalize(self.0.path()).unwrap()
+        plain(std::fs::canonicalize(self.0.path()).unwrap())
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -196,7 +196,11 @@ fn only_plain_folders_are_read_from_a_line() {
     for (line, dir) in [
         (": 1:0;cd 'my app'", Some(Dir::Relative("my app".into()))),
         ("cd my\\ app; ls", Some(Dir::Relative("my app".into()))),
-        ("cd /srv/x", Some(Dir::Absolute("/srv/x".into()))),
+        // Git Bash writes this on Windows, where it names no folder.
+        (
+            "cd /srv/x",
+            cfg!(unix).then(|| Dir::Absolute("/srv/x".into())),
+        ),
         ("cd ~/x/y", Some(Dir::Home("x/y".into()))),
         ("cd ..", None),
         ("cd -", None),

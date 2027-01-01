@@ -29,6 +29,8 @@ const MAX_SESSIONS: i64 = 5_000;
 /// How much of a session is read, its newest part: every change reads it
 /// again, and an agent may write anything of any size into it.
 const MAX_SESSION: u64 = 64 * 1024 * 1024;
+/// What reading a part costs beside its text, so empty ones count as well.
+const PART: u64 = 64;
 /// How many events of a session are held before they are handed on: a long
 /// session is indexed in pieces, and never kept in memory whole.
 const PIECE: usize = 1024;
@@ -307,7 +309,8 @@ fn oldest_kept(
     let mut rows = statement.query(rusqlite::params![session, MAX_RECORD as i64])?;
     let (mut kept, mut size) = (None, 0_u64);
     while let Some(row) = rows.next()? {
-        size = size.saturating_add(u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default());
+        let text = u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default();
+        size = size.saturating_add(text + PART);
         if size > most {
             break;
         }
@@ -555,10 +558,10 @@ mod tests {
                 .unwrap()
                 .map(|(_, _, part)| part)
         };
-        assert_eq!(oldest(100).as_deref(), Some("1"));
-        assert_eq!(oldest(29).as_deref(), Some("2"));
-        assert_eq!(oldest(10).as_deref(), Some("3"));
-        assert_eq!(oldest(9), None);
+        assert_eq!(oldest(3 * (10 + PART)).as_deref(), Some("1"));
+        assert_eq!(oldest(3 * (10 + PART) - 1).as_deref(), Some("2"));
+        assert_eq!(oldest(10 + PART).as_deref(), Some("3"));
+        assert_eq!(oldest(9 + PART), None);
     }
 
     #[test]
