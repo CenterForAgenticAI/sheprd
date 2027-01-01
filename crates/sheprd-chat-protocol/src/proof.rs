@@ -116,7 +116,11 @@ impl Proof {
             let steps = steps(tool);
             // A personal command can invalidate earlier checks, but it is
             // never evidence of work to report to the parent agent.
-            if tool.is_user_command() {
+            // A legacy ID is ambiguous. A successful call with that ID
+            // cannot prove the worker's work or supersede a failure.
+            if tool.is_user_command()
+                || (tool.status == ToolStatus::Completed && tool.has_private_command_text())
+            {
                 changed |= steps
                     .iter()
                     .any(|step| matches!(step, Step::Edit | Step::HiddenOrEdit | Step::Unknown));

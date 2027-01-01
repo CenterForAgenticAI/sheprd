@@ -46,7 +46,7 @@ const MAX_SHOWN: usize = 120;
 /// person reads it before picking; none when its text goes to the agent.
 pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<String> {
     match Action::of(text) {
-        Action::Run(line) if transcript.runs_commands => Some(line),
+        Action::Run(line) if transcript.runs_private_commands() => Some(line),
         Action::Send | Action::Run(_) | Action::Refused => None,
         action @ (Action::Chat(_) | Action::Once(_)) => {
             let line = one_line(action.text()?.trim_start_matches("$ "));
@@ -79,7 +79,7 @@ impl SheprdWindow {
             return Ran::Sends;
         };
         match Action::of(text) {
-            Action::Run(_) if !pane.session.transcript().runs_commands => {
+            Action::Run(_) if !pane.session.transcript().runs_private_commands() => {
                 self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);
                 Ran::Failed
             }

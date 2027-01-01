@@ -82,6 +82,22 @@ fn user_commands_and_their_output_stay_out_of_agent_context() {
 }
 
 #[test]
+fn legacy_command_text_is_private_without_claiming_authorship() {
+    let tool: Tool = serde_json::from_value(serde_json::json!({
+        "call_id": "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158",
+        "kind": "execute", "status": "completed", "title": "`private command`",
+        "content": [{"type":"text", "text":"private output"}]
+    }))
+    .unwrap();
+    assert!(!tool.is_user_command());
+    let legacy = EntryKind::Tool(tool);
+    assert_eq!(full_line(&legacy), None);
+    let entries = [user(1, "Go"), entry(2, legacy), agent(3, "Done")];
+    let handoff = build(&entries, full(), &[Agent::Claude], BUDGET).unwrap();
+    assert!(!handoff.text.contains("private"));
+}
+
+#[test]
 fn a_short_conversation_is_quoted_whole_in_order_without_reasoning() {
     let entries = [
         user(1, "Fix the parser"),

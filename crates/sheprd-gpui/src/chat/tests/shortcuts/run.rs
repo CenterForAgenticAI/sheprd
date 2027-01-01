@@ -47,6 +47,7 @@ fn said(text: &str, runs_commands: bool) -> ServerMessage {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.runs_commands = runs_commands;
+    transcript.private_commands = runs_commands;
     transcript.entries = vec![agent(1, text)];
     transcript.options = vec![ConfigOption {
         category: OptionCategory::Model,
@@ -278,6 +279,7 @@ fn a_command_is_shown_as_it_runs_and_a_long_prompt_cut() {
     let shown = |text: &str, transcript: &Transcript| run::command(text, transcript);
     assert_eq!(shown("$ just test", &transcript), None);
     transcript.runs_commands = true;
+    transcript.private_commands = true;
     assert_eq!(shown("$ just test", &transcript).unwrap(), "just test");
     assert_eq!(shown("Go on", &transcript), None);
     let long = format!("$ sheprd chat new --prompt '{}'", "é ".repeat(200));

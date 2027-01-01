@@ -1352,9 +1352,13 @@ confirm it before it runs. The command must fit on one line and contain at
 most 600 characters so the confirmation can show it in full. Command drafts
 stay in the composer, even when invalid. Sheprd skips saving and syncing
 them. Personal commands do not start automatic pull request watches.
-A chat that cannot run commands reports that when you submit a command or
-pick a command shortcut. Older clients and
-phones may send the text to the agent.
+If the runner predates private commands, start a new chat with an updated
+runner. The desktop refuses to run the command and keeps a typed draft in
+place. Older clients and phones may send the text to the agent.
+
+Old transcripts lack a reliable author for some shell commands. Sheprd
+withholds the command and output of those entries from agents and guests.
+They cannot prove that an agent ran a successful check.
 
 The starter **Review agent** and **Security review** shortcuts work this way.
 If yours still have their original wording, which asked the agent to start the

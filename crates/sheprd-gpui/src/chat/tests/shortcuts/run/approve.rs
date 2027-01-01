@@ -143,6 +143,40 @@ fn it_does_not_run_in_another_chat_that_took_the_pane_id(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn older_runners_cannot_receive_personal_commands(cx: &mut TestAppContext) {
+    hold_unapproved(cx, "$ just test");
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut snapshot = said("Done.\n::next Test `$ just test`", true);
+    let ServerMessage::Snapshot { transcript, .. } = &mut snapshot else {
+        panic!("snapshot expected");
+    };
+    transcript.private_commands = false;
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    poll(&view, &program, cx);
+    click(cx, "chat-next-0");
+    poll(&view, &program, cx);
+    pick(&view, &program, cx);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(uses(cx), 0);
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(next_command(&mut stream), prompt("hello"));
+    cx.simulate_input("$ echo private");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(draft(&view, cx), "$ echo private");
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chats.pane("w1:p1").unwrap().error,
+            Some(fl!("chat-run-unsupported"))
+        );
+    });
+}
+
+#[gpui::test]
 fn typed_command_must_fit_the_confirmation(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

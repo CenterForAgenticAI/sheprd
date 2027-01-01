@@ -80,10 +80,15 @@ fn user_commands_are_not_reported_as_worker_checks() {
 
 #[test]
 fn agent_call_ids_cannot_hide_a_failed_check() {
-    let failed = Tool {
-        call_id: "sheprd-run-1".into(),
-        ..run("cargo test", FAILED)
+    let ambiguous = |status| Tool {
+        call_id: "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into(),
+        ..run("cargo test", status)
     };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), ambiguous(OK)]),
+        Verdict::Unproven
+    );
+    let failed = ambiguous(FAILED);
     assert_eq!(
         verdict(vec![edit("a.rs"), run("cargo test", OK), failed]),
         Verdict::Failed

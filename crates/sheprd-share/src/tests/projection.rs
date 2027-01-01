@@ -163,6 +163,13 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
         tool.parent = None;
     }
     f.push(921, command);
+    let mut legacy = tool("private-legacy-output");
+    if let EntryKind::Tool(tool) = &mut legacy {
+        tool.call_id = "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into();
+        tool.title = "`private-legacy-command`".into();
+        tool.parent = None;
+    }
+    f.push(922, legacy);
     let (_, guest) = f.share(History::All, Content { tools: true });
     let (_, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
     let bytes = serde_json::to_string(&transcript).unwrap();

@@ -37,6 +37,7 @@ fn user_command_drafts_stay_local_even_when_invalid(cx: &mut TestAppContext) {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.runs_commands = true;
+    transcript.private_commands = true;
     transcript.draft = Some(sheprd_chat_protocol::Draft::default());
     let snapshot = ServerMessage::Snapshot {
         cursor: cursor(1, 0),

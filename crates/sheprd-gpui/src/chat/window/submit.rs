@@ -48,7 +48,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        if !pane.session.transcript().runs_commands {
+        if !pane.session.transcript().runs_private_commands() {
             pane.error = Some(fl!("chat-run-unsupported"));
             cx.notify();
             return;
@@ -90,7 +90,7 @@ impl SheprdWindow {
                 };
                 if pane.target != target
                     || sign_in::wants_code(pane)
-                    || !pane.session.transcript().runs_commands
+                    || !pane.session.transcript().runs_private_commands()
                     || !pane.attachments.is_empty()
                     || pane.uploading > 0
                     || command_line(input.read(cx).text()) != Some(line.as_str())

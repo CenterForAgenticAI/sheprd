@@ -53,7 +53,7 @@ fn text(tool: &Tool) -> &str {
 #[test]
 fn a_command_runs_without_the_agent_and_shows_what_it_wrote() {
     let mut harness = harness();
-    assert!(harness.transcript().runs_commands);
+    assert!(harness.transcript().runs_private_commands());
     run(&mut harness, "echo out; echo err >&2");
     assert_eq!(tools(&harness)[0].status, ToolStatus::InProgress);
     settle(&mut harness);

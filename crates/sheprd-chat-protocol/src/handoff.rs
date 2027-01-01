@@ -411,7 +411,7 @@ pub(crate) fn full_line(kind: &EntryKind) -> Option<String> {
             }
         }
         // This also gates thread_read and thread search after a switch.
-        EntryKind::Tool(tool) if tool.is_user_command() => return None,
+        EntryKind::Tool(tool) if tool.has_private_command_text() => return None,
         EntryKind::Tool(tool) => tool_line(tool),
         EntryKind::Thought { .. }
         | EntryKind::Turn(_)
