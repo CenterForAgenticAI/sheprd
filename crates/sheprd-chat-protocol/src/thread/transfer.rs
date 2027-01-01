@@ -116,6 +116,9 @@ pub fn import(dir: &Path, id: ThreadId, cwd: &Path, input: impl Read) -> Result<
     if continuation::read(dir, id)?.is_some() {
         return Err(Error::Moving);
     }
+    // The incoming record decides even when a previous visit left a
+    // local journal. Preserve its receipts and held rows independently.
+    record.thread.withdrawals.get_or_insert_default();
     let path = transcript_path(dir, &id);
     if path.is_file() {
         keep_replaced(&path)?;

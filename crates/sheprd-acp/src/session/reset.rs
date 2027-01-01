@@ -26,7 +26,8 @@ impl<R: FnMut(Update)> Session<R> {
             self.replace_session(new);
         }
         self.context.forgot();
-        self.stop_note = false;
+        self.thread.reset_withdrawals();
+        self.sync_withdrawals();
         self.dismiss_failover();
         self.inbox = super::inbox::Local::default();
         self.emit(Change::Inbox {

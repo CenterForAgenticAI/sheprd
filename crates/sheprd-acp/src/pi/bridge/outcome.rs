@@ -17,7 +17,7 @@ pub(super) struct Outcome {
     /// How the last answer stopped, and its error.
     stop: Option<String>,
     error: Option<String>,
-    /// The session asked to cancel, so the prompt ends cancelled.
+    /// The session requested cancellation. A final answer may have won the race.
     cancelled: bool,
 }
 
@@ -63,6 +63,7 @@ impl Outcome {
     /// The prompt's answer.
     pub(super) fn reply(&self) -> Result<Value, wire::Error> {
         let stop = match self.stop.as_deref() {
+            Some("stop") => wire::StopReason::EndTurn,
             _ if self.cancelled => wire::StopReason::Cancelled,
             Some("aborted") => wire::StopReason::Cancelled,
             Some("length") => wire::StopReason::MaxTokens,
