@@ -253,13 +253,10 @@ pub(super) fn claim_exit(
             );
             ExitCode::from(HOOK_BLOCK_EXIT)
         }
-        // Only a missing listener means Sheprd is absent. A busy or inaccessible
-        // socket can still have active locks.
+        // On macOS a full accept queue can return ConnectionRefused even
+        // while the listener is running and another pane owns the file.
         Err(crate::control::Error::Unavailable { source, .. })
-            if matches!(
-                source.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) =>
+            if source.kind() == std::io::ErrorKind::NotFound =>
         {
             ExitCode::SUCCESS
         }

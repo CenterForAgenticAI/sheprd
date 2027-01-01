@@ -72,6 +72,72 @@ fn long_waits_leave_room_for_a_claim_and_its_release() {
 }
 
 #[test]
+fn unresolved_paths_cannot_take_the_last_release_slot() {
+    let address = address();
+    let server = Server::bind(&address.path).unwrap();
+    let start = |op| {
+        let path = address.path.clone();
+        thread::spawn(move || call_once(&path, &lock(op)).unwrap())
+    };
+    let paths = || vec!["/repo".into()];
+    let claim = |wait_seconds| LockOp::Claim {
+        paths: paths(),
+        wait_seconds,
+        reason: None,
+        provenance: LockProvenance::Manual,
+    };
+    let mut pending = Vec::new();
+    for _ in 0..CONNECTIONS - 2 {
+        let worker = start(claim(30));
+        pending.push((worker, server.next().unwrap()));
+    }
+    // Hold a real zero-wait request at the UI while its paths are unresolved.
+    let check = start(LockOp::Check { paths: paths() });
+    pending.push((check, server.next().unwrap()));
+    for op in [
+        claim(30),
+        claim(0),
+        LockOp::Check { paths: paths() },
+        LockOp::List {
+            root: Some("/repo".into()),
+            all: false,
+            include_recent: false,
+        },
+        LockOp::Release {
+            paths: paths(),
+            all: false,
+            hook_only: false,
+        },
+        LockOp::Unlock {
+            paths: paths(),
+            force: true,
+        },
+    ] {
+        assert!(matches!(
+            start(op).join().unwrap(),
+            Response::Error {
+                code: ErrorCode::Busy,
+                ..
+            }
+        ));
+    }
+    let release = LockOp::Release {
+        paths: vec![],
+        all: true,
+        hook_only: true,
+    };
+    let worker = start(release.clone());
+    let incoming = server.next().unwrap();
+    assert_eq!(incoming.request, lock(release));
+    incoming.respond(Response::done("released"));
+    assert_eq!(worker.join().unwrap(), Response::done("released"));
+    for (worker, incoming) in pending {
+        incoming.respond(Response::done("finished"));
+        assert_eq!(worker.join().unwrap(), Response::done("finished"));
+    }
+}
+
+#[test]
 fn bursts_fit_one_event_per_connection_but_drain_in_bounded_fifo_batches() {
     let (queue, requests) = mpsc::sync_channel(QUEUE);
     let server = Server {

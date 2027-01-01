@@ -1,7 +1,8 @@
 //! Timing for a single CLI lock claim, including all its server-side waits.
+use crate::control::protocol::locks::CLAIM_PROGRESS_SECONDS;
 use std::time::{Duration, Instant};
 
-const PROGRESS: Duration = Duration::from_secs(5);
+const PROGRESS: Duration = Duration::from_secs(CLAIM_PROGRESS_SECONDS);
 const MIN_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_INTERVAL: Duration = Duration::from_millis(800);
 
@@ -20,10 +21,15 @@ impl Wait {
         }
     }
 
-    /// The wire carries whole seconds. In the last fractional second, try
-    /// immediately without parking beyond the caller's budget.
+    /// Zero means an explicit no-wait claim without an admission deadline.
+    /// A timed retry must still have at least one whole second on the wire.
     pub(super) fn chunk(&self, now: Instant) -> Option<u64> {
-        (now < self.deadline).then(|| (self.deadline - now).min(PROGRESS).as_secs())
+        let seconds = self
+            .deadline
+            .saturating_duration_since(now)
+            .min(PROGRESS)
+            .as_secs();
+        (seconds > 0).then_some(seconds)
     }
 
     pub(super) fn progress_due(&mut self, now: Instant) -> bool {
@@ -69,7 +75,8 @@ mod tests {
             assert!(!delay.is_zero() && delay <= Duration::from_millis(850));
             now += delay;
         }
-        assert_eq!(now, start + Duration::from_secs(60));
+        assert!(now > start + Duration::from_secs(59));
+        assert!(now <= start + Duration::from_secs(60));
         assert!(calls <= 80);
         assert!(reports <= 12);
     }
@@ -83,7 +90,8 @@ mod tests {
         assert_eq!(wait.retry_delay(start, answered), Duration::ZERO);
         assert_eq!(wait.chunk(answered), Some(1));
         let last = start + Duration::from_millis(6990);
-        assert_eq!(wait.chunk(last), Some(0));
+        assert_eq!(wait.chunk(start + Duration::from_secs(6)), Some(1));
+        assert_eq!(wait.chunk(last), None);
         assert_eq!(wait.retry_delay(last, last), Duration::from_millis(10));
         assert_eq!(wait.chunk(start + Duration::from_secs(7)), None);
         assert_eq!(wait.chunk(start + Duration::from_secs(8)), None);

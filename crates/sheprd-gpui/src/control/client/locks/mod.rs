@@ -10,7 +10,8 @@ use crate::{
     control::protocol::{
         ErrorCode, Request, Response,
         locks::{
-            LockConflict, LockEntry, LockOp, LockProvenance, LockWaiterInfo, RecentLockEntry, Reply,
+            CLAIM_PROGRESS_SECONDS, LockConflict, LockEntry, LockOp, LockProvenance,
+            LockWaiterInfo, RecentLockEntry, Reply,
         },
     },
 };
@@ -62,7 +63,7 @@ pub(super) fn claim_with_wait(
 
     let mut sent = Instant::now();
     let mut wait = wait::Wait::new(sent, wait_seconds);
-    let mut chunk = wait.chunk(sent).unwrap_or_default();
+    let mut chunk = wait_seconds.min(CLAIM_PROGRESS_SECONDS);
     let mut waited_any = false;
     loop {
         let result = context.call(

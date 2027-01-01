@@ -364,6 +364,10 @@ fn hook_blocks_unconfirmed_claims_even_when_no_holder_is_reported() {
             source: ErrorKind::WouldBlock.into(),
         },
         Error::Unavailable {
+            path: "full.sock".into(),
+            source: ErrorKind::ConnectionRefused.into(),
+        },
+        Error::Unavailable {
             path: "private.sock".into(),
             source: ErrorKind::PermissionDenied.into(),
         },
@@ -388,6 +392,31 @@ fn hook_blocks_unconfirmed_claims_even_when_no_holder_is_reported() {
         source: ErrorKind::NotFound.into(),
     };
     assert_eq!(claim_exit(Err(absent), &[]), ExitCode::SUCCESS);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn hook_blocks_when_a_live_listener_refuses_a_connection() {
+    use crate::control::{Error, client::locks::hook::claim_exit};
+    use std::{
+        io::ErrorKind,
+        os::unix::net::{UnixListener, UnixStream},
+        process::ExitCode,
+    };
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("control.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    socket2::SockRef::from(&listener).listen(1).unwrap();
+    let _queued = UnixStream::connect(&path).unwrap();
+    let source = UnixStream::connect(&path).unwrap_err();
+    assert_eq!(source.kind(), ErrorKind::ConnectionRefused);
+    let error = Error::Unavailable {
+        path: path.clone(),
+        source,
+    };
+    assert_eq!(claim_exit(Err(error), &[]), ExitCode::from(2));
+    drop(listener.accept().unwrap());
+    let _connected = UnixStream::connect(path).unwrap();
 }
 
 #[test]

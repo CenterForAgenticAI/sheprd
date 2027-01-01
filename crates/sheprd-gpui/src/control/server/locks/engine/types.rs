@@ -89,6 +89,15 @@ pub(in crate::control::server::locks) struct WaitEntry {
     pub(in crate::control::server::locks) blocked_by: Vec<OwnerKey>,
     pub(in crate::control::server::locks) since: Instant,
     pub(in crate::control::server::locks) alive: Arc<AtomicBool>,
+    /// Only a completed progress chunk can leave a temporary FIFO barrier.
+    pub(super) retry_until: Option<Instant>,
+}
+
+impl WaitEntry {
+    pub(super) fn holds_place(&self, now: Instant) -> bool {
+        self.retry_until
+            .map_or_else(|| self.alive.load(Ordering::Acquire), |until| now < until)
+    }
 }
 
 /// RAII guard held by a parked `Watch`; dropping it immediately marks the

@@ -1756,6 +1756,10 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 
 During a burst of requests, `lock check`, `lock list`, and `lock release --all` retry an explicit busy refusal up to three times. A timed-out response (exit 7) leaves the outcome uncertain. Check `lock list` for your pane before retrying a change.
 
+Timed claims retry in whole seconds and return the last refusal when less than one second remains. After a five-second progress reply, the same pane has up to two seconds to reclaim its queue position for the same paths. This reserves priority only and grants no lease.
+
+Inside a Sheprd pane, an enabled edit hook blocks on a refused connection. A busy app can refuse a connection while another pane still holds a lock. A missing socket still allows the hook to proceed.
+
 ### Traces
 
 `traces` queries the host's local [Traces](traces.md) SQLite index directly without requiring Sheprd to be running. Every subcommand accepts `--json`.

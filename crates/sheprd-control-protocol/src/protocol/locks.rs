@@ -13,6 +13,8 @@ pub const MAX_REASON: usize = 120;
 pub const MAX_PATH_LEN: usize = 4096;
 /// Default idle lease TTL in seconds (15 minutes).
 pub const DEFAULT_TTL_SECONDS: u64 = 15 * 60;
+/// The CLI renews a parked claim at this interval to report progress.
+pub const CLAIM_PROGRESS_SECONDS: u64 = 5;
 
 /// How a lock was acquired: explicit CLI leases survive across turns, while
 /// hook-acquired leases auto-release when the agent's turn finishes.

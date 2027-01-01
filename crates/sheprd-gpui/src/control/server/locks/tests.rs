@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod admission;
 mod local_socket;
 
 fn owner(pane: &str) -> OwnerKey {
@@ -757,6 +758,7 @@ fn parked_claim(
         )
         .unwrap();
     crate::control::server::locks::WaitingClaim {
+        progress_chunk: true,
         guard,
         revision: table.revision,
         deadline: now + Duration::from_secs(5),
@@ -811,7 +813,7 @@ fn delayed_tick_does_not_grant_an_expired_waiter() {
     ));
     assert!(table.locks.is_empty());
     drop(claim);
-    table.prune_expired(late);
+    table.prune_expired(now + Duration::from_secs(7));
     assert!(!table.needs_owner_sync());
 }
 

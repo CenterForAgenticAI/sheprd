@@ -318,22 +318,23 @@ fn refuse(stream: &Connection) {
     }
 }
 
-/// Leave room for a lock claim among long-running commands, and always
-/// leave one connection for short operations such as releasing that lock.
-/// Count only declared waits, from admission until answer or cancellation.
+/// Even zero-wait requests can park during path resolution or other UI work.
+/// Limit outstanding answers so a release-all can bypass the backlog. It is
+/// the one lock mutation that never needs asynchronous path resolution.
 fn dispatch(
     request: &Request,
     queue: &SyncSender<Event>,
     stream: &Connection,
     waiting: &AtomicUsize,
 ) -> Response {
-    if request.wait_seconds() == 0 {
-        return answer(request.clone(), queue, stream);
-    }
-    let limit = if matches!(request, Request::Lock(_)) {
-        CONNECTIONS - 1
-    } else {
-        CONNECTIONS - 2
+    use crate::protocol::locks::LockOp;
+    let limit = match request {
+        Request::Lock(call) if matches!(call.op, LockOp::Release { all: true, .. }) => {
+            return answer(request.clone(), queue, stream);
+        }
+        Request::Lock(_) => CONNECTIONS - 1,
+        _ if request.wait_seconds() > 0 => CONNECTIONS - 2,
+        _ => CONNECTIONS - 1,
     };
     if waiting
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
