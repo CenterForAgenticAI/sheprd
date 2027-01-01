@@ -81,7 +81,13 @@ fn main() -> Result<(), BuildError> {
     #[cfg(feature = "moondata")]
     moondata::stage(&manifest, &out).map_err(BuildError::Moondata)?;
     locales::generate(&manifest, &out).map_err(BuildError::Locales)?;
-    let identity = build_identity::detect(&manifest);
+    // Release jobs check out a validated commit in a detached checkout.
+    // They display the release version and have no worktree or PR identity.
+    let identity = if std::env::var_os("CARGO_CFG_SHEPRD_LINKED_RELEASE").is_some() {
+        build_identity::Identity::default()
+    } else {
+        build_identity::detect(&manifest)
+    };
     windows_resource::embed(&manifest, identity.worktree).map_err(BuildError::WindowsResource)?;
     // GPUI's nested render/layout calls run on the main thread. The Windows
     // linker's 1 MiB default overflows while drawing the native sidebar and

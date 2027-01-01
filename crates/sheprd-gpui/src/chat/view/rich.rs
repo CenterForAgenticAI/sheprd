@@ -255,6 +255,7 @@ impl SheprdWindow {
     ) -> Div {
         let content = context.links.content(content);
         let page = context.voice.page;
+        let button_fill = rgb(self.theme.primary()).opacity(0.14);
         let pad = if page { CHIP_PAD } else { "" };
         // Shape prose as a single run sequence: preserves kerning, wrapping,
         // links and inline-code fonts without allocating one element per word.
@@ -303,6 +304,11 @@ impl SheprdWindow {
                 .filter(|(_, style)| page && style.code)
                 .map(|(range, _)| range.clone())
                 .collect();
+            let buttons: Vec<_> = spans
+                .iter()
+                .filter(|(_, style)| style.screen.is_some())
+                .map(|(range, _)| range.clone())
+                .collect();
             let view = div()
                 .debug_selector(|| "chat-prose".into())
                 .w_full()
@@ -310,7 +316,16 @@ impl SheprdWindow {
                 .when(!coded.is_empty(), |view| {
                     let fill = page_chip(&self.theme);
                     view.relative()
-                        .child(chips(layout.clone(), coded, context.size, fill))
+                        .child(chips(layout.clone(), coded, context.size, fill, 0.))
+                })
+                .when(!buttons.is_empty(), |view| {
+                    view.relative().child(chips(
+                        layout.clone(),
+                        buttons,
+                        context.size,
+                        button_fill,
+                        context.size * 0.14,
+                    ))
                 });
             let content = if targets.is_empty() {
                 text.into_any_element()
@@ -352,6 +367,9 @@ impl SheprdWindow {
                                         rgb(self.theme.active)
                                     })
                                     .rounded(px(2.))
+                            })
+                            .when(style.screen.is_some(), |item| {
+                                item.bg(button_fill).rounded(px(4.))
                             })
                             .when_some(style.size, |item, size| {
                                 item.text_size(px(context.size * size.scale()))
@@ -648,7 +666,7 @@ impl SheprdWindow {
             font_weight: if style.size.is_some_and(Size::heavy) {
                 Some(FontWeight::BOLD)
             } else {
-                style.bold.then_some(FontWeight::SEMIBOLD)
+                (style.bold || style.screen.is_some()).then_some(FontWeight::SEMIBOLD)
             },
             font_style: style.italic.then_some(FontStyle::Italic),
             color: if style.code && page {
@@ -665,10 +683,14 @@ impl SheprdWindow {
                 None
             }
             .map(|color| rgb(color).into()),
-            underline: style.link.as_ref().map(|_| UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
+            underline: style
+                .link
+                .as_ref()
+                .filter(|_| style.screen.is_none())
+                .map(|_| UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
             strikethrough: style.strike.then_some(StrikethroughStyle {
                 thickness: px(1.),
                 ..Default::default()

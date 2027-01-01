@@ -9,7 +9,7 @@ pub(super) mod stopped;
 use crate::chat::rich::Fence;
 use crate::i18n::fl;
 use sheprd_chat_protocol::{
-    Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
+    Author, EntryId, EntryKind, OnceMark, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{MAX_NEXT_STEPS, Question, collect, next_line},
     run_step,
@@ -252,6 +252,10 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
             // after switching back unprompted, an earlier one went to
             // another agent, and one with nothing in it has nothing to
             // continue.
+            // Back from a prompt another agent answered: that answer is the
+            // latest, and nothing waits to be continued.
+            EntryKind::Handoff(handoff) if matches!(handoff.once, Some(OnceMark::Ended { .. })) => {
+            }
             EntryKind::Handoff(handoff)
                 if handoff.kept > 0 && handoff.to.display_name() == transcript.agent =>
             {

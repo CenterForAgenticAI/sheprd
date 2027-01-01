@@ -462,6 +462,28 @@ impl<R: FnMut(Update)> Session<R> {
         true
     }
 
+    /// The prompt the chat was lent for could not be recorded as sent, so it
+    /// did not go. It is held here even when that cannot be saved either, as
+    /// the chat would otherwise stay with the other agent; a restart
+    /// recovers every waiting prompt held.
+    pub(super) fn once_undispatched(&mut self) {
+        if !self.lent() {
+            return;
+        }
+        self.hold_queue();
+        if self.transcript.queued.iter().any(|queued| !queued.held) {
+            let mut queued = self.transcript.queued.clone();
+            for waiting in &mut queued {
+                waiting.held = true;
+            }
+            self.queue_changed(queued);
+        }
+        self.notice(
+            NoticeLevel::Warning,
+            "The prompt for another agent was held: it could not be saved.".to_owned(),
+        );
+    }
+
     /// The prompt the chat was lent for goes now: marks where.
     pub(super) fn once_begins(&mut self) {
         let model = self.transcript.model_label();

@@ -159,6 +159,8 @@ impl Hub {
             ),
             ("bandwidth_bytes_per_second", limits.total_bandwidth),
             ("buffered_bytes", limits.max_buffer),
+            ("buffered_bytes_per_address", limits.buffer_per_ip()),
+            ("buffered_bytes_per_block", limits.buffer_per_block()),
             ("connections", count(limits.max_connections)),
             ("listeners", count(limits.max_listeners)),
             ("sessions", count(limits.max_sessions)),

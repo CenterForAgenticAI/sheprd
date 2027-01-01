@@ -148,6 +148,24 @@ fn an_agent_that_took_over_offers_to_continue_until_prompted() {
     assert_eq!(offer(&back, None), None);
 }
 
+#[test]
+fn a_prompt_answered_once_leaves_the_answers_own_suggestions() {
+    use sheprd_chat_protocol::OnceMark;
+    let mut back = handed_over(3, 2);
+    if let EntryKind::Handoff(handoff) = &mut back.kind {
+        handoff.once = Some(OnceMark::Ended { model: None });
+    }
+    let offered = offer(
+        &idle(vec![agent(1, "Done.\n::next Commit"), back.clone()]),
+        None,
+    )
+    .expect("offered");
+    assert_eq!((offered.entry, offered.continues), (EntryId(1), false));
+    assert_eq!(offered.steps, ["Commit"]);
+    // An answer that suggests nothing leaves nothing to continue.
+    assert_eq!(offer(&idle(vec![agent(1, "Done."), back]), None), None);
+}
+
 fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {
     Entry {
         id: EntryId(id),

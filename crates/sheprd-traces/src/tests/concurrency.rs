@@ -473,34 +473,47 @@ fn writer_panic_marks_stopped_and_unblocks_pending_and_future_writes() {
 
 #[test]
 fn an_idle_wal_is_checkpointed_by_age_without_another_write() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traces/traces.sqlite3");
-    let store = Store::open(&path).unwrap();
+    let mut store = Store::open(&path).unwrap();
     store.wal_checkpoint_truncate().unwrap();
+
+    // Observe the writer's checkpoint directly. Polling the backfill count
+    // on a short deadline can time out before a busy runner schedules it.
+    let (finished, checkpoint) = mpsc::channel();
+    store
+        .connection
+        .trace_v2(
+            TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(move |event: TraceEvent<'_>| {
+                if let TraceEvent::Profile(statement, _) = event
+                    && statement.sql() == "PRAGMA wal_checkpoint(PASSIVE)"
+                {
+                    let _ = finished.send(());
+                }
+            }),
+        )
+        .unwrap();
     let writer = StoreWriter::with_limits(store, u64::MAX, Duration::from_millis(80)).unwrap();
-    let reader = Store::open_read_only(&path).unwrap().unwrap();
     writer
         .handle()
         .write_low(|s| s.host(&host(), "local", NOW))
         .unwrap();
+    checkpoint
+        .recv_timeout(Duration::from_secs(30))
+        .expect("idle writer did not finish a passive checkpoint");
+
+    let reader = Store::open_read_only(&path).unwrap().unwrap();
     assert_eq!(reader.local_host_id().unwrap(), Some(host().id));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        // NOOP observes SQLite's current backfill count without advancing it.
-        let (log, copied): (i64, i64) = reader
-            .connection
-            .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
-                Ok((row.get(1)?, row.get(2)?))
-            })
-            .unwrap();
-        if log > 0 && log == copied {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "idle WAL still has {log} frames, {copied} copied"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let (log, copied): (i64, i64) = reader
+        .connection
+        .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
+            Ok((row.get(1)?, row.get(2)?))
+        })
+        .unwrap();
+    assert!(log > 0, "expected committed WAL frames");
+    assert_eq!(copied, log, "idle WAL was only partially checkpointed");
     writer.shutdown();
 }

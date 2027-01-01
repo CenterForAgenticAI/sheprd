@@ -1,6 +1,10 @@
 //! `herdr-acp`: runs an ACP agent in a terminal pane, draws the conversation
 //! there, and lets Sheprd attach to it.
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 mod agent_auth;
 mod agents;
 mod app;

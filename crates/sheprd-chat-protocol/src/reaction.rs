@@ -1,7 +1,7 @@
 //! Reactions are part of the conversation. A person's agreement is a real
 //! prompt. An agent can acknowledge a prompt without starting another turn.
 
-use crate::{Entry, EntryId, EntryKind, Status, Transcript, TurnEnd};
+use crate::{Automatic, Entry, EntryId, EntryKind, Relayed, Status, Transcript, TurnEnd};
 use std::collections::HashMap;
 
 /// Sent through the normal prompt channel, never as a permission response.
@@ -44,7 +44,7 @@ impl Reactions {
                 EntryKind::User {
                     text, guest, files, ..
                 } => {
-                    prompt = guest.is_none().then_some(entry.id);
+                    prompt = guest.is_none().then_some((entry.id, text));
                     if guest.is_none()
                         && *files == 0
                         && text == AGREE
@@ -55,8 +55,10 @@ impl Reactions {
                 }
                 EntryKind::Turn(_) | EntryKind::Handoff(_) => prompt = None,
                 EntryKind::Agent { text } => {
-                    if let Some(id) = prompt
+                    if let Some((id, original)) = prompt
                         && let (Some(emoji), _) = split(text)
+                        && Relayed::of(original).is_none()
+                        && Automatic::of(original).is_none()
                     {
                         badges.insert(id, emoji);
                     }
@@ -185,6 +187,22 @@ mod tests {
         entries[6] = reply(7, "::react 🎉 example");
         assert_eq!(state.sync(&entries), [EntryId(6)]);
         assert_eq!(state.badge(EntryId(6)), None);
+    }
+
+    #[test]
+    fn relayed_prompts_do_not_receive_personal_reactions() {
+        for from in crate::Relayed::ALL {
+            let mut relayed = user(2);
+            if let EntryKind::User { text, .. } = &mut relayed.kind {
+                *text = format!("{}\n\nAdd a test.", from.header());
+            }
+            let mut state = Reactions::default();
+            assert!(
+                state
+                    .sync(&[user(1), relayed, reply(3, "::react 👀")])
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
