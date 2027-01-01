@@ -125,6 +125,7 @@ impl Render for SettingsWindow {
                     .map_or(0., |guide| 92. * guide.read(cx).shown()))),
             )
             .children(place_tabs)
+            .children(self.update_banner(cx))
             .child(
                 div().flex_1().min_h_0().row().child(navigation).child(
                     div()

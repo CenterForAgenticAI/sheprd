@@ -23,6 +23,7 @@ const SURVEY_IDLE: Duration = Duration::from_secs(60);
 /// Why a step did not finish.
 #[derive(Debug)]
 pub(crate) enum Failed {
+    Suite(crate::host_setup::suite::Error),
     Core(crate::core_terminals::install::Failed),
     Chats(crate::remote::links::Error),
     Script(sheprd_client::Error),
@@ -33,6 +34,7 @@ pub(crate) enum Failed {
 impl Localize for Failed {
     fn localize(&self) -> String {
         match self {
+            Self::Suite(error) => crate::notifications::safe_text(&error.to_string(), 300),
             Self::Core(error) => error.localize(),
             // Its messages are English only, as pairing shows them.
             Self::Chats(error) => error.to_string(),
@@ -45,10 +47,11 @@ impl Localize for Failed {
 /// Runs the survey script on `host`.
 pub(crate) fn survey(
     host: &Host,
-    repos: &[Repo],
+    repos: Option<&[Repo]>,
     cancelled: &AtomicBool,
 ) -> Result<survey::Survey, sheprd_client::Error> {
-    let report = host.capture_within(&survey::script(repos), SURVEY_IDLE, cancelled)?;
+    let script = repos.map_or_else(survey::base_script, survey::script);
+    let report = host.capture_within(&script, SURVEY_IDLE, cancelled)?;
     let report = &report[..report.len().min(survey::MAX_REPORT)];
     Ok(survey::parse(&String::from_utf8_lossy(report)))
 }
@@ -61,8 +64,12 @@ pub(crate) fn install(
     method: Method,
     repos: &[Repo],
     cancelled: &AtomicBool,
+    progress: &crate::host_setup::suite::Reporter,
 ) -> Result<(), Failed> {
     match (item, method) {
+        (Item::Suite, _) => {
+            crate::host_setup::suite::install(host, cancelled, progress).map_err(Failed::Suite)
+        }
         (Item::Core, _) => crate::core_terminals::install::install_until(target, cancelled)
             .map(drop)
             .map_err(Failed::Core),

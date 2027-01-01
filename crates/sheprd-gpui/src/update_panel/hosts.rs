@@ -24,13 +24,6 @@ impl Status {
         }
     }
 
-    fn busy(text: String) -> Self {
-        Self {
-            progress: Some(Progress::Busy),
-            ..Self::plain(text)
-        }
-    }
-
     fn warning(text: String) -> Self {
         Self {
             warning: true,
@@ -41,7 +34,7 @@ impl Status {
     fn download(received: u64, total: u64) -> Self {
         let state = State::Downloading { received, total };
         let Some((amount, percent)) = download_caption(&state) else {
-            return Self::busy(fl!("update-panel-verifying"));
+            return Self::plain(fl!("update-panel-verifying"));
         };
         let mut text = format!("{} · {amount}", fl!("update-panel-downloading"));
         if let Some(percent) = percent {
@@ -49,27 +42,27 @@ impl Status {
         }
         Self {
             text,
-            progress: taskbar_progress(&state),
+            progress: taskbar_progress(&state).filter(|p| matches!(p, Progress::Fraction(_))),
             warning: false,
         }
     }
 
     fn remote(host: &HostUpdate) -> Self {
         let remote = match host.activity() {
-            Activity::Reading => return Self::busy(fl!("update-panel-refreshing")),
-            Activity::Sending => return Self::busy(fl!("update-panel-sending")),
-            Activity::Waiting(None) => return Self::busy(fl!("update-panel-waiting")),
+            Activity::Reading => return Self::plain(fl!("update-panel-refreshing")),
+            Activity::Sending => return Self::plain(fl!("update-panel-sending")),
+            Activity::Waiting(None) => return Self::plain(fl!("update-panel-waiting")),
             Activity::Waiting(Some(error)) => {
-                let mut status =
-                    Self::warning(fl!("update-panel-reconnecting", reason = error.localize()));
-                status.progress = Some(Progress::Busy);
-                return status;
+                return Self::warning(fl!("update-panel-reconnecting", reason = error.localize()));
+            }
+            Activity::Failed(crate::remote_update::Error::Missing) => {
+                return Self::plain(fl!("host-setup-missing"));
             }
             Activity::Failed(error) => return Self::warning(error.localize()),
             Activity::Report(remote) => remote,
         };
         match remote.phase {
-            Phase::Working(step) => Self::busy(match step {
+            Phase::Working(step) => Self::plain(match step {
                 Step::Checking => fl!("update-panel-checking"),
                 Step::Downloading(Some(bytes)) => {
                     return Self::download(bytes.received, bytes.total);
@@ -341,17 +334,17 @@ impl SheprdWindow {
             );
             let (state, _) = self.local_update_state(cx);
             let local = if local_update_pending(cx) {
-                Status::busy(fl!("update-panel-wait-local"))
+                Status::plain(fl!("update-panel-wait-local"))
             } else {
                 match &state {
                     State::Downloading { received, total } => Status::download(*received, *total),
                     State::Error(_) => Status::warning(self.update_message_action(&state).0),
                     State::Checking | State::Cancelling => {
-                        Status::busy(self.update_message_action(&state).0)
+                        Status::plain(self.update_message_action(&state).0)
                     }
                     _ => Status {
                         text: self.update_message_action(&state).0,
-                        progress: taskbar_progress(&state),
+                        progress: None,
                         warning: false,
                     },
                 }
@@ -371,7 +364,15 @@ impl SheprdWindow {
             let hosts = self.update_hosts(cx);
             for (index, &host) in hosts.iter().enumerate() {
                 let status = Status::remote(host);
-                let action = if matches!(
+                let action = if host.missing_suite() {
+                    let machine = host.machine.clone();
+                    Some(
+                        self.host_button("update-host-setup", fl!("host-setup-repair"), true)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.review_missing_suites(Some(&machine), cx);
+                            })),
+                    )
+                } else if matches!(
                     host.pill(),
                     Some(crate::remote_update::Pill::Password { .. })
                 ) {
@@ -451,10 +452,7 @@ mod tests {
             Some(Progress::Fraction(0.25))
         );
         for (received, total) in [(100, 100), (10, 0), (u64::MAX, 10)] {
-            assert_eq!(
-                Status::download(received, total).progress,
-                Some(Progress::Busy)
-            );
+            assert_eq!(Status::download(received, total).progress, None);
         }
     }
 }

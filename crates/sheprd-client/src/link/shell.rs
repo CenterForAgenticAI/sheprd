@@ -12,7 +12,7 @@ use std::{path::PathBuf, sync::atomic::AtomicBool};
 /// Set `program` to the first remote-control executable on PATH, in the
 /// user install, or in a Mac app bundle. A capability-specific search
 /// checks every PATH entry because an older user install can shadow the
-/// system package. Probe help with closed stdin before sending any request.
+/// system package. Never let a probe read the caller's request.
 #[macro_export]
 macro_rules! find_remote_control {
     () => {
@@ -33,16 +33,30 @@ done
         r#""$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control" "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control" /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control "$HOME/Applications/Herdr.app/Contents/MacOS/herdr-remote-control" /Applications/Herdr.app/Contents/MacOS/herdr-remote-control"#
     };
     ($capability:literal) => {
+        $crate::find_remote_control!(@probe r#""$1" --help </dev/null 2>&1 || true"#, $capability)
+    };
+    (@signing) => {
+        // Both calls must select the same helper. Probe with an empty JSON
+        // object, never the offer (which can contain a private key).
+        $crate::find_remote_control!(@probe
+            r#"printf '%s' '{}' | "$1" call capabilities 2>/dev/null"#,
+            r#""commit-key.status""#, r#""commit-key.offer""#
+        )
+    };
+    (@probe $command:literal, $($capability:literal),+) => {
         concat!(
             // i18n: data
             r#"find_capable() {
   supports() {
     [ -f "$1" ] && [ -x "$1" ] || return 0
-    case "$("$1" --help </dev/null 2>&1 || true)" in
-      *'"#,
-            $capability,
-            r#"'*) printf '%s' "$1"; exit 0 ;;
-    esac
+    answer=$("#,
+            $command,
+            r#") || return 0
+"#,
+            $(r#"    case "$answer" in *'"#, $capability, r#"'*) ;; *) return 0 ;; esac
+"#,)+
+            r#"    printf '%s' "$1"
+    exit 0
   }
   set -f
   IFS=:
@@ -137,7 +151,19 @@ impl ShellLink {
                 &format!("program={}\n", shell_quote(&program.to_string_lossy())),
                 name,
             ),
-            None => call_script(crate::find_remote_control!(), name),
+            None => {
+                use crate::link::{
+                    Operation,
+                    ops::{CommitKeyOffer, CommitKeyStatus},
+                };
+                let find = match name {
+                    CommitKeyStatus::NAME | CommitKeyOffer::NAME => {
+                        crate::find_remote_control!(@signing)
+                    }
+                    _ => crate::find_remote_control!(),
+                };
+                call_script(find, name)
+            }
         }
     }
 }

@@ -55,15 +55,21 @@ pub(crate) struct HostSetupWindow {
 /// is open. An open window whose setup ended starts again.
 pub(super) fn open(
     hosts: Vec<HostRow>,
-    roots: Vec<String>,
+    roots: Option<Vec<String>>,
     origin: Option<MainWindow>,
     cx: &mut App,
 ) {
     crate::opening::settled(move |cx| open_settled(hosts, roots, origin, cx), cx);
 }
 
-fn open_settled(hosts: Vec<HostRow>, roots: Vec<String>, origin: Option<MainWindow>, cx: &mut App) {
-    if let Some(handle) = cx.default_global::<Handle>().0 {
+fn open_settled(
+    hosts: Vec<HostRow>,
+    roots: Option<Vec<String>>,
+    origin: Option<MainWindow>,
+    cx: &mut App,
+) {
+    let mirror = roots.is_some();
+    if mirror && let Some(handle) = cx.default_global::<Handle>().0 {
         let (again, roots_again, origin_again) = (hosts.clone(), roots.clone(), origin.clone());
         let shown = handle.update(cx, |this, window, cx| {
             if this.run.as_ref().is_none_or(|run| run.stage == Stage::Done) {
@@ -76,9 +82,14 @@ fn open_settled(hosts: Vec<HostRow>, roots: Vec<String>, origin: Option<MainWind
             return;
         }
     }
+    let title = if mirror {
+        fl!("host-setup-title")
+    } else {
+        fl!("host-setup-suite-title")
+    };
     let bounds = Bounds::centered(None, size(px(760.), px(640.)), cx);
     crate::opening::window(
-        crate::aux_window::options(bounds, size(px(480.), px(360.)), &fl!("host-setup-title")),
+        crate::aux_window::options(bounds, size(px(480.), px(360.)), &title),
         move |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| {
@@ -87,8 +98,9 @@ fn open_settled(hosts: Vec<HostRow>, roots: Vec<String>, origin: Option<MainWind
                 this
             })
         },
-        |opened, cx| match opened {
-            Ok(handle) => cx.set_global(Handle(Some(handle))),
+        move |opened, cx| match opened {
+            Ok(handle) if mirror => cx.set_global(Handle(Some(handle))),
+            Ok(_) => {}
             Err(error) => tracing::error!(%error, "Unable to open the host setup window"),
         },
         cx,
@@ -152,6 +164,7 @@ impl Render for HostSetupWindow {
             return root;
         };
         let title = match run.stage {
+            Stage::Checking | Stage::Review if run.suite_only => fl!("host-setup-suite-title"),
             Stage::Checking | Stage::Review => fl!("host-setup-title"),
             Stage::Installing => fl!("host-setup-installing-title"),
             Stage::SignIn => fl!("host-setup-sign-in-title"),
@@ -210,11 +223,11 @@ impl HostSetupWindow {
         for (index, host) in run.hosts.iter().enumerate() {
             list = list.child(self.render_host(index, host, run, editable, cx));
         }
-        list.child(
-            div()
-                .text_color(rgb(theme.muted))
-                .child(fl!("host-setup-note")),
-        )
+        list.child(div().text_color(rgb(theme.muted)).child(if run.suite_only {
+            fl!("host-setup-suite-note")
+        } else {
+            fl!("host-setup-note")
+        }))
     }
 
     fn render_host(
@@ -274,6 +287,7 @@ impl HostSetupWindow {
         let id = format!("host-setup-row-{host}-{at}");
         let detail = match (&row.progress, row.cell) {
             (Progress::Failed(error), _) => error.localize(),
+            (Progress::Suite(status), _) => status.label(),
             (Progress::Running, _) => fl!("host-setup-progress-running"),
             (Progress::Waiting, _) => fl!("host-setup-progress-waiting"),
             (Progress::Done, _) => fl!("host-setup-progress-done"),
@@ -413,6 +427,9 @@ fn summary(run: &Run) -> String {
     if run.stage == Stage::Checking {
         return fl!("host-setup-reading-hosts", read = read, total = total);
     }
+    if run.suite_only {
+        return fl!("host-setup-suite-summary");
+    }
     // Agent names are product names, listed as they are.
     let agents = (wanted.agents.iter())
         .map(|agent| agent.label())
@@ -537,6 +554,7 @@ pub(super) fn tally(run: &Run) -> (usize, usize) {
 
 fn item_text(item: Item, wanted: Option<&Wanted>) -> String {
     match item {
+        Item::Suite => fl!("host-setup-item-suite"),
         Item::Core => fl!("host-setup-item-core"),
         Item::Chats => fl!("host-setup-item-chats"),
         Item::Agent(agent) => agent.label().to_owned(),

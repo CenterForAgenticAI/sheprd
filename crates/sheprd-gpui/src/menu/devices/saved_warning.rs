@@ -7,28 +7,26 @@ use gpui::{prelude::*, *};
 
 impl SheprdWindow {
     pub(super) fn device_save_succeeded(&mut self, outcome: SaveOutcome, cx: &mut Context<Self>) {
-        // Record the person's explicit "Add to your fleet" choice for this
-        // saved SSH target before overwriting `step`.
-        let approved_target = self.menu.add.device_setup.as_ref().and_then(|form| {
-            (form.add_to_fleet && form.host_keys == sheprd_client::HostKeys::Verify)
-                .then(|| match &form.step {
-                    Step::Saving(request, _) | Step::Installing { request, .. } => {
-                        Some(request.target().to_owned())
-                    }
-                    #[cfg(unix)]
-                    Step::Running(request, _) => Some(request.target().to_owned()),
-                    _ => None,
-                })
-                .flatten()
-        });
-        // Saving is already complete. Keep recovery advice in the scrollable
-        // dialog until dismissed, rather than timing out a truncated flash.
-        if let Some(form) = &mut self.menu.add.device_setup {
-            form.step = outcome.warning().map_or(Step::Saved, Step::SavedWarning);
-            form.clear_failure();
+        let Some(form) = &mut self.menu.add.device_setup else {
+            return;
+        };
+        let request = match &form.step {
+            Step::Saving(request, _) | Step::Installing { request, .. } => Some(request),
+            #[cfg(unix)]
+            Step::Running(request, _) => Some(request),
+            _ => None,
+        };
+        let suite = request.and_then(|request| request.suite_target());
+        if form.add_to_fleet
+            && form.host_keys == sheprd_client::HostKeys::Verify
+            && let Some(request) = request
+        {
+            crate::fleet::Fleet::approve_merge(cx, request.target().to_owned());
         }
-        if let Some(target) = approved_target {
-            crate::fleet::Fleet::approve_merge(cx, target);
+        form.clear_failure();
+        form.step = outcome.warning().map_or(Step::Saved, Step::SavedWarning);
+        if let Some(target) = suite {
+            self.start_device_suite(target, outcome, cx);
         }
         cx.notify();
     }
@@ -89,7 +87,15 @@ impl SheprdWindow {
                             .w_full()
                             .whitespace_normal()
                             .text_color(rgb(self.theme.ink(self.theme.palette[3])))
-                            .child(crate::i18n::message(warning, &[])),
+                            .child(crate::i18n::message(warning, &[]))
+                            .children(
+                                self.menu
+                                    .add
+                                    .device_setup
+                                    .as_ref()
+                                    .and_then(|form| form.error())
+                                    .map(|error| div().child(error.to_owned())),
+                            ),
                     ),
             )
             .child(

@@ -50,6 +50,9 @@ pub(super) const INSTALL_REMEMBER: &[&str] = &[
     "--json",
 ];
 
+// i18n: data
+pub(crate) const APP_CANDIDATES: &str = r#"sheprd herdr-gpui /Applications/Sheprd.app/Contents/MacOS/sheprd "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd" /Applications/Herdr.app/Contents/MacOS/Herdr"#;
+
 /// The script that runs the machine's Sheprd with `args`: the command line
 /// on its `PATH` (Homebrew's, `~/.local/bin`, packages), else the app's
 /// executable in a macOS bundle. Older installs still name it `herdr-gpui`
@@ -58,7 +61,7 @@ pub(crate) fn script(args: &[&str]) -> String {
     let args = args.join(" ");
     format!(
         // i18n: data
-        r#"for sheprd in sheprd herdr-gpui /Applications/Sheprd.app/Contents/MacOS/sheprd "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd" /Applications/Herdr.app/Contents/MacOS/Herdr; do
+        r#"for sheprd in {APP_CANDIDATES}; do
   if command -v "$sheprd" >/dev/null 2>&1; then
     exec "$sheprd" {args}
   fi

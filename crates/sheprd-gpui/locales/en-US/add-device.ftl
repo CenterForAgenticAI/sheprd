@@ -85,3 +85,8 @@ add-device-skip-host-key-warning = Herdr will accept any key this host offers, n
 add-device-add-to-fleet = Add to your fleet
 add-device-add-to-fleet-description = Invites a computer running Sheprd as a member, or installs sheprd-relay-agent on a plain SSH host so your fleet can reach it.
 add-device-add-to-fleet-unchecked = Unchecked SSH hosts cannot be added to your fleet.
+
+add-device-suite = Install Sheprd and its tools if missing, including sheprd-acp for chats
+add-device-suite-unverified = Verify the SSH host key to install Sheprd and its tools.
+add-device-stop-suite = Stop installation
+add-device-suite-failed = Device saved. Sheprd setup could not finish. Try again from Host updates.

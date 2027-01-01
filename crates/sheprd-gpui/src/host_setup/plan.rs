@@ -72,6 +72,7 @@ pub(crate) fn without_credentials(url: &str) -> String {
 /// One thing a host can be given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
+    Suite,
     /// herdr-core, the terminal server.
     Core,
     /// `sheprd-acp`, which chats on the host run.
@@ -117,26 +118,32 @@ pub(crate) enum Cell {
 /// Every item `wanted` names, and where it stands on the host `survey`
 /// describes, in the window's order: herdr-core, chats, agents, repos.
 pub(crate) fn plan(wanted: &Wanted, survey: &Survey) -> Vec<(Item, Cell)> {
-    let mut cells = vec![
-        (
-            Item::Core,
-            if survey.core {
-                Cell::Have
-            } else if survey.tools.curl {
-                Cell::Install(Method::Pinned)
-            } else {
-                Cell::Blocked(Need::Curl)
-            },
-        ),
-        (
-            Item::Chats,
-            if survey.chats {
-                Cell::Have
-            } else {
-                Cell::Install(Method::Bundled)
-            },
-        ),
-    ];
+    let mut cells =
+        if survey.missing_suite && crate::host_build::Platform::parse(&survey.system).is_ok() {
+            // A full package already includes both core and the chat daemon.
+            vec![(Item::Suite, Cell::Install(Method::Bundled))]
+        } else {
+            vec![
+                (
+                    Item::Core,
+                    if survey.core {
+                        Cell::Have
+                    } else if survey.tools.curl {
+                        Cell::Install(Method::Pinned)
+                    } else {
+                        Cell::Blocked(Need::Curl)
+                    },
+                ),
+                (
+                    Item::Chats,
+                    if survey.chats {
+                        Cell::Have
+                    } else {
+                        Cell::Install(Method::Bundled)
+                    },
+                ),
+            ]
+        };
     for agent in &wanted.agents {
         let cell = if survey.agents.contains(agent) {
             Cell::Have

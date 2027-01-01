@@ -73,6 +73,8 @@ type Original = Store<Arc<dyn Keeper + Send + Sync>>;
 
 #[derive(Clone, Debug, Default)]
 struct Link {
+    /// The route that answered the last signing probe, for helper installs.
+    answered_by: Option<ConnectTarget>,
     state: Option<State>,
     last: Option<Instant>,
     running: bool,
@@ -102,7 +104,17 @@ pub(crate) enum NotFirst {
     Unread,
 }
 
+/// The exact fleet destination reviewed in Settings.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Helper {
+    id: String,
+    pub(crate) name: String,
+    target: ConnectTarget,
+}
+
 pub(crate) struct CommitKeys {
+    helper_progress: Option<(usize, usize)>,
+    helper_failure: Option<String>,
     original: Option<Arc<Original>>,
     /// The folder of this computer's copy, which another computer's Sheprd
     /// may have sent.
@@ -169,6 +181,8 @@ impl CommitKeys {
             .as_ref()
             .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
+            helper_progress: None,
+            helper_failure: None,
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
             agents,
             carrier,
@@ -327,6 +341,9 @@ impl CommitKeys {
             let now = this.hosts.as_ref();
             this.links.retain(|id, link| {
                 let same = now.and_then(|now| now.get(id)) == before.get(id);
+                if !same {
+                    link.answered_by = None;
+                }
                 link.due |= link.running && !same;
                 link.running || id == HERE || (same && before.contains_key(id))
             });
@@ -457,6 +474,81 @@ impl CommitKeys {
                 entry.allowed = true;
             }
         }
+    }
+
+    pub(crate) fn outdated_helpers(cx: &App) -> Vec<Helper> {
+        let Some(this) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        this.hosts
+            .iter()
+            .flatten()
+            .filter_map(|(id, (name, target))| {
+                let link = this.links.get(id)?;
+                if target.is_none() || link.state != Some(State::Old) || link.running || link.due {
+                    return None;
+                }
+                Some(Helper {
+                    id: id.clone(),
+                    name: name.clone(),
+                    target: link.answered_by.clone().or_else(|| target.clone())?,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn helper_progress(cx: &App) -> Option<(usize, usize)> {
+        cx.try_global::<Self>()?.helper_progress
+    }
+
+    pub(crate) fn helper_failure(cx: &App) -> Option<&str> {
+        cx.try_global::<Self>()?.helper_failure.as_deref()
+    }
+
+    /// Run once across all windows, even if Settings closes. Recheck the
+    /// destination before each copy in case the fleet changed meanwhile.
+    pub(crate) fn update_helpers(cx: &mut App, helpers: Vec<Helper>) {
+        if helpers.is_empty()
+            || Self::helper_progress(cx).is_some()
+            || helpers != Self::outdated_helpers(cx)
+        {
+            return;
+        }
+        let total = helpers.len();
+        cx.update_global::<Self, _>(|this, _| {
+            this.helper_progress = Some((0, total));
+            this.helper_failure = None;
+        });
+        cx.spawn(async move |cx| {
+            let mut failed = None;
+            for (index, helper) in helpers.into_iter().enumerate() {
+                if !cx.update(|cx| Self::outdated_helpers(cx).contains(&helper)) {
+                    continue;
+                }
+                let result = cx
+                    .background_executor()
+                    .spawn(
+                        async move { crate::remote::links::install::update_helper(&helper.target) },
+                    )
+                    .await;
+                if let Err(error) = result {
+                    failed = Some(format!("{}: {error}", helper.name));
+                }
+                cx.update(|cx| {
+                    cx.update_global::<Self, _>(|this, _| {
+                        this.helper_progress = Some((index + 1, total));
+                    })
+                });
+            }
+            cx.update(|cx| {
+                cx.update_global::<Self, _>(|this, _| {
+                    this.helper_progress = None;
+                    this.helper_failure = failed;
+                });
+                Self::check(cx);
+            });
+        })
+        .detach();
     }
 
     /// Asks every computer again now.
@@ -590,14 +682,34 @@ impl CommitKeys {
             link.last = Some(now);
             this.carrier.clone()
         });
-        let target = Arc::new(target);
         let task = {
-            let (carrier, target) = (carrier.clone(), target.clone());
-            cx.background_executor()
-                .spawn(async move { carrier.standing(target.as_ref().as_ref()) })
+            let carrier = carrier.clone();
+            let first = target.clone();
+            cx.background_executor().spawn(async move {
+                let result = carrier.standing(first.as_ref());
+                if matches!(result, Err(link::Error::Transport(_)))
+                    && let Some(relay) = first.as_ref().and_then(relay_fallback)
+                {
+                    let result = carrier.standing(Some(&relay));
+                    return (Some(relay), result);
+                }
+                (first, result)
+            })
         };
         cx.spawn(async move |cx| {
-            let standing = match task.await {
+            // Only the status read can fall back. An offer is sent once,
+            // through the same authenticated route that answered it.
+            let (route, result) = task.await;
+            cx.update(|cx| {
+                cx.update_global::<Self, _>(|this, _| {
+                    if let Some(link) = this.links.get_mut(&id)
+                        && !link.due
+                    {
+                        link.answered_by = route.clone();
+                    }
+                })
+            });
+            let standing = match result {
                 Ok(standing) => standing,
                 Err(error) => {
                     cx.update(|cx| Self::settle(cx, &id, failed(&id, &error)));
@@ -610,7 +722,7 @@ impl CommitKeys {
             let gone = |cx: &mut App| {
                 let this = cx.global::<Self>();
                 let changed = this.busy.is_some() || this.links.get(&id).is_none_or(|l| l.due);
-                let still = !changed && this.reachable().get(&id) == Some(&*target);
+                let still = !changed && this.reachable().get(&id) == Some(&target);
                 if !still {
                     Self::settle(cx, &id, State::Unreachable);
                 }
@@ -659,7 +771,7 @@ impl CommitKeys {
             }
             let task = cx
                 .background_executor()
-                .spawn(async move { carrier.offer(target.as_ref().as_ref(), &offer) });
+                .spawn(async move { carrier.offer(route.as_ref(), &offer) });
             let answer = task.await;
             cx.update(|cx| {
                 let state = match answer {
@@ -764,6 +876,16 @@ impl Link {
             .is_none_or(|last| now.duration_since(last) >= wait);
         !self.running && (self.due || since)
     }
+}
+
+fn relay_fallback(first: &ConnectTarget) -> Option<ConnectTarget> {
+    let ConnectTarget::Ssh { target, session } = first else {
+        return None;
+    };
+    Some(ConnectTarget::Ssh {
+        target: sheprd_client::relay_host::relay_target_for_direct(target)?,
+        session: session.clone(),
+    })
 }
 
 fn failed(id: &str, error: &link::Error) -> State {

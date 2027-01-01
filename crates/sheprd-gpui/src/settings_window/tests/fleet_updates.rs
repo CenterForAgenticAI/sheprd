@@ -60,11 +60,39 @@ fn seed_fleet_host<'a>(
                 }),
             );
             Fleet::set_standing(cx, "ssh:studio", Standing::Member);
+            cx.notify();
         });
     });
     view_cx.run_until_parked();
     draw(view_cx);
     (source, view_cx)
+}
+
+#[gpui::test]
+fn settings_update_banner_opens_review_from_another_page(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let (source, cx) = seed_fleet_host(cx, Phase::Offered, Some("20261109.2"));
+    let settings = cx
+        .update(|_, cx| {
+            cx.windows()
+                .into_iter()
+                .find_map(|w| w.downcast::<SettingsWindow>())
+        })
+        .unwrap();
+    settings
+        .update(cx, |view, window, cx| {
+            view.select_section(Section::General, window, cx);
+        })
+        .unwrap();
+    draw(cx);
+    assert!(cx.debug_bounds("settings-host-updates").is_some());
+    assert!(cx.debug_bounds("fleet-update-card").is_none());
+    click(cx, "settings-update-all");
+    cx.run_until_parked();
+    source.update(cx, |win, _| {
+        assert!(win.update_window.showing_hosts());
+        assert!(win.remote_updates.dialog.is_none());
+    });
 }
 
 #[gpui::test]
@@ -135,6 +163,7 @@ fn settings_fleet_redraws_when_source_remote_update_state_changes(cx: &mut TestA
     draw(cx);
     assert!(cx.debug_bounds("fleet-update-card").is_some());
     assert!(cx.debug_bounds("fleet-update-row").is_none());
+    assert!(cx.debug_bounds("settings-update-all").is_some());
 }
 
 #[gpui::test]
@@ -278,4 +307,37 @@ fn fleet_host_statuses_match_local_and_remote_fleet_hosts(cx: &mut TestAppContex
             "plain agent host runs no Sheprd"
         );
     });
+}
+
+#[gpui::test]
+fn missing_suite_banner_only_suggests_confirmed_absence(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let (source, cx) = seed_fleet_host(cx, Phase::Current, None);
+    for (error, visible) in [
+        (crate::remote_update::Error::Missing, true),
+        (crate::remote_update::Error::NotRunning, false),
+    ] {
+        source.update(cx, |win, cx| {
+            let target = ConnectTarget::Ssh {
+                target: "me@studio".into(),
+                session: "default".into(),
+            };
+            win.remote_updates.install_for_test(
+                Wanted {
+                    machine: Machine::of(&target).unwrap(),
+                    label: "Studio".into(),
+                    endpoint: Some("ssh:studio".into()),
+                    host: Host::new(&target).unwrap(),
+                },
+                Err(error),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("settings-install-sheprd").is_some(),
+            visible
+        );
+    }
 }

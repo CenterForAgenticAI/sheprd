@@ -28,8 +28,27 @@ impl SheprdWindow {
         let roots = self.host_setup_roots();
         let origin = MainWindow::of(window, cx);
         // Menu actions run inside this window's update; a window opens after.
-        cx.defer(move |cx| view::open(hosts, roots, origin, cx));
+        cx.defer(move |cx| view::open(hosts, Some(roots), origin, cx));
         labels
+    }
+
+    /// Scope repair to the exact missing machines. Never include this
+    /// computer's repositories or third-party agents in the repair.
+    pub(crate) fn review_missing_suites(&self, only: Option<&Machine>, cx: &mut Context<Self>) {
+        let missing = self.update_hosts(cx);
+        let hosts: Vec<_> = self
+            .host_setup_hosts()
+            .into_iter()
+            .filter(|row| {
+                only.is_none_or(|machine| machine == &row.machine)
+                    && missing
+                        .iter()
+                        .any(|host| host.machine == row.machine && host.missing_suite())
+            })
+            .collect();
+        if !hosts.is_empty() {
+            cx.defer(move |cx| view::open(hosts, None, None, cx));
+        }
     }
 
     /// Every enabled device on another machine that runs host scripts, each

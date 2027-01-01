@@ -15,11 +15,12 @@
 // i18n: migrated
 
 mod flow;
-mod install;
+pub(crate) mod install;
 mod local;
 mod open;
 mod plan;
 mod recipe;
+pub(crate) mod suite;
 mod survey;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,7 @@ pub(crate) enum Progress {
     Idle,
     Waiting,
     Running,
+    Suite(suite::Status),
     Done,
     Failed(Arc<install::Failed>),
 }
@@ -130,6 +132,7 @@ pub(crate) struct SignIn {
 /// One setup, from opening the dialog to its last sign-in.
 pub(crate) struct Run {
     id: u64,
+    suite_only: bool,
     pub(crate) stage: Stage,
     /// From this computer, once read.
     pub(crate) wanted: Option<Wanted>,

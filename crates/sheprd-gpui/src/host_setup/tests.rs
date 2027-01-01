@@ -196,6 +196,7 @@ fn host(label: &str, survey: Survey, rows: Vec<Row>) -> HostRow {
 
 fn run(hosts: Vec<HostRow>) -> Run {
     Run {
+        suite_only: false,
         id: 1,
         stage: Stage::Installing,
         wanted: Some(Wanted {
@@ -522,7 +523,26 @@ fn setup_offers_a_daemon_build_when_only_legacy_chat_helpers_are_installed() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        let report = survey::parse(&String::from_utf8_lossy(&output.stdout));
+        let mut report = survey::parse(&String::from_utf8_lossy(&output.stdout));
+        // Isolate the individual chat repair on a host with an app.
+        report.missing_suite = false;
         assert!(plan::plan(&Wanted::default(), &report).contains(&(Item::Chats, expected)));
+    }
+}
+
+#[test]
+fn missing_desktop_offers_one_suite_without_duplicate_helper_installs() {
+    for system in ["Darwin arm64", "Linux x86_64", "Linux aarch64"] {
+        let survey = survey::parse(&format!("system\t{system}\nmissing-suite\ncore\n"));
+        let wanted = Wanted::default();
+        assert_eq!(
+            plan::plan(&wanted, &survey),
+            [(Item::Suite, Cell::Install(Method::Bundled))]
+        );
+        let present = survey::parse(&format!("system\t{system}\ncore\nchats\n"));
+        assert_eq!(
+            plan::plan(&wanted, &present),
+            [(Item::Core, Cell::Have), (Item::Chats, Cell::Have)]
+        );
     }
 }

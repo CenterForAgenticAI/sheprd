@@ -102,22 +102,99 @@ pub(crate) fn choose(
     (!release).then_some(Choice::Source)
 }
 
-/// Puts a build on `host` unless it is there already; the quoted path to
-/// run it by. Blocks.
-pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Error> {
+fn host_build_choice(host: &Host, cancelled: &AtomicBool) -> Result<(Platform, Choice), Error> {
     let uname = host.capture("uname -sm\n", cancelled).map_err(Error::Run)?;
     let platform = Platform::parse(&String::from_utf8_lossy(&uname))?;
     let bundled = crate::bundled::locate(crate::remote::service::PROGRAM);
     let universal = bundled.as_deref().is_some_and(is_universal);
-    match choose(&platform, crate::RELEASE_BUILD, bundled, universal) {
-        Some(Choice::Bundled(path)) => {
-            let program = copy(host, &path, crate::APP_VERSION, cancelled)?;
+    let choice = choose(&platform, crate::RELEASE_BUILD, bundled, universal).ok_or_else(|| {
+        Error::NoBuild {
+            platform: platform.to_string(),
+        }
+    })?;
+    Ok((platform, choice))
+}
+
+/// Refresh just the signing helper. No pairing, source builds or daemon restarts.
+pub(crate) fn update_helper(target: &sheprd_client::ConnectTarget) -> Result<(), Error> {
+    let host = crate::remote::links::host(Some(target))?;
+    let cancelled = &AtomicBool::new(false);
+    let (platform, choice) = host_build_choice(&host, cancelled)?;
+    let path = match choice {
+        Choice::Bundled(path) => path,
+        Choice::Download(target) => download(&target, Build::Daemon, cancelled)?,
+        Choice::Source => {
+            return Err(Error::NoBuild {
+                platform: platform.to_string(),
+            });
+        }
+    };
+    install_helper(&host, &path, crate::APP_VERSION, cancelled)
+}
+
+fn install_helper(
+    host: &Host,
+    path: &Path,
+    version: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), Error> {
+    host.capture(CHECK_LINKS, cancelled).map_err(Error::Run)?;
+    let program = copy(host, path, version, cancelled, host_build::stage_script)?;
+    // Recheck both links after the transfer, including for cached builds.
+    let relink = format!(
+        // i18n: data
+        r#"{CHECK_LINKS}
+for name in sheprd-remote-control herdr-remote-control; do
+    link="$HOME/.local/bin/$name"
+    if [ "$(readlink "$link" || true)" != {program} ]; then
+        ln -sfn {program} "$link"
+    fi
+done
+"#
+    );
+    host.capture(&relink, cancelled).map_err(Error::Run)?;
+    Ok(())
+}
+
+/// Only replace links made by the host installer.
+// i18n: data
+const CHECK_LINKS: &str = r#"
+mkdir -p "$HOME/.local/bin"
+for link in "$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control"; do
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        case "$(readlink "$link" || true)" in
+            "$HOME/.local/share/herdr-remote-control/bin/"*/herdr-remote-control) ;;
+            *) echo "Not replacing a custom helper at $link" >&2; exit 1 ;;
+        esac
+    fi
+done
+"#;
+
+/// Puts a build on `host` unless it is there already; the quoted path to
+/// run it by. Blocks.
+pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Error> {
+    let (platform, choice) = host_build_choice(host, cancelled)?;
+    match choice {
+        Choice::Bundled(path) => {
+            let program = copy(
+                host,
+                &path,
+                crate::APP_VERSION,
+                cancelled,
+                host_build::copy_script,
+            )?;
             add_chats(host, &platform, crate::APP_VERSION, cancelled);
             Ok(program)
         }
-        Some(Choice::Download(target)) => {
+        Choice::Download(target) => {
             let path = download(&target, Build::Daemon, cancelled)?;
-            let program = copy(host, &path, crate::APP_VERSION, cancelled)?;
+            let program = copy(
+                host,
+                &path,
+                crate::APP_VERSION,
+                cancelled,
+                host_build::copy_script,
+            )?;
             // Pairing goes on without it: chats then need one the user installed.
             let chats = download(&target, Build::Chats, cancelled)
                 .and_then(|chats| copy_chats(host, &chats, crate::APP_VERSION, cancelled));
@@ -126,10 +203,7 @@ pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Erro
             }
             Ok(program)
         }
-        Some(Choice::Source) => build_from_source(host, cancelled),
-        None => Err(Error::NoBuild {
-            platform: platform.to_string(),
-        }),
+        Choice::Source => build_from_source(host, cancelled),
     }
 }
 
@@ -271,7 +345,13 @@ fn is_universal(path: &Path) -> bool {
 
 /// Copies `path` to the host as `version` unless the host holds the same
 /// bytes there.
-fn copy(host: &Host, path: &Path, version: &str, cancelled: &AtomicBool) -> Result<String, Error> {
+fn copy(
+    host: &Host,
+    path: &Path,
+    version: &str,
+    cancelled: &AtomicBool,
+    script: fn(&str, &str, &str) -> String,
+) -> Result<String, Error> {
     let (_, sha256) = host_build::digest(PROGRAM, path)?;
     let installed = host
         .capture(&probe_script(version), cancelled)
@@ -283,7 +363,7 @@ fn copy(host: &Host, path: &Path, version: &str, cancelled: &AtomicBool) -> Resu
             source,
         })?;
         host.stream(
-            &host_build::copy_script(PROGRAM, version, &sha256),
+            &script(PROGRAM, version, &sha256),
             file,
             Vec::new(),
             ScriptLimits {

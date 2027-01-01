@@ -21,11 +21,19 @@ impl SheprdWindow {
         font: &FontConfig,
         cx: &mut Context<Self>,
     ) -> Option<(f32, Stateful<Div>)> {
-        let (machine, pill) = self.remote_update_pill(endpoint)?;
+        let machine = crate::automations::Machine::of(&endpoint.connection.target)?;
+        let update = self.remote_updates.host(&machine)?;
+        let pill = update.pill();
         let theme = &self.theme;
         let host = endpoint.label.as_str();
         let (text, tooltip, color) = match &pill {
-            Pill::Offered { latest, .. } => (
+            None if update.missing_suite() => (
+                fl!("host-setup-repair"),
+                fl!("host-setup-suggest", host = host),
+                theme.primary(),
+            ),
+            None => return None,
+            Some(Pill::Offered { latest, .. }) => (
                 fl!("remote-update-pill"),
                 match latest {
                     Some(latest) => fl!(
@@ -37,12 +45,12 @@ impl SheprdWindow {
                 },
                 theme.primary(),
             ),
-            Pill::Updating => (
+            Some(Pill::Updating) => (
                 fl!("remote-update-pill-updating"),
                 fl!("remote-update-pill-tooltip-updating", host = host),
                 theme.muted,
             ),
-            Pill::Password { rejected } => (
+            Some(Pill::Password { rejected }) => (
                 fl!("remote-update-pill-password"),
                 if *rejected {
                     fl!("remote-update-pill-tooltip-rejected", host = host)
@@ -51,7 +59,7 @@ impl SheprdWindow {
                 },
                 theme.ink(FAILED),
             ),
-            Pill::Failed(_) => (
+            Some(Pill::Failed(_)) => (
                 fl!("remote-update-pill-failed"),
                 fl!("remote-update-pill-tooltip-failed", host = host),
                 theme.ink(FAILED),
@@ -86,7 +94,9 @@ impl SheprdWindow {
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                if matches!(pill, Pill::Updating) {
+                if pill.is_none() {
+                    this.review_missing_suites(Some(&machine), cx);
+                } else if matches!(pill, Some(Pill::Updating)) {
                     this.show_host_updates(cx);
                 } else {
                     this.ask_remote_update(&machine, window, cx);

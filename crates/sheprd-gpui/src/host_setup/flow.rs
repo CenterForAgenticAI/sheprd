@@ -15,7 +15,7 @@ impl HostSetupWindow {
     pub(super) fn start(
         &mut self,
         hosts: Vec<HostRow>,
-        roots: Vec<String>,
+        roots: Option<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         self.next_id += 1;
@@ -23,6 +23,7 @@ impl HostSetupWindow {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut run = Run {
             id,
+            suite_only: roots.is_none(),
             stage: Stage::Checking,
             wanted: None,
             local_failed: None,
@@ -31,6 +32,13 @@ impl HostSetupWindow {
             current: 0,
             cancelled: cancelled.clone(),
             tasks: Vec::new(),
+        };
+        let Some(roots) = roots else {
+            run.wanted = Some(plan::Wanted::default());
+            self.run = Some(run);
+            self.pump(cx);
+            cx.notify();
+            return;
         };
         let home = std::env::home_dir().unwrap_or_default();
         let work = cx
@@ -121,10 +129,10 @@ impl HostSetupWindow {
         let host = &mut run.hosts[index];
         host.read = Read::Reading;
         let script_host = host.host.clone();
-        let repos = wanted.repos.clone();
+        let repos = (!run.suite_only).then(|| wanted.repos.clone());
         let work = cx
             .background_executor()
-            .spawn(async move { install::survey(&script_host, &repos, &cancelled) });
+            .spawn(async move { install::survey(&script_host, repos.as_deref(), &cancelled) });
         run.tasks.push(cx.spawn(async move |this, cx| {
             let read = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -220,16 +228,30 @@ impl HostSetupWindow {
                 }
                 let (target, script_host) = (target.clone(), script_host.clone());
                 let (repos, cancelled) = (repos.clone(), cancelled.clone());
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        install::install(&target, &script_host, item, method, &repos, &cancelled)
-                    })
-                    .await;
+                let (tx, rx) = async_channel::bounded(1);
+                let work = cx.background_executor().spawn(async move {
+                    install::install(&target, &script_host, item, method, &repos, &cancelled, &tx)
+                });
+                while let Ok(status) = rx.recv().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.set_progress(id, index, at, Progress::Suite(status));
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let result = work.await;
                 if let Err(error) = &result {
                     tracing::warn!(?item, ?error, "Host setup could not install an item");
                 }
-                core_installed |= item == plan::Item::Core && result.is_ok();
+                core_installed |=
+                    matches!(item, plan::Item::Core | plan::Item::Suite) && result.is_ok();
+                if item == plan::Item::Suite && result.is_ok() {
+                    cx.update(crate::host_setup::suite::refresh);
+                }
                 let progress = match result {
                     Ok(()) => Progress::Done,
                     Err(error) => Progress::Failed(Arc::new(error)),
