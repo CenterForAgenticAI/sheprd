@@ -1,6 +1,23 @@
 import SheprdRemoteCore
 import SwiftUI
 
+struct WorktreeSortMenu: View {
+    @Binding var sort: WorktreeSort
+
+    var body: some View {
+        Menu {
+            Picker("Sort Worktrees", selection: $sort.animation()) {
+                Label("Default Order", systemImage: "list.bullet").tag(WorktreeSort.standard)
+                Label("Last Updated", systemImage: "clock").tag(WorktreeSort.updated)
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .accessibilityLabel("Sort worktrees")
+        .accessibilityValue(sort == .updated ? "Last Updated" : "Default Order")
+    }
+}
+
 /// Every worktree of a workspace's repository, opened from the project row
 /// at the top of `WorkspaceScreen`: the repository, then each computer
 /// holding a checkout of it, its own computer first, with the rows the
@@ -8,6 +25,7 @@ import SwiftUI
 /// others open their own workspace screen.
 struct WorktreesScreen: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(WorktreeSort.key) private var sort = WorktreeSort.standard
     let key: WorkspaceKey
 
     var body: some View {
@@ -31,7 +49,7 @@ struct WorktreesScreen: View {
             }
             ForEach(checkouts) { computer in
                 Section {
-                    ForEach(computer.workspaces) { other in
+                    ForEach(sort.ordered(computer.workspaces)) { other in
                         row(other, on: computer.device, repositoryLabel: name)
                     }
                 } header: {
@@ -42,6 +60,7 @@ struct WorktreesScreen: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { WorktreeSortMenu(sort: $sort) }
             if let own = workspace.ownCheckout(among: checkouts.first?.workspaces ?? []) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Worktree", systemImage: "plus") {
