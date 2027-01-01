@@ -123,6 +123,17 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
     if other {
         return false;
     }
+    // Nor does one for this computer alone, or for connections already open,
+    // even when it names the port.
+    // `rule` has lost its braces, and `{ lo, eth0 }` is more than `lo`.
+    let written: Vec<_> = text.split_whitespace().collect();
+    let loopback = written
+        .windows(2)
+        .any(|pair| matches!(pair, ["iif" | "iifname", name] if name.trim_matches('"') == "lo"));
+    let answers = has("ct") && has("established") && !has("new");
+    if loopback || answers {
+        return false;
+    }
     if let Some(ports) = after("dport") {
         // A map names its ports, unless it is kept elsewhere.
         let ports = if ports == "vmap" {
@@ -133,9 +144,7 @@ fn nftables_admits(text: &str, rule: &[&str], port: u16) -> bool {
         // So is a comparison, as in `dport > 1024`.
         return ports.starts_with(['@', '$', '<', '>']) || names(text, port);
     }
-    let loopback = [after("iif"), after("iifname")].contains(&Some("lo"));
-    let answers = has("ct") && has("established") && !has("new");
-    !(loopback || answers)
+    true
 }
 
 /// Whether an `iptables-save` file drops input by default and nothing in it
@@ -174,12 +183,14 @@ fn iptables_admits(line: &str, port: u16) -> bool {
     if other {
         return false;
     }
-    if after(&["--dport", "--dports"]).is_some() {
-        return names(line, port);
-    }
+    // Nor does one for this computer alone, or for connections already open,
+    // even when it names the port.
     let answers = after(&["--ctstate", "--state"])
         .is_some_and(|states| !states.split(',').any(|state| state == "NEW"));
-    !(answers || after(&["-i"]) == Some("lo"))
+    if answers || after(&["-i"]) == Some("lo") {
+        return false;
+    }
+    after(&["--dport", "--dports"]).is_none() || names(line, port)
 }
 
 /// An nftables line without the remarks its rules carry, `comment "…"`, whose
