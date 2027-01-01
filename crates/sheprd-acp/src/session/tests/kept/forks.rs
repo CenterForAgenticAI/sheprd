@@ -62,13 +62,7 @@ fn the_first_fork_quote_cannot_be_lost_to_an_agent_switch() {
 fn load_replay_preserves_repeated_prompts_and_rejects_unmatched_chunks() {
     let dir = tempfile::tempdir().unwrap();
     let id = ThreadId::random();
-    let mut first = kept(dir.path(), id, None);
-    for (index, answer) in [(1, "first answer"), (2, "later answer")] {
-        let turn = prompt(&mut first, index, "again");
-        first.agent_says(answer);
-        first.respond(turn, json!({"stopReason":"end_turn"}));
-    }
-    drop(first);
+    repeated_prompt_history(dir.path(), id);
     let mut h = harness_with(Config {
         cwd: work(),
         load: Some("s1".into()),
@@ -111,4 +105,84 @@ fn load_replay_preserves_repeated_prompts_and_rejects_unmatched_chunks() {
         prompts.next(),
         Some(Err(excerpt::Error::Unverified))
     ));
+}
+
+fn repeated_prompt_history(dir: &std::path::Path, id: ThreadId) {
+    let mut first = kept(dir, id, None);
+    for (index, answer) in [(1, "first answer"), (2, "later answer")] {
+        let turn = prompt(&mut first, index, "again");
+        first.agent_says(answer);
+        first.respond(turn, json!({"stopReason":"end_turn"}));
+    }
+}
+
+fn restored_fork(
+    dir: &std::path::Path,
+    id: ThreadId,
+    history: Transcript,
+) -> Result<String, excerpt::Error> {
+    let resumed = kept_with(dir, id, Some("s1"), Some(history));
+    let t = resumed.transcript();
+    let session = t.session.as_ref().unwrap();
+    let through = excerpt::saved_id(session, t.entries[0].id);
+    excerpt::load(dir, id, through, Boundary::Prompt, str::to_owned).map(|context| context.text)
+}
+
+#[test]
+fn a_bounded_history_forks_the_repeated_prompt_that_its_reply_identifies() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    repeated_prompt_history(dir.path(), id);
+    let mut history = Transcript::new("Claude");
+    history.truncated = true;
+    history.entries = vec![
+        user_entry(1, "again"),
+        sheprd_chat_protocol::Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "later answer".into(),
+            },
+        },
+    ];
+    assert_eq!(
+        restored_fork(dir.path(), id, history).unwrap(),
+        "User · again\n\nAgent · first answer\n\nUser · again\n\n"
+    );
+}
+
+#[test]
+fn a_lone_repeated_prompt_stays_unverified_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    repeated_prompt_history(dir.path(), id);
+    let mut history = Transcript::new("Claude");
+    history.entries = vec![user_entry(1, "again")];
+    for _ in 0..2 {
+        assert!(matches!(
+            restored_fork(dir.path(), id, history.clone()),
+            Err(excerpt::Error::Unverified)
+        ));
+    }
+}
+
+#[test]
+fn the_preceding_prompt_can_identify_a_repeated_prompt_without_a_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut first = kept(dir.path(), id, None);
+    for (index, text) in [(1, "again"), (2, "change scope"), (3, "again")] {
+        let turn = prompt(&mut first, index, text);
+        first.respond(turn, json!({"stopReason":"end_turn"}));
+    }
+    drop(first);
+    let mut history = Transcript::new("Claude");
+    history.entries = vec![user_entry(1, "change scope"), user_entry(2, "again")];
+    let resumed = kept_with(dir.path(), id, Some("s1"), Some(history));
+    let t = resumed.transcript();
+    let through = excerpt::saved_id(t.session.as_ref().unwrap(), t.entries[1].id);
+    let fork = excerpt::load(dir.path(), id, through, Boundary::Prompt, str::to_owned).unwrap();
+    assert_eq!(
+        fork.text,
+        "User · again\n\nUser · change scope\n\nUser · again\n\n"
+    );
 }

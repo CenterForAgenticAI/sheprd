@@ -8,6 +8,8 @@
 //! the transcript is about to drop them. A failure to write is said once in
 //! the chat, and the thread is no longer kept.
 
+mod replay;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -81,6 +83,7 @@ pub(super) struct Keep {
     replaying: bool,
     /// Saved entries still available to match during initial recovery.
     recovery: Vec<Entry>,
+    prompts: replay::Cursor,
     unverified: BTreeSet<EntryId>,
     /// Display IDs stay in replay order; writes retain the saved identity.
     recovered: BTreeMap<EntryId, Entry>,
@@ -140,12 +143,16 @@ impl Keep {
         let has_earlier_segment = record.is_some() && saved.iter().any(|entry| !in_segment(entry));
         let mut recovery: Vec<_> = saved.into_iter().filter(in_segment).collect();
         let mut recovered = BTreeMap::new();
+        let mut prompts = replay::Cursor::default();
         let mut next = last.map_or(0, |id| id.0);
         if record.is_some() {
             for entry in entries.iter_mut() {
                 next = next.saturating_add(1);
                 entry.id = EntryId(next);
-                if let Some(at) = find_saved(&recovery, &unverified, entry) {
+            }
+            let aligned = prompts.align(&recovery, &unverified, entries.iter());
+            for entry in entries.iter() {
+                if let Some(at) = find_saved(&recovery, &unverified, &aligned, entry) {
                     let saved = recovery.remove(at);
                     recovered.insert(entry.id, saved);
                 }
@@ -165,6 +172,7 @@ impl Keep {
             dir,
             marked: entries.iter().map(|entry| entry.id).collect(),
             recovered,
+            prompts,
             replaying,
             unverified,
             recovery: if load.is_some() { recovery } else { Vec::new() },
@@ -271,12 +279,18 @@ impl Keep {
                 return Err(error);
             }
         };
+        let aligned = if self.replaying {
+            self.prompts
+                .align(&self.recovery, &self.unverified, entries.iter().copied())
+        } else {
+            BTreeMap::new()
+        };
         let mut replayed = BTreeSet::new();
         let entries: Vec<_> = entries
             .into_iter()
             .map(|entry| {
                 if !self.recovered.contains_key(&entry.id)
-                    && let Some(at) = find_saved(&self.recovery, &self.unverified, entry)
+                    && let Some(at) = find_saved(&self.recovery, &self.unverified, &aligned, entry)
                 {
                     let saved = self.recovery.remove(at);
                     self.recovered.insert(entry.id, saved);
@@ -326,25 +340,32 @@ impl Keep {
     }
 }
 
-/// A provider may replay just a suffix. Match plain prompts to the first
-/// equal saved prompt, ignoring private notes. Never look past an attachment
-/// for an original: the provider can flatten it into a different message.
-/// An already unverified copy can still be reused to avoid duplicate history.
-fn find_saved(entries: &[Entry], unverified: &BTreeSet<EntryId>, entry: &Entry) -> Option<usize> {
-    let prompt = matches!(entry.kind, EntryKind::User { .. });
-    let mut uncertain = false;
-    for (at, saved) in entries.iter().enumerate() {
-        if (!uncertain || unverified.contains(&saved.id)) && same_entry(saved, entry) {
-            return Some(at);
-        }
-        if prompt && matches!(saved.kind, EntryKind::User { files: 1.., .. }) {
-            if unverified.is_empty() {
-                return None;
-            }
-            uncertain = true;
-        }
+/// Never look past a skipped attachment for an original. A provider can
+/// flatten it into a different message. An unverified copy may still be
+/// reused to avoid duplicating it on every restart, but stays unverified.
+fn find_saved(
+    entries: &[Entry],
+    unverified: &BTreeSet<EntryId>,
+    aligned: &BTreeMap<EntryId, EntryId>,
+    entry: &Entry,
+) -> Option<usize> {
+    if !matches!(entry.kind, EntryKind::User { .. }) {
+        return entries.iter().position(|saved| same_entry(saved, entry));
     }
-    None
+    if let Some(&id) = aligned.get(&entry.id)
+        && let Ok(at) = entries.binary_search_by_key(&id, |e| e.id)
+        && !entries[..at]
+            .iter()
+            .any(|e| matches!(e.kind, EntryKind::User { files: 1.., .. }))
+    {
+        return Some(at);
+    }
+    if unverified.is_empty() {
+        return None;
+    }
+    entries
+        .iter()
+        .position(|saved| unverified.contains(&saved.id) && same_entry(saved, entry))
 }
 
 /// A call's identity survives history readers omitting live timing and
