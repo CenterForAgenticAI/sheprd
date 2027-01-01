@@ -598,7 +598,26 @@ fn reconnect_queue_edit(
     let (mut stream, _) = program.accept();
     assert_eq!(read(&mut stream), Some(sent));
     send(&mut stream, &welcome());
+    // A resumed chat asks for an empty outline to mark the end of replay.
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| view.chats.pane("w1:p1").unwrap().attached())
+    });
+    let probe = match read(&mut stream) {
+        Some(ClientMessage::Command {
+            id,
+            command: Command::LoadOutline { before: EntryId(0) },
+        }) => id,
+        other => panic!("expected a catch-up request, got {other:?}"),
+    };
     send(&mut stream, &ServerMessage::Ack { id, rejected });
+    send(
+        &mut stream,
+        &ServerMessage::Ack {
+            id: probe,
+            rejected: None,
+        },
+    );
     if rejected.is_some() {
         wait_until(|| {
             poll(&view, &program, cx);
@@ -606,9 +625,16 @@ fn reconnect_queue_edit(
         });
         let retry = cx.debug_bounds("chat-queue-save").unwrap().center();
         cx.simulate_click(retry, Modifiers::default());
-        assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
-            id: next, command: Command::EditQueued { text, .. }
-        }) if next != id && text == "original updated"));
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                id: next,
+                command: Command::EditQueued { text, .. },
+            }) => {
+                assert_ne!(next, id);
+                assert_eq!(text, "original updated");
+            }
+            other => panic!("expected a retried edit, got {other:?}"),
+        }
         return;
     }
     wait_until(|| {
