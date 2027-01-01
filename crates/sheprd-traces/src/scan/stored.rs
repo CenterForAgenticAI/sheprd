@@ -161,6 +161,9 @@ enum Halt {
     Stopped,
     /// What was read could not be kept, which ends the scan.
     Index(crate::Error),
+    /// Its transcript is not written yet, or is gone: what is indexed stays,
+    /// and the next scan looks again.
+    Missing,
     /// This session cannot be read; the others may.
     Unreadable(String),
 }
@@ -264,10 +267,13 @@ fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
         .join(&into.session.id)
         .join(".system_generated/logs/transcript.jsonl");
     let Some(mut file) = open::beneath(&root.dir, &path)? else {
-        return Ok(());
+        return Err(Halt::Missing);
     };
     // Only what is there now: the agent may be writing as fast as this reads.
     let length = file.metadata()?.len();
+    if length == 0 {
+        return Err(Halt::Missing);
+    }
     let mut offset = newest(&mut file, length, MAX_SESSION)?;
     let mut transcript = BufReader::new(file.take(length - offset));
     let mut line = Vec::new();
@@ -436,6 +442,7 @@ pub(super) fn scan(
             Ok(()) => read.hand_on(IDENT.to_owned()),
             Err(Halt::Stopped) => return Ok(()),
             Err(Halt::Index(error)) => return Err(error),
+            Err(Halt::Missing) => {}
             Err(Halt::Unreadable(error)) => batch.report.skipped.push(format!("{key}: {error}")),
         }
     }

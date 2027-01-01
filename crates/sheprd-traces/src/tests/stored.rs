@@ -107,6 +107,40 @@ fn antigravity_conversations_are_indexed_from_their_transcripts() {
 }
 
 #[test]
+fn a_missing_transcript_is_looked_for_again_and_takes_nothing_away() {
+    let home = tempfile::tempdir().unwrap();
+    let db = antigravity(home.path());
+    let transcript = home
+        .path()
+        .join(".gemini/antigravity-cli/brain/c-1/.system_generated/logs/transcript.jsonl");
+    let text = fs::read(&transcript).unwrap();
+    let mut store = Store::in_memory().unwrap();
+    let messages = |store: &Store| -> Vec<_> {
+        let sessions = store.sessions(Some(AgentKind::Antigravity), 10).unwrap();
+        sessions.iter().map(|session| session.messages).collect()
+    };
+    fs::remove_file(&transcript).unwrap();
+    let report = scan(&mut store, home.path(), NOW);
+    assert_eq!((report.changed, report.skipped), (0, Vec::new()));
+    fs::write(&transcript, "").unwrap();
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 0);
+    // The summary says nothing new once it is written.
+    fs::write(&transcript, text).unwrap();
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 1);
+    assert_eq!(messages(&store), [2]);
+    // Gone again, with a later change: what was said stays.
+    fs::remove_file(&transcript).unwrap();
+    db.execute(
+        "UPDATE conversation_summaries SET last_modified_time = '2026-12-01 10:05:00+00:00'
+         WHERE conversation_id = 'c-1'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(scan(&mut store, home.path(), NOW).changed, 0);
+    assert_eq!(messages(&store), [2]);
+}
+
+#[test]
 fn opencode_sessions_are_indexed_and_replaced_once_quiet() {
     let home = tempfile::tempdir().unwrap();
     let db = opencode(home.path());
