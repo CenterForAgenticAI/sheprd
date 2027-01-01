@@ -68,7 +68,7 @@ class TestHome(unittest.TestCase):
                         env[override] = str(native)
                     result = subprocess.run(
                         [runner, test, "-c", PROBE, "two words"],
-                        env=env, text=True, capture_output=True,
+                        env=env, text=True, capture_output=True, umask=0o002,
                     )
                     self.assertEqual(result.returncode, 42, result.stderr)
                     self.assertEqual(list(homes.iterdir()), [])
