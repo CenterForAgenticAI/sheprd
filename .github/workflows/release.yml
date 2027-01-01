@@ -408,9 +408,14 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read
     env:
       MACOSX_DEPLOYMENT_TARGET: '14.2'
       TARGET: ${{ matrix.target }}
+      RUSTFLAGS: --cfg sheprd_linked_release
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_DIR: ${{ github.workspace }}/target/release-sccache
       HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       HERDR_UPDATE_PUBLIC_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
     steps:
@@ -423,6 +428,10 @@ jobs:
       - name: Require Rosetta for the x86_64 executable
         if: matrix.arch == 'x86_64'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        id: compiler-cache
+        with:
+          mode: restore
       # Releases ship stripped. Crash reports are written by sheprd, so its
       # symbols are split off here, before anything runs or packages it, and
       # kept to read them (scripts/release/README.md, Crash Report Symbols).
@@ -468,6 +477,10 @@ jobs:
       # it and lists it in the signed agent manifest (schema 6).
       - name: Build sheprd-relay-agent for other Macs
         run: bash scripts/release/build-agent.sh "$TARGET" "target/$TARGET/release/sheprd-relay-agent"
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        with:
+          mode: save
+          name: ${{ steps.compiler-cache.outputs.name }}
       - uses: ./.github/actions/release-notices # zizmor: ignore[self-repository]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4, Arbor/Moltis
         with:
@@ -507,9 +520,14 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       TARGET: ${{ matrix.target }}
+      RUSTFLAGS: --cfg sheprd_linked_release
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_DIR: ${{ github.workspace }}/target/release-sccache
       HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       HERDR_UPDATE_PUBLIC_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
     steps:
@@ -523,6 +541,10 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        id: compiler-cache
+        with:
+          mode: restore
       # Releases ship stripped. Crash reports are written by sheprd, so its
       # symbols are split off here, before anything runs or packages it, and
       # kept to read them (scripts/release/README.md, Crash Report Symbols).
@@ -552,6 +574,10 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-machine-broker" --version'
       - run: '"target/$TARGET/release/sheprd-vm-menubar" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        with:
+          mode: save
+          name: ${{ steps.compiler-cache.outputs.name }}
       - uses: ./.github/actions/release-notices # zizmor: ignore[self-repository]
       - name: Package Linux executable
         run: |
@@ -601,10 +627,15 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+      actions: read
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       TARGET: ${{ matrix.target }}
       HOST_TARGET: ${{ matrix.host }}
+      RUSTFLAGS: --cfg sheprd_linked_release
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_DIR: ${{ github.workspace }}/target/release-sccache
       HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       HERDR_UPDATE_PUBLIC_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
     steps:
@@ -617,6 +648,10 @@ jobs:
           mkdir dist
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends musl-tools
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        id: compiler-cache
+        with:
+          mode: restore
       # Sheprd copies this static sheprd-remote-control onto SSH and cloud
       # machines of this architecture to pair a phone with them, whatever
       # their glibc. It is listed in host-manifest.json (schema 4).
@@ -637,6 +672,10 @@ jobs:
         run: |
           mkdir agent
           bash scripts/release/build-agent.sh "$HOST_TARGET" "agent/sheprd-relay-agent-$VERSION-$HOST_TARGET"
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        with:
+          mode: save
+          name: ${{ steps.compiler-cache.outputs.name }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-host-agent-${{ matrix.target }}
@@ -673,9 +712,14 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: read
     env:
       VERSION: ${{ needs.validate.outputs.version }}
       TARGET: ${{ matrix.target }}
+      RUSTFLAGS: --cfg sheprd_linked_release
+      RUSTC_WRAPPER: sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_DIR: ${{ github.workspace }}/target/release-sccache
       HERDR_RELEASE_VERSION: ${{ needs.validate.outputs.version }}
       HERDR_UPDATE_PUBLIC_KEY: ${{ vars.HERDR_UPDATE_PUBLIC_KEY }}
       # The publisher the in-app updater requires on a downloaded installer
@@ -693,6 +737,10 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        id: compiler-cache
+        with:
+          mode: restore
       # Releases ship stripped. Crash reports are written by sheprd, so its
       # symbols are split off here, before anything runs or packages it, and
       # kept to read them (scripts/release/README.md, Crash Report Symbols).
@@ -714,6 +762,10 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-notify.exe" --version'
       - run: '"target/$TARGET/release/sheprd-nearby.exe" --version'
       - run: '"target/$TARGET/release/herdr-core.exe" --version'
+      - uses: ./.github/actions/release-cache # zizmor: ignore[self-repository]
+        with:
+          mode: save
+          name: ${{ steps.compiler-cache.outputs.name }}
       - uses: ./.github/actions/release-notices # zizmor: ignore[self-repository]
       - name: Package Windows executable
         run: |

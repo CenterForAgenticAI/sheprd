@@ -2,6 +2,10 @@
 //! machines and the agents that use them. A window, and on a Mac a menu bar
 //! item.
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 use sheprd_machine_broker_client::{Client, paths};
 use sheprd_vm_menubar::{
     controller::ControllerConfig,

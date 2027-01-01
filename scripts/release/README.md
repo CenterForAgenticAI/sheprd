@@ -106,10 +106,31 @@ in a clean sandbox. Both run the full CLI suite against the optimized
 executable without building another copy with GPUI test support.
 
 The hosted test matrix shares dependency caches across feature sets on
-each OS and architecture. Only the default leg on main saves them. Release
-builds remain uncached. The two Linux host jobs build the static remote
-helpers alongside the desktop builds. Signing requires both host jobs and
-all desktop jobs to pass for the same commit.
+each OS and architecture. Only the default leg on main saves them. The two
+Linux host jobs build the static remote helpers alongside the desktop builds.
+Signing requires both host jobs and all desktop jobs to pass for the same commit.
+
+The release builds have a separate compiler cache. The six desktop targets
+and two static Linux targets each get an isolated sccache directory of up to
+2 GB, retained as a workflow artifact for two days. Only first-attempt pushes
+to main upload it. [The selector](release_cache.py) checks the most recent
+five successful main releases for this repository, workflow and owner. It
+requires a matching target, runner image, compiler and sccache version, a
+unique artifact with a digest, and a source commit at or before the commit
+being built in its ancestry. The pinned download action verifies the digest.
+Missing or unverifiable metadata gives a cold build. A download integrity
+failure stops the job. Cache uploads are optional. Check the per-job sccache
+statistics before changing the size or retention period. No signing job
+restores compiler outputs, and no PR cache or Cargo target tree is imported.
+
+These jobs set `--cfg sheprd_linked_release` for their Cargo target. The
+[executable](../../crates/release_stamp.rs) supplies the calendar version to
+[compiled libraries](../../crates/release_version.rs) at link time. Each
+executable consuming those libraries must include the stamp once. Both sides
+use the same Rust toolchain and target. The desktop omits source-only Git
+metadata, while Windows still embeds the numeric resource version. Credential
+storage depends on release mode. Ordinary builds without the flag keep their
+Git identity, development defaults and existing version overrides.
 
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and
