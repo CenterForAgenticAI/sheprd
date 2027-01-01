@@ -385,9 +385,6 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
-    /// An explicit Stop belongs to the conversation, even when a different
-    /// agent takes the next prompt or the current one restarts.
-    stop_note: bool,
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
@@ -435,41 +432,9 @@ impl<R: FnMut(Update)> Session<R> {
             current: config.harness,
         });
         known::seed(&config.known, config.harness, &mut transcript);
-        use sheprd_chat_protocol::continuation::{self, Fence};
-        let mut incoming = None;
-        if let Some(start) = &config.thread {
-            match continuation::read(&start.dir, start.id) {
-                Ok(None) => {}
-                Ok(Some(Fence::Receiving { history, job })) => {
-                    transcript.read_only = true;
-                    transcript.auto_accept = false;
-                    transcript.entries = history;
-                    incoming = Some(job);
-                }
-                Ok(Some(Fence::Arrived { history, job })) => {
-                    transcript.auto_accept = false;
-                    transcript.entries = history;
-                    incoming = Some(job);
-                }
-                _ => transcript.read_only = true,
-            }
-        }
         let budget = budget::State::new(config.thread.as_ref());
         let time_limit = time_limit::State::open(config.thread.as_ref(), &mut transcript);
-        let mut thread = thread::Thread::new(config.harness, &transcript.entries);
-        if let Some(job) = incoming
-            && let Some(context) = sheprd_chat_protocol::handoff::build(
-                &transcript.entries,
-                sheprd_chat_protocol::handoff::Scope::Full {
-                    first_prompt: None,
-                    first_guest: None,
-                },
-                &[],
-                sheprd_chat_protocol::handoff::BUDGET,
-            )
-        {
-            thread.arrive(job, context.text);
-        }
+        let thread = thread::Thread::starting(&config, &mut transcript);
         let opened = config
             .thread
             .take()
@@ -591,7 +556,6 @@ impl<R: FnMut(Update)> Session<R> {
             seq: 0,
             shared: library::Shared::default(),
             steering: HashMap::new(),
-            stop_note: false,
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,

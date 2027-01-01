@@ -210,7 +210,7 @@ impl<R: FnMut(Update)> Session<R> {
         // command runs between Stop and the person's next message.
         self.can_steer
             && !self.stopping_agent()
-            && !self.stop_note
+            && !self.thread.waiting_for_withdrawal()
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
             && self.ready
@@ -487,7 +487,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.steering.retain(|id, outgoing| {
             let kept = keep(*id);
             if !kept {
-                context.unsent(outgoing.sent.as_deref());
+                context.unsent(outgoing.note.as_deref());
             }
             kept
         });
@@ -509,7 +509,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,
-            outgoing.sent,
+            outgoing.note,
             outgoing.images,
             outgoing.guest,
             outgoing.role,

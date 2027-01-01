@@ -4,7 +4,8 @@
 use super::{Session, Update};
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Agent, Change, Entry, EntryKind, MAX_FRAME_SIZE, PullRequest, Transcript,
+    Agent, Change, Entry, EntryKind, MAX_FRAME_SIZE, PullRequest, Transcript, TurnEnd, TurnSummary,
+    thread::Withdrawals,
 };
 use std::{
     fs::File,
@@ -23,6 +24,8 @@ const INTERVAL: Duration = Duration::from_secs(2);
 #[derive(Deserialize, Serialize)]
 struct Saved {
     version: u8,
+    #[serde(flatten)]
+    withdrawals: Withdrawals,
     #[serde(default)]
     identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +52,7 @@ impl Saved {
         (saved.version == 1
             && saved.identity.as_deref().is_none_or(|id| id == name)
             && super::keep_from(&saved.entries) == 0
+            && saved.withdrawals.validate().is_ok()
             && saved.pull_requests.len() <= sheprd_chat_protocol::MAX_PULL_REQUESTS)
             .then_some(saved)
     }
@@ -133,7 +137,13 @@ impl Checkpoint {
         );
     }
 
-    fn save(&mut self, transcript: &Transcript, force: bool) {
+    fn save(
+        &mut self,
+        transcript: &Transcript,
+        withdrawals: &Withdrawals,
+        keep: Option<&super::keep::Keep>,
+        force: bool,
+    ) {
         let Some(path) = &self.path else { return };
         if !self.dirty || (!force && self.last.is_some_and(|last| last.elapsed() < INTERVAL)) {
             return;
@@ -145,6 +155,12 @@ impl Checkpoint {
         let divider = transcript.session.as_ref().and_then(|s| s.continued);
         let saved = Saved {
             version: 1,
+            withdrawals: withdrawals.remap(
+                transcript
+                    .entries
+                    .iter()
+                    .map(|e| (keep.map_or(e.id, |k| k.saved_id(e.id)), e.id)),
+            ),
             identity: Some(identity.to_owned()),
             role_before: self.role_before.clone(),
             entries: transcript
@@ -202,7 +218,12 @@ impl<R: FnMut(Update)> Session<R> {
         if self.ready
             && let Some(checkpoint) = &mut self.checkpoint
         {
-            checkpoint.save(&self.transcript, force || self.turn.is_none());
+            checkpoint.save(
+                &self.transcript,
+                &self.thread.withdrawals,
+                self.keep.as_ref(),
+                force || self.turn.is_none(),
+            );
         }
     }
 
@@ -222,6 +243,10 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(saved) = checkpoint.path.as_deref().and_then(Saved::read) else {
             return;
         };
+        // A picker resume creates a thread before it has any journal.
+        // A cleared journal, on the other hand, beats an older checkpoint.
+        let restore = !self.journal.restored && !self.thread.replaying();
+        let withdrawals = saved.withdrawals;
         if !self
             .transcript
             .entries
@@ -231,15 +256,78 @@ impl<R: FnMut(Update)> Session<R> {
             checkpoint.role_before = saved.role_before;
             self.transcript.truncated |= saved.truncated;
             for mut entry in saved.entries {
+                let old = entry.id;
                 entry.id = self.projector.next_id();
+                if restore && withdrawals.contains(old) {
+                    self.thread.withdrawals.record(Some(entry.id));
+                }
                 let change = Change::Push { entry };
                 self.emit(change.clone());
                 self.find_brief(&change);
             }
             self.thread.seed(&self.transcript.entries);
+        } else if restore {
+            // Provider replay has its own ids and may only cover a suffix.
+            let users = |entry: &&Entry| matches!(entry.kind, EntryKind::User { .. });
+            self.thread.withdrawals = withdrawals.remap(
+                saved
+                    .entries
+                    .iter()
+                    .rev()
+                    .filter(users)
+                    .zip(self.transcript.entries.iter().rev().filter(users))
+                    .take_while(|(old, new)| same_prompt(old, new))
+                    .map(|(old, new)| (old.id, new.id)),
+            );
+            if withdrawals.pending
+                && let Some(summary) = matching_stop(saved.entries.iter(), &self.transcript.entries)
+            {
+                let change = self.projector.turn(summary);
+                self.emit(change);
+            }
+        }
+        if restore {
+            self.thread.withdrawals.pending = withdrawals.pending;
         }
         for pull_request in saved.pull_requests {
             self.emit(Change::PullRequest { pull_request });
         }
     }
+}
+
+pub(super) fn same_prompt(a: &Entry, b: &Entry) -> bool {
+    matches!((&a.kind, &b.kind),
+        (EntryKind::User { text, guest, files, .. }, EntryKind::User { text: other, guest: author, files: count, .. })
+        if text == other && guest == author && files == count)
+}
+
+/// A native replay can supply the messages without the terminal event.
+/// Never attach an old summary across another prompt, turn or handoff.
+/// The kept entries can be split between matched and unmatched sets.
+pub(super) fn matching_stop<'a>(
+    saved: impl Iterator<Item = &'a Entry> + Clone,
+    replay: &[Entry],
+) -> Option<TurnSummary> {
+    let boundary = |entry: &&Entry| {
+        matches!(
+            entry.kind,
+            EntryKind::User { .. } | EntryKind::Turn(_) | EntryKind::Handoff(_)
+        )
+    };
+    let latest = replay.iter().rev().find(boundary)?;
+    let end = saved
+        .clone()
+        .filter(|e| !matches!(e.kind, EntryKind::Notice { .. }))
+        .max_by_key(|e| e.id)?;
+    let EntryKind::Turn(summary) = &end.kind else {
+        return None;
+    };
+    if summary.end != TurnEnd::Cancelled {
+        return None;
+    }
+    let prompt = saved
+        .filter(|e| e.id < end.id)
+        .filter(boundary)
+        .max_by_key(|e| e.id)?;
+    same_prompt(prompt, latest).then(|| summary.clone())
 }
