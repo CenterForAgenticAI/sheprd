@@ -230,6 +230,13 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         user(5),
     ];
     let parent = ThreadId::random();
+    let source = |boundary| LiveSource {
+        boundary,
+        pane: "p".into(),
+        cwd: "/w".into(),
+        root: "/w".into(),
+    };
+    let response = Boundary::Response { ended: 123 };
     let mut plan = Plan {
         baseline: None,
         checkout: Some(sheprd_vcs::git::claim::Resolved {
@@ -240,12 +247,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         }),
         workspace: "w".into(),
         folder: "/w".into(),
-        source: Some(LiveSource {
-            boundary: Boundary::Response { ended: 123 },
-            pane: "p".into(),
-            cwd: "/w".into(),
-            root: "/w".into(),
-        }),
+        source: Some(source(response)),
         parent: Some(Parent {
             thread: parent,
             through: EntryId(4),
@@ -253,7 +255,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         fork: None,
         original: Agent::Claude,
         resume: None,
-        context: prefix(&entries, EntryId(4), Boundary::Response { ended: 123 })?,
+        context: prefix(&entries, EntryId(4), response)?,
         agents: vec![Agent::Claude],
     };
     let turn: Mode = serde_json::from_str(r#""worktree_turn""#)?;
@@ -264,6 +266,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     assert_eq!(key.chat, Uuid::parse_str(&parent.to_string())?.as_u128());
     assert_eq!(key.entry, 1);
     assert!(Mode::WorktreeBefore.files(&plan).is_err());
+    plan.source = Some(source(BeforePrompt));
     plan.context = prefix(&entries, EntryId(2), BeforePrompt)?;
     assert!(turn.files(&plan).is_err());
     assert!(Mode::Status.files(&plan).is_err());
@@ -274,14 +277,14 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     };
     assert_eq!(key.entry, 2);
     assert_eq!(commit, "expected");
-    plan.source.as_mut().unwrap().boundary = Boundary::Prompt;
+    plan.source = Some(source(Boundary::Prompt));
     plan.context = prefix(&entries, EntryId(2), Boundary::Prompt)?;
     assert!(plan.context.draft.is_none());
     assert_eq!(plan.context.text.matches("User · prompt").count(), 2);
     assert!(Mode::Context.files(&plan)?.is_none());
     assert!(Mode::Status.files(&plan).is_err());
     assert!(current.files(&plan).is_err());
-    plan.source.as_mut().unwrap().boundary = Boundary::Response { ended: 123 };
+    plan.source = Some(source(response));
     plan.context = context::Context::default();
     assert!(turn.files(&plan).is_err());
     assert!(matches!(current.files(&plan)?, Some(Files::CurrentTracked)));

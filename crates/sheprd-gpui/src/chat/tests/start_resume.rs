@@ -31,7 +31,7 @@ fn a_resumed_chat_opens_in_its_folder_and_types_resume(cx: &mut gpui::TestAppCon
             assert!(view.can_resume_chat());
             let edit = Resume::prompt(
                 sheprd_chat_protocol::thread::ThreadId::random(),
-                sheprd_chat_protocol::EntryId(1),
+                EntryId(1),
                 "/repo".into(),
             );
             assert!(matches!(
