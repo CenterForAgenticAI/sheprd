@@ -92,6 +92,12 @@ pub(super) const CORE: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-fold-older-worktrees",
+        "settings-sidebar-fold-older-worktrees-title",
+        "settings-sidebar-fold-older-worktrees-hint",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-show-changes-panel",
         "settings-sidebar-show-changes-panel",
         "settings-sidebar-show-changes-panel-description",
