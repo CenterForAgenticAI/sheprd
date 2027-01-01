@@ -224,7 +224,9 @@ struct IPadRoot: View {
             sidebar
                 .frame(width: 360)
                 .frame(width: sidebarShown ? 360 : 0, alignment: .trailing)
-                .clipped()
+                // Cut at the sides only: iPhone Duo's inner screen puts the
+                // toolbar and tab bar in the safe areas above and below.
+                .mask { Rectangle().ignoresSafeArea(edges: .vertical) }
                 .opacity(sidebarShown ? 1 : 0)
                 .allowsHitTesting(sidebarShown)
                 .accessibilityHidden(!sidebarShown)
