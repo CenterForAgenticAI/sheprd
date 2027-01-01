@@ -56,11 +56,11 @@ fn user_commands_and_their_output_stay_out_of_agent_context() {
     let command = entry(
         2,
         EntryKind::Tool(Tool {
-            call_id: "sheprd-run-1".into(),
+            call_id: "local".into(),
             content: vec![ToolContent::Text {
                 text: "private output".into(),
             }],
-            kind: ToolKind::Execute,
+            kind: ToolKind::UserCommand,
             locations: Vec::new(),
             parent: None,
             started_ms: None,
@@ -69,6 +69,12 @@ fn user_commands_and_their_output_stay_out_of_agent_context() {
         }),
     );
     assert_eq!(full_line(&command.kind), None);
+    let EntryKind::Tool(mut agent_call) = command.kind.clone() else {
+        panic!("tool expected");
+    };
+    agent_call.kind = ToolKind::Execute;
+    agent_call.call_id = "sheprd-run-1".into();
+    assert!(full_line(&EntryKind::Tool(agent_call)).is_some());
     let entries = [user(1, "Go"), command, agent(3, "Done")];
     let handoff = build(&entries, full(), &[Agent::Claude], BUDGET).unwrap();
     assert_eq!((handoff.kept, handoff.omitted), (2, 0));

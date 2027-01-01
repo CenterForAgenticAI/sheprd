@@ -1,6 +1,6 @@
 //! One set of choices for the composer's + menu and slash completion.
 
-mod approve;
+pub(super) mod approve;
 mod quick;
 pub(super) mod run;
 

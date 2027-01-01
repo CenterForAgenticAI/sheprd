@@ -444,6 +444,9 @@ pub enum ToolKind {
     /// A task delegated to a sub-agent, whose own steps name it as their
     /// parent.
     Subagent,
+    /// Only the session's command runner creates this kind. Agent-supplied
+    /// tool IDs and titles cannot establish who ran a command.
+    UserCommand,
     #[default]
     #[serde(other)]
     Other,

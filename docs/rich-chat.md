@@ -1348,8 +1348,12 @@ Sheprd acts on a plain `sheprd chat new` or `sheprd chat once` itself. One with 
 variable or `&&`, runs as a command. Auto never runs one.
 
 On desktop you can also type `$ ` followed by one command in the chat and
-confirm it before it runs. A chat that cannot run commands reports that
-when you submit a command or pick a command shortcut. Older clients and
+confirm it before it runs. The command must fit on one line and contain at
+most 600 characters so the confirmation can show it in full. Command drafts
+stay in the composer, even when invalid. Sheprd skips saving and syncing
+them. Personal commands do not start automatic pull request watches.
+A chat that cannot run commands reports that when you submit a command or
+pick a command shortcut. Older clients and
 phones may send the text to the agent.
 
 The starter **Review agent** and **Security review** shortcuts work this way.

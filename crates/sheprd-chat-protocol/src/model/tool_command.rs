@@ -8,12 +8,9 @@ use crate::{Tool, ToolContent, ToolKind};
 pub const BACKGROUND_ROW: &str = "claude-task:";
 
 impl Tool {
-    /// Stable across saved transcripts and older command runners.
-    pub const USER_COMMAND_PREFIX: &str = "sheprd-run-";
-
     /// A shell command the person ran independently of the agent.
     pub fn is_user_command(&self) -> bool {
-        self.kind == ToolKind::Execute && self.call_id.starts_with(Self::USER_COMMAND_PREFIX)
+        self.kind == ToolKind::UserCommand
     }
 
     /// Whether it tells of a command another call ran, by its description.

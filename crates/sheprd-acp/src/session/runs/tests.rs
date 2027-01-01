@@ -59,6 +59,7 @@ fn a_command_runs_without_the_agent_and_shows_what_it_wrote() {
     settle(&mut harness);
     let shown = tools(&harness);
     assert_eq!(shown.len(), 1);
+    assert!(shown[0].is_user_command());
     assert_eq!(shown[0].title, "`echo out; echo err >&2`");
     assert_eq!(shown[0].status, ToolStatus::Completed);
     assert_eq!(text(&shown[0]), "out\nerr");

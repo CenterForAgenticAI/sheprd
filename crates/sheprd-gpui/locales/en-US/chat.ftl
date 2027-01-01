@@ -176,6 +176,7 @@ chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
 chat-run-confirm = Run this command in the chat’s folder without sending it to the agent?
 chat-run-button = Run command
+chat-run-too-long = Shorten the command to { $max } characters or fewer so you can review it in full.
 chat-run-invalid = Use a single command with visible characters and no attachments.
 chat-run-unsupported = This chat cannot run commands; start a new chat to use that
 chat-next-label = Next

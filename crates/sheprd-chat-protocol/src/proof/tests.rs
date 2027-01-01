@@ -61,7 +61,7 @@ const FAILED: ToolStatus = ToolStatus::Failed;
 #[test]
 fn user_commands_are_not_reported_as_worker_checks() {
     let personal = |command| Tool {
-        call_id: "sheprd-run-1".into(),
+        kind: ToolKind::UserCommand,
         ..run(command, OK)
     };
     assert_eq!(
@@ -75,6 +75,18 @@ fn user_commands_are_not_reported_as_worker_checks() {
             personal("cargo fmt")
         ]),
         Verdict::Stale
+    );
+}
+
+#[test]
+fn agent_call_ids_cannot_hide_a_failed_check() {
+    let failed = Tool {
+        call_id: "sheprd-run-1".into(),
+        ..run("cargo test", FAILED)
+    };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), run("cargo test", OK), failed]),
+        Verdict::Failed
     );
 }
 

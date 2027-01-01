@@ -1,6 +1,6 @@
 //! Submitting a prompt, a personal shell command, or a sign-in answer.
 
-use crate::chat::{chats, next_steps, view::sign_in};
+use crate::chat::{chats, drafts::command_line, next_steps, shortcuts::approve, view::sign_in};
 use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
@@ -9,11 +9,6 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE, run_step};
-
-fn draft_command(draft: &str) -> Option<&str> {
-    let line = draft.trim().strip_prefix("$ ")?;
-    (!line.contains('\n')).then(|| line.trim())
-}
 
 impl SheprdWindow {
     /// Typed commands belong to the window. Programmatic sends (e.g. forms)
@@ -28,12 +23,12 @@ impl SheprdWindow {
             && !sign_in::wants_code(pane)
             && let Some(input) = &pane.composer
         {
-            let draft = input.read(cx).text().trim();
-            if draft.strip_prefix('/') == Some(next_steps::COMMAND) {
+            let draft = input.read(cx).text();
+            if draft.trim().strip_prefix('/') == Some(next_steps::COMMAND) {
                 self.open_chat_suggestions(pane_id, window, cx);
                 return;
             }
-            if let Some(line) = draft_command(draft) {
+            if let Some(line) = command_line(draft) {
                 self.confirm_chat_command(pane_id, line.to_owned(), window, cx);
                 return;
             }
@@ -60,6 +55,11 @@ impl SheprdWindow {
         }
         if !run_step::valid_line(&line) || !pane.attachments.is_empty() || pane.uploading > 0 {
             pane.error = Some(fl!("chat-run-invalid"));
+            cx.notify();
+            return;
+        }
+        if !approve::fits_prompt(&line) {
+            pane.error = Some(fl!("chat-run-too-long", max = approve::MAX_ASKED));
             cx.notify();
             return;
         }
@@ -93,7 +93,7 @@ impl SheprdWindow {
                     || !pane.session.transcript().runs_commands
                     || !pane.attachments.is_empty()
                     || pane.uploading > 0
-                    || draft_command(input.read(cx).text()) != Some(line.as_str())
+                    || command_line(input.read(cx).text()) != Some(line.as_str())
                 {
                     return;
                 }

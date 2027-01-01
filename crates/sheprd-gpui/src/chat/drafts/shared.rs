@@ -44,8 +44,8 @@ impl SheprdWindow {
                 continue;
             }
             let input = composer.read(cx);
-            // Text being composed through an input method is left alone.
-            if input.is_composing() {
+            // Leave local command drafts and input method composition alone.
+            if input.is_composing() || crate::chat::drafts::command_line(input.text()).is_some() {
                 continue;
             }
             let typed = input.text().to_owned();

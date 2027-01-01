@@ -143,6 +143,7 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
     let mut f = Fixture::new();
     let mut kind = tool("visible tool output");
     if let EntryKind::Tool(tool) = &mut kind {
+        tool.call_id = "sheprd-run-2".into();
         tool.content.extend([
             ToolContent::Diff {
                 new: "private-new".into(),
@@ -157,7 +158,7 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
     f.push(920, kind);
     let mut command = tool("private-command-output");
     if let EntryKind::Tool(tool) = &mut command {
-        tool.call_id = "sheprd-run-2".into();
+        tool.kind = ToolKind::UserCommand;
         tool.title = "private-command".into();
         tool.parent = None;
     }

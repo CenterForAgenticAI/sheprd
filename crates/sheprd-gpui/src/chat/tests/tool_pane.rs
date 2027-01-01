@@ -240,13 +240,13 @@ fn user_command_stays_inline_through_completion_and_collapse(cx: &mut TestAppCon
     let command = |id, title: &str, status| Entry {
         id: EntryId(id),
         kind: EntryKind::Tool(Tool {
-            call_id: format!("sheprd-run-{id}"),
+            call_id: format!("local-{id}"),
             title: title.into(),
             content: vec![],
             locations: vec![],
             parent: None,
             started_ms: None,
-            kind: ToolKind::Execute,
+            kind: ToolKind::UserCommand,
             status,
         }),
     };

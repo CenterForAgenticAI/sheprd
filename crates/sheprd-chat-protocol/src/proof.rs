@@ -108,7 +108,9 @@ impl Proof {
                 changed = true;
                 continue;
             }
-            if tool.kind != ToolKind::Execute || tool.is_background_row() {
+            if !matches!(tool.kind, ToolKind::Execute | ToolKind::UserCommand)
+                || tool.is_background_row()
+            {
                 continue;
             }
             let steps = steps(tool);

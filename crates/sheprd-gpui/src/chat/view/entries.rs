@@ -42,6 +42,7 @@ pub(super) fn tool_kind(kind: ToolKind) -> String {
         ToolKind::Move => fl!("chat-tool-move"),
         ToolKind::Search => fl!("chat-tool-search"),
         ToolKind::Execute => fl!("chat-tool-run"),
+        ToolKind::UserCommand => "$".to_owned(),
         ToolKind::Think => fl!("chat-tool-think"),
         ToolKind::Subagent => fl!("chat-tool-subagent"),
         ToolKind::Fetch => fl!("chat-tool-fetch"),
@@ -436,11 +437,7 @@ impl SheprdWindow {
                             .child(format!("\u{2212}{removed}")),
                     )
             });
-        let kind = if tool.is_user_command() {
-            "$".to_owned()
-        } else {
-            tool_kind(tool.kind)
-        };
+        let kind = tool_kind(tool.kind);
         // The gutter's dot carries the state's color; the row stays plain.
         let header = div()
             .id(("chat-tool", entry.0))

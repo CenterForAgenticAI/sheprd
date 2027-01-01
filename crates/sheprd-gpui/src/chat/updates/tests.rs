@@ -141,7 +141,8 @@ fn a_reply_that_draws_more_than_words_never_folds() {
 fn user_commands_file_changes_and_pictures_never_fold() {
     let picture = r#"[{"type":"image","image":{"data":"","mime_type":"image/png"}}]"#;
     for (id, kind, content, folds) in [
-        ("sheprd-run-1", "execute", "[]", false),
+        ("local", "user_command", "[]", false),
+        ("sheprd-run-1", "execute", "[]", true),
         ("t", "execute", "[]", true),
         ("t", "read", "[]", true),
         ("t", "read", picture, false),

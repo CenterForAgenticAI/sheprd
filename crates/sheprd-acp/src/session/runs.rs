@@ -166,9 +166,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let started = start(line, &self.config.cwd, self.config.sheprd.as_deref());
         let mut tool = Tool {
-            call_id: format!("{}{}", Tool::USER_COMMAND_PREFIX, uuid::Uuid::new_v4()),
+            call_id: format!("sheprd-run-{}", uuid::Uuid::new_v4()),
             content: Vec::new(),
-            kind: ToolKind::Execute,
+            kind: ToolKind::UserCommand,
             locations: Vec::new(),
             parent: None,
             started_ms: Some(now_ms()),
@@ -254,10 +254,7 @@ impl<R: FnMut(Update)> Session<R> {
                 };
                 // Long chats drop their oldest entries, perhaps this one.
                 if self.transcript.entry(run.entry).is_some() {
-                    self.emit(change.clone());
-                }
-                if over {
-                    self.observe_tool(&change);
+                    self.emit(change);
                 }
             }
             if over {

@@ -143,6 +143,28 @@ fn it_does_not_run_in_another_chat_that_took_the_pane_id(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn typed_command_must_fit_the_confirmation(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(true), cx);
+    let line = format!("echo {}", "é".repeat(595));
+    let text = format!("$ {line}&");
+    cx.simulate_input(&text);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(draft(&view, cx), text);
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane("w1:p1").unwrap();
+        assert_eq!(pane.error, Some(fl!("chat-run-too-long", max = 600)));
+    });
+
+    cx.simulate_keystrokes("backspace enter");
+    answer(cx, fl!("chat-run-button"));
+    assert_eq!(next_command(&mut stream), Command::RunCommand { line });
+}
+
+#[gpui::test]
 fn typed_command_requires_confirmation_and_never_sends_a_prompt(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
