@@ -29,6 +29,7 @@ pub(crate) struct GlobalHud {
     /// Spaces last applied to the platform window, to skip redundant calls.
     applied_spaces: Option<HudSpaces>,
     _observe: Subscription,
+    _closed: Subscription,
 }
 
 /// Spaces the HUD joins: the shown blocker's, otherwise every Space when any
@@ -164,11 +165,19 @@ fn apply_spaces(_window: &Window, _spaces: HudSpaces) {}
 
 impl GlobalHud {
     fn new(store: Entity<InteractionStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Release the overlay even when the window manager closes the HUD
+        // without a store change or another render.
+        let id = window.window_handle().window_id();
+        let on_close = store.clone();
+        let closed = cx.on_window_closed(move |cx, closed| {
+            if closed == id {
+                set_hud_open(&on_close, false, cx);
+            }
+        });
         let observe = cx.observe_in(&store, window, |_, store, window, cx| {
             let now = Instant::now();
             let empty = store.read(cx).global_hud_items(now).is_empty();
             if empty {
-                set_hud_open(&store, false, cx);
                 window.remove_window();
             } else {
                 cx.notify();
@@ -181,6 +190,7 @@ impl GlobalHud {
             open_chat_focus,
             applied_spaces: None,
             _observe: observe,
+            _closed: closed,
         }
     }
 
@@ -219,7 +229,6 @@ impl Render for GlobalHud {
         if (blocker.is_none() && progress.is_empty())
             || self.store.read(cx).foreground_card(now, cx)
         {
-            set_hud_open(&self.store, false, cx);
             window.remove_window();
             return div().into_any_element();
         }

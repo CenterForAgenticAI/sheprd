@@ -127,14 +127,31 @@ fn oauth_card_and_floating_hud_take_turns(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     check_card(cx, false);
-    cx.cx.update(|cx| {
-        view.update(cx, |view, _| view.active = true);
-        let hud = cx
-            .windows()
+    let hud = |cx: &App| {
+        cx.windows()
             .into_iter()
             .find(|handle| handle.downcast::<hud_window::GlobalHud>().is_some())
+            .unwrap()
+    };
+
+    // Closing another window must leave the HUD in charge. Closing the HUD
+    // externally must release the card without dismissing its request.
+    cx.cx
+        .add_empty_window()
+        .update(|window, _| window.remove_window());
+    check_card(cx, false);
+    cx.cx.update(|cx| {
+        cx.update_window(hud(cx), |_, window, _| window.remove_window())
             .unwrap();
-        cx.update_window(hud, |_, window, cx| full_draw(window, cx).clear(cx))
+    });
+    check_card(cx, true);
+
+    cx.cx.update(|cx| InteractionStore::ensure_hud(&store, cx));
+    cx.run_until_parked();
+    check_card(cx, false);
+    cx.cx.update(|cx| {
+        view.update(cx, |view, _| view.active = true);
+        cx.update_window(hud(cx), |_, window, cx| full_draw(window, cx).clear(cx))
             .unwrap();
     });
     check_card(cx, true);
