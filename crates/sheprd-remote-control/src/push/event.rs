@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 /// 32 lowercase hex digits, random.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct EventId(String);
+pub struct EventId(String);
 
 impl EventId {
     pub(crate) fn new() -> Self {
@@ -16,12 +16,12 @@ impl EventId {
     }
 
     /// A fixed id, for fixtures the phone's tests read.
-    #[cfg(test)]
+    #[cfg(all(feature = "server", test))]
     pub(crate) fn fixed(id: &str) -> Self {
         Self(id.to_owned())
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }

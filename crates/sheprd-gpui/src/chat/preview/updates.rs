@@ -127,6 +127,7 @@ fn turn(id: u64, prompt: &str, reply: &str, minutes: u64, duration_ms: u64) -> V
         entry(
             2,
             EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms,
                 ended_ms: Some(START_MS + minutes * 60_000),
                 end: TurnEnd::Done,

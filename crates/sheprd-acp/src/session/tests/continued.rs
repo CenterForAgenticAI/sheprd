@@ -234,6 +234,7 @@ fn switching_immediately_after_acp_replay_hands_over_history_and_can_resume_back
     assert_eq!(
         harness.handoffs(),
         [HandedOver {
+            once: None,
             from: Some(Agent::Opencode),
             kept: 2,
             omitted: 0,

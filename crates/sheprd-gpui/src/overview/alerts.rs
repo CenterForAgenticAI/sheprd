@@ -47,7 +47,55 @@ impl SheprdWindow {
         alerts
     }
 
-    /// The alerts as `sheprd window alerts` reports them.
+    /// The alerts as `sheprd window alerts` reports them (Herdr 1 + desktop alerts).
+    pub(crate) fn alert_infos_with(&self, cx: &App) -> Vec<AlertInfo> {
+        let mut items: Vec<(std::time::SystemTime, AlertInfo)> = self
+            .overview_alerts()
+            .into_iter()
+            .map(|listed| {
+                let notice = &listed.alert.notice;
+                (
+                    listed.alert.at,
+                    AlertInfo {
+                        host: listed.host.to_owned(),
+                        needs_attention: notice.kind == Kind::NeedsAttention,
+                        title: notice.title.clone(),
+                        body: notice.body.clone(),
+                        pane: notice.pane_id.clone(),
+                        at: listed
+                            .alert
+                            .at
+                            .duration_since(UNIX_EPOCH)
+                            .map_or(0, |elapsed| elapsed.as_secs()),
+                    },
+                )
+            })
+            .collect();
+        if let Some(store) = cx.try_global::<crate::notifications::desktop::DesktopAlerts>() {
+            for entry in store.history() {
+                items.push((
+                    entry.at,
+                    AlertInfo {
+                        host: entry.host_label.clone(),
+                        needs_attention: entry.kind.is_attention(),
+                        title: entry.title.clone(),
+                        body: (!entry.detail.is_empty()).then(|| entry.detail.clone()),
+                        pane: entry.pane_label.clone(),
+                        at: entry
+                            .at
+                            .duration_since(UNIX_EPOCH)
+                            .map_or(0, |elapsed| elapsed.as_secs()),
+                    },
+                ));
+            }
+        }
+        items.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        items.truncate(HISTORY_LIMIT);
+        items.into_iter().map(|(_, info)| info).collect()
+    }
+
+    /// The alerts as `sheprd window alerts` reports them (Herdr 1 only, for unit tests).
+    #[cfg(test)]
     pub(crate) fn alert_infos(&self) -> Vec<AlertInfo> {
         self.overview_alerts()
             .into_iter()
@@ -69,12 +117,39 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Moves when any host keeps another alert.
-    pub(super) fn overview_alerts_revision(&self) -> u64 {
-        self.endpoints
+    /// Moves when any host or desktop alert history changes.
+    pub(super) fn overview_alerts_revision(&self, cx: &App) -> u64 {
+        let herdr1: u64 = self
+            .endpoints
             .iter()
             .map(|endpoint| endpoint.toasts.history.revision())
-            .sum()
+            .sum();
+        let desktop = cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .map_or(0, |store| store.revision());
+        herdr1.wrapping_add(desktop)
+    }
+
+    /// All unified desktop alerts (chats, PRs, remote hosts, automations), newest first.
+    pub(crate) fn overview_desktop_alerts(
+        &self,
+        cx: &App,
+    ) -> Vec<crate::notifications::desktop::DesktopHistoryEntry> {
+        let Some(store) = cx.try_global::<crate::notifications::desktop::DesktopAlerts>() else {
+            return Vec::new();
+        };
+        let mut items: Vec<_> = store.history().cloned().collect();
+        items.sort_by_key(|entry| std::cmp::Reverse(entry.at));
+        items.truncate(HISTORY_LIMIT);
+        items
+    }
+
+    /// Whether there is at least one alert in Herdr 1 or unified desktop history.
+    pub(crate) fn has_any_overview_alerts(&self, cx: &App) -> bool {
+        !self.overview_alerts().is_empty()
+            || cx
+                .try_global::<crate::notifications::desktop::DesktopAlerts>()
+                .is_some_and(|store| store.history().next().is_some())
     }
 
     /// Opens the Overview on its alerts, for the palette's command.
@@ -84,7 +159,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         self.show_activity_panel(ActivityPanel::Overview, window, cx);
-        if self.overview_alerts().is_empty() {
+        if !self.has_any_overview_alerts(cx) {
             self.show_flash(Flash::warning(fl!("overview-alerts-empty")), cx);
             return;
         }
@@ -121,8 +196,79 @@ impl SheprdWindow {
             let toasts = &endpoint.toasts;
             toasts.history.alerts().next().is_some()
                 || toasts.entries.iter().any(|(_, notice)| notice.visible)
-        });
+        }) || cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .is_some_and(|store| store.active_len() > 0 || store.history().next().is_some());
         clearable.then(|| clear_all("overview-clear-all", fl!("overview-clear-all"), look, cx))
+    }
+
+    /// Renders one unified desktop history row in Overview > Recent alerts.
+    pub(super) fn overview_desktop_alert(
+        &self,
+        frame: &Frame,
+        entry: crate::notifications::desktop::DesktopHistoryEntry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = &frame.look;
+        let theme = look.theme;
+        let id = entry.id;
+        let selector = format!("overview-desktop-alert-{id}");
+        let status = if entry.kind.is_attention() {
+            AgentStatus::Blocked
+        } else {
+            AgentStatus::Done
+        };
+        let target = entry.target.clone();
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .h(px(ROW_HEIGHT))
+            .flex_none()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded(px(crate::config::corners::CONTROL))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme.active)))
+            .child(
+                div()
+                    .w(px(12.))
+                    .flex()
+                    .justify_center()
+                    .child(look.dot(status)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(px(320.))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(entry.title),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(look.small())
+                    .text_color(rgb(theme.muted))
+                    .child(entry.detail),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(look.small())
+                    .text_color(rgb(theme.muted))
+                    .child(entry.host_label),
+            )
+            .child(look.mono(presets::elapsed(entry.at, frame.now)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.show_activity_panel(ActivityPanel::Workspaces, window, cx);
+                this.activity.return_to = Some(ActivityPanel::Overview);
+                this.open_desktop_alert_target(&target, window, cx);
+            }))
+            .into_any_element()
     }
 
     pub(super) fn overview_alert(

@@ -108,3 +108,44 @@ fn the_starter_review_shortcuts_start_a_chat() {
         assert!(chat.prompt.unwrap().contains(file));
     }
 }
+
+#[test]
+fn chat_once_has_another_agent_answer_the_prompt() {
+    let once = |agent, model: Option<&str>, context| {
+        Action::Once(OncePrompt {
+            once: Once {
+                agent,
+                model: model.map(str::to_owned),
+                context,
+            },
+            prompt: "Update it's\nchangelog".to_owned(),
+        })
+    };
+    let short = once(Some(Agent::Claude), Some("sonnet"), OnceContext::Short);
+    assert_eq!(
+        Action::of(
+            "$ sheprd chat once claude --model sonnet --prompt 'Update it'\\''s\nchangelog'"
+        ),
+        short
+    );
+    for action in [
+        short,
+        once(None, Some("Sonnet 5.6"), OnceContext::Prompt),
+        once(Some(Agent::Codex), None, OnceContext::Full),
+    ] {
+        assert_eq!(Action::of(&action.text().unwrap()), action);
+    }
+    // Neither says who answers, or says it in a way Sheprd can read.
+    for line in [
+        "sheprd chat once --prompt Go",
+        "sheprd chat once claude",
+        "sheprd chat once claude --context some --prompt Go",
+        "sheprd chat once claude --prompt-file brief.md",
+    ] {
+        assert_eq!(Action::of(&format!("$ {line}")), Action::Run(line.into()));
+    }
+    assert_eq!(
+        Action::of("$ sheprd chat once claude --prompt 'Go\u{202e} on'"),
+        Action::Refused
+    );
+}

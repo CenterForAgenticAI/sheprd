@@ -16,7 +16,9 @@ pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{Agent, EndpointId, Transcript, restore};
+use sheprd_chat_protocol::{
+    Agent, EndpointId, Transcript, restore, thread::continuation::Continuation as SessionStart,
+};
 use sheprd_client::herdr::{AgentKind, convert::convertible};
 use sheprd_traces::{MAX_LIMIT, Session, StoreReadPool};
 
@@ -63,14 +65,14 @@ impl ClosedChat {
             return None;
         }
         let transcript = pane.session.transcript();
-        let agent = crate::SheprdWindow::home_agent(transcript)?;
         let info = transcript.session.as_ref();
-        let session = info
+        let (agent, session) = own_session(transcript)?;
+        let session = session
             .filter(|_| {
                 pane.target.is_local() && convertible(agent) && !transcript.entries.is_empty()
             })
-            .filter(|info| restore::session_id_is_plain(&info.id))
-            .map(|info| info.id.clone());
+            .filter(|session| restore::session_id_is_plain(session))
+            .map(str::to_owned);
         let cwd = info
             .and_then(|info| info.cwd.clone())
             .filter(|cwd| !cwd.is_empty());
@@ -85,7 +87,15 @@ impl ClosedChat {
     }
 }
 
-use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+/// The chat's own agent and session, which its thread goes on naming while
+/// another agent answers one prompt.
+fn own_session(transcript: &Transcript) -> Option<(Agent, Option<&str>)> {
+    if let Some((agent, session)) = transcript.thread.as_ref().and_then(|t| t.continues()) {
+        return Some((agent, Some(session)));
+    }
+    let session = transcript.session.as_ref().map(|info| info.id.as_str());
+    Some((crate::SheprdWindow::home_agent(transcript)?, session))
+}
 
 /// The source of a new tab. Editing opens a fresh provider session.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

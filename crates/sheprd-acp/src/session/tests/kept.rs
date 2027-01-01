@@ -13,6 +13,7 @@ mod budget;
 mod continuation;
 mod durable;
 mod forks;
+mod once;
 mod rewind;
 mod shelf;
 mod space_title;

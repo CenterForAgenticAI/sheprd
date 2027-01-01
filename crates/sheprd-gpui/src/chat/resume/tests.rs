@@ -196,6 +196,24 @@ fn a_folder_outside_git_is_its_own_project() {
 }
 
 #[test]
+fn a_chat_closed_while_another_agent_answers_reopens_as_its_own() {
+    use sheprd_chat_protocol::{
+        Harnesses,
+        thread::{Thread, ThreadId},
+    };
+    let mut transcript = Transcript::new("Codex".to_owned());
+    transcript.harnesses = Some(Harnesses {
+        available: vec![Agent::Claude, Agent::Codex],
+        current: Some(Agent::Codex),
+    });
+    assert_eq!(own_session(&transcript), Some((Agent::Codex, None)));
+    let mut thread = Thread::new(ThreadId::random(), Agent::Claude);
+    thread.opened("s1");
+    transcript.thread = Some(thread);
+    assert_eq!(own_session(&transcript), Some((Agent::Claude, Some("s1"))));
+}
+
+#[test]
 fn editing_starts_a_new_chat_with_only_the_saved_prompt_identity() {
     let thread = sheprd_chat_protocol::thread::ThreadId::random();
     let edit = Resume::prompt(thread, sheprd_chat_protocol::EntryId(42), "/work".into());

@@ -228,6 +228,7 @@ impl Localize for sheprd_chat_protocol::Rejection {
             Self::AgentUnavailable => fl!("error-chat-rejection-agent-unavailable"),
             Self::AgentFixed => fl!("error-chat-rejection-agent-fixed"),
             Self::AgentMissing => fl!("error-chat-rejection-agent-missing"),
+            Self::OnceUnavailable => fl!("error-chat-rejection-once-unavailable"),
             Self::InvalidPullRequest => fl!("error-chat-rejection-invalid-pull-request"),
             Self::TooManyPullRequests => fl!(
                 "error-chat-rejection-too-many-pull-requests",

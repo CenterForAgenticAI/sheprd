@@ -36,6 +36,7 @@ fn english_matches_the_protocol() {
     for end in ends {
         for tokens in &tokens {
             let summary = TurnSummary {
+                model: None,
                 patch: None,
                 duration_ms: 12_000,
                 ended_ms: None,
@@ -57,6 +58,7 @@ fn divider_shows_the_recorded_local_finish_time_before_usage() -> anyhow::Result
         .single()
         .context("expected a unique local time for the recorded turn")?;
     let mut summary = TurnSummary {
+        model: None,
         patch: None,
         duration_ms: 98_000,
         ended_ms: Some(at.timestamp_millis() as u64),
@@ -143,6 +145,7 @@ fn prompt_time_reads_completed_and_running_turns_without_borrowing_earlier_start
     let ended = |id, duration_ms, ended_ms| Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(TurnSummary {
+            model: None,
             patch: None,
             duration_ms,
             ended_ms,
@@ -242,4 +245,41 @@ fn prompt_time_reads_completed_and_running_turns_without_borrowing_earlier_start
         Some("14:12")
     );
     Ok(())
+}
+
+#[test]
+fn a_turn_names_the_model_that_answered() {
+    let summary = TurnSummary {
+        model: Some("Sonnet 5.6".to_owned()),
+        patch: None,
+        duration_ms: 14_000,
+        ended_ms: None,
+        end: TurnEnd::Done,
+        tokens: None,
+    };
+    assert_eq!(plain(turn(&summary)), "Sonnet 5.6 \u{b7} Worked 14s");
+    assert_eq!(plain(turn(&summary)), summary.describe());
+}
+
+#[test]
+fn the_lines_around_a_prompt_answered_once_match_the_protocol() {
+    use sheprd_chat_protocol::{Agent, HandedOver};
+    let marks = OnceContext::ALL
+        .into_iter()
+        .flat_map(|context| {
+            [Some("Sonnet 5.6".to_owned()), None].map(|model| OnceMark::Began { model, context })
+        })
+        .chain([Some("Opus 5.6".to_owned()), None].map(|model| OnceMark::Ended { model }));
+    for once in marks {
+        let words = once.text(Agent::Claude);
+        let divider = HandedOver {
+            from: Some(Agent::Claude),
+            kept: 3,
+            omitted: 0,
+            resumed: false,
+            to: Agent::Claude,
+            once: Some(once),
+        };
+        assert_eq!(plain(handoff(&divider)), words);
+    }
 }

@@ -482,7 +482,7 @@ impl<R: FnMut(Update)> Session<R> {
         {
             self.keep_batch();
         }
-        if matches!(change, Change::Options { .. }) {
+        if matches!(change, Change::Options { .. }) && !self.lent() {
             let ran = model(&self.transcript)
                 .map(str::to_owned)
                 .zip(self.transcript.thread.as_mut())
@@ -887,6 +887,25 @@ impl<R: FnMut(Update)> Session<R> {
             keep.replaying = false;
             keep.recovery.clear();
             keep.unverified.clear();
+        }
+    }
+
+    /// Notes in the thread's record what the chat's own agent has yet to
+    /// hear, so a restart does not lose it; `true` when that changed.
+    pub(super) fn note_unheard(&mut self) -> bool {
+        let unheard = self.once_unheard().or_else(|| self.thread.unheard_after());
+        match &mut self.transcript.thread {
+            Some(thread) if thread.unheard_after != unheard => {
+                thread.unheard_after = unheard;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn sync_unheard(&mut self) {
+        if self.note_unheard() {
+            self.thread_changed();
         }
     }
 

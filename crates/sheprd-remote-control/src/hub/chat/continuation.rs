@@ -266,6 +266,7 @@ mod tests {
         let entry = Entry {
             id: EntryId(1),
             kind: EntryKind::Handoff(HandedOver {
+                once: None,
                 from: None,
                 kept: 1,
                 omitted: 0,

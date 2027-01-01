@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, Guest, TurnEnd,
-    handoff::{self, Handoff, Scope},
+    handoff::{self, Handoff, Limits, Scope},
     thread::{Withdrawals, file::Trimmed},
 };
 
@@ -40,12 +40,20 @@ pub(super) struct Thread {
     pub(super) withdrawals: Withdrawals,
     /// A failed delivery must leave the withdrawal pending, just like a handoff.
     withdrawal_sent: bool,
+    /// Lent to an agent for one prompt: what it hears of a stop, the chat's
+    /// own agent has yet to hear.
+    lent: bool,
     /// Several cancelled turns can precede the next ordinary prompt.
     first_unheard: Option<EntryId>,
     /// The incoming move whose quoted context still needs an acknowledgement.
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
     before: Option<Agent>,
+    /// The most the next handoff of the whole conversation takes, when not
+    /// [`handoff::BUDGET`].
+    budget: Option<Limits>,
+    /// The same for one of what a returning agent missed.
+    budget_since: Option<usize>,
     /// The conversation's first prompt, kept for handoffs once the
     /// transcript drops its oldest entries.
     first_prompt: Option<String>,
@@ -198,6 +206,29 @@ impl Thread {
             && self.joining.is_none()
             && self.undelivered.is_none()
             && !self.replaying
+    }
+
+    /// The last entry the agent's session knows, 0 for none, while it has
+    /// yet to be told what followed. A move's quote is kept by its own fence.
+    pub(super) fn unheard_after(&self) -> Option<EntryId> {
+        if self.arrival.is_some() {
+            return None;
+        }
+        self.undelivered.map(|joining| match joining {
+            Joining::Fresh => EntryId(0),
+            Joining::Resume { seen } => seen,
+        })
+    }
+
+    /// The chat starts again with a session that an earlier run had yet to
+    /// tell what followed `seen`: it is told once the session opens.
+    pub(super) fn rejoin(&mut self, seen: EntryId) {
+        let joining = match seen {
+            EntryId(0) => Joining::Fresh,
+            seen => Joining::Resume { seen },
+        };
+        self.joining = Some(joining);
+        self.undelivered = Some(joining);
     }
 
     /// What a settled thread holds; `saved` gives the id an entry has in the
@@ -354,6 +385,8 @@ impl Thread {
         // Its earlier session is continued or replaced now.
         self.left.remove(&agent);
         self.undelivered = Some(joining);
+        let budget = self.budget.take().unwrap_or(handoff::BUDGET.into());
+        let budget_since = self.budget_since.take().unwrap_or(handoff::BUDGET);
         let others: Vec<Agent> = self
             .held
             .iter()
@@ -368,7 +401,7 @@ impl Thread {
                     first_guest: self.first_guest.as_ref(),
                 },
                 &others,
-                handoff::BUDGET,
+                budget,
                 handoff::Reading {
                     withdrawals: Some(&self.withdrawals),
                     tool,
@@ -388,7 +421,7 @@ impl Thread {
                     &entries[since..],
                     Scope::Since,
                     &others,
-                    handoff::BUDGET,
+                    budget_since,
                     reading,
                 )
             }
@@ -434,6 +467,7 @@ impl Thread {
     pub(super) fn turn_ended(&mut self, id: i64, end: TurnEnd) -> Option<uuid::Uuid> {
         if std::mem::take(&mut self.withdrawal_sent)
             && matches!(end, TurnEnd::Done | TurnEnd::Limit)
+            && !self.lent
         {
             self.withdrawals.pending = false;
             self.first_unheard = None;
@@ -460,6 +494,50 @@ impl Thread {
             }
         }
         None
+    }
+
+    /// The conversation as an agent that answers one prompt takes it over
+    /// from `owner`: handed what `budget` allows of it, or nothing.
+    pub(super) fn lend(&self, owner: Agent, budget: Option<Limits>) -> Self {
+        let joining = budget.filter(|_| self.started()).map(|_| Joining::Fresh);
+        Self {
+            before: Some(owner),
+            budget,
+            first_prompt: self.first_prompt.clone(),
+            first_guest: self.first_guest.clone(),
+            held: self.held.clone(),
+            joining,
+            lent: true,
+            withdrawals: self.withdrawals.clone(),
+            first_unheard: self.first_unheard,
+            resumed_history: self.resumed_history,
+            undelivered: joining,
+            ..Self::default()
+        }
+    }
+
+    /// `theirs`, lent to `by` with [`Self::lend`], is over: the agent that
+    /// lent it hears of what followed in at most `budget` bytes.
+    pub(super) fn take_back(&mut self, theirs: Self, by: Agent, budget: usize) {
+        self.withdrawals = theirs.withdrawals;
+        self.first_unheard = theirs.first_unheard;
+        if self.first_prompt.is_none() {
+            self.first_prompt = theirs.first_prompt;
+            self.first_guest = theirs.first_guest;
+        }
+        // One still to hear of more than that hears it all.
+        if self.undelivered.is_none() {
+            self.budget_since = Some(budget);
+        }
+        if !self.held.contains(&by) {
+            self.held.push(by);
+        }
+    }
+
+    /// Whether a quote this chat was started with still waits to go ahead of
+    /// its first prompt. Nothing could make it again.
+    pub(super) fn holds_quote(&self) -> bool {
+        self.arrival.is_some() || self.waiting_for_first_prompt()
     }
 
     /// The agent that held the conversation before the current one.

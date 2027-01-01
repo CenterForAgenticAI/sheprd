@@ -21,6 +21,7 @@ fn turn(id: u64, end: TurnEnd) -> Entry {
             patch: None,
             duration_ms: 500,
             ended_ms: None,
+            model: None,
             tokens: None,
         }),
     }

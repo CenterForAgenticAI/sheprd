@@ -114,6 +114,7 @@ error-chat-rejection-unknown-queued = that prompt is no longer queued
 error-chat-rejection-agent-unavailable = the program could not deliver the command to the agent
 error-chat-rejection-agent-fixed = the chat's agent cannot change while it is working
 error-chat-rejection-agent-missing = that agent is not installed where the chat runs
+error-chat-rejection-once-unavailable = this chat cannot have another agent or model answer one prompt
 error-chat-rejection-invalid-pull-request = that is not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7
 error-chat-rejection-too-many-pull-requests = the chat already lists { $count } pull requests
 error-chat-rejection-invalid-rail-panel = the right-sidebar panel is invalid or exceeds size and component limits

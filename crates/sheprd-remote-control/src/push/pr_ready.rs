@@ -1,16 +1,17 @@
 //! Track the same bounded workspace badges the phone displays. The cache
 //! fills one checkout at a time, so each PR needs its own silent baseline.
 
+#[cfg(feature = "server")]
+use crate::hub::Layout;
 use crate::{
     control::pull_requests::{PullRequests, State, Tone, WorkspacePullRequest},
-    hub::Layout,
     push::{Kind, Notification, Privacy, Urgency, excerpt},
 };
 use sheprd_chat_protocol::PullRequest;
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(crate) struct ReadyPulls {
+pub struct ReadyPulls {
     boot: String,
     seen: HashMap<String, Seen>,
 }
@@ -23,7 +24,7 @@ struct Seen {
 }
 
 impl ReadyPulls {
-    pub(crate) fn update(&mut self, pulls: &PullRequests, privacy: Privacy) -> Vec<Notification> {
+    pub fn update(&mut self, pulls: &PullRequests, privacy: Privacy) -> Vec<Notification> {
         if self.boot != pulls.boot_id {
             self.boot.clone_from(&pulls.boot_id);
             self.seen.clear();
@@ -62,6 +63,7 @@ impl ReadyPulls {
 
     /// A desk hold can outlast the checkout. The badge cache refreshes
     /// incrementally and may not refresh at all once no branches remain.
+    #[cfg(feature = "server")]
     pub(crate) fn current(
         pulls: &PullRequests,
         layout: &Layout,
@@ -117,7 +119,7 @@ fn alert(entry: &WorkspacePullRequest, pane: &str, privacy: Privacy) -> Option<N
     })
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "server", test))]
 mod tests {
     use crate::{
         control::pull_requests::{PullRequests, State, Tone, WorkspacePullRequest},
