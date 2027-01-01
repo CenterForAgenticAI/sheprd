@@ -37,6 +37,11 @@ impl SheprdWindow {
         let Some(page) = &self.traces.page else {
             return note(&look, fl!("traces-starting")).p_5().into_any_element();
         };
+        if let Some(history) = &page.history {
+            return self
+                .render_chat_history(&look, history, cx)
+                .into_any_element();
+        }
         let body = match &self.traces.status {
             Status::Starting => note(&look, fl!("traces-starting")).into_any_element(),
             Status::Failed(error) => {
@@ -67,7 +72,7 @@ impl SheprdWindow {
                             .flex()
                             .flex_col()
                             .gap_5()
-                            .child(header(&look, page))
+                            .child(header(&look, page, cx))
                             .child(replication(&look, &self.traces.peers))
                             .child(body),
                     ),
@@ -306,7 +311,7 @@ impl SheprdWindow {
     }
 }
 
-fn header(look: &Look, page: &Page) -> Div {
+fn header(look: &Look, page: &Page, cx: &mut Context<SheprdWindow>) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -330,6 +335,10 @@ fn header(look: &Look, page: &Page) -> Div {
                         .text_color(rgb(look.theme.subtext()))
                         .child(fl!("traces-subtitle")),
                 ),
+        )
+        .child(
+            look.button("chat-history", fl!("commands-chat-history"), false)
+                .on_click(cx.listener(|this, _, window, cx| this.open_saved_chats(window, cx))),
         )
         .child(
             div()

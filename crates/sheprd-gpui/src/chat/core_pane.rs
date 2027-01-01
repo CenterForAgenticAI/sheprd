@@ -515,7 +515,7 @@ impl SheprdWindow {
         self.start_chat_on_provider(agent, purpose, cwd, carry, provider, cx)
     }
 
-    fn start_chat_on_provider(
+    pub(super) fn start_chat_on_provider(
         &mut self,
         agent: Agent,
         purpose: Purpose,

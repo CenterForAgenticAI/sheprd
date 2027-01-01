@@ -2,7 +2,20 @@
 
 use crate::chat::resume::*;
 use sheprd_chat_protocol::SessionInfo;
-use sheprd_traces::Visibility;
+use sheprd_client::herdr::AgentKind;
+use sheprd_traces::{Session, Visibility};
+
+fn resumable(
+    sessions: &[Session],
+    host: Option<&str>,
+    folders: Option<&[PathBuf]>,
+) -> Vec<Resumable> {
+    sessions
+        .iter()
+        .filter_map(|s| SavedChat::imported(s, host?, folders))
+        .map(Into::into)
+        .collect()
+}
 
 const HOST: &str = "this-mac";
 
@@ -48,11 +61,16 @@ fn only_this_projects_sessions_are_offered_in_the_index_order() {
         session("in-main", AgentKind::Claude, "/code/app"),
         session("in-subfolder", AgentKind::Codex, "/code/app/crates/ui"),
         session("in-worktree", AgentKind::Pi, "/worktrees/app/feature"),
+        session("agy-id", AgentKind::Antigravity, "/code/app"),
         session("elsewhere", AgentKind::Pi, "/code/other"),
         session("prefix-only", AgentKind::Claude, "/code/application"),
     ];
     let rows = resumable(&sessions, Some(HOST), Some(&folders()[..]));
-    assert_eq!(ids(&rows), ["in-main", "in-subfolder", "in-worktree"]);
+    assert_eq!(
+        ids(&rows),
+        ["in-main", "in-subfolder", "in-worktree", "agy-id"]
+    );
+    assert_eq!(rows[3].agent, Agent::Antigravity);
     assert_eq!(rows[1].agent, Agent::Codex);
     assert_eq!(rows[1].cwd, "/code/app/crates/ui");
     assert_eq!(rows[2].agent, Agent::Pi);
@@ -70,7 +88,7 @@ fn other_hosts_agents_no_chat_continues_and_unsafe_ids_are_left_out() {
     let sessions = [
         replicated,
         no_folder,
-        session("omp-session", AgentKind::Omp, "/code/app"),
+        session("terminal-only", AgentKind::Droid, "/code/app"),
         session("-rf", AgentKind::Pi, "/code/app"),
         session("a b", AgentKind::Claude, "/code/app"),
         session("kept", AgentKind::Claude, "/code/app"),

@@ -117,6 +117,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (MirrorCorePane, &[]),
         (ConvertToChat, &[]),
         (ResumeChat, &[]),
+        (ChatHistory, &[]),
         (IncreaseFontSize, &["cmd-=", "cmd-+"]),
         (DecreaseFontSize, &["cmd--"]),
         (ResetFontSize, &["cmd-0"]),

@@ -187,6 +187,7 @@ final class AppModel {
     /// IDs of the rows the person confirmed closing, until each row leaves
     /// the lists or its computer refuses (`close`).
     var closing: Set<CloseTarget.ID> = []
+    var pendingChatCloses: [PendingChatClose] = []
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
     var unsentIssuePrompts: [UnsentIssuePrompt] = []

@@ -6,7 +6,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub enum Error {
     #[error("session reporter installation is supported only on Linux and macOS")]
     UnsupportedPlatform,
-    #[error("session-install supports only codex, copilot and opencode")]
+    #[error("this agent has no Sheprd session installer")]
     UnsupportedAgent,
     #[error("configuration directory must be an absolute UTF-8 path: {0}")]
     Path(PathBuf),

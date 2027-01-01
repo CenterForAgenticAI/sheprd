@@ -90,6 +90,7 @@ impl SheprdWindow {
     fn retry_offered(&self) -> Option<&str> {
         match self.flash.as_ref()?.0.action.as_ref()? {
             FlashAction::RetryChat { pane } => Some(pane),
+            FlashAction::UndoChat { .. } => None,
         }
     }
 

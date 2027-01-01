@@ -94,12 +94,16 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             pane,
             cwd,
             session,
+            search,
             all,
+            closed,
         } => ChatOp::Resume {
             cwd: resume_folder(cwd, pane.is_none() && session.is_none() && !all),
             pane,
             session,
+            search,
             all,
+            closed,
         },
         ChatCommand::View { switch, pane } => ChatOp::View { switch, pane },
         ChatCommand::Switch { agent, model, pane } => {
@@ -385,7 +389,13 @@ pub(super) fn describe_resumable(row: &ResumableInfo, now: i64) -> String {
         let _ = write!(line, "  {branch}");
     }
     let _ = write!(line, "  {} messages", row.messages);
-    if let Some(updated) = row.updated_ms {
+    if let Some(at) = row.closed_ms {
+        let _ = write!(
+            line,
+            "  closed {}",
+            crate::ago::english(crate::ago::since(at / 1000, now))
+        );
+    } else if let Some(updated) = row.updated_ms {
         let _ = write!(
             line,
             "  {}",

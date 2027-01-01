@@ -22,7 +22,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod antigravity;
 mod backfill;
+mod chats;
 mod open;
 
 /// The most bytes read from one file in one scan; the rest waits.
@@ -137,7 +139,9 @@ pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
 /// paths can use mixed Windows separators or redundant components. Preserve
 /// the configured root and never resolve symlinks inside it.
 pub(crate) fn reported_file<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, PathBuf)> {
-    let root = roots.iter().find(|root| session_file(&root.dir, path))?;
+    let root = roots
+        .iter()
+        .find(|root| root.agent != AgentKind::Antigravity && session_file(&root.dir, path))?;
     let relative = path.strip_prefix(&root.dir).ok()?;
     let mut file = root.dir.clone();
     file.extend(relative.components());
@@ -294,6 +298,18 @@ impl Batch {
         path: &Path,
         redactor: &Redactor,
     ) -> Result<()> {
+        self.prepare_with_summary(reader, host, root, path, redactor, None)
+    }
+
+    fn prepare_with_summary(
+        &mut self,
+        reader: &Store,
+        host: &Host,
+        root: &Root,
+        path: &Path,
+        redactor: &Redactor,
+        summary: Option<antigravity::Summary>,
+    ) -> Result<()> {
         self.report.files += 1;
         let key = path.to_string_lossy();
         let pending = self.updates.iter_mut().find(|u| u.path == key);
@@ -309,6 +325,9 @@ impl Batch {
             }
             Err(error) => return Err(error),
         };
+        if let Some(summary) = summary {
+            summary.apply(host, &mut next, redactor);
+        }
         self.rows += next.events.len() + next.usage.len();
         if let Some(old) = pending {
             if next.restart {
@@ -386,12 +405,23 @@ impl Backend<'_> {
             }
         }
         let files = roots.iter().flat_map(|root| {
-            let mut files = Vec::new();
-            walk(&root.dir, DEPTH, &mut files);
-            files.sort();
-            files.into_iter().map(move |path| (root, path))
+            let files = if root.agent == AgentKind::Antigravity {
+                antigravity::files(root)
+            } else {
+                let mut files = Vec::new();
+                walk(&root.dir, DEPTH, &mut files);
+                files.sort();
+                files.into_iter().map(|path| (path, None)).collect()
+            };
+            files
+                .into_iter()
+                .map(move |(path, summary)| (root, path, summary))
         });
-        self.scan(host, files, redactor)
+        let report = self.scan(host, files, redactor)?;
+        if let Err(error) = self.local_chats(redactor) {
+            tracing::warn!(%error, "could not index saved chat threads");
+        }
+        Ok(report)
     }
 
     pub(crate) fn index_paths(
@@ -401,22 +431,25 @@ impl Backend<'_> {
         paths: &[PathBuf],
         redactor: &Redactor,
     ) -> Result<Report> {
-        let files = paths.iter().filter_map(|path| reported_file(roots, path));
+        let files = paths
+            .iter()
+            .filter_map(|path| reported_file(roots, path))
+            .map(|(root, path)| (root, path, None));
         self.scan(host, files, redactor)
     }
 
     fn scan<'a>(
         &mut self,
         host: &Host,
-        files: impl Iterator<Item = (&'a Root, impl AsRef<Path>)>,
+        files: impl Iterator<Item = (&'a Root, PathBuf, Option<antigravity::Summary>)>,
         redactor: &Redactor,
     ) -> Result<Report> {
         let mut batch = Batch::default();
-        for (root, path) in files {
+        for (root, path, summary) in files {
             if self.stopped() {
                 break;
             }
-            batch.prepare(self.store(), host, root, path.as_ref(), redactor)?;
+            batch.prepare_with_summary(self.store(), host, root, &path, redactor, summary)?;
             if batch.full() {
                 batch.commit(self, host)?;
             }

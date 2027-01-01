@@ -23,10 +23,12 @@ notify.workspace        = true
 rusqlite = { features = ["hooks"], workspace = true }
 serde.workspace         = true
 serde_json.workspace    = true
+sheprd-chat-protocol.workspace = true
 sheprd-client.workspace = true
 thiserror.workspace     = true
 toml.workspace          = true
 tracing.workspace       = true
+url.workspace           = true
 uuid.workspace          = true
 
 [dev-dependencies]

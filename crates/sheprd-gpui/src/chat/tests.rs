@@ -40,6 +40,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod core_undo;
 mod credit_day;
 mod delta_sync;
 #[cfg(feature = "diagram")]

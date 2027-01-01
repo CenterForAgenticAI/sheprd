@@ -60,6 +60,7 @@ error-chat-convert-moved = the pane changed before its agent could stop
 error-chat-convert-no-agent = the pane runs no agent
 error-chat-convert-no-arguments = Herdr does not report how { $agent } was started, as on WSL, so moving it could lose its launch options
 error-chat-convert-no-core-session = No verified session is available for { $agent }; install its Sheprd session integration and restart the agent
+error-chat-convert-no-core-session-agy = Sheprd couldn’t verify this Antigravity session. Run `sheprd-acp session-install agy`, restart with `agy --no-server` and finish a turn.
 error-chat-convert-no-home = no home folder to find the agent's session in
 error-chat-convert-core = herdr-core: { $error }
 error-chat-convert-tmux = tmux: { $error }

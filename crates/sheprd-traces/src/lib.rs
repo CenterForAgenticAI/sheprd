@@ -44,9 +44,9 @@ pub use roots::{configured_roots, default_roots};
 pub use scan::{Report, Root, index, index_paths, index_paths_with_writer, index_with_writer};
 pub use settings::Settings;
 pub use store::{
-    FileActivityQuery, FileTouch, FoundRuns, MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, Run,
-    RunsQuery, SCHEMA_VERSION, SearchQuery, SessionFileActivity, SessionMatch, SessionRuns, Store,
-    WalCheckpoint,
+    ChatClose, FileActivityQuery, FileTouch, FoundRuns, MAX_LIMIT, Overlap, OverlapCache,
+    OverlapPoint, Run, RunsQuery, SCHEMA_VERSION, SavedChat, SearchQuery, SessionFileActivity,
+    SessionMatch, SessionRuns, Store, WalCheckpoint,
 };
 pub use watch::{RESCAN, SETTLE, Tick, WatchControl, watch, watch_with_writer};
 pub use writer::{StoreWriter, StoreWriterHandle};

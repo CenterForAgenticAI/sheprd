@@ -1,7 +1,7 @@
 # Traces
 
 Open **Traces** in the activity bar, or run `sheprd ui panel traces`, to
-browse Claude Code, Codex, Pi, and omp session history from this computer and
+browse Antigravity, Claude Code, Codex, Pi, and omp session history from this computer and
 its connected hosts, including histories forwarded by those hosts.
 The page shows session totals, messages per UTC day, agent, host, label, and date filters,
 and a search over session titles, folders, branches, models, and computer names.
@@ -32,6 +32,22 @@ direct overrides resolve from the app/helper's working directory; empty values
 use defaults. The desktop reads its resolved login environment on the worker.
 When Pi and omp share an override directory, it is indexed once using their
 shared Pi-compatible format, rather than duplicating its sessions.
+
+For Antigravity, each scan (about every 30 seconds) reads the local
+`~/.gemini/antigravity-cli/conversation_summaries.db` catalog and indexes
+prompts and replies in the corresponding
+`brain/<id>/.system_generated/logs/transcript.jsonl` files. Only top-level
+sessions with a local working folder are included. Their redacted records
+follow the same sharing settings as other agents. Use
+[Chat History](rich-chat.md#resuming-an-earlier-session) to search this
+computer's sessions and resume one by its original conversation ID.
+
+Chat History also indexes Sheprd's saved threads for all built-in agents.
+It keeps the title, folder, original session ID and up to 64 KiB of recent
+visible prompts and replies per chat. These redacted excerpts and the list
+of recent closes stay on this computer. Only records from the separate
+agent log importers participate in Traces replication.
+
 The index is private to the host's user account. Connected, authenticated hosts
 exchange its redacted session records automatically; previously replicated
 sessions remain readable when their source is offline. Nothing is published

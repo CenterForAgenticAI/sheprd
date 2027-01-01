@@ -656,7 +656,6 @@ impl SheprdWindow {
             cx.notify();
             return;
         }
-        let resume = self.can_resume_chat();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -695,13 +694,6 @@ impl SheprdWindow {
                 input.update(cx, |input, cx| {
                     input.replace_text_in_range(None, "\n", window, cx)
                 });
-            }
-            "enter"
-                if !modifiers.modified()
-                    && resume
-                    && super::resume::asked(input.read(cx).text()) =>
-            {
-                self.open_chat_resume(pane_id, window, cx);
             }
             "enter" if !modifiers.modified() => self.submit_chat_draft(pane_id, window, cx),
             "escape"

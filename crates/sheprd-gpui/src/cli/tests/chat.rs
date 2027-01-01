@@ -103,7 +103,9 @@ fn chat_resume_lists_or_continues_a_session() {
             pane: pane.map(Into::into),
             cwd: cwd.map(Into::into),
             session: session.map(Into::into),
+            search: None,
             all,
+            closed: false,
         })
     };
     assert_eq!(
@@ -122,6 +124,21 @@ fn chat_resume_lists_or_continues_a_session() {
         command(&["chat", "resume", "abc-1", "--pane", "core:t7"]),
         resume(Some("core:t7"), None, Some("abc-1"), false)
     );
+    assert!(
+        matches!(command(&["chat","resume","--all","--search","closed chat"]),
+        ControlCommand::Chat(ChatCommand::Resume {search: Some(text), all: true, ..}) if text == "closed chat")
+    );
+    assert!(parse(&["chat", "resume", "--search", "word", "abc-1"]).is_err());
+    assert!(matches!(
+        command(&["chat", "resume", "--closed", "--all", "--search", "fix"]),
+        ControlCommand::Chat(ChatCommand::Resume {
+            closed: true,
+            all: true,
+            search: Some(_),
+            ..
+        })
+    ));
+    assert!(parse(&["chat", "resume", "--closed", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "--cwd", "/code"]).is_err());
     assert!(parse(&["chat", "resume", "abc-1", "abc-2"]).is_err());

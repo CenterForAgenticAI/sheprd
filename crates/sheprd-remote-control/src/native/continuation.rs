@@ -35,6 +35,9 @@ use uuid::Uuid;
 pub(crate) enum Request {
     History {
         workspace: String,
+        query: Option<String>,
+        #[serde(default)]
+        closed: bool,
     },
     Session {
         workspace: String,
@@ -267,13 +270,8 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
     let mut plan = match request {
         Request::Session { workspace, id } => {
             let folder = folder(state, &workspace)?;
-            let (s, dir) = (state.clone(), folder.clone());
-            let (row, context) = blocking(move || {
-                history::read(&s, &dir, Some(&id))?
-                    .1
-                    .ok_or(ApiError::NotFound)
-            })
-            .await?;
+            let dir = folder.clone();
+            let (row, context) = blocking(move || history::select(&dir, &id)).await?;
             Plan {
                 checkout: None,
                 workspace,
@@ -281,11 +279,8 @@ async fn prepare(state: &Shared, request: Request) -> Result<Plan, ApiError> {
                 parent: None,
                 fork: None,
                 source: None,
-                original: row.agent.name().parse().map_err(|_| ApiError::NotFound)?,
-                resume: Some((
-                    row.native_id,
-                    PathBuf::from(row.cwd.ok_or(ApiError::NotFound)?),
-                )),
+                original: row.agent,
+                resume: Some((row.session, PathBuf::from(row.cwd))),
                 context,
                 agents: Vec::new(),
             }
@@ -435,7 +430,8 @@ async fn execute(state: &Shared, plan: Plan, mode: Mode, agent: Agent) -> Result
         let dir = plan.folder.clone();
         let verify = path.clone();
         let original = session.clone();
-        blocking(move || history::verify(&dir, &verify, &original)).await?;
+        let agent = plan.original;
+        blocking(move || history::verify(&dir, &verify, &original, agent)).await?;
         if let Some(pane) = history::running(state, &session) {
             return Ok(json!({"state":"open","pane":pane}));
         }
@@ -545,10 +541,18 @@ pub(crate) async fn handle(
 ) -> Result<Json<Value>, ApiError> {
     Ok(Json(match request {
         Request::Links { pane } => links(&state, &pane)?,
-        Request::History { workspace } => {
+        Request::History {
+            workspace,
+            query,
+            closed,
+        } => {
             let dir = folder(&state, &workspace)?;
-            let rows = blocking(move || Ok(history::read(&state, &dir, None)?.0)).await?;
-            json!({"sessions":rows})
+            let query = query.unwrap_or_default();
+            if query.len() > 1024 {
+                return Err(ApiError::Invalid("Search is too long."));
+            }
+            let rows = blocking(move || history::read(&state, &dir, &query, closed)).await?;
+            json!({"sessions":rows, "searched":true, "closed":closed})
         }
         Request::Status { ticket } => state.continuations.status(&device, ticket)?,
         Request::Open {

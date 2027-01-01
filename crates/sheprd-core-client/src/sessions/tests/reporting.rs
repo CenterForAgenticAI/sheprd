@@ -215,3 +215,68 @@ fn claudes_record_says_idle_only_for_an_idle_status() {
         );
     }
 }
+
+#[test]
+fn agy_requires_a_completed_turn_and_revokes_it_before_the_next_one() {
+    let (core, mut peer) = connected();
+    let pid = std::process::id();
+    let server = std::thread::spawn(move || {
+        let mut version = 0u64;
+        let mut value = serde_json::Value::Null;
+        loop {
+            let request = peer.request();
+            match request["method"].as_str().unwrap() {
+                "terminal.list" => peer.answer(&request, json!({"terminals":[{
+                    "address":"t1","state":"live","pid":100,
+                    "foreground":{"pid":pid,"name":"agy","argv":["agy","--no-server","--resume","startup"]}
+                }]})),
+                "doc.get" => peer.answer(&request, json!({"value":value,"version":version})),
+                "doc.set" => {
+                    version += 1;
+                    value = request["params"]["value"].clone();
+                    assert_eq!(value["sequence"], version);
+                    peer.answer(&request, json!({"version":version}));
+                    if version == 4 {
+                        break;
+                    }
+                }
+                method => panic!("unexpected {method}"),
+            }
+        }
+    });
+    let kind = AgentKind::Antigravity;
+    let send = |event: &[u8]| report(&core, "t1", kind, event).unwrap();
+    let selected = || discover(&core, "t1", kind);
+    // The fake core rejects any attempt to send a key or launch a chat.
+    let attempt = || {
+        crate::convert::run(
+            &core,
+            &sheprd_backend::TerminalId::new("t1").unwrap(),
+            sheprd_chat_protocol::Agent::Antigravity,
+            std::path::Path::new("/opt/sheprd-acp"),
+            std::path::Path::new("/unused-home"),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    };
+    use sheprd_client::herdr::convert::Error as MoveError;
+    assert!(matches!(
+        attempt(),
+        Err(crate::Error::Convert(MoveError::NoCoreSession(_)))
+    ));
+    send(br#"{"hookEventName":"SessionStart"}"#);
+    assert!(matches!(
+        selected(),
+        Err(crate::Error::Sessions(Error::Cleared))
+    ));
+    let stop =
+        br#"{"hookEventName":"Stop","fullyIdle":true,"conversationId":"current","rootConversationId":"current"}"#;
+    send(stop);
+    assert_eq!(selected().unwrap().selected().unwrap().value, "current");
+    send(br#"{"hookEventName":"PreInvocation"}"#);
+    assert!(matches!(
+        attempt(),
+        Err(crate::Error::Convert(MoveError::Busy(_)))
+    ));
+    send(stop);
+    server.join().unwrap();
+}

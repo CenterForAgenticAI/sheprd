@@ -5,7 +5,7 @@
 
 use super::{Watches, callers_pane, in_window, socket, start_code};
 use crate::{
-    chat::resume::{Resumable, Resume, Running, Scope, lookup, traces_pool},
+    chat::resume::{Resumable, Resume, Running, Scope, recently_closed, search, traces_pool},
     control::protocol::{
         Caller, ErrorCode, Response,
         chat::{MAX_RESUMABLE, MAX_RESUMABLE_TITLE, Reply, ResumableInfo},
@@ -27,7 +27,9 @@ pub(super) struct Asked {
     pub(super) cwd: Option<String>,
     pub(super) pane: Option<String>,
     pub(super) session: Option<String>,
+    pub(super) search: Option<String>,
     pub(super) all: bool,
+    pub(super) closed: bool,
 }
 
 /// Answers `asked` once the index has been read.
@@ -38,6 +40,20 @@ pub(super) fn serve(
     watches: &mut Watches,
     cx: &mut App,
 ) {
+    let query = asked.search.unwrap_or_default();
+    let closed = asked.closed;
+    if closed && asked.session.is_some() {
+        return incoming.respond(Response::error(
+            ErrorCode::InvalidRequest,
+            "--closed cannot be combined with SESSION",
+        ));
+    }
+    if query.len() > 1024 || (!query.is_empty() && asked.session.is_some()) {
+        return incoming.respond(Response::error(
+            ErrorCode::InvalidRequest,
+            "Search takes up to 1024 bytes and cannot be combined with SESSION",
+        ));
+    }
     let pane = asked.pane.or_else(|| callers_pane(&caller));
     let scope = match (asked.session, asked.all, asked.cwd) {
         (Some(session), _, _) => Scope::Named(session),
@@ -65,9 +81,13 @@ pub(super) fn serve(
     let found = Rc::new(RefCell::new(None));
     let slot = found.clone();
     let read_scope = scope.clone();
-    let task = cx
-        .background_executor()
-        .spawn(async move { lookup(&pool, &read_scope) });
+    let task = cx.background_executor().spawn(async move {
+        if closed {
+            recently_closed(&pool, &read_scope, &query)
+        } else {
+            search(&pool, &read_scope, &query, MAX_RESUMABLE)
+        }
+    });
     cx.spawn(async move |cx| {
         let rows = task.await;
         cx.update(|_| *slot.borrow_mut() = Some(rows));
@@ -112,8 +132,8 @@ fn list(caller: &Caller, rows: Vec<Resumable>, cx: &mut App) -> Response {
     in_window(caller, cx, |view, window, cx| {
         let sessions = rows
             .into_iter()
-            .take(MAX_RESUMABLE)
             .map(|row| ResumableInfo {
+                closed_ms: row.closed_at,
                 open_in: view
                     .chat_running_anywhere(&row.session, window, cx)
                     .map(|running| running.pane_id),
@@ -127,6 +147,8 @@ fn list(caller: &Caller, rows: Vec<Resumable>, cx: &mut App) -> Response {
                 messages: row.messages,
                 updated_ms: row.updated_at,
             })
+            .filter(|row| row.closed_ms.is_none() || row.open_in.is_none())
+            .take(MAX_RESUMABLE)
             .collect();
         Response::Chat {
             reply: Reply::Resumable { sessions },

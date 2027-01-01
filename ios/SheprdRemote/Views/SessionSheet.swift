@@ -15,7 +15,6 @@ struct SessionSheet: View {
     let backend: String?
     /// The chat's plan credit, for each other choice's factor.
     var credit: ChatCreditFeed?
-    /// The chat's pane is gone; the chat screen leaves with the sheet.
     var history: (() -> Void)?
     /// Opens the roles the agent may act as.
     var pickRole: (() -> Void)?
@@ -23,7 +22,7 @@ struct SessionSheet: View {
     @AppStorage(RibbonRole.key) private var offersRoles = false
     @State private var problem: String?
     @State private var confirmingClose = false
-    @State private var closing = false
+    private var closing: Bool { model.closing.contains(.chat(key)) }
     @State private var pendingPush: Bool?
     @State private var confirmedPush: ChatInbox?
     /// The name being typed; `nil` until the field is edited.
@@ -411,16 +410,8 @@ struct SessionSheet: View {
     }
 
     private func close() {
-        closing = true
-        Task {
-            do {
-                try await model.fleet.closeChatPane(key)
-                onClosed()
-            } catch {
-                problem = error.localizedDescription
-            }
-            closing = false
-        }
+        model.close(.chat(key, title: name))
+        onClosed()
     }
 
     /// The agent's name for the chat goes in the field and is kept at once;

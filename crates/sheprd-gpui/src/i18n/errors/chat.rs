@@ -94,10 +94,15 @@ impl Localize for sheprd_client::herdr::convert::Error {
                 "error-chat-convert-no-arguments",
                 agent = agent.display_name()
             ),
-            Self::NoCoreSession(agent) => fl!(
-                "error-chat-convert-no-core-session",
-                agent = agent.display_name()
-            ),
+            Self::NoCoreSession(agent) => match agent {
+                sheprd_chat_protocol::Agent::Antigravity => {
+                    fl!("error-chat-convert-no-core-session-agy")
+                }
+                _ => fl!(
+                    "error-chat-convert-no-core-session",
+                    agent = agent.display_name()
+                ),
+            },
             Self::NoSession(agent) => {
                 fl!(
                     "error-chat-convert-no-session",

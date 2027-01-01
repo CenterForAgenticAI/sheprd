@@ -41,6 +41,7 @@ fn a_resumable_session_reads_as_one_line() {
         messages: 12,
         updated_ms: Some((now - 2 * 3600) * 1000),
         open_in: None,
+        closed_ms: None,
     };
     let line = chat::describe_resumable(&row, now);
     assert!(
@@ -48,6 +49,9 @@ fn a_resumable_session_reads_as_one_line() {
         "{line}"
     );
     assert!(!line.contains('\n'), "{line}");
+    row.closed_ms = Some((now - 3600) * 1000);
+    assert!(chat::describe_resumable(&row, now).contains("closed 1 h ago"));
+    row.closed_ms = None;
     row.open_in = Some("w1:p2".into());
     row.branch = None;
     row.title = None;

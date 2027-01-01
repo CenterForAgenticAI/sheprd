@@ -87,6 +87,8 @@ pub enum Command {
     /// Lists the focused chat's earlier sessions of its project, as a typed
     /// `/resume` does, to continue one as a chat.
     ResumeChat,
+    /// Search saved chats on this computer without needing an open chat.
+    ChatHistory,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,
@@ -717,6 +719,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::ResumeChat,
         name: "resume_chat",
         message: "commands-resume-chat",
+    },
+    CommandInfo {
+        command: Command::ChatHistory,
+        name: "chat_history",
+        message: "commands-chat-history",
     },
     CommandInfo {
         command: Command::IncreaseFontSize,

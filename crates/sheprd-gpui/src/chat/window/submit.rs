@@ -22,11 +22,16 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane(pane_id)
             && !super::super::view::sign_in::wants_code(pane)
             && let Some(input) = &pane.composer
-            && input.read(cx).text().trim().strip_prefix('/')
-                == Some(super::super::next_steps::COMMAND)
         {
-            self.open_chat_suggestions(pane_id, window, cx);
-            return;
+            let text = input.read(cx).text().trim();
+            if super::super::resume::asked(text) && self.can_resume_chat() {
+                self.open_chat_resume(pane_id, window, cx);
+                return;
+            }
+            if text.strip_prefix('/') == Some(super::super::next_steps::COMMAND) {
+                self.open_chat_suggestions(pane_id, window, cx);
+                return;
+            }
         }
         self.send_chat_composer(pane_id, cx);
     }

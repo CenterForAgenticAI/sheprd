@@ -54,8 +54,10 @@ pub enum ChatCommand {
         cwd: Option<String>,
         /// The session to continue; none lists them.
         session: Option<String>,
+        search: Option<String>,
         /// List every project's sessions.
         all: bool,
+        closed: bool,
     },
     /// Move a pane's terminal agent into a chat there.
     Convert {
@@ -330,7 +332,20 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             let pane = args.text_option("--pane")?;
             let cwd = args.text_option("--cwd")?;
             let all = args.flag("--all");
+            let closed = args.flag("--closed");
+            let search = args.text_option("--search")?;
             let session = args.optional_text()?;
+            if let Some(text) = &search {
+                if text.trim().is_empty() || text.len() > 1024 {
+                    return Err(CliError::InvalidValue("--search"));
+                }
+                if session.is_some() {
+                    return Err(CliError::Conflicting("--search", "SESSION"));
+                }
+            }
+            if closed && session.is_some() {
+                return Err(CliError::Conflicting("--closed", "SESSION"));
+            }
             if all && (cwd.is_some() || session.is_some()) {
                 return Err(CliError::Conflicting(
                     "--all",
@@ -341,7 +356,9 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 pane,
                 cwd,
                 session,
+                search,
                 all,
+                closed,
             });
         }
         Some("favorite") => {

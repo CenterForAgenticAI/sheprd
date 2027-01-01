@@ -50,6 +50,10 @@ pub fn configured_roots(
             agent: AgentKind::Omp,
             dir: omp.join("sessions"),
         },
+        Root {
+            agent: AgentKind::Antigravity,
+            dir: home.join(".gemini/antigravity-cli"),
+        },
     ];
     // Pi and omp share their override names and file format. A shared custom
     // directory is read once with the Pi-compatible parser, not double-counted.

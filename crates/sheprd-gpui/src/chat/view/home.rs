@@ -267,10 +267,22 @@ impl SheprdWindow {
                 content = content.child(self.home_permissions(chat, cx));
             } else {
                 content = content.child(self.home_starters(chat, project, cx));
-                if let Some(project) = project
-                    && self.can_resume_chat()
-                {
-                    content = content.children(self.home_sessions(chat, project, cx));
+                if self.can_resume_chat() && self.config.traces.enabled {
+                    let history = div()
+                        .id("home-chat-history")
+                        .debug_selector(|| "home-chat-history".into())
+                        .cursor_pointer()
+                        .text_color(rgb(self.theme.primary()))
+                        .child(fl!("commands-chat-history"))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_saved_chats(window, cx)),
+                        );
+                    content = match project.and_then(|repo| self.home_sessions(chat, repo, cx)) {
+                        Some(sessions) => content.child(sessions),
+                        None => content,
+                    };
+                    content = content.child(div().flex().justify_center().child(history));
                 }
             }
         }

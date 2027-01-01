@@ -106,6 +106,29 @@ impl Parser {
             self.meta.updated_at = Some(self.meta.updated_at.map_or(at, |u| u.max(at)));
         }
         match agent {
+            AgentKind::Antigravity => {
+                let text = string(&record, "content").unwrap_or_default();
+                match string(&record, "type") {
+                    Some("USER_INPUT") => {
+                        let prompt = text
+                            .split_once("<USER_REQUEST>")
+                            .map_or(text, |(_, body)| {
+                                body.split_once("</USER_REQUEST>")
+                                    .map_or(body, |(prompt, _)| prompt)
+                            })
+                            .trim();
+                        self.title_from(prompt, redactor);
+                        out.push(EventKind::User, None, prompt);
+                    }
+                    Some("PLANNER_RESPONSE") => {
+                        if let Some(model) = field(&record, "model") {
+                            self.meta.model = Some(model);
+                        }
+                        out.push(EventKind::Agent, None, text);
+                    }
+                    _ => {}
+                }
+            }
             AgentKind::Claude => self.claude(&record, &mut out),
             AgentKind::Codex => self.codex(&record, &mut out),
             AgentKind::Pi | AgentKind::Omp => self.pi(&record, &mut out),

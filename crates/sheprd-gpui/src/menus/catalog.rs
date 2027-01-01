@@ -97,7 +97,7 @@ pub(super) fn desktop() -> Vec<Menu> {
     let mut agents = grouped(
         fl!("menus-agent"),
         &[
-            &[ResumeChat, ConvertToChat, AnnotateSelection],
+            &[ChatHistory, ResumeChat, ConvertToChat, AnnotateSelection],
             &[NextAgent, PreviousAgent],
         ],
     );

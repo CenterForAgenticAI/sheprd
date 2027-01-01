@@ -371,7 +371,7 @@ impl Follower {
     fn follow(&mut self, roots: &[Root]) -> bool {
         let mut grew = false;
         for (root, watched) in roots.iter().zip(self.watched.iter_mut()) {
-            if *watched {
+            if *watched || root.agent == sheprd_client::herdr::AgentKind::Antigravity {
                 continue;
             }
             if root.dir.is_dir() {

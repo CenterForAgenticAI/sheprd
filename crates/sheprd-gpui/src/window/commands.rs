@@ -695,6 +695,7 @@ impl SheprdWindow {
                 self.convert_to_chat_or_flash(window, cx);
                 return;
             }
+            Command::ChatHistory => return self.open_saved_chats(window, cx),
             Command::ResumeChat => return self.resume_chat_or_flash(window, cx),
             // A focused page zooms instead of the terminal font, and keeps
             // the keyboard if it held it.

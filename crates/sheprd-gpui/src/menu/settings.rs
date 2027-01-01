@@ -418,6 +418,7 @@ impl SheprdWindow {
                 | Command::MirrorCorePane
                 | Command::ConvertToChat
                 | Command::ResumeChat
+                | Command::ChatHistory
                 | Command::IncreaseFontSize
                 | Command::DecreaseFontSize
                 | Command::ResetFontSize

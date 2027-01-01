@@ -272,6 +272,7 @@ struct ChatScreen: View {
                 return
             }
             #endif
+            model.keepChatOpen(key)
             let s = model.fleet.openChat(key)
             store = s
             observer.attach(store: s, model: model)

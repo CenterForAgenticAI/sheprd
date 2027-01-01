@@ -211,6 +211,11 @@ impl<R: FnMut(Update)> Session<R> {
         self.auth_methods = response.auth_methods;
         let load_session = response.agent_capabilities.load_session;
         self.can_load_session = load_session;
+        self.can_resume_session = response
+            .agent_capabilities
+            .session_capabilities
+            .resume
+            .is_some();
         if self.config.harness == Some(Agent::Antigravity)
             && let Some(method_id) = self.auth_method_for(Agent::Antigravity)
         {
@@ -251,6 +256,17 @@ impl<R: FnMut(Update)> Session<R> {
                 self.request(
                     "session/load",
                     &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
+                    Pending::LoadSession,
+                );
+            }
+            // Prefer load when available. A resume-only provider keeps
+            // the same session, with display history from our checkpoint.
+            Some(id) if self.can_resume_session => {
+                let id = wire::SessionId::new(id);
+                self.acp_session = Some(id.clone());
+                self.request(
+                    "session/resume",
+                    &wire::ResumeSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
                     Pending::LoadSession,
                 );
             }

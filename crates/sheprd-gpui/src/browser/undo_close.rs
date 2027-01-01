@@ -10,16 +10,23 @@
 //!
 //! Only this window hides the tab: Herdr's other clients list it until it
 //! closes. One focused again in this window, as by Next Tab, is listed
-//! again rather than closed under the user. A workspace's last tab closes at
-//! once, since Herdr closes the workspace with it, and so does a tab alone
-//! in its group, which has no neighbour to show in its place. As the app
+//! again rather than closed under the user. A Herdr 1 workspace's last tab
+//! closes at once, as does a Herdr 1 tab alone in its group. Herdr 2 can
+//! show an empty space, so even its last chat can wait. As the app
 //! quits or the window closes, waiting closes are queued at once, but only
 //! queued: the connection drops queued work as it stops, so a close behind
 //! another request, or on a connection already gone, leaves its tab open.
+mod core;
+
 use super::{Pick, Scope, Store, view::scope};
 use crate::{SheprdWindow, browser::ClosedHerdrTab};
-use gpui::{Context, Task, Window};
+use crate::{
+    i18n::fl,
+    window::{Flash, FlashAction},
+};
+use gpui::{App, Context, Task, Window};
 use serde_json::json;
+use sheprd_chat_protocol::EndpointId;
 use sheprd_client::Method;
 use std::time::{Duration, Instant};
 
@@ -31,18 +38,40 @@ const RETRY: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 struct Pending {
     scope: Scope,
-    boot: String,
-    closed: ClosedHerdrTab,
+    target: Target,
     due: Instant,
 }
 
+#[derive(Debug)]
+enum Target {
+    Herdr {
+        boot: String,
+        closed: ClosedHerdrTab,
+    },
+    Core(core::CoreTab),
+}
+
 impl Pending {
+    fn chat_endpoint(&self) -> Option<&EndpointId> {
+        match &self.target {
+            Target::Herdr { closed, .. } => Some(closed.chat.as_ref()?.endpoint()),
+            Target::Core(tab) => Some(&tab.endpoint),
+        }
+    }
+
     fn pick(&self) -> Pick {
-        Pick::Herdr(self.closed.tab_id.clone())
+        match &self.target {
+            Target::Herdr { closed, .. } => Pick::Herdr(closed.tab_id.clone()),
+            Target::Core(tab) => Pick::Page(tab.id),
+        }
     }
 
     fn key(&self) -> (Scope, String) {
-        (self.scope.clone(), self.closed.workspace_id.clone())
+        let workspace = match &self.target {
+            Target::Herdr { closed, .. } => &closed.workspace_id,
+            Target::Core(tab) => &tab.workspace,
+        };
+        (self.scope.clone(), workspace.clone())
     }
 }
 
@@ -58,9 +87,10 @@ impl UndoClose {
     /// Whether the close of Herdr tab `tab` on the host `scope` is waiting,
     /// so it counts as closed. Hosts number their tabs alike.
     pub(crate) fn waits(&self, scope: &Scope, tab: &str) -> bool {
-        self.pending
-            .iter()
-            .any(|pending| pending.scope == *scope && pending.closed.tab_id == tab)
+        self.pending.iter().any(|pending| {
+            pending.scope == *scope
+                && matches!(&pending.target, Target::Herdr { closed, .. } if closed.tab_id == tab)
+        })
     }
 }
 
@@ -75,6 +105,41 @@ enum Outcome {
 }
 
 impl SheprdWindow {
+    pub(crate) fn offer_chat_undo(
+        &mut self,
+        key: (Scope, String),
+        endpoint: &EndpointId,
+        cx: &mut Context<Self>,
+    ) {
+        let mut flash = Flash::success(fl!("chat-resume-closed"));
+        flash.action = Some(FlashAction::UndoChat {
+            key,
+            endpoint: endpoint.clone(),
+        });
+        self.show_flash(flash, cx);
+    }
+
+    pub(super) fn retire_chat_undo(&mut self, endpoint: &EndpointId, cx: &mut Context<Self>) {
+        if matches!(&self.flash, Some((Flash { action: Some(FlashAction::UndoChat { endpoint: offered, .. }), .. }, _)) if offered == endpoint)
+        {
+            self.dismiss_flash(cx);
+        }
+    }
+
+    pub(crate) fn undo_live_chat(
+        &mut self,
+        endpoint: &EndpointId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self.browser.undo.pending.iter().rposition(|pending| {
+            Some(pending.key()) == self.browser_key() && pending.chat_endpoint() == Some(endpoint)
+        }) else {
+            return false;
+        };
+        self.undo_pending(index, window, cx)
+    }
+
     /// Hides `closed` and closes it once the undo window passes, when
     /// `[undo_close_tab]` is on and the tab is not its workspace's last.
     /// Returns whether it did, so the caller sends no close of its own.
@@ -99,8 +164,10 @@ impl SheprdWindow {
         }
         let pending = Pending {
             scope: host,
-            boot: snapshot.boot_id.clone(),
-            closed: closed.clone(),
+            target: Target::Herdr {
+                boot: snapshot.boot_id.clone(),
+                closed: closed.clone(),
+            },
             due: Instant::now() + undo.window,
         };
         let pick = pending.pick();
@@ -116,7 +183,7 @@ impl SheprdWindow {
         self.browser
             .undo
             .pending
-            .retain(|old| old.scope != pending.scope || old.closed != *closed);
+            .retain(|old| old.scope != pending.scope || old.pick() != pending.pick());
         self.browser.undo.pending.push(pending);
         self.wake_undo_close(cx);
         cx.notify();
@@ -138,7 +205,22 @@ impl SheprdWindow {
         else {
             return false;
         };
+        self.undo_pending(index, window, cx)
+    }
+
+    fn undo_pending(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let pending = self.browser.undo.pending.remove(index);
+        let key = pending.key();
+        if let Some(endpoint) = pending.chat_endpoint() {
+            self.retire_chat_undo(endpoint, cx);
+        }
+        if let Target::Core(tab) = &pending.target
+            && !tab.belongs_to(&pending.scope, cx)
+        {
+            self.browser.hidden.show(&key, &pending.pick());
+            self.wake_undo_close(cx);
+            return false;
+        }
         let pick = pending.pick();
         self.browser.hidden.show(&key, &pick);
         if let Some(group) = self.ensure_layout().map(|layout| layout.owner(&pick)) {
@@ -162,7 +244,12 @@ impl SheprdWindow {
             match self.settle_undo_close(&entry, now, cx) {
                 Outcome::Wait => kept.push(entry),
                 Outcome::Done => {}
-                Outcome::Restore => self.browser.hidden.show(&entry.key(), &entry.pick()),
+                Outcome::Restore => {
+                    if let Some(endpoint) = entry.chat_endpoint() {
+                        self.retire_chat_undo(endpoint, cx);
+                    }
+                    self.browser.hidden.show(&entry.key(), &entry.pick());
+                }
             }
         }
         self.browser.undo.pending = kept;
@@ -179,27 +266,30 @@ impl SheprdWindow {
     /// Sends every waiting close now, as the app quits or the window goes:
     /// a tab the user closed must not outlive the window that hid it. Only
     /// queued: a close the connection drops as it stops leaves its tab open.
-    pub(crate) fn flush_undo_close(&mut self) {
+    pub(crate) fn flush_undo_close(&mut self, cx: &mut App) {
         self.browser.undo.wake = None;
         for entry in std::mem::take(&mut self.browser.undo.pending) {
+            let Target::Herdr { boot, closed } = &entry.target else {
+                self.settle_undo_close(&entry, entry.due, cx);
+                continue;
+            };
             let handle = self
                 .endpoints
                 .iter()
                 .find(|endpoint| scope(endpoint) == entry.scope)
                 .and_then(|endpoint| endpoint.connection.handle.as_ref());
             if let Some(handle) = handle {
-                let params = json!({ "tab_id": entry.closed.tab_id });
-                let _ = handle.request(&entry.boot, Method::TabClose, params);
+                let params = json!({ "tab_id": closed.tab_id });
+                let _ = handle.request(boot, Method::TabClose, params);
             }
         }
     }
 
-    fn settle_undo_close(
-        &mut self,
-        entry: &Pending,
-        now: Instant,
-        cx: &mut Context<Self>,
-    ) -> Outcome {
+    fn settle_undo_close(&mut self, entry: &Pending, now: Instant, cx: &mut App) -> Outcome {
+        let (boot, closed) = match &entry.target {
+            Target::Core(tab) => return self.settle_core_close(tab, entry, now, cx),
+            Target::Herdr { boot, closed } => (boot, closed),
+        };
         let Some(index) = self
             .endpoints
             .iter()
@@ -218,14 +308,14 @@ impl SheprdWindow {
         };
         // The daemon restarted: the tab it hid ended with the old boot, and
         // one listed now under its id is another tab, which must show.
-        if snapshot.boot_id != entry.boot {
+        if snapshot.boot_id != *boot {
             return Outcome::Restore;
         }
-        let tab = entry.closed.tab_id.as_str();
+        let tab = closed.tab_id.as_str();
         let Some(open) = snapshot
             .tabs
             .iter()
-            .find(|open| open.tab_id == tab && open.workspace_id == entry.closed.workspace_id)
+            .find(|open| open.tab_id == tab && open.workspace_id == closed.workspace_id)
         else {
             return Outcome::Done;
         };
@@ -241,7 +331,7 @@ impl SheprdWindow {
         let Some(handle) = &self.endpoints[index].connection.handle else {
             return Outcome::Wait;
         };
-        match handle.request(&entry.boot, Method::TabClose, json!({ "tab_id": tab })) {
+        match handle.request(boot, Method::TabClose, json!({ "tab_id": tab })) {
             Ok(_) => {
                 // A hidden chat can receive its first prompt or switch sessions
                 // during the grace period. Look up the tab on its own host,
@@ -256,12 +346,15 @@ impl SheprdWindow {
                 let closed = if current.chat.is_some() {
                     current
                 } else {
-                    entry.closed.clone()
+                    closed.clone()
                 };
+                if let Some(chat) = &closed.chat {
+                    chat.remember(cx);
+                }
                 Store::update(cx, |store| {
                     store.unmark_archiving_herdr_tab(
                         &entry.scope,
-                        &entry.boot,
+                        boot,
                         &closed.workspace_id,
                         &closed.tab_id,
                     );
