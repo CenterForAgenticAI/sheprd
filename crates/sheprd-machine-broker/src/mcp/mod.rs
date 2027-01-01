@@ -121,23 +121,24 @@ impl SocketTransport {
     }
 
     fn ensure_connected(&mut self) -> Result<&mut Client, TransportError> {
-        if self.client.is_none() {
-            // Saying hello tells the broker which refusals this client can read.
-            let client = Client::connect(&self.socket_path)
-                .and_then(|mut client| client.hello(self.owner.clone()).map(|_| client))
-                .map_err(|error| TransportError {
-                    code: None,
-                    message: format!(
-                        "cannot reach machine broker at {}: {error}",
-                        self.socket_path.display()
-                    ),
-                })?;
-            self.client = Some(client);
+        // An agent's session outlives a restart of the broker.
+        self.client.take_if(|client| client.has_hung_up());
+        match &mut self.client {
+            Some(client) => Ok(client),
+            none => {
+                // Saying hello tells the broker which refusals this client can read.
+                let client = Client::connect(&self.socket_path)
+                    .and_then(|mut client| client.hello(self.owner.clone()).map(|_| client))
+                    .map_err(|error| TransportError {
+                        code: None,
+                        message: format!(
+                            "cannot reach machine broker at {}: {error}",
+                            self.socket_path.display()
+                        ),
+                    })?;
+                Ok(none.insert(client))
+            }
         }
-        self.client.as_mut().ok_or_else(|| TransportError {
-            code: None,
-            message: "broker client missing".into(),
-        })
     }
 }
 
@@ -149,17 +150,18 @@ impl BrokerTransport for SocketTransport {
         };
         match result {
             Ok(reply) => Ok(reply),
-            Err(ClientError::Broker { code, message }) => Err(TransportError {
-                code: Some(code),
-                message,
-            }),
             Err(error) => {
-                // Drop broken socket so the next call reconnects cleanly.
-                self.client = None;
-                Err(TransportError {
-                    code: None,
-                    message: error.to_string(),
-                })
+                let code = error.broker_code();
+                // Drop broken socket so the next call reconnects cleanly. The
+                // broker also hangs up after a request it cannot read.
+                if code.is_none_or(|code| code == ErrorCode::InvalidRequest) {
+                    self.client = None;
+                }
+                let message = match error {
+                    ClientError::Broker { message, .. } => message,
+                    error => error.to_string(),
+                };
+                Err(TransportError { code, message })
             }
         }
     }

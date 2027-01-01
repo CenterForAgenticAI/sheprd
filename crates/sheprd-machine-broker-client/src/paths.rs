@@ -41,6 +41,12 @@ pub fn default_socket_path() -> Result<PathBuf> {
     default_socket_path_with(|name| std::env::var_os(name))
 }
 
+/// [`default_socket_path`] of a broker the system starts, which does not get
+/// what this process's environment overrides.
+pub fn service_socket_path() -> Result<PathBuf> {
+    default_socket_path_with(|name| (name == "HOME").then(|| std::env::var_os(name)).flatten())
+}
+
 /// Resolves the default hashed MCP bearer token store path.
 pub fn default_tokens_path() -> Result<PathBuf> {
     Ok(tokens_path_in(&default_state_dir()?))

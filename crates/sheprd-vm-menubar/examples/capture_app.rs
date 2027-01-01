@@ -166,6 +166,16 @@ mod capture {
                 },
             ),
             (
+                "agent-log-outdated",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.page = Page::AgentLog;
+                    let mut shown = Shown::default();
+                    shown.log.problem = Some("What runs your machines is older than this app and keeps no agent log. Update the app that runs them, then restart it".into());
+                    view.data.agent_log = Some(Arc::new(shown));
+                },
+            ),
+            (
                 "agent-log-setup",
                 WindowAppearance::Light,
                 |view, window, cx| {
