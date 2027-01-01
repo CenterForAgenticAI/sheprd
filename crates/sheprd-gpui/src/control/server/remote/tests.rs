@@ -73,6 +73,14 @@ fn a_daemon_answer_becomes_devices_or_a_failure() {
 }
 
 #[test]
+fn the_firewall_warning_is_read_while_remote_control_is_off() {
+    assert!(answers_while_off(&RemoteOp::Firewall));
+    assert!(answers_while_off(&RemoteOp::Status));
+    assert!(!answers_while_off(&RemoteOp::Restart));
+    assert!(!answers_while_off(&RemoteOp::Devices));
+}
+
+#[test]
 fn a_relay_is_named_as_the_daemon_keys_it() {
     assert_eq!(
         normalized(" relay.example.org ").unwrap(),

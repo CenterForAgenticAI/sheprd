@@ -68,7 +68,7 @@ fn the_same_machine_updates_its_record_and_another_is_refused() {
 }
 
 #[test]
-fn the_relay_that_last_worked_is_kept_until_the_machine_is_removed() {
+fn the_last_relay_remains_visible_but_loses_priority_when_stale() {
     let here = tempfile::tempdir().unwrap();
     let id = record(route(3), "identity")
         .save(here.path(), &["ssh-ed25519 AAAA".to_owned()])
@@ -79,6 +79,18 @@ fn the_relay_that_last_worked_is_kept_until_the_machine_is_removed() {
         Record::last_relay(here.path(), &id).as_deref(),
         Some("https://relay.example.org")
     );
+    let path = sheprd_client::relay_host::directory(here.path())
+        .join("paths")
+        .join(&id);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(Record::last_relay(here.path(), &id), None);
+    assert!(path.exists());
     Record::remove(here.path(), &id).unwrap();
+    assert!(!path.exists());
     assert_eq!(Record::last_relay(here.path(), &id), None);
 }

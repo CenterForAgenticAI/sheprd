@@ -13,6 +13,10 @@ pub enum RemoteCommand {
     /// How iPhone pushes leave the daemon: off, or through the push relay,
     /// and whether the last of each kind worked. Read-only.
     PushStatus,
+    /// Show the local firewall warning without requesting privileges.
+    Firewall,
+    /// Hide the warning of a firewall Sheprd cannot change.
+    DismissFirewall,
     /// Send each paired iPhone one test alert through the push relay.
     TestPush,
     /// Open the confirmation for revoking a device, by ID or name.
@@ -58,6 +62,11 @@ pub(super) fn remote(args: &mut Args) -> Result<RemoteCommand, CliError> {
         }
         Some("add-link") => RemoteCommand::AddLink,
         Some("devices" | "list") => RemoteCommand::Devices,
+        Some("firewall") => match args.positional() {
+            None => RemoteCommand::Firewall,
+            Some(verb) if verb == "dismiss" => RemoteCommand::DismissFirewall,
+            Some(_) => return Err(CliError::InvalidValue("remote firewall: expected dismiss")),
+        },
         Some("push-status") => RemoteCommand::PushStatus,
         Some("test-push") => RemoteCommand::TestPush,
         Some("restart") => RemoteCommand::Restart,

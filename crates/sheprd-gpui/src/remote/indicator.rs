@@ -91,7 +91,8 @@ impl SheprdWindow {
             _ => (false, false),
         };
         let connected = Supervisor::connected(cx);
-        let per_build = running && Supervisor::approval_per_build(cx);
+        let message = running.then(|| Supervisor::firewall_warning(cx)).flatten();
+        let warned = message.is_some();
         let warning = theme.ink(theme.palette[3]);
         let label: SharedString = match paired {
             false if self.config.remote.relays_undecided() => {
@@ -107,12 +108,10 @@ impl SheprdWindow {
         let button = self
             .pairing_button("titlebar-remote", label, !paired)
             // The badge is only a color; a screen reader hears the warning.
-            .when(per_build, |button| {
-                button.aria_description(fl!("remote-menu-firewall"))
-            })
+            .when_some(message, |button, message| button.aria_description(message))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                if paired {
+                if paired || warned {
                     let bounds = bounds.get();
                     let anchor = point(bounds.right(), bounds.bottom() + px(6.));
                     this.open_remote_menu(anchor, window, cx);
@@ -139,7 +138,7 @@ impl SheprdWindow {
             }));
         // The firewall's warning takes the badge's corner: it matters more
         // than who is connected, which the count still says.
-        let phone = div().relative().child(phone).when(per_build, |icon| {
+        let phone = div().relative().child(phone).when(warned, |icon| {
             icon.child(
                 div()
                     .debug_selector(|| "titlebar-remote-firewall".into())
@@ -153,7 +152,7 @@ impl SheprdWindow {
         });
         Some(if paired {
             button
-                .child(phone.when(connected > 0 && !per_build, |icon| {
+                .child(phone.when(connected > 0 && !warned, |icon| {
                     icon.child(
                         div()
                             .debug_selector(|| "titlebar-remote-live".into())
@@ -227,7 +226,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.muted))
                     .child(fl!("remote-menu-phones")),
             )
-            .when(Supervisor::approval_per_build(cx), |menu| {
+            .when_some(Supervisor::firewall_warning(cx), |menu, message| {
                 menu.child(
                     div()
                         .debug_selector(|| "remote-menu-firewall".into())
@@ -235,7 +234,7 @@ impl SheprdWindow {
                         .pb(px(4.))
                         .text_size(px(self.config.ui.size - 1.))
                         .text_color(rgb(theme.ink(theme.palette[3])))
-                        .child(fl!("remote-menu-firewall")),
+                        .child(message),
                 )
             })
             .children(
