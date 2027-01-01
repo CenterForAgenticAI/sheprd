@@ -47,6 +47,34 @@ fn nothing_set_gives_safe_defaults() {
 }
 
 #[test]
+fn buffer_quota_tracks_the_total_unless_overridden() {
+    let limits = parse(&["--max-buffer", "128MiB"], &[])
+        .unwrap()
+        .unwrap()
+        .limits;
+    assert_eq!(limits.buffer_per_ip(), 8 << 20);
+    assert_eq!(limits.buffer_per_block(), 16 << 20);
+    let env = [("RELAY_MAX_BUFFER_PER_IP", "64m")];
+    let limits = parse(&[], &env).unwrap().unwrap().limits;
+    assert_eq!(limits.buffer_per_ip(), 64 << 20);
+    assert_eq!(limits.buffer_per_block(), 128 << 20);
+    let limits = parse(&["--max-buffer-per-ip", "48MiB"], &env)
+        .unwrap()
+        .unwrap()
+        .limits;
+    assert_eq!(limits.buffer_per_ip(), 48 << 20);
+    let limits = parse(&["--max-buffer", "16m"], &env)
+        .unwrap()
+        .unwrap()
+        .limits;
+    assert_eq!(limits.buffer_per_ip(), 16 << 20);
+    assert_eq!(limits.buffer_per_block(), 16 << 20);
+    for value in ["0", "1.5m", "18446744073709551616"] {
+        assert!(parse(&["--max-buffer-per-ip", value], &[]).is_err());
+    }
+}
+
+#[test]
 fn flags_win_over_variables() {
     let options = parse(
         &[

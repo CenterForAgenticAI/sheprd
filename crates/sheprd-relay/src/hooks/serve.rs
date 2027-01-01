@@ -446,6 +446,7 @@ async fn dialed(
             sessions = full.sessions,
             max_sessions = limits.max_sessions,
             address_buffer = full.address_buffer,
+            max_buffer_per_ip = limits.buffer_per_ip(),
             buffer = full.buffer,
             max_buffer = limits.max_buffer,
             left_out,
