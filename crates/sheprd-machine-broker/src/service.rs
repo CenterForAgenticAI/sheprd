@@ -2,34 +2,22 @@
 //! (LaunchAgent on macOS, systemd user unit on Linux).
 
 use crate::{Error, Result};
-#[cfg(target_os = "macos")]
-use sheprd_machine_broker_client::{Client, paths};
 use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "macos", test))]
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
 
+#[cfg(target_os = "linux")]
+use std::fs;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::{
-    fs,
-    process::{Command, Output, Stdio},
-};
+use std::process::{Command, Output, Stdio};
+
+#[cfg(target_os = "macos")]
+mod launchd;
+#[cfg(target_os = "macos")]
+pub use launchd::{install, uninstall};
 
 /// LaunchAgent label on macOS.
 pub const MACOS_LABEL: &str = "so.pen.sheprd.machine-broker";
 /// Systemd user unit name on Linux.
 pub const LINUX_UNIT: &str = "sheprd-machine-broker.service";
-
-/// How long an old service may take to end. launchd kills it after 20 seconds.
-#[cfg(target_os = "macos")]
-const UNLOAD_TIMEOUT: Duration = Duration::from_secs(25);
-/// How long a new one may take until it answers.
-#[cfg(target_os = "macos")]
-const BIND_TIMEOUT: Duration = Duration::from_secs(3);
-#[cfg(any(target_os = "macos", test))]
-const POLL: Duration = Duration::from_millis(50);
 
 /// Configuration for the installed background broker service.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,89 +178,6 @@ pub fn restart() -> Result<()> {
     ))
 }
 
-/// Installs and starts the per-user background broker service.
-#[cfg(target_os = "macos")]
-pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
-    let path = definition_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    if let Some(log_parent) = config.log_path.parent()
-        && !log_parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(log_parent)?;
-    }
-    // A menu bar takes this lock before it binds a broker of its own, which
-    // would leave none to the service. Writing keeps the file it is on.
-    let definition = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)?;
-    definition.lock()?;
-    let plist = render_launchd_plist(MACOS_LABEL, config);
-    fs::write(&path, plist)?;
-
-    let domain = macos_domain();
-    let target = format!("{domain}/{MACOS_LABEL}");
-    // Best-effort unload any existing definition before bootstrapping the new one.
-    let _ = run_command("launchctl", &["bootout", &target]);
-    // That returns while the old process may still be ending, and until it has,
-    // launchd refuses the new definition.
-    let is_loaded = || {
-        run_command("launchctl", &["print", &target]).is_ok_and(|output| output.status.success())
-    };
-    if !wait_until(UNLOAD_TIMEOUT, || !is_loaded()) {
-        return Err(Error::Internal(
-            "the background broker that was running did not stop".into(),
-        ));
-    }
-    let def_str = path.to_string_lossy().into_owned();
-    let output = run_command("launchctl", &["bootstrap", &domain, &def_str])?;
-    if !output.status.success() {
-        return Err(Error::Internal(format!(
-            "launchctl bootstrap failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    let socket = config
-        .socket
-        .clone()
-        .or_else(|| paths::default_socket_path().ok());
-    if let Some(socket) = socket {
-        wait_until(BIND_TIMEOUT, || Client::connect(&socket).is_ok());
-    }
-    drop(definition);
-    status()
-}
-
-/// Checks `done` until it is so or `timeout` has passed. Returns whether it is.
-#[cfg(any(target_os = "macos", test))]
-fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if done() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(POLL);
-    }
-}
-
-/// Stops and removes the per-user background broker service.
-#[cfg(target_os = "macos")]
-pub fn uninstall() -> Result<()> {
-    let path = definition_path()?;
-    let target = format!("{}/{MACOS_LABEL}", macos_domain());
-    let _ = run_command("launchctl", &["bootout", &target]);
-    if path.exists() {
-        fs::remove_file(&path)?;
-    }
-    Ok(())
-}
-
 /// Reports whether the macOS LaunchAgent is installed and running.
 #[cfg(target_os = "macos")]
 pub fn status() -> Result<ServiceStatus> {
@@ -306,19 +211,20 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
         fs::create_dir_all(parent)?;
     }
     fs::write(&path, render_systemd_unit(config))?;
-    let reload = run_command("systemctl", &["--user", "daemon-reload"])?;
-    if !reload.status.success() {
-        return Err(Error::Internal(format!(
-            "systemctl daemon-reload failed: {}",
-            String::from_utf8_lossy(&reload.stderr).trim()
-        )));
-    }
-    let enable = run_command("systemctl", &["--user", "enable", "--now", LINUX_UNIT])?;
-    if !enable.status.success() {
-        return Err(Error::Internal(format!(
-            "systemctl enable failed: {}",
-            String::from_utf8_lossy(&enable.stderr).trim()
-        )));
+    // Starting a unit that runs already would keep its old process.
+    for args in [
+        ["--user", "daemon-reload"].as_slice(),
+        &["--user", "enable", LINUX_UNIT],
+        &["--user", "restart", LINUX_UNIT],
+    ] {
+        let output = run_command("systemctl", args)?;
+        if !output.status.success() {
+            return Err(Error::Internal(format!(
+                "systemctl {} failed: {}",
+                args[1],
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
     }
     status()
 }
