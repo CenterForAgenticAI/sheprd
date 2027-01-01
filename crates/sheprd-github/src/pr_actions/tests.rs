@@ -272,7 +272,7 @@ fn a_comment_is_trimmed_and_a_queued_read_yields_to_it() {
     assert_eq!(actions.running(), Some(&Action::Comment("ship it".into())));
     assert!(matches!(
         actions.waiting,
-        Some((_, Job::Run(Action::Comment(ref body)), _)) if body == "ship it"
+        Some((_, Job::Run(Action::Comment(ref body), _), _)) if body == "ship it"
     ));
 }
 
@@ -318,7 +318,7 @@ fn a_running_action_keeps_its_place_when_the_pull_request_changes() {
     actions.track(None);
     assert!(actions.running().is_some());
     assert!(
-        matches!(actions.waiting, Some((_, Job::Run(_), _))),
+        matches!(actions.waiting, Some((_, Job::Run(..), _))),
         "an explicit action is not dropped"
     );
 }
@@ -420,4 +420,34 @@ fn draft_response_checks_the_action_identity_and_head() {
         target.draft_response(true, &other),
         Err(crate::Error::PullRequest(pull_request::Error::Identity))
     ));
+}
+
+#[test]
+fn a_draft_change_and_a_merge_cannot_overtake_each_other() {
+    let mut writes = Writes::default();
+    let mut actions = Actions::default();
+    let top = Target::try_from(&pull_request::ready_stacked_fixture().unwrap()).unwrap();
+    let lower = Target::try_from(&pull_request::restack_fixture().unwrap()).unwrap();
+    actions.track(Some(top.clone()));
+    let draft = writes.draft(&lower).unwrap();
+    let merge = |actions: &mut Actions, writes: &mut Writes| {
+        actions.start_with(
+            Action::Merge(MergeMethod::Squash),
+            &MergeMethod::ALL,
+            token(),
+            writes,
+        )
+    };
+    assert!(matches!(
+        merge(&mut actions, &mut writes),
+        Err(crate::Error::PrActions(Error::Busy))
+    ));
+    assert!(actions.waiting.is_none());
+    drop(draft);
+    merge(&mut actions, &mut writes).unwrap();
+    assert!(writes.draft(&lower).is_err());
+    assert!(writes.draft(&top).is_err());
+    assert!(writes.draft(&target()).is_ok());
+    drop(actions);
+    assert!(writes.draft(&lower).is_ok());
 }

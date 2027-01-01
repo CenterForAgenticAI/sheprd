@@ -221,12 +221,12 @@ impl SheprdWindow {
             .text_size(self.chat_small_text() * 0.92)
             .text_color(rgb(self.theme.subtext()))
             .child(state);
-        if self.rail_pulls.borrow().changing_draft(&url) {
+        if crate::pull_request::Writes::of(cx).borrow().busy(&url) {
             return Some(line.child(fl!("chat-rail-draft-updating")));
         }
         let hover = self.theme.active;
         let button = div()
-            .id((selector, index))
+            .id(SharedString::from(format!("{selector}-{url}")))
             .debug_selector(move || format!("{selector}-{index}"))
             .role(Role::Button)
             .aria_label(format!("{label} #{}", pr.number))

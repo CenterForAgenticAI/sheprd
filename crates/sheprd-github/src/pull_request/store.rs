@@ -53,6 +53,7 @@ pub(super) struct StoredPullRequest {
     pub(super) branch: String,
     pub(super) url: String,
     pub(super) value: PullRequest,
+    started: Instant,
     pub(super) checked: Instant,
     /// Another device reported it rather than a lookup here reading GitHub:
     /// it carries no checks or reviews (see [`super::reported`]).
@@ -121,7 +122,7 @@ pub struct Store {
     merge_revision: u64,
     /// Unlike a merge, draft status is reversible. Only reads that were
     /// already in flight when the write succeeded need correcting.
-    draft_writes: std::collections::VecDeque<(String, Instant)>,
+    draft_writes: std::collections::VecDeque<DraftWrite>,
     pub(super) entries: Vec<Entry>,
     /// The view this computer's own lookups answer under, by the reported
     /// view they fill in for: a device's report may leave checkouts out
@@ -157,11 +158,58 @@ pub struct Store {
     pub(super) revision: u64,
 }
 
-// Draft status belongs to the PR, but mergeability belongs to a specific commit.
-fn apply_draft(pr: &mut PullRequest, draft: bool, head: &str, status: MergeState) {
-    pr.is_draft = draft;
-    if pr.head_ref_oid == head {
-        pr.merge_state_status = status;
+struct DraftWrite {
+    url: String,
+    number: u64,
+    at: Instant,
+    draft: bool,
+    head: String,
+    status: MergeState,
+}
+
+impl DraftWrite {
+    // A stack repeats the status of each PR, including the PR being viewed.
+    // Draft status follows the PR, but mergeability belongs to one commit.
+    fn apply(&self, pr: &mut PullRequest, current: Option<&PullRequest>) -> bool {
+        let Some((repo, _)) = self.url.rsplit_once('/') else {
+            return false;
+        };
+        if !pr
+            .url
+            .rsplit_once('/')
+            .is_some_and(|(other, _)| repo.eq_ignore_ascii_case(other))
+        {
+            return false;
+        }
+        let (draft, head, status) = match current {
+            Some(latest) => (
+                latest.is_draft,
+                latest.head_ref_oid.as_str(),
+                latest.merge_state_status,
+            ),
+            None => (self.draft, self.head.as_str(), self.status),
+        };
+        let mut touched = false;
+        if pr.number == self.number && pr.state == State::Open {
+            pr.is_draft = draft;
+            if pr.head_ref_oid == head {
+                pr.merge_state_status = status;
+            }
+            touched = true;
+        }
+        if let Some(stack) = &mut pr.stack
+            && let Some(layer) = stack
+                .layers
+                .iter_mut()
+                .find(|layer| layer.number == self.number && layer.state == State::Open)
+        {
+            layer.is_draft = draft;
+            if layer.head_oid == head {
+                layer.merge = status;
+            }
+            touched = true;
+        }
+        touched
     }
 }
 
@@ -204,44 +252,59 @@ impl Store {
         status: MergeState,
         now: Instant,
     ) {
-        let key = target.url.to_ascii_lowercase();
+        let write = DraftWrite {
+            url: target.url.to_ascii_lowercase(),
+            number: target.number,
+            at: now,
+            draft,
+            head: target.head().to_owned(),
+            status,
+        };
         let mut found = false;
-        for pr in self.at_url_mut(&key).filter(|pr| pr.state == State::Open) {
-            apply_draft(pr, draft, target.head(), status);
-            found = true;
+        for stored in self
+            .pull_requests
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.read)
+        {
+            found |= write.apply(&mut stored.value, None);
         }
         if !found {
             return;
         }
-        self.draft_writes.retain(|(url, _)| url != &key);
+        self.draft_writes.retain(|old| old.url != write.url);
         if self.draft_writes.len() == CACHE_LIMIT {
             self.draft_writes.pop_front();
         }
-        self.draft_writes.push_back((key, now));
+        self.draft_writes.push_back(write);
         self.changed();
     }
 
-    /// Keep new checks from a late answer, but take review readiness from
-    /// the current cache. A newer read may already have superseded the write.
-    /// Returns false when the answer predates a write and cannot authorize a merge.
+    /// Compare dispatch times, not completion times. Device reports have no
+    /// checks and must never displace an authoritative read this way.
+    fn newer_read(&self, url: &str, started: Instant) -> Option<&StoredPullRequest> {
+        self.pull_requests
+            .iter()
+            .chain(&self.read)
+            .chain(&self.recent)
+            .filter(|s| !s.reported && s.started > started && s.url.eq_ignore_ascii_case(url))
+            .max_by_key(|s| s.started)
+    }
+
+    /// A preflight racing a draft change cannot authorize a merge, even
+    /// when the changed PR appears only as a lower layer of this stack.
     pub(super) fn reconcile_draft(&self, pr: &mut PullRequest, started: Instant) -> bool {
-        if pr.state != State::Open
-            || !self
-                .draft_writes
-                .iter()
-                .any(|(url, at)| started <= *at && pr.url.eq_ignore_ascii_case(url))
+        let mut clean = true;
+        for write in self
+            .draft_writes
+            .iter()
+            .rev()
+            .take_while(|write| write.at >= started)
         {
-            return true;
+            let current = self.by_url(&write.url).filter(|pr| pr.state == State::Open);
+            clean &= !write.apply(pr, current);
         }
-        if let Some(current) = self.by_url(&pr.url).filter(|pr| pr.state == State::Open) {
-            apply_draft(
-                pr,
-                current.is_draft,
-                &current.head_ref_oid,
-                current.merge_state_status,
-            );
-        }
-        false
+        clean
     }
 
     /// Something changed at GitHub, which nudge number `seq` says: the
@@ -452,13 +515,23 @@ impl Store {
 
     /// Keeps what a read of `pr` by its address found, for
     /// [`Self::by_url`] and the checkouts at that address.
-    pub(super) fn record_read(&mut self, mut pr: PullRequest, now: Instant) {
+    pub(super) fn record_read(
+        &mut self,
+        mut pr: PullRequest,
+        started: Instant,
+        now: Instant,
+    ) -> bool {
+        if self.newer_read(&pr.url, started).is_some() {
+            return false;
+        }
+        let current = self.reconcile_draft(&mut pr, started);
         let Some(url) = canonical_url(&pr.url) else {
-            return;
+            return false;
         };
         self.settle(&url, &mut pr);
         if let Some(stored) = self.read.iter_mut().find(|stored| stored.url == url) {
             stored.value = pr;
+            stored.started = started;
             stored.checked = now;
         } else {
             if self.read.len() >= READ_LIMIT
@@ -476,11 +549,13 @@ impl Store {
                 branch: pr.head_ref_name.clone(),
                 url,
                 value: pr,
+                started,
                 checked: now,
                 reported: false,
             });
         }
         self.changed();
+        current
     }
 
     /// A read started before a merge can arrive afterwards. A merged PR
@@ -534,6 +609,7 @@ impl Store {
         view: &View,
         branch: &str,
         pr: Option<PullRequest>,
+        started: Instant,
         now: Instant,
     ) -> EntryValue {
         let Some(mut pr) = pr else {
@@ -541,6 +617,15 @@ impl Store {
         };
         let Some(url) = canonical_url(&pr.url) else {
             return EntryValue::Inline(Box::new(pr));
+        };
+        // Keep the checkout pointing at the PR even if its first lookup
+        // lost a race to a read by address. Preserve the winner's timestamps.
+        let (started, checked) = match self.newer_read(&url, started) {
+            Some(newer) => {
+                pr = newer.value.clone();
+                (newer.started, newer.checked)
+            }
+            None => (started, now),
         };
         self.settle(&url, &mut pr);
         self.recent.retain(|recent| recent.url != url);
@@ -551,7 +636,8 @@ impl Store {
         {
             pr.keep_layers(&stored.value);
             stored.value = pr;
-            stored.checked = now;
+            stored.started = started;
+            stored.checked = checked;
             stored.reported = false;
         } else {
             self.pull_requests.push(StoredPullRequest {
@@ -559,7 +645,8 @@ impl Store {
                 branch: branch.to_owned(),
                 url: url.clone(),
                 value: pr,
-                checked: now,
+                started,
+                checked,
                 reported: false,
             });
         }
@@ -693,6 +780,17 @@ impl Store {
         message: Option<String>,
         (now, due): (Instant, Instant),
     ) {
+        self.record_at(view, input, value, message, (now, now, due));
+    }
+
+    pub(super) fn record_at(
+        &mut self,
+        view: &View,
+        input: Input,
+        value: Option<Option<PullRequest>>,
+        message: Option<String>,
+        (started, now, due): (Instant, Instant, Instant),
+    ) {
         self.changed();
         let waiting = self.again.len();
         self.again
@@ -700,7 +798,8 @@ impl Store {
         // After a failure its own wait stands.
         let again = waiting != self.again.len() && message.is_none();
         let due = if again { now + NUDGE_FLOOR } else { due };
-        let new_value = value.map(|value| self.store_value(view, &input.branch, value, now));
+        let new_value =
+            value.map(|value| self.store_value(view, &input.branch, value, started, now));
         if let Some(entry) = self.entry_mut(view, &input) {
             let replaced = new_value.is_some();
             if let Some(new_value) = new_value {

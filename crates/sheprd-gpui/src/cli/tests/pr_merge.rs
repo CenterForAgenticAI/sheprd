@@ -91,3 +91,15 @@ fn review_service_lists_and_checks() {
     assert!(LaunchOptions::parse(["review-service", "check"]).is_err());
     assert!(LaunchOptions::parse(["review-service", "nope"]).is_err());
 }
+
+#[test]
+fn draft_and_ready_take_only_an_optional_pull_request_url() {
+    let url = "https://github.com/example/project/pull/8";
+    for (verb, draft) in [("draft", true), ("ready", false)] {
+        let expected = |url| control::ControlCommand::Pr(control::PrCommand::Draft { draft, url });
+        assert_eq!(command(&["pr", verb, "--json"]), expected(None));
+        assert_eq!(command(&["pr", verb, url]), expected(Some(url.into())));
+        assert!(LaunchOptions::parse(["pr", verb, url, url]).is_err());
+        assert!(LaunchOptions::parse(["pr", verb, "--yes"]).is_err());
+    }
+}

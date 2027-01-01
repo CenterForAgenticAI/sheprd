@@ -640,7 +640,7 @@ impl Cache {
                         store.reconcile_draft(pr, started);
                     }
                     let due = now + freshness(value.as_ref());
-                    store.record(&self.view, input, Some(value), None, (now, due));
+                    store.record_at(&self.view, input, Some(value), None, (started, now, due));
                 }
                 Err(error) => {
                     let message = error.to_string();
@@ -749,13 +749,11 @@ impl Cache {
     /// refreshes it, as the one answer [`Self::by_url`] and every checkout
     /// at that address give until something fresher comes.
     /// Returns false if the read could not be stored or raced a draft change.
-    pub fn record_read(&self, mut pr: PullRequest, started: Instant, now: Instant) -> bool {
+    pub fn record_read(&self, pr: PullRequest, started: Instant, now: Instant) -> bool {
         let Ok(mut store) = self.store.try_borrow_mut() else {
             return false;
         };
-        let current = store.reconcile_draft(&mut pr, started);
-        store.record_read(pr, now);
-        current
+        store.record_read(pr, started, now)
     }
 
     /// Whether a checkout's lookup here, which refreshes on its own, holds
