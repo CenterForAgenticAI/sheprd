@@ -2,6 +2,7 @@
 
 use super::project_groups::Groups;
 use crate::endpoint::Endpoint;
+use crate::window::update_here::UpdateHere as _;
 use gpui::App;
 use sheprd_session::Workspace;
 use std::path::Path;
@@ -132,7 +133,7 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = prepared.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if cx.global::<Groups>().get(id).is_none() {
                     return;
                 }

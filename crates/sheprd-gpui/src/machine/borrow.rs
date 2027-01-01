@@ -3,6 +3,7 @@
 //! answers in the app's own dialog, as for other outward actions. An agent
 //! cannot answer it; `--host` only asks. Closing it unanswered is a no.
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     i18n::fl,
@@ -164,7 +165,7 @@ impl SheprdWindow {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(CHECK).await;
-                let open = this.update_in(cx, |view, window, cx| {
+                let open = this.update_here(cx, |view, window, cx| {
                     let ours = view
                         .menu
                         .machine_borrow
