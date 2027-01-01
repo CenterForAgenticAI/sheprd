@@ -355,3 +355,172 @@ fn a_long_line_wraps_onto_more_rows_while_typing(cx: &mut TestAppContext) {
         "the field grows as the text wraps: {single:?} -> {wrapped:?}"
     );
 }
+
+fn editable_queue() -> (ServerMessage, sheprd_chat_protocol::Queued) {
+    use sheprd_chat_protocol::{Attachment, CommandId, Queued};
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    let row = Queued {
+        edit_token: Some(CommandId::random()),
+        id: CommandId::random(),
+        guest: None,
+        attachments: vec![
+            Attachment {
+                path: "photo.png".into(),
+            },
+            Attachment {
+                path: "notes.txt".into(),
+            },
+        ],
+        held: false,
+        steered: false,
+        text: "original".into(),
+    };
+    transcript.queued = vec![
+        Queued {
+            id: CommandId::random(),
+            steered: true,
+            ..row.clone()
+        },
+        Queued {
+            id: CommandId::random(),
+            edit_token: None,
+            ..row.clone()
+        },
+        row.clone(),
+    ];
+    (
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        row,
+    )
+}
+
+#[gpui::test]
+fn queue_edit_preserves_attachments_and_draft_until_ack(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let (snapshot, mut row) = editable_queue();
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    assert!(cx.debug_bounds("chat-queue-edit-0").is_none());
+    assert!(cx.debug_bounds("chat-queue-edit-1").is_none());
+    cx.simulate_input("unrelated draft");
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-editor").is_some());
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("révisé");
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-save").is_none());
+    let Some(ClientMessage::Command {
+        id,
+        command:
+            Command::EditQueued {
+                id: target,
+                edit_token,
+                text,
+                keep,
+                attachments,
+            },
+    }) = read(&mut stream)
+    else {
+        panic!("expected an in-place edit")
+    };
+    assert_eq!(target, row.id);
+    assert_eq!(Some(edit_token), row.edit_token);
+    assert_eq!(text, "original\nrévisé");
+    assert_eq!(keep, [0, 1]);
+    assert!(attachments.is_empty());
+    row.text = text;
+    row.edit_token = Some(sheprd_chat_protocol::CommandId::random());
+    send(
+        &mut stream,
+        &change(Change::Queue { queued: vec![row] }, cursor(1, 1)),
+    );
+    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-queue-editor").is_none()
+    });
+    view.read_with(cx, |view, cx| {
+        let chat = view.chats.pane("w1:p1").unwrap();
+        assert_eq!(
+            chat.composer.as_ref().unwrap().read(cx).text(),
+            "unrelated draft"
+        );
+    });
+}
+
+#[gpui::test]
+fn queue_edit_survives_delivery_and_escape_only_cancels_the_edit(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let (snapshot, _) = editable_queue();
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input(" change");
+    send(
+        &mut stream,
+        &change(Change::Queue { queued: vec![] }, cursor(1, 1)),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-queued-2").is_none()
+    });
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-save").is_some());
+    cx.simulate_keystrokes("escape");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-editor").is_none());
+    cx.simulate_input("next");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(prompt_text(&mut stream), "next");
+}
+
+#[gpui::test]
+fn queue_edit_rejection_keeps_the_held_message_edit_for_retry(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let (mut snapshot, mut row) = editable_queue();
+    row.held = true;
+    if let ServerMessage::Snapshot { transcript, .. } = &mut snapshot {
+        transcript.queued = vec![row];
+    }
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    let pencil = cx.debug_bounds("chat-queue-edit-0").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input(" revised");
+    poll(&view, &program, cx);
+    let save = cx.debug_bounds("chat-queue-save").unwrap().center();
+    cx.simulate_click(save, Modifiers::default());
+    let Some(ClientMessage::Command { id, command }) = read(&mut stream) else {
+        panic!("expected an edit")
+    };
+    assert!(matches!(&command, Command::EditQueued {text, ..} if text == "original revised"));
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-save").is_none());
+    send(
+        &mut stream,
+        &ServerMessage::Ack {
+            id,
+            rejected: Some(sheprd_chat_protocol::Rejection::QueueFull),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-queue-save").is_some()
+    });
+    let retry = cx.debug_bounds("chat-queue-save").unwrap().center();
+    cx.simulate_click(retry, Modifiers::default());
+    assert!(
+        matches!(read(&mut stream), Some(ClientMessage::Command {id: next, command: retried}) if next != id && retried == command)
+    );
+}

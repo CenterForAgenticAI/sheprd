@@ -2,8 +2,10 @@
 //! in place to all of its message, which for an update Sheprd sent is what
 //! is new first, then the whole text the agent gets.
 
-use super::{Hues, automatic, disclosure::chevron, layout::Sender};
+mod edit;
+
 use crate::chat::chats::ChatPane;
+use crate::chat::view::{Hues, automatic, disclosure::chevron, layout::Sender};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
@@ -21,10 +23,16 @@ const OPEN_LINE: usize = 2000;
 
 /// The queued prompt the person opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct QueueOpen {
+struct QueueOpen {
     id: CommandId,
     /// An update shows its whole text, not only what is new.
     full: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct QueueView {
+    open: Option<QueueOpen>,
+    edit: Option<edit::Edit>,
 }
 
 impl SheprdWindow {
@@ -32,7 +40,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let transcript = chat.session.transcript();
         let queued = &transcript.queued;
-        if queued.is_empty() {
+        if queued.is_empty() && chat.queue.edit.is_none() {
             return None;
         }
         let steer = transcript.turn.is_some()
@@ -45,7 +53,7 @@ impl SheprdWindow {
             .enumerate()
             .map(|(index, queued)| self.chat_queue_row(chat, index, queued, steer, cx))
             .collect();
-        let opened = chat.queue_open.and_then(|open| {
+        let opened = chat.queue.open.and_then(|open| {
             let index = queued.iter().position(|queued| queued.id == open.id)?;
             Some(self.chat_queue_open(chat, index, queued.get(index)?, open, cx))
         });
@@ -68,7 +76,8 @@ impl SheprdWindow {
                         .overflow_y_scroll()
                         .children(rows),
                 )
-                .children(opened),
+                .children(opened)
+                .children(self.queue_editor(chat, cx)),
         )
     }
 
@@ -84,11 +93,14 @@ impl SheprdWindow {
         let hues = Hues::of(theme);
         let pane_id = chat.target.pane_id.clone();
         let id = queued.id;
-        let expanded = chat.queue_open.is_some_and(|open| open.id == id);
+        let editing = chat.queue.edit.as_ref().is_some_and(|edit| edit.id == id);
+        let expanded = chat.queue.open.is_some_and(|open| open.id == id);
         // A steered prompt is already with the agent, waiting for its next
         // step, so it cannot be withdrawn or sent again. One held by a stop
         // waits until sent now.
-        let label = if queued.steered {
+        let label = if editing {
+            fl!("chat-queue-editing")
+        } else if queued.steered {
             fl!("chat-steering")
         } else if queued.held {
             fl!("chat-held")
@@ -101,7 +113,7 @@ impl SheprdWindow {
             None => safe_text(&queued.text, QUEUED),
         };
         let send_pane = pane_id.clone();
-        let send_now = (!queued.steered).then(|| {
+        let send_now = (!queued.steered && !editing).then(|| {
             let action = if steer { "chat-steer" } else { "chat-send-now" };
             div()
                 .id((action, index))
@@ -146,7 +158,7 @@ impl SheprdWindow {
                 }))
         });
         let withdraw_pane = pane_id.clone();
-        let withdraw = (!queued.steered).then(|| {
+        let withdraw = (!queued.steered && !editing).then(|| {
             div()
                 .id(("chat-unqueue", index))
                 .debug_selector(move || format!("chat-unqueue-{index}"))
@@ -170,10 +182,11 @@ impl SheprdWindow {
                     this.chat_send(&withdraw_pane, Command::Unqueue { id }, cx);
                 }))
         });
+        let edit = self.queue_edit_button(chat, index, queued, cx);
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             if let Some(pane) = this.chats.pane_mut(&pane_id) {
-                let open = pane.queue_open.is_some_and(|open| open.id == id);
-                pane.queue_open = (!open).then_some(QueueOpen { id, full: false });
+                let open = pane.queue.open.is_some_and(|open| open.id == id);
+                pane.queue.open = (!open).then_some(QueueOpen { id, full: false });
             }
             cx.notify();
         };
@@ -209,9 +222,15 @@ impl SheprdWindow {
                     .text_color(rgb(sender.color(theme)))
             }))
             .child(div().flex_1().min_w_0().truncate().child(line))
-            .child(chevron(expanded, theme))
+            .when(chat.queue.edit.is_none(), |row| {
+                row.child(chevron(expanded, theme))
+            })
+            .children(edit)
             .children(send_now)
             .children(withdraw);
+        if chat.queue.edit.is_some() {
+            return row.cursor_default();
+        }
         let view = cx.entity().downgrade();
         crate::accessibility::expandable(row, expanded, view, toggle.clone()).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {
@@ -296,7 +315,7 @@ impl SheprdWindow {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     if let Some(pane) = this.chats.pane_mut(&pane_id) {
-                        pane.queue_open = Some(QueueOpen {
+                        pane.queue.open = Some(QueueOpen {
                             full: !open.full,
                             ..open
                         });

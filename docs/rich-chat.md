@@ -1333,6 +1333,12 @@ repository: its checkout, or one of the worktrees Herdr makes for it.
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
 
+Click the pencil to edit a queued or held message. **Enter** saves, **Shift+Enter**
+adds a line and **Escape** cancels. Saving keeps the message’s place, attachments
+and held status. Your composer draft stays separate. Editing doesn’t pause
+delivery. If the message leaves the queue or changes on another device, you
+can still copy your edits.
+
 When the agent supports steering, each queued row has a curved arrow. Hover
 over it for **Steer the current turn with this message**. Click it to send
 that message into the running turn. The row shows **Steering** until the

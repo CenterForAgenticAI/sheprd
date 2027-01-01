@@ -115,7 +115,7 @@ pub(crate) struct ChatPane {
     pub(crate) expanded: HashSet<EntryId>,
     pub(crate) updates: super::updates::Updates,
     /// The queued prompt opened above the composer.
-    pub(crate) queue_open: Option<super::view::QueueOpen>,
+    pub(crate) queue: crate::chat::view::queue::QueueView,
     failures: u32,
     /// Prompts sent from this window, for Up and Down to recall.
     pub(crate) history: sheprd_chat_protocol::assist::History,
@@ -262,6 +262,7 @@ impl ChatPane {
         self.composer
             .iter()
             .map(|input| input.read(cx).focus.clone())
+            .chain(self.queue.focus(cx))
             .chain(self.read_only_focus.iter().cloned())
             .chain(self.text_focus.iter().cloned())
             .chain(self.long_form.preview_focus.iter().cloned())
@@ -327,7 +328,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             updates: Default::default(),
-            queue_open: None,
+            queue: Default::default(),
             failures: 0,
             thumb: Default::default(),
             generation: 0,
@@ -587,6 +588,7 @@ impl ChatPane {
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();
         changed |= self.follow_tab_ask();
+        changed |= self.follow_queue_edit();
         self.flush_media_requests();
         self.flush_tab_source();
         if shown {

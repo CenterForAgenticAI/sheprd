@@ -439,6 +439,9 @@ impl SheprdWindow {
         if let Some(focus) = pane.viewer.as_ref().and_then(|viewer| viewer.open_focus()) {
             return Some(focus.clone());
         }
+        if let Some(focus) = pane.queue.focus(cx).filter(|f| f.is_focused(window)) {
+            return Some(focus);
+        }
         if let Some(focus) = pane.reader_focus(window, cx) {
             return Some(focus);
         }
@@ -660,7 +663,10 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        if pane.widgets.focused(window, cx) || self.mods.kit.focused(pane_id, window, cx) {
+        if pane.queue.focused(window, cx)
+            || pane.widgets.focused(window, cx)
+            || self.mods.kit.focused(pane_id, window, cx)
+        {
             return;
         }
         match pane.input() {
@@ -755,7 +761,8 @@ impl SheprdWindow {
             return;
         }
         if self.chats.pane(pane_id).is_some_and(|pane| {
-            pane.widgets.focused(window, cx)
+            pane.queue.focused(window, cx)
+                || pane.widgets.focused(window, cx)
                 || self.mods.kit.focused(pane_id, window, cx)
                 || pane.input() != ChatInput::Composer
         }) {
