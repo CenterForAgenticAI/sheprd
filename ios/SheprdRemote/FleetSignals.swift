@@ -47,6 +47,14 @@ final class FleetSignals {
         let runsAgent: Bool
     }
 
+    /// A stale home can be older than the latest push. Only a live count
+    /// (including zero) replaces the badge for that computer.
+    struct ComputerBadge: Equatable {
+        let fingerprint: Fingerprint
+        let liveCount: Int?
+    }
+
+    private(set) var badges: [ComputerBadge] = []
     private(set) var recapItems: [MorningRecap.Item] = []
     private(set) var waiting = 0
     private(set) var connections: [MachineConnection] = []
@@ -73,9 +81,26 @@ final class FleetSignals {
     private(set) var gitHubRepositories: [String] = []
     private(set) var filterWorkspaces: [FilterWorkspace] = []
 
+    func recordBadge(in defaults: UserDefaults?) -> Int {
+        var counts = BadgeCounts.load(from: defaults)
+        var paired = Set<String>()
+        for badge in badges {
+            let id = badge.fingerprint.hex
+            paired.insert(id)
+            if let count = badge.liveCount { counts.set(count, for: id) }
+        }
+        counts.keep(only: paired)
+        counts.save(to: defaults)
+        return counts.total
+    }
+
     func update(from machines: [Fleet.Machine]) {
         let nextWaiting = machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) }
         if waiting != nextWaiting { waiting = nextWaiting }
+        let nextBadges = machines.map { machine in
+            ComputerBadge(fingerprint: machine.computer.fingerprint, liveCount: machine.hasCurrentHome ? machine.home?.waiting : nil)
+        }
+        if badges != nextBadges { badges = nextBadges }
 
         let nextConnections: [MachineConnection] = machines.map { machine in
             let presented = machine.presentedStatus
@@ -104,14 +129,14 @@ final class FleetSignals {
         }
         if requests != hostRequests { hostRequests = requests }
 
-        var badges: [MorningRecap.Item] = []
+        var nextRecap: [MorningRecap.Item] = []
         var repoSet = Set<String>()
         var nextWorkspaces: [FilterWorkspace] = []
         for machine in machines {
             for ws in machine.home?.workspaces ?? [] {
                 if !machine.stale, case .online = machine.status, let badge = ws.pullRequest,
                    let item = MorningRecap.Item(badge, desktopSeen: machine.home?.recapSeen) {
-                    badges.append(item)
+                    nextRecap.append(item)
                 }
                 if let gh = ws.github, GitHubHost(gh.host)?.name == "github.com" {
                     repoSet.insert("\(gh.owner)/\(gh.repo)".lowercased())
@@ -128,7 +153,7 @@ final class FleetSignals {
         }
         let nextRepos = repoSet.sorted()
         if gitHubRepositories != nextRepos { gitHubRepositories = nextRepos }
-        if recapItems != badges { recapItems = badges }
+        if recapItems != nextRecap { recapItems = nextRecap }
         if filterWorkspaces != nextWorkspaces { filterWorkspaces = nextWorkspaces }
     }
 }

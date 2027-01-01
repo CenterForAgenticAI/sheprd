@@ -38,7 +38,13 @@ struct ComputerScreen: View {
                     Image(systemName: computer.via == nil ? "laptopcomputer" : "server.rack")
                         .font(.system(size: 44, weight: .thin)).foregroundStyle(.tint)
                     Text(name).font(.title2.bold())
-                    if let shown = machine?.presentedStatus { ComputerStatusLine(status: shown).font(.subheadline) }
+                    if let machine {
+                        ComputerStatusLine(status: machine.status).font(.subheadline)
+                        if let detail = machine.workspaceDetail {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -223,6 +229,19 @@ struct AddressAttemptLine: View {
             Label("Answered", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
         case let .failed(reason):
             Label(reason, systemImage: "xmark.circle").font(.caption).foregroundStyle(.orange)
+        }
+    }
+}
+
+extension Fleet.Machine {
+    /// The phone can reach Sheprd even when Sheprd cannot list workspaces.
+    var workspaceDetail: String? {
+        guard case .online = status else { return nil }
+        switch homeState {
+        case .waiting: return String(localized: "Waiting for the workspace list…")
+        case .current: return nil
+        case .unreachable: return String(localized: "Sheprd can’t reach Herdr on this computer.")
+        case .refused: return String(localized: "Sheprd declined the request to follow workspaces.")
         }
     }
 }

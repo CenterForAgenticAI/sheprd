@@ -508,6 +508,9 @@ final class AppModel {
     /// it runs. Settings and pairing still read `computers`.
     var shownComputers: [Computer] { fleet.demo ? DemoFleet.computers : computers }
 
+    /// The Keychain has not confirmed whether there are saved computers.
+    var pairingsUnavailable: Bool { !pairingsLoaded && !fleet.demo }
+
     /// Whether there is anything to list: a paired computer or the demo.
     /// Until then the app shows only its offer to install, pair, or explore
     /// the demo, with no search, buttons, or tabs leading nowhere.

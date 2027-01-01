@@ -335,9 +335,9 @@ final class Fleet {
         save(store)
         warmth.closed(store.key, at: .now)
         rewarm()
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(WarmChats<PaneKey>.lingers))
-            rewarm()
+            self?.rewarm()
         }
     }
 
