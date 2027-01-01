@@ -9,6 +9,8 @@ use std::{
 
 pub(super) enum Message {
     Bytes(Vec<u8>),
+    /// Capture and cursor have both been delivered, even for a blank pane.
+    Seeded,
     Resize(sheprd_backend::Size),
     Exit(sheprd_backend::Exit),
     /// The control client ended without its pane reporting its death. tmux
@@ -65,6 +67,7 @@ struct CaptureBlock {
     max_lines: usize,
     emitted: usize,
     pending: PendingEnd,
+    batch: Vec<u8>,
 }
 
 enum PendingEnd {
@@ -95,6 +98,7 @@ impl CaptureBlock {
             max_lines,
             emitted: 0,
             pending: PendingEnd::None,
+            batch: Vec::new(),
         }
     }
 
@@ -128,13 +132,25 @@ impl CaptureBlock {
         if self.kind == Reply::History && history == 0 {
             return Ok(true);
         }
-        let mut bytes = Vec::with_capacity(line.len() + 2);
+        // Thousands of captured rows otherwise wake the worker once per
+        // line. Keep a bounded batch, with CRLF even across batch edges.
+        const BATCH: usize = 32 * 1024;
+        if self.batch.len() + line.len() + 2 > BATCH && !self.flush(send) {
+            return Ok(false);
+        }
         if *captured_row {
-            bytes.extend_from_slice(b"\r\n");
+            self.batch.extend_from_slice(b"\r\n");
         }
         *captured_row = true;
-        bytes.extend_from_slice(line);
-        Ok(send.send(Message::Bytes(bytes)).is_ok())
+        self.batch.extend_from_slice(line);
+        Ok(self.batch.len() < BATCH || self.flush(send))
+    }
+
+    fn flush(&mut self, send: &SyncSender<Message>) -> bool {
+        self.batch.is_empty()
+            || send
+                .send(Message::Bytes(std::mem::take(&mut self.batch)))
+                .is_ok()
     }
 
     fn push(
@@ -239,6 +255,9 @@ pub(super) fn read(
                 CaptureStep::Continue => {}
                 CaptureStep::Closed => return Ok(()),
                 CaptureStep::Finished(sentinel_tag) => {
+                    if !active.flush(send) {
+                        return Ok(());
+                    }
                     let kind = active.kind;
                     capture = None;
                     if kind == Reply::Saved
@@ -263,6 +282,9 @@ pub(super) fn read(
                     let _ = ready.send(());
                 }
                 if *kind == Reply::Cursor {
+                    if send.send(Message::Seeded).is_err() {
+                        return Ok(());
+                    }
                     seeded = true;
                 }
                 block = None;

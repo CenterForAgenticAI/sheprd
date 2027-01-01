@@ -184,6 +184,9 @@ pub(crate) struct CoreTerminalView {
     sent_cell: Option<(u16, u16)>,
     sent_focus: Option<bool>,
     sent_size: Option<Size>,
+    /// The current link has not delivered a frame or a terminal outcome.
+    /// A frame retained from the previous link does not count.
+    restoring: bool,
     /// The connection to herdr-core dropped: the last frame stays, dimmed,
     /// and nothing typed is sent until the terminal is attached again.
     stale: bool,
@@ -282,6 +285,7 @@ impl CoreTerminalView {
             sent_cell: None,
             sent_focus: None,
             sent_size: None,
+            restoring: true,
             stale: false,
             tmux_retry: None,
             to_window: None,
@@ -298,6 +302,10 @@ impl CoreTerminalView {
 
     pub(crate) fn is_stale(&self) -> bool {
         self.stale
+    }
+
+    pub(super) fn restoring(&self) -> bool {
+        self.restoring && !self.stale
     }
 
     pub(super) fn ready_to_relink(&self) -> bool {
@@ -323,10 +331,12 @@ impl CoreTerminalView {
         self.copying = None;
         self.editing = None;
         self.stale = false;
+        self.restoring = true;
         self.tmux_retry = None;
         self.screen.failure = None;
         self.sent_focus = None;
         self.sent_size = None;
+        self.sent_cell = None;
         cx.notify();
     }
 
@@ -467,6 +477,9 @@ impl CoreTerminalView {
                 .replaces_frame()
                 .then(|| self.screen.frame.clone())
                 .flatten();
+            if pending.replaces_frame() || pending.failure.is_some() || pending.ended.is_some() {
+                self.restoring = false;
+            }
             let touched_frame = pending.touches_frame();
             let (bells, clipboard) = self.screen.apply_pending(pending);
             let notification = self.screen.notification.take();
@@ -573,8 +586,13 @@ impl CoreTerminalView {
         let Ok(size) = Size::new(fits.cols, fits.rows) else {
             return;
         };
-        if self.sent_size != Some(size) && !self.stale {
-            self.sent_size = Some(size);
+        if !self.stale
+            && self
+                .sent_size
+                .replace(size)
+                .unwrap_or(self.link.initial_size)
+                != size
+        {
             self.link.send(Command::Resize(size));
         }
     }

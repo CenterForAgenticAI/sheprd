@@ -82,9 +82,20 @@ impl sheprd_backend::Backend for CoreBackend {
     /// when the core comes back after a reboot, and an attach meanwhile is
     /// refused as unavailable rather than failing the view for good.
     fn attach(&self, id: &TerminalId, size: Size, role: Role) -> Result<CoreTerminal> {
-        let deadline = Instant::now() + RESTART_WAIT;
+        let start = Instant::now();
+        let deadline = start + RESTART_WAIT;
+        let mut delay = Duration::from_millis(8);
         loop {
             match CoreTerminal::attach(&self.core, id, size, role, self.scrollback) {
+                // A burst of restored panes can fill the connection's RPC
+                // slots. Busy means this attach was never sent. Keep the
+                // limit and retry only that case, on this pane's worker.
+                Err(Error::Busy)
+                    if start.elapsed() < Duration::from_secs(2) && !self.core.is_lost() =>
+                {
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(128));
+                }
                 Err(Error::Refused { kind, .. })
                     if kind.as_deref() == Some(crate::wire::UNAVAILABLE)
                         && Instant::now() < deadline

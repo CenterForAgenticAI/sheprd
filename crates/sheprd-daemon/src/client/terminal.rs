@@ -398,6 +398,15 @@ impl sheprd_backend::Terminal for SheprdTerminal {
             effective_timeout = Duration::ZERO;
         }
         self.drain_messages(effective_timeout);
+        // A wake for focus or layout can precede the final replay chunk.
+        // Keep the previous screen until the new emulator has its history.
+        if self.awaiting_scrollback && !self.ended {
+            return if self.disconnected {
+                Err(Error::Disconnected)
+            } else {
+                Ok(Vec::new())
+            };
+        }
 
         if self.drives() && !self.ended && !self.disconnected {
             let replies = self.emulator.take_replies();

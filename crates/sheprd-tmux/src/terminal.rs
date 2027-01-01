@@ -43,6 +43,7 @@ pub struct TmuxTerminal {
     emulator: Emulator,
     surface: Surface,
     role: Role,
+    seeded: bool,
     ended: bool,
     pending_exit: Option<sheprd_backend::Exit>,
     /// The server this client attached, by its PID, and the session, asked
@@ -239,6 +240,7 @@ impl TmuxTerminal {
             emulator,
             surface: Surface::default(),
             role,
+            seeded: false,
             ended: false,
             pending_exit: None,
             session: None,
@@ -259,6 +261,7 @@ impl TmuxTerminal {
             commands,
             output,
             wake: None,
+            seeded: true,
             emulator: Emulator::new(size, 100).answering_status(),
             surface: Surface::default(),
             role: Role::Active,
@@ -276,6 +279,7 @@ impl TmuxTerminal {
         let mut msg = self.output.recv_timeout(timeout);
         for index in 0..128 {
             match msg {
+                Ok(Message::Seeded) => self.seeded = true,
                 Ok(Message::Bytes(bytes)) => self.emulator.feed(&bytes),
                 Ok(Message::Resize(size)) => self.emulator.resize(size),
                 Ok(Message::Exit(exit)) => {
@@ -441,6 +445,11 @@ impl sheprd_backend::Terminal for TmuxTerminal {
 
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
         self.drain_output(self.surface.timeout(timeout))?;
+        // Captured history is a snapshot. Do not paint each intermediate
+        // screen as if the user were scrolling through the entire buffer.
+        if !self.seeded && !self.ended {
+            return Ok(Vec::new());
+        }
         if self.role == Role::Active {
             let replies = self.emulator.take_replies();
             if !replies.is_empty() {
@@ -479,4 +488,24 @@ pub(super) fn ended_on(answer: &str, server: u32, id: &TerminalId) -> bool {
     let mut words = answer.split_whitespace();
     words.next().and_then(|pid| pid.parse::<u32>().ok()) == Some(server)
         && words.all(|name| name != id.as_str())
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_partial_capture_is_not_published_before_the_cursor() {
+    use sheprd_backend::Terminal as _;
+    let (commands, _reader) = mpsc::sync_channel(4);
+    let (sender, output) = mpsc::sync_channel(4);
+    let mut term = TmuxTerminal::for_test(commands, output, Size::new(80, 24).unwrap());
+    term.seeded = false;
+    sender.send(Message::Bytes(b"old".to_vec())).unwrap();
+    assert!(term.next(Duration::ZERO).unwrap().is_empty());
+    sender.send(Message::Bytes(b"\rnew".to_vec())).unwrap();
+    sender.send(Message::Seeded).unwrap();
+    let updates = term.next(Duration::ZERO).unwrap();
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, SurfaceUpdate::Frame(f) if f.cells[0].symbol == "n"))
+    );
 }

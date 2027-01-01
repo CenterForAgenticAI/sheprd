@@ -575,3 +575,41 @@ fn connect_stream(path: &std::path::Path) -> io::Result<sheprd_client::Stream> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     Ok(stream)
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_restored_terminal_retries_when_the_local_rpc_queue_is_full() {
+    use sheprd_backend::{Backend, Role, Size, TerminalId};
+    let (core, mut server) = crate::tests::connected();
+    let backend = crate::CoreBackend::new(core, 100);
+    let core = backend.core();
+    let first = core.next_id.load(Ordering::Relaxed);
+    for i in 0..MAX_IN_FLIGHT {
+        locked(&core.shared.pending).insert(1000 + i as u64, crossbeam_channel::bounded(1).0);
+    }
+    std::thread::scope(|scope| {
+        let attach = scope.spawn(|| {
+            backend.attach(
+                &TerminalId::new("t1").unwrap(),
+                Size::new(80, 24).unwrap(),
+                Role::Active,
+            )
+        });
+        // Observe a second attempt before freeing a slot. Neither rejected
+        // request may reach the wire.
+        let start = Instant::now();
+        while core.next_id.load(Ordering::Relaxed) < first + 2 {
+            assert!(!attach.is_finished() && start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        locked(&core.shared.pending).clear();
+        let request = server.request();
+        assert_eq!(request["method"], "terminal.attach");
+        assert!(request["id"].as_u64().unwrap() > first);
+        server.answer(
+            &request,
+            json!({"channel":5, "terminal": crate::tests::terminal("t1")}),
+        );
+        attach.join().unwrap().unwrap();
+    });
+}

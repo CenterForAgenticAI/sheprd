@@ -56,3 +56,39 @@ fn a_resize_drops_the_selection_and_a_copy_asked_for_before_it(cx: &mut gpui::Te
     // The rows selected before it no longer hold the selected text.
     cx.update(|_, cx| view.update(cx, |view, _| assert!(!view.copy_selection())));
 }
+
+#[gpui::test]
+fn relinking_at_the_measured_grid_sends_pixels_without_an_extra_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::worker::Scripted;
+    use crate::core_terminals::worker::{self, Command};
+    let (view, cx, _) = shown(cx);
+    cx.run_until_parked();
+    let (id, size) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.terminal().clone(), view.size().unwrap())
+    });
+    let backend = Scripted::default();
+    let link = worker::spawn(backend.clone(), id, size, sheprd_backend::Role::Active).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.relink(link, cx)));
+    cx.run_until_parked();
+    until(|| {
+        backend
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::CellPixels(..)))
+            .then_some(())
+    });
+    let commands = backend.received.lock().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, Command::Resize(_)))
+            .count(),
+        1,
+        "only the initial attach"
+    );
+}

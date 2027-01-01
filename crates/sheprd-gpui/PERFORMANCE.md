@@ -193,3 +193,48 @@ Cost: only the moving pane's region repaints, every display frame while the
 gesture lasts and for 48 ms after it. Other panes replay their cached scene, and
 a resting pane keeps its cached paint. The extra main-thread time is mostly Metal
 drawing and presenting those frames, not terminal painting.
+
+## Switching among 120 terminals
+
+These opt-in Unix tests start real backends in private sandboxes. Pick absolute
+paths to the three executables, use a machine with room for 120 PTYs and their
+workers, and run one test at a time. Keep the binary versions, build profile,
+machine load and scrollback setting fixed for comparisons.
+
+```sh
+HERDR_CORE_TEST_BINARY=/path/to/herdr-core cargo test --locked --release -p sheprd-core-client --lib bench_terminal_switch -- --ignored --nocapture
+HERDR_TEST_BINARY=/path/to/sheprd-acp cargo test --locked --release -p sheprd-daemon --lib bench_terminal_switch -- --ignored --nocapture
+HERDR_TEST_BINARY=/path/to/tmux cargo test --locked --release -p sheprd-tmux --features integration-test --lib bench_terminal_switch -- --ignored --nocapture
+```
+
+The [shared workload](../test-support/terminal_switch.rs) seeds each PTY with
+6,000 colored rows and a unique marker before timing. Each client requests
+10,000 lines of scrollback. Backend history limits still apply. The test checks
+the visible marker, so it measures a usable screen without asserting identical
+history depth. It reports median, p95, p99 and maximum elapsed milliseconds.
+
+- Attach at 80×24, resize to 140×42 and report both phases and their sum.
+- Keep all 120 views attached. Visit each once in a fixed permutation and time
+  focus and input through the program's reply. A PTY echo cannot pass this check.
+- Drop the views, keep the shells and time individual reattachments at 140×42.
+- Reattach all 120 at once, then repeat in groups of four. Measure from the
+  start of each trial, including queueing. Compare the maximum for the same
+  first four IDs as well as the time to finish all 120. The desktop admits
+  another pane as a slot opens and prioritizes visible tabs on every poll.
+  Fixed groups approximate that policy without requiring a display.
+
+The [native daemon](../sheprd-daemon/README.md) persists inventory in SQLite.
+Each independent PTY holder keeps two rotating 4 MiB logs. A local view connects
+to the holder directly. A remote one uses the multiplexed connection. A fresh
+attachment requests up to 512 KiB, sanitizes the replay and rebuilds the emulator
+in the client. A warm tab keeps its emulator. A byte offset alone cannot restore
+a terminal's screen, modes or parser state. Any incremental restore design must
+also handle rotation, resize, alternate screens and output during attachment.
+
+For end-to-end validation, repeat on a desktop with 12 workspaces of 10 panes,
+first locally and then with 40 panes per host on three hosts. Include continuous
+output and a reconnect while switching. Record selection to first presented
+correct frame, input to displayed reply, peak memory and total restore time.
+Check for blank frames, lost output, and scroll position changes. Target visible
+feedback within 50 ms and flag delays over 200 ms. The backend tests exclude
+desktop scheduling, painting and network latency.

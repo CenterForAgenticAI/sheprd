@@ -22,3 +22,7 @@ pub use transport::{ByteStream, StreamOpener};
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod switch_bench;

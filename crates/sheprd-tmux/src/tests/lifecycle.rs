@@ -438,3 +438,46 @@ fn one_shot_pane_ops(tmux: &Tmux, id: &TerminalId) {
         "reply=pasted λ; text;",
     );
 }
+
+#[path = "../../../test-support/terminal_switch.rs"]
+mod switch;
+
+#[test]
+#[ignore = "requires an explicitly selected tmux and 120 private PTYs"]
+fn bench_terminal_switch() {
+    let program = sandbox::daemon_binary();
+    if std::env::var_os("SHEPRD_SWITCH_CHILD").is_none() {
+        let isolated = sandbox::Sandbox::new();
+        let status = isolated
+            .command(std::env::current_exe().unwrap(), "test.log")
+            .args([
+                "--ignored",
+                "--exact",
+                "tests::lifecycle::bench_terminal_switch",
+                "--nocapture",
+            ])
+            .env("HERDR_TEST_BINARY", program)
+            .env("TMUX_TMPDIR", &isolated.dir)
+            .env("SHEPRD_SWITCH_CHILD", "1")
+            .status()
+            .unwrap();
+        eprintln!(
+            "{}",
+            std::fs::read_to_string(isolated.dir.join("test.log")).unwrap()
+        );
+        assert!(status.success());
+        return;
+    }
+    let dir = std::env::current_dir().unwrap();
+    assert_eq!(
+        std::env::var_os("TMUX_TMPDIR").as_deref(),
+        Some(dir.as_os_str())
+    );
+    switch::run(
+        Tmux {
+            program,
+            ..Tmux::new(10_000)
+        },
+        &dir,
+    );
+}

@@ -170,6 +170,7 @@ type TerminalWaker = Arc<dyn Fn() + Send + Sync>;
 /// immediately when the backend has a waker, else on its next wait; nothing
 /// joins it.
 pub(crate) struct Link {
+    pub(super) initial_size: Size,
     commands: std::sync::mpsc::SyncSender<Command>,
     pub(crate) mailbox: Arc<Mailbox>,
     waker: Arc<OnceLock<TerminalWaker>>,
@@ -219,6 +220,7 @@ where
         .name("herdr-core-terminal".into())
         .spawn(move || run(&backend, &id, size, role, &queue, &shared, &worker_waker))?;
     Ok(Link {
+        initial_size: size,
         commands,
         mailbox,
         waker,

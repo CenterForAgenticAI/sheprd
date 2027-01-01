@@ -2,6 +2,9 @@
 //! the pane in use, panes whose program ended, and the layout saved with the
 //! tab once a change settles.
 
+mod restore;
+use restore::Restore;
+
 use super::{
     CoreTerminalView, Host, Start, TabPanes,
     panes::{Axis, Panes},
@@ -272,18 +275,37 @@ impl SheprdWindow {
             };
             self.show_flash(Flash::warning(said), cx);
         }
-        self.attach_core_views(missing, cx);
+        if !missing.is_empty() {
+            let plan = Restore::new(self, cx);
+            self.attach_core_views(missing, plan, cx);
+        }
     }
 
-    pub(super) fn attach_core_views(
+    /// A setup script must have its exit collected even off screen.
+    pub(super) fn attach_setup_view(
         &mut self,
-        missing: Vec<(TabId, TerminalId, Role, Host)>,
+        tab: TabId,
+        terminal: TerminalId,
+        host: Host,
         cx: &mut Context<Self>,
     ) {
-        if missing.is_empty() {
-            return;
-        }
+        self.attach_core_views(
+            vec![(tab, terminal, Role::Active, host)],
+            Restore::default(),
+            cx,
+        );
+    }
+
+    fn attach_core_views(
+        &mut self,
+        mut missing: Vec<(TabId, TerminalId, Role, Host)>,
+        mut plan: Restore,
+        cx: &mut Context<Self>,
+    ) {
+        missing.sort_by_key(|(tab, ..)| plan.background(*tab));
         let look = self.core_look();
+        let previous = self.core_terminals.last_single_size(cx);
+        let before = self.core_terminals.views.len();
         for (tab, terminal, role, host) in missing {
             // A restored tab starts this computer's core when none runs, as
             // after a reboot, while another host's bridge starts its own.
@@ -300,7 +322,22 @@ impl SheprdWindow {
                 }
                 continue;
             };
-            let Ok(size) = Size::new(FIRST_SIZE.0, FIRST_SIZE.1) else {
+            if !plan.start(tab, &host) {
+                continue;
+            }
+            let size = previous
+                .filter(|_| {
+                    !plan.background(tab)
+                        && !self.is_split()
+                        && role == Role::Active
+                        && self
+                            .core_terminals
+                            .tabs
+                            .get(&tab)
+                            .is_some_and(|t| t.panes.count() == 1)
+                })
+                .or_else(|| Size::new(FIRST_SIZE.0, FIRST_SIZE.1).ok());
+            let Some(size) = size else {
                 continue;
             };
             let link = match backend.link(terminal.clone(), size, role) {
@@ -326,8 +363,10 @@ impl SheprdWindow {
             });
             self.core_terminals.views.insert((tab, terminal), view);
         }
-        // The tab drew its placeholder; it shows the new views now.
-        cx.notify();
+        // Waiting for a restore slot should not invalidate a window.
+        if self.core_terminals.views.len() != before {
+            cx.notify();
+        }
     }
 
     /// Attaches the terminals of views left stale by a dropped connection
@@ -335,14 +374,19 @@ impl SheprdWindow {
     pub(super) fn relink_stale_core_views(&mut self, cx: &mut Context<Self>) {
         // The stand-in shell has no tab and always types.
         let fallback = self.core_fallback_view().map(|view| (None, view));
-        let stale: Vec<(Option<TabId>, Entity<CoreTerminalView>)> = self
+        let mut stale: Vec<(Option<TabId>, Entity<CoreTerminalView>)> = self
             .core_terminals
             .views
             .iter()
-            .map(|((tab, _), view)| (Some(*tab), view.clone()))
-            .chain(fallback)
             .filter(|(_, view)| view.read(cx).ready_to_relink())
+            .map(|((tab, _), view)| (Some(*tab), view.clone()))
+            .chain(fallback.filter(|(_, view)| view.read(cx).ready_to_relink()))
             .collect();
+        if stale.is_empty() {
+            return;
+        }
+        let mut plan = Restore::new(self, cx);
+        stale.sort_by_key(|(tab, _)| tab.is_some_and(|tab| plan.background(tab)));
         for (tab, view) in stale {
             let host = tab.map_or(Host::Local, |tab| self.core_terminals.host_of(tab));
             let terminal = view.read(cx).terminal().clone();
@@ -359,6 +403,9 @@ impl SheprdWindow {
                 }
                 continue;
             };
+            if tab.is_some_and(|tab| !plan.start(tab, &host)) {
+                continue;
+            }
             let observe = tab
                 .and_then(|tab| self.core_terminals.tabs.get(&tab))
                 .is_some_and(|shown| shown.observe);
@@ -489,16 +536,15 @@ impl SheprdWindow {
             .filter_map(|(tab, shown)| {
                 // A copy another window saved over since this one read it
                 // holds old names: it must not title the tab with them.
-                let stored = cx.try_global::<Store>()?.get(*tab)?.location.as_ref();
+                let saved_tab = cx.try_global::<Store>()?.get(*tab)?;
+                let stored = saved_tab.location.as_ref();
                 if shown.saved.is_some() && shown.saved.as_ref() != stored {
                     return None;
                 }
                 let title = self.core_tab_title(*tab, shown, cx);
                 // A pane's name left over from when it was in use goes, even
                 // before the pane now in use has a title of its own.
-                let shown_title = store_title(*tab, cx);
-                let stale = shown_title
-                    .is_some_and(|title| shown.names.values().any(|name| *name == title));
+                let stale = shown.names.values().any(|name| name == &saved_tab.title);
                 let title = title.or_else(|| stale.then(|| shown.location().default_title()))?;
                 Some((*tab, title))
             })
@@ -929,10 +975,4 @@ impl SheprdWindow {
         }
         self.core_terminals.look = Some(look);
     }
-}
-
-/// The title `tab` shows now.
-fn store_title(tab: TabId, cx: &App) -> Option<String> {
-    let store = cx.try_global::<Store>()?;
-    Some(store.get(tab)?.title.clone())
 }
