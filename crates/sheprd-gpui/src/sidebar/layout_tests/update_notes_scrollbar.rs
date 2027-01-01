@@ -1,5 +1,5 @@
 use super::*;
-use crate::update_panel::scroll_thumb;
+use crate::scrollbar::scroll_thumb;
 use gpui::{ScrollDelta, ScrollEvent};
 
 fn viewport() -> Bounds<Pixels> {

@@ -73,20 +73,7 @@ fn sidebar_split_drag_clamps_releases_outside_and_resets(cx: &mut gpui::TestAppC
 fn sidebar_split_preserves_independent_scrolling_and_agents_toggle(cx: &mut gpui::TestAppContext) {
     use gpui::{MouseButton, ScrollDelta, ScrollEvent};
 
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        let mut view = fixture_window(window, cx);
-        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
-        snapshot.agents = (0..40)
-            .map(|i| {
-                let mut agent = snapshot.agents[0].clone();
-                agent.pane_id = format!("p{i}");
-                agent
-            })
-            .collect();
-        view
-    });
-    cx.simulate_resize(size(px(800.), px(600.)));
-    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let (view, cx) = overflowing_lists(cx);
     let divider = cx.debug_bounds("sidebar-split-resize").unwrap();
     let end = divider.center() + point(px(0.), px(-80.));
     cx.simulate_mouse_down(divider.center(), MouseButton::Left, Modifiers::default());
@@ -150,5 +137,54 @@ fn sidebar_split_preserves_independent_scrolling_and_agents_toggle(cx: &mut gpui
                     - cx.debug_bounds("device-footer").unwrap().size.height
             );
         }
+    }
+}
+
+fn overflowing_lists(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<SheprdWindow>, &mut gpui::VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents = (0..40)
+            .map(|i| {
+                let mut agent = snapshot.agents[0].clone();
+                agent.pane_id = format!("p{i}");
+                agent
+            })
+            .collect();
+        view
+    });
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    (view, cx)
+}
+
+#[gpui::test]
+fn dragging_each_sidebar_thumb_scrolls_only_its_list(cx: &mut gpui::TestAppContext) {
+    use gpui::MouseButton;
+
+    let (view, cx) = overflowing_lists(cx);
+    let resize = cx.debug_bounds("sidebar-resize").unwrap();
+    for (index, selector) in [(0, "spaces-scroll"), (1, "agents-scroll")] {
+        let list = cx.debug_bounds(selector).unwrap();
+        let before = view.read_with(cx, |view, _| {
+            view.sidebar_scroll.each_ref().map(|scroll| scroll.offset())
+        });
+        // Grab just clear of the resize strip, then leave the sidebar.
+        let from = point(resize.left() - px(5.), list.top() + px(5.));
+        let to = point(resize.right() + px(40.), list.bottom());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        view.read_with(cx, |view, _| {
+            let scroll = &view.sidebar_scroll[index];
+            assert!(scroll.max_offset().y > px(0.));
+            assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+            assert_eq!(view.sidebar_scroll[1 - index].offset(), before[1 - index]);
+            assert_eq!(view.sidebar_width, None);
+            assert!(view.sidebar_drag.is_none());
+        });
     }
 }

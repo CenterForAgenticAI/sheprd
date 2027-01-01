@@ -16,6 +16,16 @@ impl SheprdWindow {
             .bg(self.fill().panel(self.theme.sidebar_background()))
     }
 
+    pub(super) fn sidebar_scrollbar(
+        &self,
+        id: &'static str,
+        scroll: &ScrollHandle,
+    ) -> impl IntoElement + use<> {
+        // Moonframe puts the resize grip outside the lists.
+        let end = if self.hosted { 0. } else { edges::RESIZE_WIDTH };
+        crate::scrollbar::overlay(id, scroll, &self.theme, &self.config, end)
+    }
+
     /// Reveals the selected row once, after its viewport has been measured.
     pub(super) fn reveal_sidebar_row(
         &self,
@@ -169,6 +179,15 @@ impl SheprdWindow {
                         ),
                 )
             })
-            .child(agents)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(agents)
+                    .child(self.sidebar_scrollbar("agents-thumb", &self.sidebar_scroll[1])),
+            )
     }
 }
