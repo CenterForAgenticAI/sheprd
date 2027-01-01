@@ -374,8 +374,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
-  # The Nix flake, built for both Linux architectures from this commit. The
-  # five packages build in one cargo run there, unifying features that CI
+  # The Nix flake, built on Linux and macOS from this commit. The
+  # packages build in one cargo run there, unifying features that CI
   # builds apart, so a release is not signed until the flake builds.
   nix:
     needs: validate
@@ -386,6 +386,7 @@ jobs:
       github.actor == 'penso' && github.triggering_actor == 'penso'
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/nix.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}

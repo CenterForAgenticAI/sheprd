@@ -429,6 +429,8 @@ class CiPolicy(unittest.TestCase):
 
     def test_parallel_lint_and_test_matrix(self):
         windows = JOBS["windows"]
+        for job in ("windows", "windows-native"):
+            self.assertIn("CARGO_INCREMENTAL: '0'", JOBS[job])
         self.assertNotIn("--release", windows)
         self.assertNotIn("cargo build", windows)
         # The release workflow builds Windows ARM64; CI runs no tests there.
@@ -472,6 +474,13 @@ class CiPolicy(unittest.TestCase):
                 else:
                     line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
                 self.assertIn(line, JOBS[name])
+
+    def test_windows_signer_test_targets_the_updater_and_requires_a_match(self):
+        native = JOBS["windows-native"]
+        self.assertIn("cargo test --locked -p sheprd-updater --lib -- "
+                      "windows::tests::signer_matches_what_powershell_reports --exact --ignored", native)
+        self.assertIn("grep -Fq 'test result: ok. 1 passed;'", native)
+        self.assertNotIn("-p sheprd-gpui signer_matches", native)
 
     def test_linux_checks_bound_cargo_memory_for_both_architectures(self):
         checks = JOBS["checks"]

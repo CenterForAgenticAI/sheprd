@@ -311,13 +311,76 @@
             platforms = systems;
           };
         };
+
+      packagesFor =
+        pkgs:
+        let
+          base = package pkgs;
+          # Third-party crates use these local patches (and their transitive
+          # path dependencies). They need real implementations in both builds.
+          patches = [ "embed-resource" "sheprd-chat-protocol" "sheprd-machine-screen" ];
+          stubs = builtins.filter (
+            name: builtins.pathExists (./crates + "/${name}/Cargo.toml") && !(builtins.elem name patches)
+          ) (builtins.attrNames (builtins.readDir ./crates));
+          manifest = name: lib.importTOML (./crates + "/${name}/Cargo.toml");
+          # Keep target discovery and feature resolution identical. Only the
+          # existence of each entry point matters, never its contents.
+          stubTargets =
+            name:
+            let
+              crate = manifest name;
+              targets = builtins.filter (file: builtins.pathExists (./crates + "/${name}/${file}")) [
+                "src/lib.rs"
+                "src/main.rs"
+                "build.rs"
+              ] ++ map (t: t.path or "tests/${t.name}.rs") (crate.test or [ ])
+                ++ map (t: t.path or "examples/${t.name}.rs") (crate.example or [ ]);
+            in
+            lib.concatMapStringsSep "\n" (file: ''
+              mkdir -p ${lib.escapeShellArg "crates/${name}/${dirOf file}"}
+              echo 'fn main() {}' > ${lib.escapeShellArg "crates/${name}/${file}"}
+            '') targets;
+          cleanFlags = lib.concatMap (name: [ "-p" (manifest name).package.name ]) stubs;
+          # Inherit the exact build flags, vendoring, native libraries and
+          # toolchain. Keep the date and application sources out of the key.
+          deps = base.overrideAttrs (old: {
+            name = "sheprd-dependencies";
+            pname = "sheprd-dependencies";
+            version = "1";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions (
+                [ ./Cargo.toml ./Cargo.lock ./rust-toolchain.toml ]
+                ++ map (name: ./crates + "/${name}") patches
+                ++ map (name: ./crates + "/${name}/Cargo.toml") stubs
+              );
+            };
+            postPatch = (old.postPatch or "") + lib.concatMapStringsSep "\n" stubTargets stubs;
+            doCheck = false;
+            dontFixup = true;
+            postFixup = "";
+            postInstall = "";
+            installPhase = ''
+              cargo clean --offline --release --target "$(rustc --print host-tuple)" ${lib.escapeShellArgs cleanFlags}
+              mkdir -p "$out"
+              tar -cf - target | ${pkgs.zstd}/bin/zstd -1 -T0 -o "$out/target.tar.zst"
+            '';
+          });
+          app = base.overrideAttrs (old: {
+            preBuild = old.preBuild + ''
+              ${pkgs.zstd}/bin/zstd -dc ${deps}/target.tar.zst | tar -xf -
+            '';
+          });
+        in
+        {
+          default = app;
+          sheprd = app;
+          herdr-gpui = app;
+          sheprd-deps = deps;
+        };
     in
     {
-      packages = forAllSystems (pkgs: {
-        default = package pkgs;
-        sheprd = package pkgs;
-        herdr-gpui = package pkgs;
-      });
+      packages = forAllSystems packagesFor;
       overlays.default = final: _prev: {
         sheprd = self.packages.${final.stdenv.hostPlatform.system}.default;
         herdr-gpui = self.packages.${final.stdenv.hostPlatform.system}.default;

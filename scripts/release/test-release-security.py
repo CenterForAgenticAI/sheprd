@@ -175,7 +175,10 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('test "$PACKAGE" = success', jobs["checks-passed"])
         self.assertIn('{ [ "$PACKAGE_INPUTS" = false ] || [ "$WINDOWS_SCOPE" = false ]; } && test "$PACKAGE" = skipped', jobs["checks-passed"])
         # The optimized performance build waits for main.
-        self.assertIn("      - name: Release-mode performance budget\n        if: github.event_name != 'pull_request'\n", native)
+        self.assertIn("        task: [GUI, performance]\n", native)
+        self.assertIn("""exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"task":"performance"}]' || '[]') }}""", native)
+        self.assertIn("      - name: Release-mode performance budget\n        if: matrix.task == 'performance'\n", native)
+        self.assertIn("key: native-${{ matrix.runner }}-${{ matrix.task }}", native)
 
     def test_workflow_and_metadata_contract(self):
         # Keep this offline and dependency-free; actionlint validates YAML syntax.

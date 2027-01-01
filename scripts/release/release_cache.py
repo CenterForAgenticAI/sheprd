@@ -77,13 +77,26 @@ def previous(name, sha):
     return None
 
 
+def nix_cache_name(path):
+    # The evaluated store path includes the target system and all build inputs.
+    match = re.fullmatch(r"/nix/store/([0-9abcdfghijklmnpqrsvwxyz]{32})-sheprd-dependencies", path)
+    if not match:
+        raise ValueError("Invalid Nix dependency output")
+    return f"release-nix-v1-{match[1]}"
+
+
 def main():
-    target = os.environ.get("HOST_TARGET") or os.environ["TARGET"]
     sha = os.environ["GITHUB_SHA"]
-    if not SHA.fullmatch(sha) or not re.fullmatch("[a-z0-9_-]+", target):
-        raise ValueError("Invalid release SHA or target")
-    name = cache_name(target, os.environ, subprocess.check_output(["rustc", "-vV"], text=True),
-                      subprocess.check_output(["sccache", "--version"], text=True))
+    if not SHA.fullmatch(sha):
+        raise ValueError("Invalid release SHA")
+    if "NIX_DEPS" in os.environ:
+        name = nix_cache_name(os.environ["NIX_DEPS"])
+    else:
+        target = os.environ.get("HOST_TARGET") or os.environ["TARGET"]
+        if not re.fullmatch("[a-z0-9_-]+", target):
+            raise ValueError("Invalid release target")
+        name = cache_name(target, os.environ, subprocess.check_output(["rustc", "-vV"], text=True),
+                          subprocess.check_output(["sccache", "--version"], text=True))
     if not name:
         print("::warning::Unknown runner image. Skipping compiler cache transfers.")
         return
@@ -97,11 +110,11 @@ def main():
         return
     if selected:
         run_id, artifact = selected
-        print(f"Restoring {target} compiler outputs from release run {run_id}")
+        print(f"Restoring {name} from release run {run_id}")
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             print(f"run={run_id}\nartifact={artifact}", file=output)
     else:
-        print(f"No compatible trusted release cache for {target}. Building cold.")
+        print(f"No compatible trusted release cache for {name}. Building cold.")
 
 
 if __name__ == "__main__":

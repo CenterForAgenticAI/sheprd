@@ -531,6 +531,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # One process per test: a green run on main took 58 minutes.
     timeout-minutes: 90
+    # Hosted runners start fresh and rust-cache drops incremental state.
+    # Avoid writing a dependency graph for thousands of short-lived targets.
+    env:
+      CARGO_INCREMENTAL: '0'
     permissions:
       contents: read
     steps:
@@ -573,7 +577,7 @@ jobs:
 
   # The native GUI tests (`just test-gui`, `just test-sidebar`) on a real
   # Windows desktop session against a pinned, checksummed Herdr daemon in the
-  # shared test sandbox, then the release-mode performance budget
+  # shared test sandbox, alongside the release-mode performance budget
   # (`just test-perf`). Hosted runners have no GPU, so Direct3D runs on WARP:
   # the budget is a regression tripwire, not a target for real hardware.
   # Pull requests run it only when what the tests launch changes
@@ -586,12 +590,17 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
-    name: Windows native GUI (${{ matrix.runner }})
+    name: Windows native ${{ matrix.task }} (${{ matrix.runner }})
     needs: commits
+    env:
+      CARGO_INCREMENTAL: '0'
     strategy:
       fail-fast: true
       matrix:
         runner: [windows-2025]
+        task: [GUI, performance]
+        # Release mode is expensive. Only main and manual CI measure it.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"task":"performance"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -608,7 +617,7 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: native-${{ matrix.runner }}
+          key: native-${{ matrix.runner }}-${{ matrix.task }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the pinned Herdr daemon
         run: echo "HERDR_TEST_BINARY=$(python scripts/install-herdr-windows.py "$RUNNER_TEMP/herdr")" >> "$GITHUB_ENV"
@@ -617,17 +626,20 @@ jobs:
       - name: Raise the desktop resolution
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/set-display-resolution.ps1
       - name: Native window, input, and live-daemon tests
+        if: matrix.task == 'GUI'
         run: cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1
       # The updater's Authenticode check against a real signature: the pinned
       # archive's Microsoft-signed OpenConsole.exe, compared with PowerShell.
       - name: Update installer signer check
+        if: matrix.task == 'GUI'
         run: |
+          # Cargo exits successfully when a filter matches no tests.
           HERDR_TEST_SIGNED_FILE="$(dirname "$HERDR_TEST_BINARY")/conpty/x64/OpenConsole.exe" \
-            cargo test --locked -p sheprd-gpui signer_matches_what_powershell_reports -- --ignored --nocapture
-      # An optimized build, too slow for a pull request: main runs it, and
-      # a labeled pull request asking for every platform leaves it to main.
+            cargo test --locked -p sheprd-updater --lib -- windows::tests::signer_matches_what_powershell_reports --exact --ignored --nocapture \
+            | tee "$RUNNER_TEMP/signer-test.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/signer-test.log"
       - name: Release-mode performance budget
-        if: github.event_name != 'pull_request'
+        if: matrix.task == 'performance'
         env:
           HERDR_PERF_P95_MS: '100'
         run: |

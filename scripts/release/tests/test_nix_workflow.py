@@ -38,6 +38,45 @@ class NixPush(changes.GitFixture):
 
 
 class NixWorkflowTests(unittest.TestCase):
+    def test_dependency_build_keeps_the_real_local_dependencies_of_external_crates(self):
+        packages = tomllib.loads((ROOT / "Cargo.lock").read_text())["package"]
+        local = {p["name"]: p for p in packages if "source" not in p}
+        pending = [p for p in packages if "source" in p]
+        required = set()
+        while pending:
+            for dependency in pending.pop().get("dependencies", []):
+                name = dependency.split()[0]
+                if name in local and name not in required:
+                    required.add(name)
+                    pending.append(local[name])
+        flake = (ROOT / "flake.nix").read_text()
+        patches = re.search(r"patches = \[([^]]+)\];", flake)[1]
+        self.assertEqual(set(re.findall(r'"([^"]+)"', patches)), required)
+        self.assertIn('map (name: ./crates + "/${name}") patches', flake)
+        self.assertIn('map (name: ./crates + "/${name}/Cargo.toml") stubs', flake)
+        self.assertLess(flake.index("cargo clean --offline"), flake.index("tar -cf - target"))
+
+    def test_only_hosted_linux_releases_transfer_trusted_dependencies(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text().split("\n  nix:\n")[1].split("\n  macos-build:")[0]
+        for job in (release, BUILD):
+            self.assertIn("actions: read", job)
+            self.assertNotIn("secrets.", job)
+        selection = BUILD.split("id: deps\n")[1].split("nix flake check")[0]
+        self.assertIn("if: inputs.ref != '' && runner.os == 'Linux' && runner.environment == 'github-hosted'", selection)
+        self.assertIn("nix eval --raw .#sheprd-deps.outPath", selection)
+        self.assertIn('NIX_DEPS="$store" python3 scripts/release/release_cache.py', selection)
+        self.assertEqual(selection.count("if: steps.deps.outputs.artifact != ''"), 2)
+        self.assertIn("artifact-ids: ${{ steps.deps.outputs.artifact }}", selection)
+        self.assertIn("run-id: ${{ steps.deps.outputs.run }}", selection)
+        self.assertIn("digest-mismatch: error", selection)
+        self.assertIn('test "$restored" = "$STORE"', selection)
+        self.assertNotIn("continue-on-error", selection)
+        export = BUILD.split("id: export\n")[1]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1", export)
+        self.assertIn('nix-store --query --references "$STORE"', export)
+        self.assertIn('nix-store --export "$STORE"', export)
+        self.assertIn("if: steps.export.outcome == 'success'", export)
+
     def test_only_manual_releases_keep_sibling_builds_after_a_failure(self):
         expression = re.search(r"^      fail-fast: \$\{\{ (.+) \}\}$", BUILD, re.M)[1]
         for event, ref, expected in (

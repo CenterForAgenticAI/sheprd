@@ -77,7 +77,7 @@ for reproducible builds and matching cross-architecture PR metadata.
 The release workflow's `ci-gate` job runs `scripts/release/check-ci.py` against
 the exact release SHA, waiting for a CI run that is still going. A successful
 CI workflow alone is insufficient: every platform check (both its
-default-features and all-features legs), native Windows test job, and Linux
+default-features and all-features legs), both native Windows jobs, and each Linux
 optimized build must have completed successfully in the same owner-triggered
 run: the manual run `just release` starts on the commit's `release/<sha>`
 branch, or a push or manual run on `main`. Skipped or missing jobs fail the gate. CI runs
@@ -103,6 +103,16 @@ push still runs the standalone matrix. A lockfile update that also changes
 the flake runs the matrix once, inside the release. If the previous commit
 is missing from the shallow checkout, both builds can run.
 
+The flake builds `sheprd-deps` from the workspace manifests, lockfile, pinned
+toolchain, native inputs and local patches. It uses placeholder entry points
+to select the same Cargo features, then cleans every placeholder package
+before archiving the target directory. The application builds from real
+sources in a fresh sandbox. Shared Macs reuse the dependency store path
+locally. Hosted Linux releases use the same trusted ancestor and artifact
+checks as the compiler cache below, keyed by the exact Nix store path.
+Only the dependency output with no store references is exported. A new
+dependency set or an expired cache needs a cold build.
+
 The flake and the Linux and macOS optimized CI jobs use
 [`test-built-cli.sh`](../../.cargo/test-built-cli.sh) to compile just the CLI
 test harness with `rustc --test`. CI selects libraries from Cargo's JSON
@@ -111,8 +121,11 @@ in a clean sandbox. Both run the full CLI suite against the optimized
 executable without building another copy with GPUI test support.
 
 The hosted test matrix shares dependency caches across feature sets on
-each OS and architecture. Only the default leg on main saves them. The two
-Linux host jobs build the static remote helpers alongside the desktop builds.
+each OS and architecture. Only the default leg on main saves them. Windows
+runs the GUI and updater tests in parallel with the optimized performance
+build on main and in manual CI. They use separate Cargo caches. Pull requests
+keep the GUI and updater checks when selected and omit the performance build.
+The two Linux host jobs build the static remote helpers alongside the desktop builds.
 Signing requires both host jobs and all desktop jobs to pass for the same commit.
 
 The release builds have a separate compiler cache. The six desktop targets
@@ -126,7 +139,8 @@ being built in its ancestry. The pinned download action verifies the digest.
 Missing or unverifiable metadata gives a cold build. A download integrity
 failure stops the job. Cache uploads are optional. Check the per-job sccache
 statistics before changing the size or retention period. No signing job
-restores compiler outputs, and no PR cache or Cargo target tree is imported.
+restores compiler outputs. Native release jobs never import a PR cache or a
+Cargo target tree.
 
 These jobs set `--cfg sheprd_linked_release` for their Cargo target. The
 [executable](../../crates/release_stamp.rs) supplies the calendar version to

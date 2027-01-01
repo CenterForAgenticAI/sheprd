@@ -30,6 +30,7 @@ REQUIRED_JOBS = frozenset({
     *(f"Windows {task} (windows-2025, {features})" for task in ("check", "lint")
       for features in ("default", "all")),
     "Windows native GUI (windows-2025)",
+    "Windows native performance (windows-2025)",
     *(f"Release ({target})" for target in
       ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")),
 })

@@ -77,6 +77,16 @@ class ReleaseCache(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotEqual(name, cache.cache_name(target, {**env, key: "other"}, "rust", "sccache"))
 
+    def test_nix_cache_accepts_only_the_exact_dependency_output(self):
+        key = "djpvw0y3vqylb96vjd3py0wjyld22ylx"
+        store = f"/nix/store/{key}-sheprd-dependencies"
+        self.assertEqual(cache.nix_cache_name(store), f"release-nix-v1-{key}")
+        self.assertNotEqual(cache.nix_cache_name(store), cache.nix_cache_name(store.replace(key, "1" * 32)))
+        for path in (store + ".drv", store + "\nrun=1", store.replace(key, "z" * 31),
+                     store.replace("-dependencies", ""), store.replace("/nix/", "/tmp/")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                cache.nix_cache_name(path)
+
     def test_compiler_only_in_unprivileged_release_builds(self):
         expected = {"macos-build", "linux", "linux-host", "windows"}
         for name, job in JOBS.items():
