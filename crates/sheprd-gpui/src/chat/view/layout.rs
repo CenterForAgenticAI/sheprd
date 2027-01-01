@@ -205,6 +205,8 @@ pub(super) struct Row<'a> {
     pub(super) expanded: bool,
     /// Where the entry stands, when it is a tool call.
     pub(super) tool: Option<ToolState>,
+    /// A reaction attached to the layout’s frame or speaker heading.
+    pub(super) reaction: Option<Stateful<Div>>,
     pub(super) content: Div,
 }
 
@@ -593,18 +595,20 @@ pub(super) fn bubble_row(row: Row<'_>, look: &Look<'_>, bubble: Bubble) -> AnyEl
             } else {
                 side.items_end()
             };
-            side.children(heading).child(
-                div()
-                    .debug_selector(move || format!("chat-bubble-{id}"))
-                    .max_w(relative(0.8))
-                    .min_w_0()
-                    .px(px(bubble.padding * 1.4))
-                    .py(px(bubble.padding))
-                    .rounded(px(bubble.radius))
-                    .bg(rgb(fill))
-                    .text_color(rgb(look.theme.text_on(fill)))
-                    .child(row.content),
-            )
+            side.children(heading)
+                .child(
+                    div()
+                        .debug_selector(move || format!("chat-bubble-{id}"))
+                        .max_w(relative(0.8))
+                        .min_w_0()
+                        .px(px(bubble.padding * 1.4))
+                        .py(px(bubble.padding))
+                        .rounded(px(bubble.radius))
+                        .bg(rgb(fill))
+                        .text_color(rgb(look.theme.text_on(fill)))
+                        .child(row.content),
+                )
+                .children(edge_reaction(row.reaction, 9.))
         }
         _ => div().min_w_0().child(row.content),
     };
@@ -618,6 +622,12 @@ pub(super) fn bubble_row(row: Row<'_>, look: &Look<'_>, bubble: Bubble) -> AnyEl
             .child(body),
     )
     .into_any_element()
+}
+
+/// Tuck the top of the badge into the padding, keeping the rest in
+/// the row's measured height so the next message clears it.
+fn edge_reaction(badge: Option<Stateful<Div>>, inset: f32) -> Option<Div> {
+    badge.map(|badge| div().flex().mt(-px(5.)).px(px(inset)).child(badge))
 }
 
 /// The shape of a tool call's inset in a layout.

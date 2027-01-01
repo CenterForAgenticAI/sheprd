@@ -106,6 +106,7 @@ mod rail_pull_requests;
 mod rail_resize;
 mod rail_shared;
 mod rail_tabs;
+mod reactions;
 mod recall;
 mod relocale;
 mod reopen;

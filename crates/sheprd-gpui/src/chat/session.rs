@@ -241,9 +241,11 @@ impl Session {
     }
 
     pub(super) fn sending_prompt(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|pending| is_prompt(&pending.command))
+        self.pending_commands().any(is_prompt)
+    }
+
+    pub(super) fn pending_commands(&self) -> impl Iterator<Item = &Command> {
+        self.pending.iter().map(|p| &p.command)
     }
 
     /// A prompt can be in flight before either daemon reports work, and a

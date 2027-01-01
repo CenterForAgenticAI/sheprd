@@ -39,9 +39,20 @@ impl Reactions {
     pub fn sync(&mut self, entries: &[Entry]) -> Vec<EntryId> {
         let mut badges = HashMap::new();
         let mut prompt = None;
-        for entry in entries {
+        for (index, entry) in entries.iter().enumerate() {
             match &entry.kind {
-                EntryKind::User { guest, .. } => prompt = guest.is_none().then_some(entry.id),
+                EntryKind::User {
+                    text, guest, files, ..
+                } => {
+                    prompt = guest.is_none().then_some(entry.id);
+                    if guest.is_none()
+                        && *files == 0
+                        && text == AGREE
+                        && let Some(reply) = completed_reply(&entries[..index])
+                    {
+                        badges.insert(reply, "👍");
+                    }
+                }
                 EntryKind::Turn(_) | EntryKind::Handoff(_) => prompt = None,
                 EntryKind::Agent { text } => {
                     if let Some(id) = prompt
@@ -76,7 +87,12 @@ pub fn latest(t: &Transcript) -> Option<EntryId> {
     {
         return None;
     }
-    let mut entries = t.entries.iter().rev();
+    completed_reply(&t.entries)
+}
+
+// Replay an agreement against exactly the reply that could offer it live.
+fn completed_reply(entries: &[Entry]) -> Option<EntryId> {
+    let mut entries = entries.iter().rev();
     let end = entries.find(|entry| !matches!(entry.kind, EntryKind::Notice { .. }))?;
     if !matches!(&end.kind, EntryKind::Turn(summary) if summary.end == TurnEnd::Done) {
         return None;
@@ -169,6 +185,40 @@ mod tests {
         entries[6] = reply(7, "::react 🎉 example");
         assert_eq!(state.sync(&entries), [EntryId(6)]);
         assert_eq!(state.badge(EntryId(6)), None);
+    }
+
+    #[test]
+    fn agreement_replays_on_the_completed_reply_only() {
+        let agree = |id| Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                text: crate::reaction::AGREE.into(),
+                guest: None,
+                files: 0,
+                note: None,
+            },
+        };
+        let mut entries = vec![
+            user(1),
+            reply(2, "::react 👀\nChecking."),
+            reply(3, "Proceed?"),
+            end(4, TurnEnd::Done),
+            agree(5),
+            reply(6, "Done."),
+            end(7, TurnEnd::Cancelled),
+            agree(8),
+        ];
+        let mut state = Reactions::default();
+        state.sync(&entries);
+        assert_eq!(state.badge(EntryId(1)), Some("👀"));
+        assert_eq!(state.badge(EntryId(2)), None);
+        assert_eq!(state.badge(EntryId(3)), Some("👍"));
+        assert_eq!(state.badge(EntryId(6)), None);
+        if let EntryKind::User { guest, .. } = &mut entries[4].kind {
+            *guest = Some(crate::Guest::new("Taylor", "tool"));
+        }
+        assert_eq!(state.sync(&entries), [EntryId(3)]);
+        assert_eq!(state.badge(EntryId(3)), None);
     }
 
     #[test]

@@ -33,6 +33,7 @@ const LINE_HEIGHT: f32 = 1.6;
 const CHIP_PAD: &str = "\u{202f}";
 
 struct RichContext<'a, 'b, 'c> {
+    tail: Option<TextLayout>,
     /// The chat drawing the blocks, whose buttons' choices they follow.
     pane_id: &'a str,
     /// The message's accents; `None` keeps the ink of a colored fill.
@@ -60,6 +61,19 @@ impl SheprdWindow {
         voice: Voice,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.render_rich_with_tail(routing, blocks, visuals, selection, voice, cx)
+            .0
+    }
+
+    pub(super) fn render_rich_with_tail(
+        &self,
+        routing: (&str, links::Mode),
+        blocks: &[Block],
+        visuals: &Visuals,
+        selection: &Scope<'_>,
+        voice: Voice,
+        cx: &mut Context<Self>,
+    ) -> (Div, Option<TextLayout>) {
         let (pane_id, mode) = routing;
         let mut links = Links::new(self, pane_id, cx);
         links.mode = mode;
@@ -74,6 +88,7 @@ impl SheprdWindow {
                 .map(|ground| Accents::on(&self.theme, ground))
         };
         let mut context = RichContext {
+            tail: None,
             pane_id,
             accents,
             visuals,
@@ -95,7 +110,7 @@ impl SheprdWindow {
         } else {
             rhythm::space_before
         };
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .min_w_0()
@@ -106,6 +121,7 @@ impl SheprdWindow {
             .when_some(layout.prose(&look), |view, ink| view.text_color(rgb(ink)))
             .line_height(relative(LINE_HEIGHT))
             .children(blocks.iter().enumerate().map(|(index, block)| {
+                context.tail = None;
                 let element = match block {
                     Block::Paragraph {
                         kind,
@@ -140,6 +156,9 @@ impl SheprdWindow {
                         .rich_table(align, rows, index, &mut context)
                         .into_any_element(),
                 };
+                if !matches!(block, Block::Paragraph { .. }) {
+                    context.tail = None;
+                }
                 let previous = index.checked_sub(1).and_then(|before| blocks.get(before));
                 div()
                     .id(("rich-block", index))
@@ -150,7 +169,8 @@ impl SheprdWindow {
                         |row, measure| row.max_w(px(measure)),
                     )
                     .child(element)
-            }))
+            }));
+        (body, context.tail)
     }
 
     fn rich_paragraph(
@@ -267,6 +287,9 @@ impl SheprdWindow {
             let text = styled_text(fragment.as_ref(), text, highlights, &self.theme)
                 .with_font_family_overrides(fonts);
             let layout = text.layout().clone();
+            if self.config.chat.layout == crate::config::ChatLayoutMode::IA {
+                context.tail = Some(layout.clone());
+            }
             let targets: Vec<_> = spans
                 .iter()
                 .filter_map(|(range, style)| {

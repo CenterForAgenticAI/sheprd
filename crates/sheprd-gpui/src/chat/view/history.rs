@@ -95,6 +95,7 @@ impl SheprdWindow {
                 current: false,
                 expanded: false,
                 tool: None,
+                reaction: None,
                 content: layout.turn(control, &look),
             },
             &look,

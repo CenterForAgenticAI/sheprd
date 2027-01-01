@@ -276,6 +276,7 @@ chat-answer-cut = The rest of this answer is too long to show here; Copy takes a
 chat-agree = Agree and proceed
 chat-agree-button = 👍 Proceed
 chat-agent-reaction = Agent reacted { $emoji }
+chat-your-reaction = You agreed to proceed
 chat-copy = Copy
 chat-copy-message-done = Copied the message
 chat-copy-answers-label = Copy answers

@@ -483,6 +483,7 @@ mod window {
         }
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-agree-3").is_none());
+        assert!(cx.debug_bounds("chat-reaction-3").is_some());
     }
 
     #[gpui::test]

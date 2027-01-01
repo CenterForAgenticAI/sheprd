@@ -15,12 +15,6 @@ pub(super) enum CopyPlacement {
     Footer,
 }
 
-/// The one extra action available beside Copy for this message.
-pub(super) enum MessageAction<'a> {
-    Agree(&'a str),
-    Fork(&'a str),
-}
-
 /// A rich block's copy button: its name for tests, and the messages of its
 /// label and of what its flash says.
 #[derive(Clone, Copy)]
@@ -65,7 +59,7 @@ impl SheprdWindow {
         id: u64,
         text: &str,
         placement: CopyPlacement,
-        action: Option<MessageAction<'_>>,
+        fork: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -93,46 +87,17 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(fl!("chat-copy"))
             .when(!compact, |b| b.child(fl!("chat-copy")));
-        let row = div()
+        let actions = div()
             .id(("chat-message-actions", id))
             .flex()
             .items_center()
-            .when(!matches!(action, Some(MessageAction::Agree(_))), |row| {
-                row.opacity(0.)
-                    .group_hover("chat-agent-message", |row| row.opacity(1.))
-            });
-        let actions = match action {
-            Some(MessageAction::Agree(pane_id)) => {
-                let pane_id = pane_id.to_owned();
-                let label = fl!("chat-agree");
-                row.child(
-                    div()
-                        .id(("chat-agree", id))
-                        .debug_selector(move || format!("chat-agree-{id}"))
-                        .role(Role::Button)
-                        .aria_label(label.clone())
-                        .tooltip(self.chat_hint(label))
-                        .cursor_pointer()
-                        .rounded_full()
-                        .px(px(6.))
-                        .text_size(px(13.))
-                        .hover(|style| style.bg(rgb(theme.active)))
-                        .active(|style| style.opacity(0.65))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            this.agree_with_reply(&pane_id, sheprd_chat_protocol::EntryId(id), cx);
-                        }))
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-agree-button")),
-                )
-                .gap(px(4.))
-                .child(button)
-            }
-            Some(MessageAction::Fork(pane)) => {
+            .opacity(0.)
+            .group_hover("chat-agent-message", |row| row.opacity(1.))
+            .child(button)
+            .when_some(fork, |row, pane| {
                 let pane = pane.to_owned();
                 let label = fl!("chat-fork-prompt");
-                row.child(button).child(
+                row.child(
                     div()
                         .id(("chat-fork", id))
                         .debug_selector(move || format!("chat-fork-{id}"))
@@ -159,9 +124,7 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.muted)),
                         ),
                 )
-            }
-            None => row.child(button),
-        };
+            });
         layout_for(self.config.chat.layout)
             .copy(actions, placement, &self.chat_look())
             .when(placement == CopyPlacement::Footer, |copy| {

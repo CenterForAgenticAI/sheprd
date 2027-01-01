@@ -66,6 +66,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
             let (mut code, mut table) = {
                 let links = Links::new(view, "fixture", cx);
                 let mut context = RichContext {
+                    tail: None,
                     voice: Voice::message(Side::Agent, 14.),
                     pane_id: "fixture",
                     accents: None,

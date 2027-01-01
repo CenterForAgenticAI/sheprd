@@ -49,6 +49,7 @@ mod poll;
 mod queue;
 pub(crate) use queue::QueueOpen;
 pub(crate) mod rail;
+mod reactions;
 mod resume;
 mod rich;
 mod roles;

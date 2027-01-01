@@ -1678,9 +1678,10 @@ ChatGPT services such as account history, voice/video chat or hosted tools.
 
 ### Desktop reactions
 
-Click 👍 beside Copy on the latest completed reply to send “👍 I agree.
+Click 👍 Proceed on the latest completed reply to send “👍 I agree.
 Proceed with the proposed next step.” The prompt goes through normal chat
-delivery and stays in the conversation. Your draft stays in the composer.
+delivery and stays in the conversation. The reply keeps a 👍 badge when
+you reopen the chat. Your draft stays in the composer.
 For a choice between alternatives, use a specific suggested answer instead.
 The button cannot answer a permission request or run a suggested command.
 
@@ -1689,6 +1690,18 @@ An agent can begin a message with a standalone `::react 👀`, `::react 👍`,
 personal prompt in that turn. A later reaction replaces it. The rest of
 the reply follows on the next line and may be empty. Other clients may
 show the original text.
+
+| Chat layout | On your prompt | On the agent’s reply |
+| --- | --- | --- |
+| Timeline | Below the text | Below the text |
+| iMessage | Lower right by the tail | Lower left by the tail |
+| Bubbles | Lower right on the bubble | Below the reply |
+| Cards and Terminal | Right edge | Right edge |
+| Document | Beside your name | Above the closing rule on the right |
+| iA | After the last word | After the last word |
+| OpenCode | Lower left on the prompt block | Below the reply |
+
+In iA, the badge moves to the next line when it won't fit or the message ends in a non-text block.
 
 ### Suggested next message
 
