@@ -83,6 +83,11 @@ impl Player {
         self.clock = None;
         self.elapsed_ms = ms.min(self.duration());
         self.cursor = self.index_at(self.elapsed_ms);
+        // Keep the old image allocated until replacement, but never show it
+        // or advance the clock if Play is pressed before the seek completes.
+        if self.shown != Some(self.cursor) {
+            self.shown = None;
+        }
     }
 
     fn index_at(&self, ms: u64) -> usize {
@@ -92,11 +97,15 @@ impl Player {
     }
 
     fn toggle(&mut self) {
-        if !self.playing && self.elapsed_ms >= self.duration() {
+        if self.playing {
+            self.seek_ms(self.elapsed_ms);
+            return;
+        }
+        if self.elapsed_ms >= self.duration() {
             self.seek_ms(0);
         }
-        self.playing = !self.playing;
-        self.clock = self.playing.then(Instant::now);
+        self.playing = true;
+        self.clock = self.shown.map(|_| Instant::now());
     }
 
     fn advance(&mut self, now: Instant) {
@@ -109,7 +118,7 @@ impl Player {
             self.elapsed_ms = (self.elapsed_ms + ms * self.speed).min(self.duration());
             self.cursor = self.index_at(self.elapsed_ms);
             if self.elapsed_ms >= self.duration() {
-                self.playing = false;
+                self.seek_ms(self.elapsed_ms);
             }
         }
     }
@@ -573,7 +582,7 @@ impl AppView {
                 .overflow_hidden()
                 .bg(colors.side)
                 .when_else(
-                    !player.playing && player.shown != Some(at),
+                    player.shown.is_none(),
                     |area| {
                         area.flex()
                             .items_center()
@@ -675,6 +684,7 @@ mod tests {
             );
             view.page = Page::Recordings;
             let mut player = player();
+            player.shown = Some(0);
             player.picture = Some(Arc::new(RenderImage::new(vec![image::Frame::new(
                 image::RgbaImage::new(32, 24),
             )])));
@@ -699,10 +709,33 @@ mod tests {
             .update(&mut cx, |view, _, _| {
                 let player = view.recordings.player.as_ref().unwrap();
                 assert_eq!(player.cursor, 1);
+                assert_eq!(player.shown, None);
                 assert!(!player.playing);
                 assert!(view.pending.is_empty() && view.live.is_none());
             })
             .unwrap();
+    }
+
+    #[test]
+    fn recording_resume_waits_for_the_requested_frame() {
+        let mut player = player();
+        player.shown = Some(0);
+        player.seek_ms(32_000);
+        player.toggle();
+        assert!(player.playing);
+        assert_eq!(player.shown, None);
+        assert_eq!(player.clock, None);
+        player.advance(Instant::now() + Duration::from_secs(5));
+        assert_eq!(player.elapsed_ms, 32_000);
+        assert_eq!(player.cursor, 1);
+
+        player.shown = Some(1);
+        player.seek_ms(33_000);
+        assert_eq!(player.shown, Some(1));
+        player.seek_ms(player.duration());
+        player.toggle();
+        assert_eq!(player.cursor, 0);
+        assert_eq!(player.shown, None);
     }
 
     #[test]

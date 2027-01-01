@@ -12,6 +12,25 @@ fn jpeg(w: u32) -> Vec<u8> {
     jpeg
 }
 
+#[cfg(unix)]
+#[test]
+fn recording_refuses_shared_and_symlinked_directories_before_creating_any_files() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(FILE_NAME);
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(Writer::new(&root, 256 << 20).is_err());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = dir.path().join("redirected");
+    symlink(&root, &link).unwrap();
+    assert!(Writer::new(&link, 256 << 20).is_err());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
 #[test]
 fn local_mp4_replay_survives_restart_and_preserves_variable_frame_times() {
     let dir = tempfile::tempdir().unwrap();
