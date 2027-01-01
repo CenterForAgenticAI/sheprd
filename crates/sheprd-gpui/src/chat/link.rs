@@ -793,6 +793,55 @@ fn write(writer: impl Write, closer: &Closer, hello: ClientMessage, queued: &Com
 #[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
+    fn queue_edit_refused_by_a_full_writer_is_never_replayed() {
+        use crate::chat::{
+            Error,
+            link::{CommandQueue, MAX_COMMANDS},
+            session::Session,
+        };
+        use sheprd_chat_protocol::{ClientMessage, Command, CommandId};
+
+        let writer = CommandQueue::new();
+        let mut session = Session::default();
+        let send = |message| writer.try_send(message);
+        let first = session.submit_to(Command::Cancel, send).unwrap();
+        for _ in 1..MAX_COMMANDS {
+            writer
+                .try_send(ClientMessage::Command {
+                    id: CommandId::random(),
+                    command: Command::Cancel,
+                })
+                .unwrap();
+        }
+        let edit = Command::EditQueued {
+            id: CommandId::random(),
+            edit_token: CommandId::random(),
+            text: "revision".into(),
+            keep: vec![],
+            attachments: vec![],
+        };
+        assert!(matches!(
+            session.submit_to(edit.clone(), send),
+            Err(Error::Busy)
+        ));
+        writer.close();
+        let retried = session.submit_to(edit.clone(), send).unwrap();
+        assert_eq!(
+            session.resend(),
+            vec![
+                ClientMessage::Command {
+                    id: first,
+                    command: Command::Cancel
+                },
+                ClientMessage::Command {
+                    id: retried,
+                    command: edit
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn only_a_relay_hosts_chats_wait_for_its_shared_connection() {
         let relay = "penso@r-c83c5296e5b87858.sheprd.invalid";
         assert!(super::waits_for_shared(relay, false));
