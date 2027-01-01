@@ -3,6 +3,7 @@
 chat-board-title = Board
 # Headings over the chats in the Board tab, each followed by their number.
 chat-board-needs-you = Needs you
+chat-board-section-unknown = Status unknown
 chat-board-section-working = Working
 chat-board-section-planned = Planned
 # $count is how many chats this chat started.
@@ -23,6 +24,8 @@ chat-board-count-asks = { $count ->
     [one] { $count } asks you
    *[other] { $count } ask you
 }
+chat-board-count-sign-in = { $count } awaiting sign-in
+chat-board-count-unknown = { $count } unknown
 chat-board-count-failed = { $count } stopped
 chat-board-count-ready = { $count } ready
 chat-board-count-not-ready = { $count } not ready

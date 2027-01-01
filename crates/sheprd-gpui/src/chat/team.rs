@@ -9,8 +9,8 @@ use std::{
 
 use gpui::App;
 use sheprd_chat_protocol::{
-    EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Status, ToolStatus,
-    Transcript,
+    EntryKind, PermissionId, PlanStatus, PullRequest, PullRequestAction, Standing as Turn, Status,
+    ToolStatus, Transcript,
     proof::{Proof, Verdict},
 };
 use sheprd_client::protocol::AgentStatus;
@@ -38,6 +38,7 @@ const DOING: usize = 200;
 pub(crate) enum Standing {
     /// It waits on an answer.
     Asks,
+    SignIn,
     /// Its agent stopped working.
     Failed,
     /// Its checks passed after its last edit.
@@ -45,6 +46,8 @@ pub(crate) enum Standing {
     /// It stopped with code no passing check covers.
     NotReady,
     Working,
+    /// Neither the chat nor its daemon can currently confirm the turn.
+    Unknown,
     /// It stopped, with no code to check.
     Done,
     Merged,
@@ -53,42 +56,38 @@ pub(crate) enum Standing {
 impl Standing {
     /// Where it stands whatever its checks say, or `None` when they decide.
     fn unchecked(transcript: &Transcript, merged: bool) -> Option<Self> {
-        // The sidebar says so too, whether the agent then rests or quits.
-        if transcript.standing() == sheprd_chat_protocol::Standing::SignIn {
-            return Some(Self::Asks);
+        match transcript.standing() {
+            Turn::Asking => Some(Self::Asks),
+            Turn::SignIn => Some(Self::SignIn),
+            Turn::Working | Turn::Starting => Some(Self::Working),
+            Turn::Failed | Turn::Exited | Turn::Idle if merged => Some(Self::Merged),
+            Turn::Exited if matches!(transcript.status, Status::Exited { restarts: true, .. }) => {
+                None
+            }
+            Turn::Failed | Turn::Exited => Some(Self::Failed),
+            Turn::Idle => None,
         }
-        match transcript.status {
-            Status::Failed { .. }
-            | Status::Exited {
-                restarts: false, ..
-            } if !merged => return Some(Self::Failed),
-            _ if !transcript.permissions.is_empty() => return Some(Self::Asks),
-            Status::Working | Status::Starting => return Some(Self::Working),
-            _ => {}
-        }
-        merged.then_some(Self::Merged)
     }
 
-    /// [`Self::unchecked`] for a chat this window has no connection to: its
-    /// `transcript` stopped at some point, and the daemon still says `status`.
-    fn reported(status: AgentStatus, transcript: &Transcript, merged: bool) -> Option<Self> {
-        let known = Self::unchecked(transcript, merged);
-        let failed = matches!(transcript.status, Status::Failed { .. });
-        match status {
-            AgentStatus::Working => Some(Self::Working),
-            // The daemon calls a failed chat blocked as well.
-            AgentStatus::Blocked => known
-                .filter(|known| *known == Self::Failed && failed)
-                .or(Some(Self::Asks)),
-            AgentStatus::Done => merged.then_some(Self::Merged),
-            AgentStatus::Idle => match known {
-                Some(Self::Asks | Self::Working) => merged.then_some(Self::Merged),
-                // A failed chat reports blocked, so idle means it recovered;
-                // an exited one still reports idle.
-                Some(Self::Failed) if failed => merged.then_some(Self::Merged),
-                known => known,
-            },
-            AgentStatus::Unknown => known,
+    /// A detached transcript can disambiguate failures, but only the
+    /// daemon can confirm whether the worker is still busy or blocked.
+    fn reported(status: AgentStatus, transcript: &Transcript, merged: bool) -> Self {
+        match (status, &transcript.status) {
+            (AgentStatus::Working, _) => Self::Working,
+            (AgentStatus::Unknown, _) => Self::Unknown,
+            // The daemon reports a failed agent as blocked, an exited one as idle.
+            (AgentStatus::Blocked, _) if !merged && transcript.standing() == Turn::Failed => {
+                Self::Failed
+            }
+            (AgentStatus::Blocked, _) => Self::Asks,
+            (AgentStatus::Done | AgentStatus::Idle, _) if merged => Self::Merged,
+            (
+                AgentStatus::Idle,
+                Status::Exited {
+                    restarts: false, ..
+                },
+            ) => Self::Failed,
+            (AgentStatus::Done | AgentStatus::Idle, _) => Self::Done,
         }
     }
 
@@ -107,6 +106,8 @@ impl Standing {
 
     pub(crate) fn word(self) -> String {
         match self {
+            Self::SignIn => fl!("sidebar-word-sign-in"),
+            Self::Unknown => fl!("sidebar-status-unknown"),
             Self::Asks => fl!("chat-board-asks"),
             Self::Failed => fl!("chat-board-failed"),
             Self::Ready => fl!("chat-board-ready"),
@@ -123,9 +124,6 @@ pub(crate) struct Member<'a> {
     pub(crate) chat: &'a ChatPane,
     /// What it runs now, while it works.
     pub(crate) doing: Option<String>,
-    /// Whether `standing` is current, from its own connection or else the
-    /// daemon, rather than where it stood when both were lost.
-    pub(crate) known: bool,
     /// Whether its transcript is up to date, so the times in it count.
     pub(crate) live: bool,
     /// Whether `pull` is its own checkout's, the only one its checks speak
@@ -273,28 +271,53 @@ impl SheprdWindow {
         team
     }
 
+    fn reported_worker_status(&self, chat: &ChatPane) -> Option<AgentStatus> {
+        let cores = &self.core_terminals;
+        match &chat.target.surface {
+            Surface::Core(terminal) => Some(cores.reported(&Host::Local, terminal)?.agent),
+            Surface::RemoteCore { host, terminal } => Some(cores.reported(host, terminal)?.agent),
+            Surface::Herdr if self.live.status.is_connected() => {
+                self.live.agent_status(&chat.target.pane_id)
+            }
+            Surface::Herdr => None,
+        }
+    }
+
     pub(in crate::chat) fn chat_member<'a>(&self, chat: &'a ChatPane, cx: &App) -> Member<'a> {
         let transcript = chat.session.transcript();
+        let title = task(transcript)
+            .or_else(|| self.creator_title(chat, cx))
+            .unwrap_or_else(|| safe_text(chat.session.agent(), 24));
+        let live = chat.attached();
         let own = self.chat_own_pull_request(chat);
         let own_pull = own.is_some();
-        let pull = own.or_else(|| worked_on(transcript).cloned());
-        let merged = pull
-            .as_ref()
-            .is_some_and(|pull| self.chat_pull_merged(chat, pull));
-        let live = chat.attached();
-        let reported = (!live)
-            .then(|| self.chat_reported_status(chat))
-            .flatten()
-            .filter(|status| *status != AgentStatus::Unknown);
-        let unchecked = match reported {
-            Some(status) => Standing::reported(status, transcript, merged),
-            None => Standing::unchecked(transcript, merged),
+        // A detached chat can still have a PR confirmed by the host. Don't
+        // take actions, checks or a previous PR from its cached transcript.
+        let pull = if live {
+            own.or_else(|| worked_on(transcript).cloned())
+        } else {
+            own
+        };
+        let unchecked = if live {
+            let merged = pull
+                .as_ref()
+                .is_some_and(|pull| self.chat_pull_merged(chat, pull));
+            Standing::unchecked(transcript, merged)
+        } else {
+            let status = self
+                .reported_worker_status(chat)
+                .unwrap_or(AgentStatus::Unknown);
+            let merged = pull
+                .as_ref()
+                .and_then(|pull| self.rail_pull_request(&pull.url))
+                .is_some_and(|known| known.tone() == Tone::Merged);
+            Some(Standing::reported(status, transcript, merged))
         };
         // Reading the checks of a long chat takes longer than a frame, and one
         // that works changes with every word: they are read once they count.
         let proof = match unchecked {
-            None | Some(Standing::Failed) => chat.proof(),
-            Some(_) => Proof::default(),
+            None | Some(Standing::Failed) if live => chat.proof(),
+            _ => Proof::default(),
         };
         let mut standing = unchecked.unwrap_or_else(|| Standing::checked(proof.verdict()));
         let mut running = 0;
@@ -315,7 +338,6 @@ impl SheprdWindow {
         Member {
             chat,
             doing,
-            known: live || reported.is_some(),
             live,
             own_pull,
             proof,
@@ -325,30 +347,7 @@ impl SheprdWindow {
                 .flatten(),
             running,
             standing,
-            title: task(transcript)
-                .or_else(|| self.creator_title(chat, cx))
-                .unwrap_or_else(|| safe_text(chat.session.agent(), 24)),
-        }
-    }
-
-    /// What the daemon says of the agent `chat` belongs to, if it lists one.
-    fn chat_reported_status(&self, chat: &ChatPane) -> Option<AgentStatus> {
-        let core = |host: &Host, terminal| {
-            self.core_terminals
-                .reported(host, terminal)
-                .map(|info| info.agent)
-        };
-        match &chat.target.surface {
-            Surface::Herdr => self
-                .live
-                .snapshot
-                .as_deref()?
-                .agents
-                .iter()
-                .find(|agent| agent.pane_id == chat.target.pane_id)
-                .map(|agent| agent.agent_status),
-            Surface::Core(terminal) => core(&Host::Local, terminal),
-            Surface::RemoteCore { host, terminal } => core(host, terminal),
+            title,
         }
     }
 
@@ -384,38 +383,25 @@ fn task(transcript: &Transcript) -> Option<String> {
     Some(safe_text(&sheprd_chat_protocol::brief::label(text), 80))
 }
 
-/// How many of `team` are in each standing worth counting, in words.
-pub(crate) fn counts(team: &[Member<'_>]) -> Vec<(Standing, String)> {
-    let count = |standing| {
-        team.iter()
-            .filter(|member| member.standing == standing)
-            .count()
-    };
-    let mut said = Vec::new();
-    for standing in [
-        Standing::Asks,
-        Standing::Failed,
-        Standing::Ready,
-        Standing::NotReady,
-        Standing::Working,
-        Standing::Merged,
-    ] {
-        let count = count(standing);
-        if count == 0 {
-            continue;
-        }
-        let words = match standing {
-            Standing::Asks => fl!("chat-board-count-asks", count = count),
-            Standing::Failed => fl!("chat-board-count-failed", count = count),
-            Standing::Ready => fl!("chat-board-count-ready", count = count),
-            Standing::NotReady => fl!("chat-board-count-not-ready", count = count),
-            Standing::Working => fl!("chat-board-count-working", count = count),
-            Standing::Merged => fl!("chat-board-count-merged", count = count),
-            Standing::Done => continue,
-        };
-        said.push((standing, words));
-    }
-    said
+/// `chat_team` groups members by standing, so each count takes one run.
+pub(crate) fn counts(team: &[Member<'_>]) -> impl Iterator<Item = (Standing, String)> {
+    team.chunk_by(|a, b| a.standing == b.standing)
+        .filter_map(|group| {
+            let standing = group.first()?.standing;
+            let count = group.len();
+            let words = match standing {
+                Standing::SignIn => fl!("chat-board-count-sign-in", count = count),
+                Standing::Unknown => fl!("chat-board-count-unknown", count = count),
+                Standing::Asks => fl!("chat-board-count-asks", count = count),
+                Standing::Failed => fl!("chat-board-count-failed", count = count),
+                Standing::Ready => fl!("chat-board-count-ready", count = count),
+                Standing::NotReady => fl!("chat-board-count-not-ready", count = count),
+                Standing::Working => fl!("chat-board-count-working", count = count),
+                Standing::Merged => fl!("chat-board-count-merged", count = count),
+                Standing::Done => return None,
+            };
+            Some((standing, words))
+        })
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use crate::{
     chat::{
         chats::ChatPane,
         rail_tabs::{self, Front, UNDO},
+        team::Member,
     },
     config::corners,
     i18n::fl,
@@ -32,6 +33,8 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         visible_count: usize,
+        team: &[Member<'_>],
+        on_context: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -39,16 +42,8 @@ impl SheprdWindow {
         let tabs = &chat.session.transcript().rail_tabs;
         let ui = &chat.rail_state.tabs;
         let pane = chat.target.pane_id.clone();
-        let board = self.render_chat_rail_board_chip(chat, cx);
+        let board = self.render_chat_rail_board_chip(chat, team, cx);
         let pull = self.render_rail_description_chip(chat, cx);
-        // Without a chat left on it, the Board gives way to the Context, as
-        // the pull request does without one.
-        let on_context = match ui.front {
-            Front::Context => true,
-            Front::Board => board.is_none(),
-            Front::PullRequest => pull.is_none(),
-            Front::Blank | Front::Tab(_) => false,
-        };
         let context = self
             .rail_tab_chip("chat-rail-tab-context", on_context, cx)
             .child(fl!("chat-rail-context"))
@@ -169,6 +164,7 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         width: Pixels,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let theme = &self.theme;
@@ -183,7 +179,7 @@ impl SheprdWindow {
             Front::Context => None,
             // Without a chat left to show, the Context stands in for it.
             Front::Board => self
-                .render_chat_rail_board(chat, cx)
+                .render_chat_rail_board(chat, team, cx)
                 .map(IntoElement::into_any_element),
             Front::PullRequest => self.render_rail_description(chat, width, cx),
             Front::Blank => Some(self.render_rail_blank_body(chat).into_any_element()),
