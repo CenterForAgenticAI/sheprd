@@ -9,6 +9,8 @@ mod install;
 mod manage;
 mod ops;
 mod pool;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) mod recording;
 pub(crate) mod rules;
 mod state;
 

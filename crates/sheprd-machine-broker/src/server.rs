@@ -162,6 +162,8 @@ pub fn serve_on<B: Backend + 'static>(
             }
         })?;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    crate::engine::recording::start(&connected_engine, Arc::clone(&shutdown));
     Ok(ServerHandle {
         path,
         shutdown,

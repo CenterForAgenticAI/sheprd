@@ -259,6 +259,7 @@ mod suite {
                 .expect("decode");
         assert!(!partly.agents.power && partly.agents.run_commands);
         assert_eq!(partly.on_quit, OnQuit::LeaveRunning);
+        assert!(!partly.record_agents);
 
         let request = Request::UpdateSettings {
             owner: Owner::new("ui", "UI", OwnerKind::Human).expect("owner"),
@@ -273,6 +274,7 @@ mod suite {
         let reply = WireResponse::ok(Reply::BrokerSettings {
             settings: partly.changed(SettingsChange::KeepSlot { kept: true }),
             problem: None,
+            recording_problem: None,
         });
         let text = serde_json::to_string(&reply).expect("encode reply");
         assert_eq!(

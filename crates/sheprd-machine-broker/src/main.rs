@@ -22,6 +22,7 @@ use std::{
 mod log_cli;
 #[cfg(target_os = "macos")]
 mod phone;
+mod recording_cli;
 mod sandbox;
 mod signals;
 
@@ -84,6 +85,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "audit" => cmd_audit(rest),
         "disconnect" => cmd_disconnect(rest),
         "log" => log_cli::run(rest),
+        "recordings" => recording_cli::run(rest),
         "token" => cmd_token(rest),
         "service" => cmd_service(rest),
         other => {
@@ -133,7 +135,8 @@ fn print_usage() {
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\
   sheprd-machine-broker token revoke-all [--tokens PATH]\n\
-  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n{}",
+  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n{}\n{}",
+        recording_cli::USAGE,
         log_cli::USAGE
     );
 }

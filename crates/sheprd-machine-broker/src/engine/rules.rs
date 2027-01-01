@@ -52,6 +52,7 @@ impl<B: Backend> BrokerEngine<B> {
         Reply::BrokerSettings {
             settings: state.settings.clone(),
             problem: state.settings_problem.clone(),
+            recording_problem: state.recording_problem.clone(),
         }
     }
 
@@ -88,6 +89,10 @@ impl<B: Backend> BrokerEngine<B> {
             || (settings.agents.keep_slot_for_person && !state.settings.agents.keep_slot_for_person)
         {
             state.retire_pool_for_rule_change();
+        }
+        if settings.record_agents != state.settings.record_agents {
+            state.recording_problem = None;
+            state.recording_epoch = state.recording_epoch.wrapping_add(1);
         }
         state.settings = settings;
         state.settings_problem = None;

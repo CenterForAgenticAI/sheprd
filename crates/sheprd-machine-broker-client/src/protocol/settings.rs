@@ -81,6 +81,7 @@ pub struct NewMachineDefaults {
 #[serde(default)]
 pub struct BrokerSettings {
     pub on_quit: OnQuit,
+    pub record_agents: bool,
     pub agents: AgentRules,
     pub new_machines: NewMachineDefaults,
 }
@@ -93,6 +94,7 @@ impl BrokerSettings {
             SettingsChange::OnQuit { value } => self.on_quit = value,
             SettingsChange::MakeMachines { allowed } => self.agents.make_machines = allowed,
             SettingsChange::Power { allowed } => self.agents.power = allowed,
+            SettingsChange::RecordAgents { enabled } => self.record_agents = enabled,
             SettingsChange::RunCommands { allowed } => self.agents.run_commands = allowed,
             SettingsChange::KeepSlot { kept } => self.agents.keep_slot_for_person = kept,
             SettingsChange::LongestLease { seconds } => {
@@ -124,6 +126,7 @@ pub enum SettingsChange {
     NewMachines { defaults: NewMachineDefaults },
     OnQuit { value: OnQuit },
     Power { allowed: bool },
+    RecordAgents { enabled: bool },
     RunCommands { allowed: bool },
     // keep-sorted end
 }

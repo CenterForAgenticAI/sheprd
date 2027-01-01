@@ -894,6 +894,42 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+#### Agent screen recordings
+
+In Sheprd VM, turn on **Settings → General → Record agent sessions**.
+Recording is off by default. While the broker runs, it samples each agent or
+automation's VM desktop about once a second, even with the viewer closed.
+Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
+the guest with permission to capture its screen. Headless sandboxes have no
+screen to record. Brief changes between samples and commands that run out of
+view won't appear.
+
+Choose **Take over** on the machine as usual. Recording stops when the agent
+asks for a person, you take over, or the lease ends. **Hand back** starts a
+new session. Open **Recordings** in the sidebar and choose **Replay** to
+review the pictures saved so far. Playback skips unchanged screens. Pause,
+step through pictures or click the progress bar to jump. Playback never
+sends input to the machine. The time shown is when each picture was taken.
+
+**Anything visible in the VM, including secrets, can appear in recordings.**
+The broker keeps them in a private local file, `machine-recordings.sqlite3`,
+beside its token file. Turning recording off leaves saved pictures available.
+Use the trash button and confirm to delete a recording. If the agent is still
+driving, new pictures can appear again. The oldest pictures or sessions
+are removed to stay within 256 MiB of images, 12,000 pictures and 100 sessions.
+
+```sh
+sheprd-machine-broker recordings on
+sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings off
+sheprd-machine-broker recordings list --json
+```
+
+All four accept `--json`. Use `--socket PATH` for the running broker with
+`on`, `off` or `status`. The local `list` command reads session metadata
+even when the broker is stopped. For a custom token file, pass the same
+`--tokens PATH` to `list` and Sheprd VM as to the broker.
+
 #### Agent log
 
 Agents can write down what they run, on any computer, for you to read under

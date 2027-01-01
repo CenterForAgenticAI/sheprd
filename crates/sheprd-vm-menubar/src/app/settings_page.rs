@@ -248,6 +248,15 @@ impl AppView {
                     cx,
                 ))
             })
+            .children(snapshot.settings.as_ref().map(|settings| {
+                self.switch_row(
+                    "Record agent sessions",
+                    "Save changes to VM screens in Recordings. Screens may show secrets. Recording stops when you take over. Up to 256 MiB of pictures stay on this computer.",
+                    settings.record_agents,
+                    |enabled| change(SettingsChange::RecordAgents { enabled }),
+                    colors, cx,
+                )
+            }))
             .child(self.update_settings(colors, cx))
             .into_any_element()
     }

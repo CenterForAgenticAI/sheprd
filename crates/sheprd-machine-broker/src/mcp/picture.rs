@@ -163,3 +163,31 @@ pub(super) fn json_object(value: Value) -> Map<String, Value> {
         }
     }
 }
+
+/// Uses the same bounded decoders as the viewer tools. Some Linux guests
+/// have grim without JPEG support and can only return a PNG screenshot.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn recording_frame(
+    ask: impl Fn(&sheprd_machine_protocol::Request) -> crate::Result<Value>,
+) -> crate::Result<Vec<u8>> {
+    use sheprd_machine_protocol::{Picture, Refusal, Request, parse_value};
+    let payload = ask(&Request::Frame {
+        width: MAX_EDGE,
+        quality: 75,
+        since: None,
+    })?;
+    match super::desktop::Frame::parse(payload, None) {
+        Ok(frame) => return Ok(frame.jpeg),
+        Err(crate::Error::AgentReply(sheprd_machine_protocol::Error::Refused {
+            refusal: Refusal::Unsupported | Refusal::Invalid | Refusal::Failed,
+            ..
+        })) => {}
+        Err(other) => return Err(other),
+    }
+    let picture: Picture = parse_value(ask(&Request::Screenshot)?)?;
+    let png = picture.decode_png()?;
+    let screen = decode_png(&png).map_err(|message| crate::Error::AgentRefused { message })?;
+    fit(&screen)
+        .map(|(jpeg, ..)| jpeg)
+        .map_err(|message| crate::Error::AgentRefused { message })
+}

@@ -58,6 +58,7 @@ pub(crate) enum Page {
     Images,
     Agents,
     Activity,
+    Recordings,
     /// What agents say they ran.
     AgentLog,
     /// A window of its own.
@@ -106,6 +107,7 @@ pub(crate) struct AppView {
     /// The timeline bar whose details show.
     pub(crate) selected_bar: Option<i64>,
     pub(crate) log: LogPage,
+    pub(crate) recordings: super::recordings::Library,
     pub(crate) screens: Screens,
     /// The open machine page's screen.
     pub(crate) live: Option<LiveScreen>,
@@ -192,6 +194,7 @@ impl AppView {
             group_by: GroupBy::default(),
             selected_bar: None,
             log: LogPage::default(),
+            recordings: Default::default(),
             screens: Screens::default(),
             live: None,
             live_shown: None,
@@ -237,6 +240,7 @@ impl AppView {
             cx.notify();
         }
         self.follow_log(&controller, cx);
+        self.follow_recordings(&controller, window, cx);
         let now = now_ms();
         if now.abs_diff(self.data.now_ms) >= NOW_STEP_MS {
             self.data.now_ms = now;
@@ -489,6 +493,7 @@ impl AppView {
             Page::Images => self.images_page(colors, cx),
             Page::Agents => self.agents_page(colors, cx).into_any_element(),
             Page::Activity => self.activity(None, 200, colors).into_any_element(),
+            Page::Recordings => self.recordings_page(colors, cx).into_any_element(),
             Page::AgentLog => self.agent_log_page(colors, cx),
             Page::Overview | Page::Settings(_) | Page::Panel => self.overview_page(colors, cx),
         };
@@ -531,6 +536,7 @@ impl AppView {
             Page::Agents => "Agents".to_owned(),
             Page::Activity => "Activity".to_owned(),
             Page::AgentLog => "Agent log".to_owned(),
+            Page::Recordings => "Recordings".to_owned(),
             Page::Settings(_) | Page::Panel => String::new(),
         };
         let machine = match &self.page {
@@ -543,6 +549,7 @@ impl AppView {
             Page::Agents => vec![self.kill_button(colors, cx)],
             Page::Machine(_)
             | Page::Activity
+            | Page::Recordings
             | Page::AgentLog
             | Page::Settings(_)
             | Page::Panel => Vec::new(),
