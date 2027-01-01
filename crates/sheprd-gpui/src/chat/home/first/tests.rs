@@ -106,6 +106,12 @@ fn a_prompt_sent_early_is_held_and_says_so(cx: &mut TestAppContext) {
     draw(cx);
     assert!(screen(&view, cx, Screen::held));
     assert!(cx.debug_bounds("first-status").is_some());
+    // An edit takes it back: nothing goes that was not sent.
+    cx.simulate_input(", or");
+    draw(cx);
+    assert!(!screen(&view, cx, Screen::held));
+    cx.simulate_keystrokes("enter");
+    assert!(screen(&view, cx, Screen::held));
 }
 
 #[gpui::test]

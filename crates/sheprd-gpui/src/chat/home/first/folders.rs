@@ -129,6 +129,12 @@ fn temporary(path: &Path, home: &Path) -> bool {
         .any(|dir| path.starts_with(dir))
 }
 
+/// Whether a path can be read without macOS asking the person first.
+pub(crate) fn unguarded(home: &Path) -> impl Fn(&Path) -> bool + use<> {
+    let guard = Guard::new(home, GUARDED);
+    move |path| guard.allows(path)
+}
+
 /// The folders in a home that are not to be looked into.
 struct Guard {
     /// The home folder as it is spelled, and where it really is.

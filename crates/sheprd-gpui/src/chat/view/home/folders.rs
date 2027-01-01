@@ -106,7 +106,22 @@ impl SheprdWindow {
     pub(super) fn home_folders(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let folders = self.chats.home.folders.as_deref();
-        let rows = folders.unwrap_or_default().iter().take(8).enumerate();
+        // With another project picked, the chat's own one leads back.
+        let picked = chat
+            .place
+            .as_ref()
+            .is_some_and(|place| place.folder.is_some());
+        let listed = folders.unwrap_or_default();
+        let own = self
+            .pane_folder(&chat.target.pane_id)
+            .filter(|_| {
+                picked
+                    && !listed
+                        .iter()
+                        .any(|folder| self.works_in(chat, &folder.path))
+            })
+            .map(|path| Folder { path, branch: None });
+        let rows = own.iter().chain(listed).take(8).enumerate();
         let rows = rows.map(|(index, folder)| {
             let key = chat.target.pane_id.clone();
             let folder = folder.clone();
@@ -174,8 +189,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let here = self
-            .pane_folder(key)
-            .is_some_and(|dir| dir.starts_with(&folder.path));
+            .chats
+            .pane(key)
+            .is_some_and(|chat| self.works_in(chat, &folder.path));
         if let Some(pane) = self.chats.pane_mut(key)
             && let Some(place) = &mut pane.place
         {

@@ -27,7 +27,7 @@ pub(crate) const MAX_TEXT: usize = 4096;
 /// The longest title kept, in bytes.
 const MAX_TITLE: usize = 160;
 /// The longest identifier, model, branch, or version kept, in bytes.
-const MAX_FIELD: usize = 512;
+pub(crate) const MAX_FIELD: usize = 512;
 /// The most events one record yields; `seq` leaves room for exactly these.
 pub(crate) const BLOCKS: i64 = 64;
 

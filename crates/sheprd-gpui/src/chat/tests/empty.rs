@@ -290,6 +290,31 @@ fn another_project_is_picked_beside_the_computer(cx: &mut TestAppContext) {
         let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
         assert_eq!(place.folder.as_ref().unwrap().name(), "api");
         assert!(!place.worktree && place.host.is_none());
+        // A worktree would be made of the chat's own project instead.
+        assert!(!place.takes_worktree());
+    });
+    // The chat's own project leads the list now, and leads back.
+    let own = view.read_with(cx, |view, _| view.pane_folder("w1:p1"));
+    assert!(own.is_some());
+    for target in ["chat-home-folder", "chat-home-project-0"] {
+        let target = cx.debug_bounds(target).unwrap();
+        cx.simulate_click(target.center(), Modifiers::default());
+        overlay::poll(&view, &program, cx);
+    }
+    view.read_with(cx, |view, _| {
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert!(place.folder.is_none() && place.takes_worktree());
+    });
+    // A folder around the chat's own one is another project.
+    view.update(cx, |view, cx| {
+        let around = own.as_deref().and_then(std::path::Path::parent).unwrap();
+        let around = Folder {
+            path: around.to_owned(),
+            branch: None,
+        };
+        view.pick_home_folder("w1:p1", around.clone(), cx);
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert_eq!(place.folder, Some(around));
     });
 }
 

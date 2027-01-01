@@ -56,6 +56,9 @@ pub(super) struct Job {
     step: Step,
     deadline: Instant,
     mismatch: bool,
+    /// The agent wants a sign-in, which only its chat can show: that opens
+    /// with the prompt still unsent.
+    unsent: bool,
     created: Option<KeptCreated>,
     pub(super) workspace: Option<String>,
     answer: KeptAnswer,
@@ -267,6 +270,10 @@ impl Job {
             return Ok(None);
         }
         let transcript = pane.session.transcript();
+        if self.first && transcript.auth.is_some() {
+            self.unsent = true;
+            return Ok(Some(pane.target.pane_id.clone()));
+        }
         // Never apply a remembered default over an explicit source choice,
         // even while the destination still reports Starting.
         if self.carry.is_some() {
@@ -380,8 +387,16 @@ impl Job {
                 Ok(destination) => (Ok(self.agent), Some(destination)),
                 Err(reason) => (Err(reason), None),
             };
-            if view.first_prompt_answered(result, window, cx)
-                && let (Some(destination), Some(workspace)) = (destination, self.workspace)
+            if !view.first_prompt_answered(result, window, cx) {
+                return;
+            }
+            let Some(destination) = destination else {
+                return;
+            };
+            if self.unsent {
+                view.chats.home.unsent = self.prompt.map(|prompt| (destination.clone(), prompt));
+            }
+            if let Some(workspace) = self.workspace
                 && let Some(tab) = view.core_chat_tab(&destination)
                 && view.select_worktree_host(&self.host, &self.target, cx)
                 && view.focus_kept_workspace(&workspace, cx)
@@ -874,6 +889,7 @@ impl Job {
             step,
             deadline: Instant::now() + LAUNCH_WAIT,
             mismatch: false,
+            unsent: false,
             created: None,
             workspace: None,
             answer: Default::default(),
@@ -885,6 +901,18 @@ impl Job {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 impl SheprdWindow {
+    /// The first screen's own start, in the chat `endpoint` names.
+    pub(in crate::chat) fn track_first_for_test(&mut self, endpoint: EndpointId, text: &str) {
+        self.chats.home.jobs.push(Job::first(
+            self.endpoints[self.selected_endpoint].id.clone(),
+            ConnectTarget::Local,
+            Agent::Claude,
+            text.to_owned(),
+            "made".into(),
+            endpoint,
+        ));
+    }
+
     /// Replace only Git and spawning in tests. Discovery, delivery and
     /// acknowledgements still use the two real chat connections.
     pub(in crate::chat) fn track_home_for_test(

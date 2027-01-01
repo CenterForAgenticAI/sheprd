@@ -319,7 +319,12 @@ fn search(sender: &async_channel::Sender<Report>) {
         let _ = sender.send_blocking(Report::FoldersDone);
     });
     report("first-computers", sender, |sender| {
-        discover::known_computers(|known| sender.send_blocking(Report::Computers(known)).is_ok());
+        let Ok(home) = crate::config::home() else {
+            return;
+        };
+        discover::known_computers(folders::unguarded(&home), |known| {
+            sender.send_blocking(Report::Computers(known)).is_ok()
+        });
     });
 }
 
@@ -341,7 +346,11 @@ impl SheprdWindow {
         }
     }
 
-    fn open_first_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn open_first_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(endpoint) = self.endpoints.first() else {
             return;
         };
@@ -364,6 +373,8 @@ impl SheprdWindow {
             this.keep_sent_prompt(cx);
             if let Some(screen) = &mut this.chats.home.screen {
                 screen.error = None;
+                // What goes is what was sent: an edit takes it back.
+                screen.held = None;
             }
             cx.notify();
         });
@@ -872,6 +883,11 @@ impl SheprdWindow {
     pub(in crate::chat) fn poll_first_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.chats.home.ended) {
             FirstRun::record(Stage::Done, cx);
+        }
+        if let Some((chat, prompt)) = self.chats.home.unsent.take() {
+            self.chats.home.unsent = self
+                .keep_unsent_prompt(&chat, prompt, cx)
+                .map(|prompt| (chat, prompt));
         }
         if self.first_chat_joined() {
             self.toggle_sidebar();

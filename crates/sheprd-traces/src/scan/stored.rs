@@ -6,7 +6,7 @@
 use super::{Batch, MAX_RECORD, PreparedUpdate, Root, open, session_id};
 use crate::{
     Host, Store,
-    parse::Parser,
+    parse::{MAX_FIELD, Parser, bounded},
     redact::Redactor,
     store::{Cursor, cursor_head},
 };
@@ -149,6 +149,7 @@ fn folder(uris: &str) -> Option<String> {
 /// Whether `id` is safe as one folder name; it comes from the database.
 fn plain(id: &str) -> bool {
     !id.is_empty()
+        && id.len() <= MAX_FIELD
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -223,7 +224,8 @@ impl<S: FnMut(&mut Batch) -> crate::Result<bool>> Reading<'_, S> {
     fn hand_on(&mut self, ident: String) {
         let meta = &mut self.cursor.parser.meta;
         meta.native_id = Some(self.session.id.clone());
-        meta.cwd.clone_from(&self.session.cwd);
+        // A database holds any text; replication refuses more than a field.
+        meta.cwd = (self.session.cwd.as_deref()).map(|cwd| bounded(cwd, MAX_FIELD));
         meta.started_at = self.session.started.or(meta.started_at);
         meta.updated_at = Some(self.session.updated);
         self.cursor.ident.clone_from(&ident);

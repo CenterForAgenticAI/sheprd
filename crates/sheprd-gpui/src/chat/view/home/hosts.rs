@@ -76,7 +76,7 @@ impl SheprdWindow {
         .map(|(worktree, id, label)| {
             let key = chat.target.pane_id.clone();
             let selected = place.worktree == worktree;
-            let enabled = !worktree || ready;
+            let enabled = !worktree || ready && place.takes_worktree();
             div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -97,9 +97,6 @@ impl SheprdWindow {
                                 && let Some(place) = &mut pane.place
                             {
                                 place.worktree = worktree;
-                                if worktree {
-                                    place.folder = None;
-                                }
                                 pane.menu = None;
                                 pane.error = None;
                                 cx.notify();

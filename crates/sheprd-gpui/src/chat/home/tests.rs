@@ -82,3 +82,21 @@ fn a_start_tried_again_in_another_project_uses_the_same_workspace(cx: &mut gpui:
         assert!(gone.is_some() && gone != first);
     });
 }
+
+#[test]
+fn a_project_is_the_nearest_repository_not_one_around_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let outer = dir.path().join("outer");
+    let inner = outer.join("inner");
+    std::fs::create_dir_all(inner.join("src")).unwrap();
+    for repo in [&outer, &inner] {
+        let made = sheprd_client::new_command("git")
+            .args(["init", "-q"])
+            .arg(repo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+    assert_eq!(project(&inner.join("src")).unwrap().top, inner);
+    assert_eq!(project(&outer).unwrap().top, outer);
+}

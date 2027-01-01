@@ -17,6 +17,7 @@ use crate::SheprdWindow;
 use gpui::{Context, Task};
 use std::{
     net::IpAddr,
+    path::Path,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     time::Duration,
 };
@@ -341,10 +342,18 @@ impl Known {
 /// The computers named by the SSH configuration, then with Tailscale's too:
 /// `found` is told the whole list after each, and answers whether anyone
 /// still listens. Neither source reaches the network or makes macOS ask for
-/// permission, as Bonjour would. Blocks: call off the UI thread.
-pub(crate) fn known_computers(mut found: impl FnMut(Vec<Known>) -> bool) {
+/// permission, as Bonjour would: what `allowed` refuses of the configuration is
+/// never opened. Blocks: call off the UI thread.
+pub(crate) fn known_computers(
+    allowed: impl Fn(&Path) -> bool + 'static,
+    mut found: impl FnMut(Vec<Known>) -> bool,
+) {
     let mut machines = Vec::new();
-    for source in [ssh_config::hosts, tailscale::peers] {
+    let sources: [Box<dyn FnOnce() -> crate::Result<Vec<Candidate>>>; 2] = [
+        Box::new(move || ssh_config::hosts_within(allowed)),
+        Box::new(tailscale::peers),
+    ];
+    for source in sources {
         // Neither has to be installed; the Add Device form says why one failed.
         let Ok(candidates) = source() else { continue };
         if candidates.is_empty() {

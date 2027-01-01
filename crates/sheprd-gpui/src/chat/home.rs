@@ -31,6 +31,14 @@ pub(super) struct Place {
     pub(super) worktree: bool,
 }
 
+impl Place {
+    /// Whether the prompt can run in a new worktree. One is made of the
+    /// chat's own project: with another picked, it would quietly go back.
+    pub(super) fn takes_worktree(&self) -> bool {
+        self.folder.is_none()
+    }
+}
+
 impl ChatPane {
     pub(super) fn shows_home(&self) -> bool {
         let transcript = self.session.transcript();
@@ -45,6 +53,8 @@ impl ChatPane {
 
 pub(super) struct Project {
     pub(super) common: PathBuf,
+    /// The top folder of the checkout the chat is in.
+    pub(super) top: PathBuf,
     pub(super) label: String,
     pub(super) branch: Option<String>,
     pub(super) handoff: Option<(i64, String)>,
@@ -56,7 +66,9 @@ fn project(dir: &Path) -> Option<Project> {
     let common = checkout.common_dir;
     let label = crate::memory::io::repo_label(&common, dir);
     let handoff = sheprd_memory::path(&common).and_then(|path| handoff(&path, branch.as_deref()));
+    let top = dir.ancestors().find(|dir| dir.join(".git").exists());
     Some(Project {
+        top: top.unwrap_or(dir).to_owned(),
         common,
         label,
         branch,
@@ -90,6 +102,9 @@ pub(super) struct Cache {
     /// The chats this window just started, by pane.
     pub(super) started: std::collections::HashSet<String>,
     jobs: Vec<launch::Job>,
+    /// The first prompt, for the message box of the chat named here: its
+    /// agent asked to be signed in before it could be sent.
+    unsent: Option<(String, String)>,
     /// The first screen of a new install, while it has the window.
     pub(super) screen: Option<first::Screen>,
     /// The task of the chat being started, which gets it as its first
@@ -148,6 +163,16 @@ impl SheprdWindow {
         }
         let dir = self.pane_folder(&chat.target.pane_id)?;
         self.chats.home.checkouts.get(&dir)?.value.as_ref()
+    }
+
+    /// Whether `path` is where the chat already works: its folder, or the top
+    /// of its checkout. A repository around that one is another project.
+    pub(in crate::chat) fn works_in(&self, chat: &ChatPane, path: &Path) -> bool {
+        self.pane_folder(&chat.target.pane_id)
+            .is_some_and(|dir| dir == path)
+            || self
+                .home_project(chat)
+                .is_some_and(|project| project.top == path)
     }
 
     pub(in crate::chat) fn home_recent(&self, project: &Project) -> &[Resumable] {

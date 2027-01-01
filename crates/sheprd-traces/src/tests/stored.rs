@@ -221,3 +221,21 @@ fn an_unreadable_database_is_reported_and_other_agents_still_index() {
     let report = scan(&mut store, home.path(), NOW);
     assert_eq!((report.changed, report.skipped.len()), (1, 1));
 }
+
+/// Connected computers refuse a record with a longer folder, or a NUL in it,
+/// and with it everything after it.
+#[test]
+fn a_folder_name_no_computer_would_take_is_cut() {
+    let home = tempfile::tempdir().unwrap();
+    let db = opencode(home.path());
+    db.execute(
+        "UPDATE session SET directory = ?1",
+        [format!("/a\0b/{}", "é".repeat(600))],
+    )
+    .unwrap();
+    let mut store = Store::in_memory().unwrap();
+    scan(&mut store, home.path(), NOW);
+    let sessions = store.sessions(Some(AgentKind::Opencode), 10).unwrap();
+    let cwd = sessions[0].cwd.as_deref().unwrap();
+    assert!(cwd.starts_with("/ab/é") && cwd.len() <= 512 && !cwd.contains('\0'));
+}
