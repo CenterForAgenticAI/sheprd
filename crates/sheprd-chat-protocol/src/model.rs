@@ -559,6 +559,21 @@ pub struct Permission {
     pub title: String,
 }
 
+impl Permission {
+    /// Whether it is a commit waiting to be signed.
+    pub fn is_commit(&self) -> bool {
+        self.options
+            .iter()
+            .any(|option| option.id == crate::COMMIT_SIGN)
+    }
+
+    /// Whether only the person answers it: accepting requests by themselves
+    /// leaves a guest's prompt and a commit waiting.
+    pub fn waits_for_person(&self) -> bool {
+        self.guest.is_some() || self.is_commit()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PermissionOption {
     pub id: String,
@@ -742,15 +757,6 @@ pub struct Attachment {
 }
 
 impl Attachment {
-    /// Keep each transcript label on one line, including for Unix filenames.
-    pub fn append_label(&self, shown: &mut String) {
-        shown.push_str(ATTACHED);
-        shown.extend(self.name().chars().map(|c| match c {
-            '\r' | '\n' | '\u{2028}' | '\u{2029}' => ' ',
-            _ => c,
-        }));
-    }
-
     /// The file's name, for chips and transcript lines.
     pub fn name(&self) -> &str {
         self.path

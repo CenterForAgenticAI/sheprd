@@ -325,6 +325,7 @@ data class Home(
         /** Work its agent started that runs on past its turn, such as a background shell. */
         val running: Int = 0,
         val epoch: String? = null,
+        @SerialName("thread_id") val threadId: String? = null,
     )
 
     /** What a chat is doing, or needs from the person, as the computer reads its transcript. */

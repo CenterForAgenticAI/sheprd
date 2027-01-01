@@ -183,6 +183,17 @@ enum class AgentSort(val label: String) {
     }
 }
 
+/** Display order only. Ties and undated worktrees retain their original order. */
+enum class WorktreeSort(val label: String) {
+    STANDARD("Default Order"),
+    UPDATED("Last Updated");
+
+    fun ordered(workspaces: List<Home.Workspace>): List<Home.Workspace> {
+        if (this == STANDARD || workspaces.size < 2) return workspaces
+        return workspaces.map { it to it.lastActivityMs }.sortedByDescending { it.second }.map { it.first }
+    }
+}
+
 /** Groups a computer's workspaces by Herdr session and Git repository checkout/worktrees. */
 data class RepositoryGroup(
     val key: String,

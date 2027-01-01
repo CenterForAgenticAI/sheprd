@@ -228,6 +228,68 @@ fn claude_keeps_every_value_of_its_list_flags() {
 }
 
 #[test]
+fn claude_keeps_the_value_of_each_flag_that_takes_one() {
+    // A TestFlight report: these came back without their values, and Claude
+    // refused to start.
+    let argv = strings(&[
+        "claude",
+        "--autocompact",
+        "200k",
+        "-n",
+        "dedale",
+        "--append-system-prompt-file",
+        "/notes/prompt.md",
+    ]);
+    assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[1..]);
+
+    for flag in [
+        "--agents",
+        "--debug-file",
+        "--name",
+        "--permission-prompts",
+        "--plugin-dir",
+        "--plugin-url",
+        "--remote-control-session-name-prefix",
+        "--setting-sources",
+        "--system-prompt-file",
+        "--system-prompt-snapshot",
+        "--debug",
+        "--prompt-suggestions",
+        "--remote-control",
+    ] {
+        let argv = strings(&["claude", flag, "value", "--verbose", "a prompt"]);
+        assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[1..4], "{flag}");
+    }
+}
+
+#[test]
+fn claude_flags_without_a_value_leave_the_next_flag_alone() {
+    for flag in ["--debug", "--prompt-suggestions", "--remote-control"] {
+        let argv = strings(&["claude", flag, "--model", "opus"]);
+        assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[1..], "{flag}");
+    }
+    // Dropped themselves, as the resume names the session.
+    for flag in ["--resume", "-r", "--fork-session", "--worktree", "--bg"] {
+        let argv = strings(&["claude", flag, "--model", "opus"]);
+        assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[2..], "{flag}");
+    }
+}
+
+#[test]
+fn claude_drops_values_of_flags_the_resume_replaces() {
+    for flag in [
+        "--resume",
+        "--session-id",
+        "--worktree",
+        "--from-pr",
+        "--output-format",
+    ] {
+        let argv = strings(&["claude", flag, "value", "--model", "opus"]);
+        assert_eq!(AgentKind::Claude.kept_flags(&argv), argv[3..], "{flag}");
+    }
+}
+
+#[test]
 fn every_kind_is_listed_once_and_parses_back() {
     for (index, kind) in AgentKind::ALL.iter().enumerate() {
         assert_eq!(AgentKind::parse(kind.name()), Some(*kind));

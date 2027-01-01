@@ -307,6 +307,25 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// A script can show the pairing window, but opening it from a script
+    /// must not itself enable remote access or choose public relays.
+    pub(crate) fn command_from_script(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            Command::RemotePair if self.menu.page.is_none() => {
+                self.open_remote_pairing_at(None, cx)
+            }
+            Command::PairComputer if self.menu.page.is_none() => {
+                self.open_computer_pairing(true, window, cx);
+            }
+            _ => self.command(command, window, cx),
+        }
+    }
+
     pub(crate) fn command(
         &mut self,
         command: Command,
@@ -454,6 +473,14 @@ impl SheprdWindow {
             }
             Command::NewMachine => {
                 self.offer_new_machine(cx);
+                return;
+            }
+            Command::PairComputer => {
+                if let Some(reason) = self.device_setup_unavailable() {
+                    self.show_flash(Flash::warning(reason.text()), cx);
+                } else {
+                    self.open_computer_pairing(false, window, cx);
+                }
                 return;
             }
             Command::RemotePair => {

@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import PhotosUI
 import SwiftUI
@@ -144,6 +145,7 @@ struct Composer: View {
     @State private var terminalSend: Task<Void, Never>?
     /// This composer's side of the draft every client of the chat shares.
     @State private var shared = DraftSync()
+    @State private var sharedDraftGate = ComposerField.SharedDraftGate()
     /// Whether the keyboard is composing marked text, which a draft from
     /// elsewhere waits for.
     @State private var composing = false
@@ -184,7 +186,8 @@ struct Composer: View {
               pictures.isEmpty, contexts.isEmpty, !dictation.active, !composing, !saving else { return nil }
         return NextStep.offer(
             in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
-            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered
+            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered,
+            isAutomatic: { AutomaticUpdate.of($0) != nil }
         )
     }
 
@@ -218,11 +221,22 @@ struct Composer: View {
                 CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            // Typing hides them, except the ones left to add to a draft made of them.
-            if !chrome.typing || !draft.isEmpty, let nextStep, case let suggestions = remaining(nextStep), !suggestions.isEmpty {
+            // Keep the stopped prompt within reach even if the keyboard stayed up.
+            if let nextStep, !chrome.typing || !draft.isEmpty || nextStep.stoppedPrompt != nil,
+               case let suggestions = remaining(nextStep), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
                     adding: !draft.isEmpty, runs: transcript.runsCommands,
+                    editPrompt: nextStep.stoppedPrompt.map { text in
+                        {
+                            guard draft.isEmpty, self.nextStep == nextStep else { return }
+                            dismissNext(nextStep)
+                            nextDraft = nil
+                            draft = text
+                            insertion = text.utf16.count
+                            focused = true
+                        }
+                    },
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { dismissNext(nextStep) }
@@ -244,7 +258,8 @@ struct Composer: View {
             // dictation and the voice, send, or stop circle at its end.
             HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
-                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused, composing: $composing, cursor: $cursor, insertion: $insertion) { images in
+                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused,
+                              composing: $composing, cursor: $cursor, insertion: $insertion, sharedDraftGate: sharedDraftGate) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
@@ -340,6 +355,8 @@ struct Composer: View {
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) {
+            // Reconsider the latest remote draft with the local keystroke included.
+            if sharedDraftGate.waiting { observeSharedDraft() }
             if let nextDraft, nextDraft.text != draft { self.nextDraft = nil }
             ignoredTrigger = nil
             shareDraftSoon()
@@ -637,7 +654,7 @@ struct Composer: View {
     /// changed it and nothing typed here waits to be shared. Only the words
     /// are shared, never the pictures.
     private func observeSharedDraft() {
-        guard destination == .chat, !composing, !saving else { return }
+        guard destination == .chat, !composing, !saving, sharedDraftGate.canObserve() else { return }
         if let remote = store.transcript?.draft, !remote.text.isEmpty,
            let machine = model.fleet.machines.first(where: { $0.id == key.device }),
            model.fleet.outbox.items(key, machine.computer.fingerprint).contains(where: {
@@ -972,16 +989,4 @@ private struct Picture: Identifiable {
 
     /// This picture, to upload again when it is next sent.
     @MainActor var local: Picture { .local(thumbnail: thumbnail, jpeg: jpeg) }
-}
-
-/// A thin bar for how far an upload or a send has come.
-struct ThinProgress: View {
-    let value: Double
-
-    var body: some View {
-        ProgressView(value: min(max(value, 0), 1))
-            .progressViewStyle(.linear)
-            .scaleEffect(y: 0.6, anchor: .center)
-            .animation(.easeOut(duration: 0.25), value: value)
-    }
 }

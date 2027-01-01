@@ -303,7 +303,7 @@ fn the_picker_switches_places_after_saving(cx: &mut TestAppContext) {
             assert!(
                 view.next
                     .as_ref()
-                    .is_some_and(|(place, _)| *place == Place::Here),
+                    .is_some_and(|next| next.place == Place::Here),
                 "its tab is marked at once"
             );
             assert!(view.place().same(&linux()), "it saves first");
@@ -740,6 +740,90 @@ fn a_tab_shows_a_host_online_through_herdr_2_alone(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert!(connected(cx));
+}
+
+#[gpui::test]
+fn switching_tabs_keeps_the_search_and_filter(cx: &mut TestAppContext) {
+    use crate::settings_window::{catalog::CATALOG, search::Filter};
+    let host = Fake::default();
+    host.files().sheprd = Some("auto_pull = true\n".into());
+    let main = main_window(&host, cx);
+    add_host(&main, "second", cx);
+    cx.update(|cx| open(main.downgrade(), cx));
+    let handle = settings(cx);
+    let cx = &mut VisualTestContext::from_window(handle.into(), cx);
+    cx.simulate_resize(size(px(960.), px(700.)));
+    handle
+        .update(cx, |view, _, cx| {
+            view.nav_search
+                .update(cx, |input, cx| input.set_text_at("pull", 4, cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    // Immediate tab switch keeps the query and recomputes visible results for the host.
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let linux_tab = cx.debug_bounds("settings-place-tab-1").unwrap();
+    cx.simulate_click(linux_tab.center(), Modifiers::default());
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(label(view), "linux");
+            assert_eq!(view.nav_search.read(cx).text(), "pull");
+            assert_eq!(view.search_filter, Filter::All);
+            assert!(view.showing_search());
+            assert!(
+                view.visible_results()
+                    .iter()
+                    .any(|&i| CATALOG[i].id == "general-auto-pull")
+            );
+            assert!(
+                view.visible_results()
+                    .iter()
+                    .all(|&i| CATALOG[i].section.for_hosts())
+            );
+        })
+        .unwrap();
+    // Switching while a save is still in flight keeps both the query and Modified filter.
+    handle
+        .update(cx, |view, _, cx| {
+            view.set_search_filter(Filter::Modified, cx);
+            assert!(
+                view.visible_results()
+                    .iter()
+                    .any(|&i| CATALOG[i].id == "general-auto-pull")
+            );
+            view.save_preference(Preference::AutoPull(false), cx);
+        })
+        .unwrap();
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let second_tab = cx.debug_bounds("settings-place-tab-2").unwrap();
+    cx.simulate_click(second_tab.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(host.sheprd().contains("auto_pull = false"));
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(label(view), "second");
+            assert_eq!(view.nav_search.read(cx).text(), "pull");
+            assert_eq!(view.search_filter, Filter::Modified);
+            assert!(view.showing_search());
+        })
+        .unwrap();
+    // Jumping to a this-computer-only section clears search so the requested page shows.
+    handle
+        .update(cx, |view, window, cx| {
+            view.select_section(Section::Providers, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    handle
+        .read_with(cx, |view, cx| {
+            assert_eq!(view.place(), Place::Here);
+            assert_eq!(view.section, Section::Providers);
+            assert!(!view.showing_search());
+            assert!(view.nav_search.read(cx).text().is_empty());
+            assert_eq!(view.search_filter, Filter::All);
+        })
+        .unwrap();
 }
 
 mod protections;

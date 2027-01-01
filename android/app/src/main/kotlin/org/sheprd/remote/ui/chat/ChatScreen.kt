@@ -112,6 +112,7 @@ fun ChatScreen(
     fleet: FleetController,
     key: PaneKey,
     fallbackTitle: String,
+    expectedThread: String?,
     activity: FragmentActivity?,
     showBack: Boolean = true,
     onBack: () -> Unit,
@@ -133,6 +134,29 @@ fun ChatScreen(
     val settings by fleet.settings.collectAsState()
     var chatFlow by remember(key, fleet) { mutableStateOf(fleet.chatState(key)) }
     val chatState by chatFlow.collectAsState()
+    // Keep the home feed for notifications, but stream the transcript only while visible.
+    LifecycleStartEffect(key, fleet) {
+        chatFlow = fleet.observeChat(key)
+        ChatComponents.store.enter(key)
+        onStopOrDispose {
+            fleet.closeChat(key)
+            ChatVideos.pause(key)
+            ChatComponents.store.leave(key)
+        }
+    }
+    if (expectedThread != null && (!meta.homeLive || chatState.stale || !chatState.connected ||
+            !ScreenLink.matches(meta.item?.chat?.summary, expectedThread, chatState.cursor?.epoch))
+    ) {
+        val loading = chatState.refreshing && meta.homeLive
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyStateView(
+                title = if (loading) "Verifying chat…" else "Can’t verify this chat",
+                subtitle = if (loading) "Waiting for the current conversation." else "Reconnect or open a fresh link.",
+                primaryActionLabel = "Back", onPrimaryAction = onBack,
+            )
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -345,6 +369,7 @@ fun ChatScreen(
         NextStep.shown(
             transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext?.entry,
             live = liveSteps, hidden = dismissedNext?.hints.orEmpty(), shortcuts = settings.shortcuts,
+            isAutomatic = { AutomaticUpdates.of(it) != null },
         )
     }
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
@@ -406,16 +431,6 @@ fun ChatScreen(
         heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
     }
     ChatVideosOf(key)
-    // Keep the home feed for notifications, but stream the transcript only while visible.
-    LifecycleStartEffect(key, fleet) {
-        chatFlow = fleet.observeChat(key)
-        ChatComponents.store.enter(key)
-        onStopOrDispose {
-            fleet.closeChat(key)
-            ChatVideos.pause(key)
-            ChatComponents.store.leave(key)
-        }
-    }
     // A result a component put in the message box is the person's to send.
     LaunchedEffect(key) {
         ChatComponents.offered(key).collect {
@@ -833,9 +848,10 @@ fun ChatScreen(
                         }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
-                    // Typing hides them, except the ones left to add to a draft made of them.
-                    val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
-                        ?.let { NextCard(it, nextSuggestions, adding != null) }
+                    // A stop can leave the keyboard open. Keep Edit prompt reachable.
+                    val nextCard = nextStep?.takeIf {
+                        !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null || it.stoppedPrompt != null)
+                    }?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
                         NextStepSuggestions(
@@ -854,6 +870,17 @@ fun ChatScreen(
                                 draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
+                            },
+                            onEditPrompt = shownNext.stoppedPrompt?.takeIf { draft.isEmpty() }?.let { text ->
+                                {
+                                    if (!sending && draft.isEmpty() && shownNext == nextStep && textOnly && !dictation.active) {
+                                        dismissNext(shownNext.entry)
+                                        nextDraft = null
+                                        draft = text
+                                        composerFocus.requestFocus()
+                                        keyboard?.show()
+                                    }
+                                }
                             },
                             onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),
@@ -1004,6 +1031,9 @@ fun ChatScreen(
             role = if (roles.offered && !chatState.stale) {
                 SessionRole(roles.role) { showSessionSheet = false; showRoleSheet = true }
             } else null,
+            onCopyLink = meta.item?.let { selected ->
+                { context.copyChatLink(fleet.state.value.sessionReference(selected, chatFlow.value, expectedThread)) }
+            },
             onHistory = workspace?.let { ws ->
                 {
                     showSessionSheet = false

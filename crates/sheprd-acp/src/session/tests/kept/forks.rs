@@ -47,7 +47,7 @@ fn the_first_fork_quote_cannot_be_lost_to_an_agent_switch() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = kept(dir.path(), ThreadId::random(), None);
     h.session.thread.restore_handoff("quoted context".into());
-    h.session.thread.prompted("/help", None, None);
+    h.session.thread.prompted("/help", None, None, false);
     assert_eq!(
         h.session.set_agent(Agent::Codex),
         Err(Rejection::AgentFixed)

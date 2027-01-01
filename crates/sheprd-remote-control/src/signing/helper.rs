@@ -6,15 +6,20 @@
 //! Git waits for this process without a limit. It ends when an answer
 //! comes, when the wait is over, or when the `git` that started it does.
 
+mod confirm;
 mod own;
 mod proof;
 
 use crate::control::{
     self, Response,
-    commit_key::{Store, System},
-    signing::{Answer, Ask, PATIENCE, Submission, object::Signable},
+    commit_key::{self, Store, System},
+    signing::{
+        Answer, Ask, PATIENCE, Submission,
+        object::{Kind, Signable},
+    },
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use sheprd_client::link::ops::{Approval, CommitKeyHeld, HeldKey};
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
@@ -37,7 +42,7 @@ pub enum Error {
     // keep-sorted start
     #[error("too many commits already wait for a signature; answer those first")]
     Busy,
-    #[error("the signature was denied on a paired device")]
+    #[error("the person denied this signature")]
     Denied,
     #[error(
         "the agents' signing key cannot be used on this computer; ask the person to tag from one that has it"
@@ -51,8 +56,24 @@ pub enum Error {
     NoKey,
     #[error("the git that asked for this signature ended")]
     Orphaned,
+    #[error(
+        "commits wait for the person's approval, and this chat runs an older Sheprd that cannot ask for it; ask the person to restart the chat"
+    )]
+    Outdated,
+    #[error(
+        "commits are signed on the person's phone, and none that signs is paired with this computer, or its Sheprd remote control is not running; no commit was made and your changes are still staged, so stop and ask the person"
+    )]
+    Phoneless,
+    #[error(
+        "could not read how the person wants commits signed on this computer, so nothing was signed; ask them to check Settings > Commit signing"
+    )]
+    Record(#[from] commit_key::Error),
     #[error("only commits and tags are signed on a paired device")]
     Refused,
+    #[error(
+        "nobody signed this on their phone in 10 minutes, so nothing was committed and your changes are still staged; stop and tell the person, who can have you commit again"
+    )]
+    Unanswered,
     #[error("the remote control daemon gave an answer of the wrong kind")]
     Unexpected,
     // keep-sorted end
@@ -136,28 +157,42 @@ fn sign(args: &[OsString], buffer: &Path) -> Result<u8, Error> {
     // A signed push's certificate: GitHub does not use it, and a device
     // signs only what it can describe.
     let signable = Signable::parse(&object).ok_or(Error::Refused)?;
-    let tag = matches!(signable.kind, control::signing::object::Kind::Tag { .. });
+    let tag = matches!(signable.kind, Kind::Tag { .. });
     // Sheprd's setting covers every repository the chat enters, and Git puts
     // it before the one a repository made for itself.
     if !tag && own::never_asked() && own::declined() {
         fs::write(signature_file(buffer), "")?;
         return Ok(0);
     }
-    // The agents' own key signs at once and asks nobody.
-    let ours = agents_key(&object);
-    if let Agents::Signed(signature) = ours {
-        fs::write(signature_file(buffer), signature)?;
-        return Ok(0);
+    // The key made in Settings signs here, at once or once the person says so.
+    let ours = agents_key(&object, &signable)?;
+    match ours {
+        Agents::Signed(signature) => {
+            fs::write(signature_file(buffer), signature)?;
+            return Ok(0);
+        }
+        Agents::Silence if tag => return Err(Error::Expired),
+        Agents::Silence => {
+            fs::write(signature_file(buffer), "")?;
+            return Ok(0);
+        }
+        Agents::Phone | Agents::Elsewhere | Agents::Unset => {}
     }
+    let required = matches!(ours, Agents::Phone);
     let submission = Submission {
         object: STANDARD.encode(&object),
         folder: std::env::current_dir()?.to_string_lossy().into_owned(),
         repository: repository(),
         branch: git(&["symbolic-ref", "--quiet", "--short", "HEAD"]),
         chat: std::env::var(sheprd_chat_protocol::AGENT_CHAT_ENV).ok(),
+        required,
         proof: proof::collect(&signable).unwrap_or_default(),
     };
     let signature = match ask(submission)? {
+        // Never the person's own program, nor an unsigned commit: they chose
+        // to have none that their phone did not sign.
+        Asked::Nobody if required => return Err(Error::Phoneless),
+        Asked::Unsigned if required => return Err(Error::Unanswered),
         // The person chose the agents' key, which this computer has no safe
         // place for, over their own; a commit goes without a signature.
         Asked::Nobody if matches!(ours, Agents::Elsewhere) => {
@@ -200,30 +235,72 @@ fn endpoint() -> Option<PathBuf> {
     state_dir().map(|dir| control::address(&dir))
 }
 
-/// What the key made for agents in Settings did.
+/// What the key made in Settings did.
 enum Agents {
     Signed(String),
+    /// The person wants to be asked, and nobody answered.
+    Silence,
+    /// The person signs on their phone, so no computer has one.
+    Phone,
     /// There is one, but it is not kept here, or did not open.
     Elsewhere,
     Unset,
 }
 
-fn agents_key(object: &[u8]) -> Agents {
+fn agents_key(object: &[u8], signable: &Signable<'_>) -> Result<Agents, Error> {
     let Some(dir) = state_dir().map(|dir| dir.join("signing")) else {
-        return Agents::Unset;
+        return Ok(Agents::Unset);
     };
     let store = Store::new(dir, System::Agents);
-    if !matches!(store.held(), Ok(Some(held)) if held.public.is_some()) {
-        return Agents::Unset;
+    // One that cannot be read may say that only the phone signs.
+    let Some(held) = store.held()? else {
+        return Ok(Agents::Unset);
+    };
+    if held.mode.approval == Approval::Phone {
+        return Ok(Agents::Phone);
     }
-    match store.sign(object) {
+    let signed = with_key(&store, &held, object, signable)?;
+    // The person may have had their phone take over while this waited.
+    let now = store.held()?;
+    if now.is_some_and(|now| now.mode.approval == Approval::Phone) {
+        return Ok(Agents::Phone);
+    }
+    Ok(signed)
+}
+
+/// Signs with the copy `held` here, at once or once the person says so.
+fn with_key(
+    store: &Store<System>,
+    held: &CommitKeyHeld,
+    object: &[u8],
+    signable: &Signable<'_>,
+) -> Result<Agents, Error> {
+    match held.key {
+        HeldKey::Removed { .. } => return Ok(Agents::Unset),
+        HeldKey::Known { .. } => return Ok(Agents::Elsewhere),
+        HeldKey::Holds { .. } => {}
+    }
+    if held.mode.approval == Approval::Ask {
+        let branch = git(&["symbolic-ref", "--quiet", "--short", "HEAD"]);
+        let ask = confirm::describe(signable, repository(), branch, changes(&signable.kind));
+        let parent = parent();
+        match confirm::ask(ask, || parent == self::parent()) {
+            confirm::Word::Sign => {}
+            confirm::Word::Deny => return Err(Error::Denied),
+            confirm::Word::Busy => return Err(Error::Busy),
+            confirm::Word::Outdated => return Err(Error::Outdated),
+            confirm::Word::Silence if parent != self::parent() => return Err(Error::Orphaned),
+            confirm::Word::Silence => return Ok(Agents::Silence),
+        }
+    }
+    Ok(match store.sign(object) {
         Ok(Some(signature)) => Agents::Signed(signature),
         Ok(None) => Agents::Elsewhere,
         Err(error) => {
             eprintln!("Sheprd: {error}");
             Agents::Elsewhere
         }
-    }
+    })
 }
 
 fn ask(submission: Submission) -> Result<Asked, Error> {
@@ -283,6 +360,14 @@ fn parent() -> Option<rustix::process::Pid> {
 #[cfg(not(unix))]
 fn parent() -> u32 {
     0
+}
+
+/// What a commit changes from its first parent, as `3 files changed, …`.
+fn changes(kind: &Kind<'_>) -> Option<String> {
+    let Kind::Commit { tree, parents, .. } = kind else {
+        return None;
+    };
+    git(&["diff", "--shortstat", parents.first()?, tree])
 }
 
 /// `origin`'s repository, as `owner/name`, or else the working tree's name.

@@ -331,31 +331,17 @@ impl Keep {
 /// for an original: the provider can flatten it into a different message.
 /// An already unverified copy can still be reused to avoid duplicate history.
 fn find_saved(entries: &[Entry], unverified: &BTreeSet<EntryId>, entry: &Entry) -> Option<usize> {
-    let EntryKind::User {
-        text, files, guest, ..
-    } = &entry.kind
-    else {
-        return entries.iter().position(|saved| same_entry(saved, entry));
-    };
+    let prompt = matches!(entry.kind, EntryKind::User { .. });
     let mut uncertain = false;
     for (at, saved) in entries.iter().enumerate() {
-        let EntryKind::User {
-            text: body,
-            files: count,
-            guest: author,
-            ..
-        } = &saved.kind
-        else {
-            continue;
-        };
-        if (body, count, author) == (text, files, guest)
-            && (!uncertain || unverified.contains(&saved.id))
-        {
+        if (!uncertain || unverified.contains(&saved.id)) && same_entry(saved, entry) {
             return Some(at);
         }
-        uncertain |= *count != 0;
-        if uncertain && unverified.is_empty() {
-            return None;
+        if prompt && matches!(saved.kind, EntryKind::User { files: 1.., .. }) {
+            if unverified.is_empty() {
+                return None;
+            }
+            uncertain = true;
         }
     }
     None
@@ -365,6 +351,11 @@ fn find_saved(entries: &[Entry], unverified: &BTreeSet<EntryId>, entry: &Entry) 
 /// progress metadata. Other entries have no source identity.
 fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
     match (&saved.kind, &recovered.kind) {
+        // Provider logs can omit our private note. Keep the prompt's
+        // stable id, including its withdrawal, across message-only replay.
+        (EntryKind::User { .. }, EntryKind::User { note: None, .. }) => {
+            super::checkpoint::same_prompt(saved, recovered)
+        }
         (EntryKind::Tool(saved), EntryKind::Tool(recovered)) => saved.call_id == recovered.call_id,
         _ => saved.kind == recovered.kind,
     }
@@ -375,8 +366,10 @@ fn same_entry(saved: &Entry, recovered: &Entry) -> bool {
 fn merge_recovered(saved: &Entry, entry: &mut Entry) {
     use sheprd_chat_protocol::{ToolKind, ToolStatus};
     entry.id = saved.id;
-    if matches!(saved.kind, EntryKind::User { .. }) {
-        entry.kind.clone_from(&saved.kind);
+    if let (EntryKind::User { note: original, .. }, EntryKind::User { note, .. }) =
+        (&saved.kind, &mut entry.kind)
+    {
+        note.clone_from(original);
         return;
     }
     let (EntryKind::Tool(saved), EntryKind::Tool(recovered)) = (&saved.kind, &mut entry.kind)
@@ -737,6 +730,20 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
+    pub(super) fn restore_stopped_turn(&mut self) {
+        if self.thread.withdrawals.pending
+            && !self.thread.replaying()
+            && let Some(keep) = &self.keep
+            && let Some(summary) = super::checkpoint::matching_stop(
+                keep.recovery.iter().chain(keep.recovered.values()),
+                &self.transcript.entries,
+            )
+        {
+            let change = self.projector.turn(summary);
+            self.emit(change);
+        }
+    }
+
     /// The session continued or opened: entries from now on are new.
     pub(super) fn keep_opened(&mut self, session: &str) {
         self.save_creator(session);
@@ -750,6 +757,9 @@ impl<R: FnMut(Update)> Session<R> {
             keep.unverified.clear();
         }
         if let Some(thread) = &mut self.transcript.thread {
+            if self.thread.withdrawals.pending || self.thread.withdrawals.has_history() {
+                thread.withdrawals = Some(self.thread.withdrawals.clone());
+            }
             thread.opened(session);
             self.thread_changed();
         }
@@ -766,6 +776,18 @@ impl<R: FnMut(Update)> Session<R> {
             keep.replaying = false;
             keep.recovery.clear();
             keep.unverified.clear();
+        }
+    }
+
+    pub(super) fn sync_withdrawals(&mut self) {
+        if let Some(thread) = &mut self.transcript.thread
+            && (thread.withdrawals.is_some()
+                || self.thread.withdrawals.pending
+                || self.thread.withdrawals.has_history())
+            && thread.withdrawals.as_ref() != Some(&self.thread.withdrawals)
+        {
+            thread.withdrawals = Some(self.thread.withdrawals.clone());
+            self.thread_changed();
         }
     }
 

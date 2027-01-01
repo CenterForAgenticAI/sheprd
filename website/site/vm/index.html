@@ -111,7 +111,7 @@
     <li>
       <span class="tf-n" aria-hidden="true">3</span>
       <h2>Connect your MCP client</h2>
-      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or click <strong>Connect an agent</strong> under Agents to copy a setup with its own key.</p>
+      <p>Point Claude, Cursor, Moltis, or any MCP client at the bundled <code>sheprd-machine-broker mcp</code> command, or click <strong>Copy prompt</strong> under Agents and paste it into your agent, which then sets itself up.</p>
     </li>
   </ol>
 
@@ -126,7 +126,7 @@
     }
   }
 }</code></pre>
-    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a key with <strong>Connect an agent</strong> in the app (or <code>sheprd-machine-broker token create --label claude</code>):</p>
+    <p>Or share one running broker across several local clients over <strong>authenticated loopback Streamable HTTP</strong>. Create a key with <strong>Connect with a key</strong> in the app (or <code>sheprd-machine-broker token create --label claude</code>):</p>
     <pre><code>{
   "mcpServers": {
     "sheprd-vm": {
@@ -139,6 +139,8 @@
   }
 }</code></pre>
     <p>The app shows each agent&rsquo;s project and worktree. With stdio they come from the folder the agent starts in. Over HTTP, add <code>X-Sheprd-Project</code> and <code>X-Sheprd-Worktree</code> headers, or let the agent name them when it claims a VM.</p>
+    <h3 id="agent-log">Ask agents to log what they run</h3>
+    <p>Under <strong>Agent log</strong>, copy a prompt and paste it into an agent on your Mac, or on another computer you reach over SSH. It sets up its own MCP server, then writes down each destructive command before running it, with the host and the reason. The log holds what agents say: Sheprd VM does not run or check these commands, and an agent can leave some out.</p>
   </section>
 
   <section id="security" class="rd-design" aria-labelledby="vm-security-title">

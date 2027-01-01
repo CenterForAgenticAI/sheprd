@@ -34,6 +34,18 @@ pub enum Space {
     Kept,
 }
 
+impl Space {
+    /// Whether `given` should name a space at this standing: over a name
+    /// that only stands in, or the agent's title it was asked to replace.
+    pub fn takes(&self, given: &SpaceTitle) -> bool {
+        match self {
+            Self::Unnamed => true,
+            Self::Titled { title } => *title != given.title && given.over.as_ref() == Some(title),
+            Self::Named { .. } | Self::Kept => false,
+        }
+    }
+}
+
 /// The last title a chat's agent gave its space.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub struct SpaceTitle {
@@ -42,6 +54,16 @@ pub struct SpaceTitle {
     /// `None` when the space had none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<String>,
+}
+
+impl SpaceTitle {
+    /// It with its words as [`title`] keeps them; `None` when none are left.
+    pub fn cleaned(&self) -> Option<Self> {
+        Some(Self {
+            title: title(&self.title)?,
+            over: self.over.clone(),
+        })
+    }
 }
 
 /// What `line` of an agent's reply names the space when it is a `::title`

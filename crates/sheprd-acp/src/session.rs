@@ -12,6 +12,7 @@ mod carry;
 mod checkpoint;
 mod clock;
 mod commands;
+mod commits;
 mod compact;
 mod component;
 mod delta;
@@ -430,40 +431,8 @@ impl<R: FnMut(Update)> Session<R> {
             current: config.harness,
         });
         known::seed(&config.known, config.harness, &mut transcript);
-        use sheprd_chat_protocol::continuation::{self, Fence};
-        let mut incoming = None;
-        if let Some(start) = &config.thread {
-            match continuation::read(&start.dir, start.id) {
-                Ok(None) => {}
-                Ok(Some(Fence::Receiving { history, job })) => {
-                    transcript.read_only = true;
-                    transcript.auto_accept = false;
-                    transcript.entries = history;
-                    incoming = Some(job);
-                }
-                Ok(Some(Fence::Arrived { history, job })) => {
-                    transcript.auto_accept = false;
-                    transcript.entries = history;
-                    incoming = Some(job);
-                }
-                _ => transcript.read_only = true,
-            }
-        }
         let budget = budget::State::new(config.thread.as_ref());
-        let mut thread = thread::Thread::new(config.harness, &transcript.entries);
-        if let Some(job) = incoming
-            && let Some(context) = sheprd_chat_protocol::handoff::build(
-                &transcript.entries,
-                sheprd_chat_protocol::handoff::Scope::Full {
-                    first_prompt: None,
-                    first_guest: None,
-                },
-                &[],
-                sheprd_chat_protocol::handoff::BUDGET,
-            )
-        {
-            thread.arrive(job, context.text);
-        }
+        let thread = thread::Thread::starting(&config, &mut transcript);
         let opened = config
             .thread
             .take()
@@ -473,7 +442,7 @@ impl<R: FnMut(Update)> Session<R> {
                     start,
                     agent,
                     config.load.as_deref(),
-                    incoming.is_none() && (native_history || config.load.is_some()),
+                    thread.settled() && (native_history || config.load.is_some()),
                     &mut transcript.entries,
                     config.cwd.clone(),
                 )
@@ -913,7 +882,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn detach(&mut self, conn: ConnId) {
-        self.guests.detached(conn);
+        self.guest_left(conn);
         self.briefs.children.detached(conn);
         let before = self.remote_clients();
         self.subscribers

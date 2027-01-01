@@ -210,15 +210,31 @@ impl AgentKind {
     /// as Herdr's restore does.
     fn arity(self, flag: &str) -> Option<Arity> {
         let one: &[&str] = match self {
+            // From `claude --help` (2.1.358), with the `-file` forms its
+            // `--bare` entry names. One left out here resumes without its
+            // value, and Claude then refuses to start.
             Self::Claude => &[
-                "--model",
-                "--permission-mode",
-                "--settings",
-                "--append-system-prompt",
-                "--system-prompt",
                 "--agent",
+                "--agents",
+                "--append-system-prompt",
+                "--append-system-prompt-file",
+                "--autocompact",
+                "--debug-file",
                 "--effort",
                 "--fallback-model",
+                "--model",
+                "-n",
+                "--name",
+                "--permission-mode",
+                "--permission-prompts",
+                "--plugin-dir",
+                "--plugin-url",
+                "--remote-control-session-name-prefix",
+                "--setting-sources",
+                "--settings",
+                "--system-prompt",
+                "--system-prompt-file",
+                "--system-prompt-snapshot",
             ],
             Self::Codex => &[
                 "--enable",
@@ -258,7 +274,7 @@ impl AgentKind {
             // `<values...>` in `claude --help`: losing all but the first
             // would lift the restrictions the others name.
             Self::Claude => (
-                &[],
+                &["-d", "--debug", "--prompt-suggestions", "--remote-control"],
                 &[
                     "--add-dir",
                     "--allowedTools",
@@ -309,9 +325,34 @@ impl AgentKind {
     fn replaced(self, flag: &str) -> Option<Arity> {
         let (one, zero, optional): (&[&str], &[&str], &[&str]) = match self {
             Self::Claude => (
-                &["--resume", "-r", "--session-id", "--fork-session"],
-                &["--continue", "-c", "--print", "-p"],
-                &[],
+                &[
+                    "--session-id",
+                    "--environment",
+                    // Only read with `--print`.
+                    "--input-format",
+                    "--json-schema",
+                    "--max-budget-usd",
+                    "--output-format",
+                ],
+                &[
+                    "--continue",
+                    "-c",
+                    "--fork-session",
+                    "--print",
+                    "-p",
+                    "--bg",
+                    "--background",
+                    "--desktop",
+                ],
+                &[
+                    "--resume",
+                    "-r",
+                    "--cloud",
+                    "--from-pr",
+                    "--teleport",
+                    "--worktree",
+                    "-w",
+                ],
             ),
             Self::Codex => (&["-C", "--cd"], &[], &[]),
             Self::Opencode => (

@@ -314,7 +314,7 @@ enum PanelPage: Hashable {
     case section(PanelSection)
     /// A panel, by `ChatRail.Listed.id`.
     case panel(String)
-    /// Where a panel's merge button leads.
+    /// Detail opened from the pull request list or a panel's merge button.
     case pull(ChatPullRequest)
 }
 

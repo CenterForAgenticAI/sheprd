@@ -122,14 +122,11 @@ impl SheprdWindow {
             EntryKind::User { text, .. } | EntryKind::Agent { text } => {
                 // A layout may set the user's prompts in a quieter voice.
                 let voice = match &entry.kind {
-                    EntryKind::User { .. } => Voice {
-                        side: Side::User,
-                        size: layout_for(self.config.chat.layout).prompt_text(&self.chat_look()),
-                    },
-                    _ => Voice {
-                        side: Side::Agent,
-                        size: self.chat_text_size(),
-                    },
+                    EntryKind::User { .. } => Voice::message(
+                        Side::User,
+                        layout_for(self.config.chat.layout).prompt_text(&self.chat_look()),
+                    ),
+                    _ => Voice::message(Side::Agent, self.chat_text_size()),
                 };
                 let fork = (matches!(entry.kind, EntryKind::User { guest: None, .. })
                     && chat.target.is_local()

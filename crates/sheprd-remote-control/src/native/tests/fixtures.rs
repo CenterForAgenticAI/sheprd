@@ -507,12 +507,11 @@ fn every_fixture_reads_back_as_what_wrote_it() {
     }
 }
 
-#[test]
-fn chat_credit_matches_the_mobile_fixture() {
+pub(crate) fn chat_credit() -> sheprd_traces::credit::chat::ChatCredit {
     use sheprd_traces::credit::chat::{
-        Basis, ChatCredit, Need, Pace, PaceWindow, Spent, Suggestion,
+        Basis, ChatCredit, Day, Hour, Need, Pace, PaceWindow, Spent, Suggestion,
     };
-    let credit = ChatCredit {
+    ChatCredit {
         family: "claude-opus-5-5".into(),
         prompt: Some("1.1%".into()),
         chat: Some(Spent {
@@ -552,8 +551,27 @@ fn chat_credit_matches_the_mobile_fixture() {
             resets_in: "3d 12h".into(),
             exhausted: false,
         }),
-        day: None,
-    };
+        day: Some(Day {
+            total: "50%".into(),
+            hours: [
+                1, 0, 2, 1, 0, 0, 0, 0, 1, 3, 4, 2, 1, 2, 5, 8, 4, 1, 0, 1, 2, 3, 6, 3,
+            ]
+            .into_iter()
+            .zip(0_i64..)
+            .map(|(used, index)| Hour {
+                start: 1_735_689_600_000 + index * 3_600_000,
+                used: f64::from(used),
+                amount: format!("{used}%"),
+            })
+            .collect(),
+        }),
+    }
+}
+
+#[test]
+fn chat_credit_matches_the_mobile_fixture() {
+    use sheprd_traces::credit::chat::ChatCredit;
+    let credit = chat_credit();
     check("chat_credit", &credit);
     let read: ChatCredit =
         serde_json::from_str(&std::fs::read_to_string(dir().join("chat_credit.json")).unwrap())

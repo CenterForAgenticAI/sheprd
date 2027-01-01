@@ -206,7 +206,7 @@ fn the_last_folder_and_user_name_survive_serialization() {
     let saved = restored.workspaces(scope.as_str()).next().unwrap();
     assert_eq!(saved.cwd, "/work/final");
     assert_eq!(saved.label, "My project");
-    assert!(saved.custom);
+    assert!(saved.named.custom());
 }
 
 #[test]
@@ -249,7 +249,7 @@ fn an_automatic_name_follows_its_folder_and_a_user_name_stays() {
     );
     let followed = store.kept_workspace(&scope, &auto).unwrap();
     assert_eq!(followed.label, "new");
-    assert!(!followed.custom);
+    assert!(!followed.named.custom());
     assert!(!store.follow_kept_label(&scope, &named, "new"));
     assert_eq!(store.kept_workspace(&scope, &named).unwrap().label, "Mine");
 }
@@ -337,7 +337,7 @@ fn promoting_a_herdr_workspace_moves_tabs_without_ending_terminals() {
     let saved = store.kept_workspace(&scope, &kept_id).unwrap();
     assert_eq!(saved.label, "lucky-valley");
     assert_eq!(saved.cwd, "/work/lucky-valley");
-    assert!(saved.custom);
+    assert!(saved.named.custom());
     let moved: Vec<TabId> = store
         .in_workspace(&scope, &kept_id)
         .map(|tab| tab.id)
@@ -533,8 +533,7 @@ fn the_most_workspaces_the_caps_allow_read_back() {
     let workspaces = (0..MAX_WORKSPACES)
         .map(|index| SavedWorkspace {
             cwd: cwd.clone(),
-            custom: true,
-            titled: false,
+            named: sheprd_session::NamedBy::Person,
             id: format!("space-{index}"),
             label: "\u{1}".repeat(MAX_LABEL_CHARS),
             scope: format!("ssh:host-{}", index / MAX_HOST_WORKSPACES),

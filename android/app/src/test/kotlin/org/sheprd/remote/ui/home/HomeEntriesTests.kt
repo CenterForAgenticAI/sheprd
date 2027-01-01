@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.home
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.sheprd.model.AgentSort
@@ -25,11 +26,26 @@ class HomeEntriesTests {
             listOf(
                 GroupRowShape(RowEdge.OUTER, RowEdge.JOINED),
                 GroupRowShape(RowEdge.JOINED, RowEdge.JOINED),
-                GroupRowShape(RowEdge.JOINED, RowEdge.NEAR),
-                GroupRowShape(RowEdge.NEAR, RowEdge.OUTER),
+                GroupRowShape(RowEdge.JOINED, RowEdge.DIVIDER),
+                GroupRowShape(RowEdge.DIVIDER, RowEdge.OUTER),
             ),
             entries.indices.map { groupRowShape(entries, it) },
         )
+    }
+
+    @Test
+    fun `the divider follows the last visible row of a reported group`() {
+        val report = CatalogSamples.statusRows().last()
+        val caller = HomeRow.Chat(item("lead", listOf(report)))
+        val rows = listOf(caller, next)
+        fun edges(entries: List<HomeEntry>) = entries.indices.map { groupRowShape(entries, it).bottom }
+
+        assertEquals(listOf(RowEdge.JOINED, RowEdge.DIVIDER, RowEdge.OUTER), edges(homeEntries(rows)))
+        assertEquals(
+            listOf(RowEdge.JOINED, RowEdge.JOINED, RowEdge.DIVIDER, RowEdge.OUTER),
+            edges(homeEntries(rows, setOf(caller.id))),
+        )
+        assertEquals(0.dp, RowEdge.DIVIDER.radius)
     }
 
     @Test

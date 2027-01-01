@@ -10,6 +10,7 @@ use super::{Error, Result, Source, lock};
 use sheprd_backend::TerminalId;
 use sheprd_core_client::spaces;
 use sheprd_session::{
+    NamedBy,
     panes::Panes,
     spaces::{Edit, ID_PREFIX, Spaces, Tab, Workspace},
 };
@@ -68,9 +69,8 @@ impl Source {
                     spaces.apply(Edit::KeepWorkspace(Workspace {
                         id: space_id.clone(),
                         label: label.clone(),
-                        custom: title.is_some(),
+                        named: NamedBy::person_if(title.is_some()),
                         cwd: cwd.to_owned(),
-                        titled: false,
                     }))?;
                     space_id.clone()
                 }

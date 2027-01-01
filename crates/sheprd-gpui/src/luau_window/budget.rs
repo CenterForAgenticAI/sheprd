@@ -99,9 +99,8 @@ fn shed(value: &mut Value, mut count: usize) {
         return;
     }
 
-    // 4. Trim `chat_turns.entries` (keeping the first turn and the newest) or
-    // drop it.
-    if trim_chat_turns(root) && within_limits_obj(root) {
+    // 4. Compact long histories before trimming the rest of the sidebar.
+    if trim_chat_turns(root) {
         return;
     }
 
@@ -202,7 +201,9 @@ fn trim_chat_turns(root: &mut serde_json::Map<String, Value>) -> bool {
     };
     // The marker of those left out, which counts anew below.
     prompts.retain(|entry| entry.get("day").is_none());
-    while prompts.len() > 1 {
+    // Below four prompts a first, a gap and a last would save no rows.
+    // Keep the remaining ticks while the caller sheds unrelated data.
+    while prompts.len() > 3 {
         let Some(last) = prompts.drain(1..=prompts.len() / 2).next_back() else {
             break;
         };
@@ -221,8 +222,7 @@ fn trim_chat_turns(root: &mut serde_json::Map<String, Value>) -> bool {
             return true;
         }
     }
-    set_chat_turns(root, Vec::new());
-    true
+    false
 }
 
 fn set_chat_turns(root: &mut serde_json::Map<String, Value>, entries: Vec<Value>) {
@@ -354,6 +354,9 @@ fn shrink_largest_arrays(root: &mut serde_json::Map<String, Value>) {
             })
             .max_by_key(|(_, cost, _)| *cost);
         let Some((key, _, _)) = largest else {
+            // An oversized timeline must disappear as a whole. Leaving its
+            // box with no entries mounts an empty revision ruler over chat.
+            root.remove("chat_turns");
             return;
         };
         if let Some(list) = root.get_mut(&key).and_then(Value::as_array_mut) {

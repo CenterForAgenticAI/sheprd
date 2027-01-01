@@ -108,18 +108,42 @@ struct TermMeasurementsTests {
         all.refreshed(.bytes, interval: 1.0 / 60, missed: 1)
         all.refreshed(.bytes, interval: 0, missed: 5)
         let text = all.summary(at: 1, header: [])
-        #expect(text.contains("Display: 120 Hz (8.33 ms)"))
-        #expect(text.contains("Missed refreshes: 1 of 100 (1.00%)"))
+        #expect(text.contains("Fastest display target: 120 Hz (8.33 ms)"))
+        #expect(text.contains("120 Hz targets: 98 of 99 ticks"))
+        #expect(text.contains("Estimated missed refreshes: 1 of 100 (1.00%)"))
+    }
+
+    @Test func floodDoesNotMixWithRecordedOutputOrNetworkTraffic() {
+        var all = TermMeasurements(started: 0)
+        all.drew(.demo, work: 1, wait: 0)
+        all.drew(.flood, work: 2, wait: 7)
+        all.refreshed(.flood, interval: 1.0 / 120, missed: 2, afterDraw: true)
+        all.refreshed(.flood, interval: 1.0 / 120, missed: 1, afterDraw: false)
+        all.skipped(.flood)
+        all.showed(.flood, apart: 16.7)
+        let text = all.summary(at: 10, header: [])
+        #expect(text.contains("Renderer Demo (Flood)"))
+        #expect(text.contains("Metal wait: p50 7.0"))
+        #expect(text.contains("after a draw: 2, after no draw: 1"))
+        #expect(text.contains("Draw attempts without a frame: 1"))
+        #expect(!text.contains("Received:"))
+        #expect(all.runs[.flood]?.work.count == 1)
+        #expect(all.runs[.demo]?.frames.count == 0)
     }
 
     @Test func memoryKeepsTheStartAndTheMost() {
         var all = TermMeasurements(started: 0)
-        for size in [100, 180, 150] { all.memory(size << 20) }
+        for (size, heap) in [(100, 60), (180, 80), (150, 90)] {
+            all.memory(.init(footprint: size << 20, heap: heap << 20, graphics: 12 << 20, media: 0, compressed: 2 << 20))
+        }
+        all.chatPayload(count: 3, text: 1 << 20, images: 4 << 20)
         all.panes(5, each: 21 << 20)
         all.panes(1, each: 22 << 20)
         all.panes(5, each: 20 << 20)
         let text = all.summary(at: 1, header: [])
-        #expect(text.contains("App: 100.0 MB at the start, 150.0 MB now, 180.0 MB at most"))
+        #expect(text.contains("App: 100.0 MB / 150.0 MB / 180.0 MB"))
+        #expect(text.contains("Heap in use: 60.0 MB / 90.0 MB / 80.0 MB"))
+        #expect(text.contains("Payload in 3 chats at test: 1.0 MB text, 4.0 MB encoded images"))
         #expect(text.contains("Test with 1 pane: 22.0 MB each\n  Test with 5 panes: 20.0 MB each"))
     }
 }

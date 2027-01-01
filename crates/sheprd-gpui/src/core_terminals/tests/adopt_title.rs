@@ -65,7 +65,7 @@ fn kept_after(
                 cx.global::<Store>().kept_workspace(&scope, id).cloned()
             })
             .find(|kept| kept.cwd == FOLDER)
-            .map(|kept| (kept.label, kept.custom))
+            .map(|kept| (kept.label, kept.named.custom()))
             .expect("a workspace kept in the folder")
     })
 }

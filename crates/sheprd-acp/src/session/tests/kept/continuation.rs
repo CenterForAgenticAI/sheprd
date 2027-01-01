@@ -83,6 +83,7 @@ fn continuation_arrives_locked_and_quotes_text_only_on_the_next_prompt() {
         Some(&Fence::Receiving {
             job,
             history: history.clone(),
+            withdrawals: Default::default(),
         }),
     )
     .unwrap();
@@ -90,7 +91,16 @@ fn continuation_arrives_locked_and_quotes_text_only_on_the_next_prompt() {
     assert!(h.transcript().read_only);
     assert!(!h.transcript().auto_accept);
     assert!(!h.sent().iter().any(|v| v["method"] == "session/prompt"));
-    continuation::store(dir.path(), id, Some(&Fence::Arrived { job, history })).unwrap();
+    continuation::store(
+        dir.path(),
+        id,
+        Some(&Fence::Arrived {
+            job,
+            history,
+            withdrawals: Default::default(),
+        }),
+    )
+    .unwrap();
     h.command(
         1,
         Command::SyncHandoff {
@@ -122,7 +132,16 @@ fn continuation_retries_the_reviewed_quote_after_rejection_and_restart() {
     let id = ThreadId::random();
     let job = Uuid::new_v4();
     let history = vec![user_entry(3, "reviewed excerpt")];
-    continuation::store(dir.path(), id, Some(&Fence::Arrived { job, history })).unwrap();
+    continuation::store(
+        dir.path(),
+        id,
+        Some(&Fence::Arrived {
+            job,
+            history,
+            withdrawals: Default::default(),
+        }),
+    )
+    .unwrap();
     let mut h = kept(dir.path(), id, None);
     let outbox = h.agent.clone();
     let (turn, first) = sent_prompt(&mut h, &outbox, "first attempt");
@@ -167,6 +186,7 @@ fn continuation_restarts_an_agent_that_exited_before_acknowledgement() {
     let id = ThreadId::random();
     let arrival = Fence::Arrived {
         job: Uuid::new_v4(),
+        withdrawals: Default::default(),
         history: vec![user_entry(3, "reviewed excerpt")],
     };
     continuation::store(dir.path(), id, Some(&arrival)).unwrap();
@@ -286,4 +306,67 @@ fn a_space_closed_during_a_move_that_fails_is_told_after() {
     h.command(1, sync(false));
     h.session.tick(Instant::now() + Duration::from_secs(60));
     assert!(told(&h));
+}
+
+#[test]
+fn a_moved_request_stays_withdrawn_on_destination_restart() {
+    use sheprd_chat_protocol::continuation::{self, Fence};
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut withdrawals = thread::Withdrawals::default();
+    withdrawals.record(Some(EntryId(3)));
+    let arrival = Fence::Arrived {
+        job: Uuid::new_v4(),
+        history: vec![user_entry(3, "old request")],
+        withdrawals,
+    };
+    continuation::store(dir.path(), id, Some(&arrival)).unwrap();
+    drop(kept(dir.path(), id, None));
+    let mut h = kept(dir.path(), id, None);
+    let outbox = h.agent.clone();
+    let (_, blocks) = sent_prompt(&mut h, &outbox, "Commit");
+    assert!(blocks[0].contains("cancelled request"));
+    assert!(blocks[1].contains("[withdrawn by Stop] User: old request"));
+}
+
+#[test]
+fn a_move_keeps_the_commit_restriction_when_the_stopped_prompt_cannot_be_quoted() {
+    use sheprd_chat_protocol::{
+        continuation::{self, Fence},
+        handoff,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut withdrawals = thread::Withdrawals::default();
+    withdrawals.record(Some(EntryId(2)));
+    withdrawals.pending = false;
+    let entries = [
+        user_entry(1, "initial task"),
+        user_entry(2, &"oversized".repeat(handoff::ENTRY_CAP)),
+        sheprd_chat_protocol::Entry {
+            id: EntryId(3),
+            kind: EntryKind::Agent {
+                text: "I changed the toolbar".into(),
+            },
+        },
+        user_entry(4, "What time is it?"),
+    ];
+    let (_, history) = continuation::excerpt_for_move(&entries, &withdrawals);
+    assert_eq!(history.len(), 3);
+    let withdrawals = withdrawals.remap(history.iter().map(|e| (e.id, e.id)));
+    assert!(!withdrawals.contains(EntryId(2)));
+    let arrival = Fence::Arrived {
+        job: Uuid::new_v4(),
+        history,
+        withdrawals,
+    };
+    continuation::store(dir.path(), id, Some(&arrival)).unwrap();
+    drop(kept(dir.path(), id, None));
+    let mut h = kept(dir.path(), id, None);
+    let outbox = h.agent.clone();
+    let (_, blocks) = sent_prompt(&mut h, &outbox, "Commit");
+    assert!(blocks[0].contains("I changed the toolbar"));
+    assert!(!blocks[0].contains("oversized"));
+    assert!(blocks[0].contains("Some withdrawn requests are missing"));
+    assert!(blocks[0].contains("Ask the person before committing"));
 }
