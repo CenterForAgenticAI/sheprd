@@ -25,13 +25,27 @@ mod titles;
 /// process holds it open for writing (Linux would refuse to run it).
 fn compile_fake_herdr(program: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake_herdr.rs");
-    let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-        .args(["--edition", "2021", "-o"])
-        .arg(program)
-        .arg(&source)
-        .status()
-        .unwrap();
+    let mut rustc = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    rustc.args(["--edition", "2021"]);
+    // Microsoft's linker leaves a telemetry process behind, which holds the
+    // test's home for longer than its removal waits. Link with what Cargo was
+    // told to use: CI sets LLVM's.
+    if let Some(linker) = windows_linker() {
+        let mut flag = std::ffi::OsString::from("-Clinker=");
+        flag.push(linker);
+        rustc.arg(flag);
+    }
+    let status = rustc.arg("-o").arg(program).arg(&source).status().unwrap();
     assert!(status.success(), "compiling {}", source.display());
+}
+
+/// The linker Cargo was told to use for this Windows computer, if any.
+fn windows_linker() -> Option<std::ffi::OsString> {
+    let variable = match std::env::consts::ARCH {
+        "aarch64" => "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER",
+        _ => "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER",
+    };
+    cfg!(windows).then(|| std::env::var_os(variable)).flatten()
 }
 
 /// Compile once per test process. Statics never drop, so keep the shared
