@@ -246,3 +246,80 @@ fn replay_matches_a_repeated_prompt_across_the_batch_limit() {
         );
     }
 }
+
+#[test]
+fn history_and_outline_wait_for_the_reply_that_identifies_a_replayed_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    repeated_prompt_history(dir.path(), id);
+    let (mut h, load) = loading(dir.path(), id);
+    h.update(
+        json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"again"}}),
+    );
+    let before = h.transcript().entries.last().unwrap().id;
+    let client = h.subscribe(1, false, None);
+    let _ = drain(&client);
+    let page = CommandId::random();
+    let outline = CommandId::random();
+    for (id, command) in [
+        (page, Command::LoadHistory { before, limit: 50 }),
+        (outline, Command::LoadOutline { before }),
+    ] {
+        h.input(Input::Command {
+            conn: ConnId(1),
+            id,
+            command,
+        });
+    }
+    let early = drain(&client);
+    assert!(early.is_empty(), "premature history: {early:?}");
+    h.agent_says("later answer");
+    h.respond(load, json!({}));
+    let messages = drain(&client);
+    for request in [page, outline] {
+        assert!(messages.iter().any(|m| matches!(m,
+            ServerMessage::Ack { id, rejected: None } if *id == request)));
+    }
+    let entries = messages
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::History { id, entries, .. } if *id == page => Some(entries),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter_map(|e| e.kind.text())
+            .collect::<Vec<_>>(),
+        ["again", "first answer"]
+    );
+    assert!(messages.iter().any(|m| matches!(m,
+        ServerMessage::Outline { id, turns, .. } if *id == outline && turns.len() == 1)));
+}
+
+#[test]
+fn replay_answers_reconnect_immediately_and_rejects_pending_reads_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    repeated_prompt_history(dir.path(), id);
+    let (mut h, _) = loading(dir.path(), id);
+    let client = h.subscribe(1, false, None);
+    let _ = drain(&client);
+    let barrier = CommandId::random();
+    let pending = CommandId::random();
+    for (id, before) in [(pending, EntryId(7)), (barrier, EntryId(0))] {
+        h.input(Input::Command {
+            conn: ConnId(1),
+            id,
+            command: Command::LoadOutline { before },
+        });
+    }
+    assert!(matches!(drain(&client).as_slice(), [
+        ServerMessage::Outline { id, turns, .. },
+        ServerMessage::Ack { id: ack, rejected: None }
+    ] if *id == barrier && *ack == barrier && turns.is_empty()));
+    h.session.fail("load failed");
+    assert!(drain(&client).iter().any(|m| matches!(m,
+        ServerMessage::Ack { id, rejected: Some(Rejection::NotReady) } if *id == pending)));
+}

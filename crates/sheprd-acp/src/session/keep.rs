@@ -16,11 +16,12 @@ use std::{
 };
 
 use sheprd_chat_protocol::{
-    Change, Entry, EntryId, EntryKind, OptionCategory, OptionKind, ToolContent, Transcript,
+    Change, Command, CommandId, Entry, EntryId, EntryKind, OptionCategory, OptionKind, Rejection,
+    ServerMessage, Status, ToolContent, Transcript,
     thread::{self, Record, Thread, ThreadId, file},
 };
 
-use crate::session::{Session, Update, now_ms};
+use crate::session::{ConnId, Session, Update, now_ms};
 
 /// Entries marked before they are written without waiting for the turn.
 const MARKED: usize = 64;
@@ -577,6 +578,64 @@ impl<R: FnMut(Update)> Session<R> {
         file::Contents::read(keep.writer.path()).ok()
     }
 
+    /// Until the provider finishes replaying, we cannot tell which saved rows
+    /// the client already sees. A zero cursor is just a reconnect barrier.
+    pub(super) fn wait_for_replay(&self, before: EntryId) -> bool {
+        before.0 != 0
+            && self.transcript.status == Status::Starting
+            && self
+                .keep
+                .as_ref()
+                .is_some_and(|keep| keep.replaying && !keep.recovery.is_empty())
+    }
+
+    pub(super) fn defer_history(&mut self, conn: ConnId, id: CommandId, command: Command) {
+        // Clients normally have one page and one outline in flight.
+        const MAX_READS: usize = 4;
+        let Some(subscriber) = self.subscribers.iter_mut().find(|s| s.conn == conn) else {
+            return;
+        };
+        let reads = &mut subscriber.history_reads;
+        if reads.iter().any(|(pending, _)| *pending == id) {
+            return;
+        }
+        if reads.len() >= MAX_READS {
+            return self.send_to(
+                conn,
+                ServerMessage::Ack {
+                    id,
+                    rejected: Some(Rejection::NotReady),
+                },
+            );
+        }
+        reads.push((id, command));
+    }
+
+    pub(super) fn finish_history_reads(&mut self, result: Result<(), Rejection>) {
+        // Sending a page can detach a slow subscriber. Take the requests out
+        // first and recheck guest access through the usual command path.
+        let pending: Vec<_> = self
+            .subscribers
+            .iter_mut()
+            .filter(|s| !s.history_reads.is_empty())
+            .map(|s| (s.conn, std::mem::take(&mut s.history_reads)))
+            .collect();
+        for (conn, reads) in pending {
+            for (id, command) in reads {
+                match result {
+                    Ok(()) => self.command(conn, id, command),
+                    Err(reason) => self.send_to(
+                        conn,
+                        ServerMessage::Ack {
+                            id,
+                            rejected: Some(reason),
+                        },
+                    ),
+                }
+            }
+        }
+    }
+
     /// Where entries older than `before`, which a client holds, lie in the
     /// thread's file, and the ids there to leave out: those the transcript
     /// shows, recovered ones under the id they were saved with.
@@ -605,8 +664,8 @@ impl<R: FnMut(Update)> Session<R> {
     /// directly to `conn`.
     pub(super) fn load_history(
         &mut self,
-        conn: super::ConnId,
-        id: sheprd_chat_protocol::CommandId,
+        conn: ConnId,
+        id: CommandId,
         before: EntryId,
         limit: u32,
     ) {
@@ -699,7 +758,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.advance_subscriber_floor(conn, entries.first().map(|entry| entry.id), has_more);
         self.send_to(
             conn,
-            sheprd_chat_protocol::ServerMessage::History {
+            ServerMessage::History {
                 id,
                 entries,
                 has_more,
@@ -710,12 +769,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Names every prompt strictly before `before` in the kept thread file,
     /// directly to `conn`: none for a thread not kept or that does not read.
-    pub(super) fn load_outline(
-        &mut self,
-        conn: super::ConnId,
-        id: sheprd_chat_protocol::CommandId,
-        before: EntryId,
-    ) {
+    pub(super) fn load_outline(&mut self, conn: ConnId, id: CommandId, before: EntryId) {
         self.keep_batch();
         let (start, exclude) = self.older_on_disk(before);
         let (turns, gap) = self
@@ -730,10 +784,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .ok()
             })
             .unwrap_or_default();
-        self.send_to(
-            conn,
-            sheprd_chat_protocol::ServerMessage::Outline { id, turns, gap },
-        );
+        self.send_to(conn, ServerMessage::Outline { id, turns, gap });
     }
 
     /// Drop only the acknowledged move after flushing the completed turn.

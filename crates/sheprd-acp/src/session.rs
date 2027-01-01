@@ -273,6 +273,8 @@ struct Subscriber {
     /// Oldest entry id sent to a slim-tail subscriber; mutations to older
     /// entries are replaced with a no-op cursor advance until paged in.
     floor: Option<sheprd_chat_protocol::EntryId>,
+    /// Reads waiting for the saved IDs of a replay. Detaching drops them.
+    history_reads: Vec<(CommandId, Command)>,
     local: bool,
     media_budget: media::MediaBudget,
     shares: sharing::Shares,
@@ -868,6 +870,12 @@ impl<R: FnMut(Update)> Session<R> {
     fn status(&mut self, status: Status) {
         if self.transcript.status != status {
             self.emit(Change::Status { status });
+            if matches!(
+                self.transcript.status,
+                Status::Failed { .. } | Status::Exited { .. }
+            ) {
+                self.finish_history_reads(Err(Rejection::NotReady));
+            }
         }
     }
 
