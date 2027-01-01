@@ -12,6 +12,7 @@ use sheprd_chat_protocol::{Command, CommandId, MAX_PROMPT_SIZE, Queued};
 
 pub(super) struct Edit {
     pub(super) id: CommandId,
+    pub(super) viewport: ScrollHandle,
     token: CommandId,
     input: Entity<MultilineInput>,
     _typed: Subscription,
@@ -206,8 +207,11 @@ impl SheprdWindow {
             cx.notify();
         });
         chat.queue.open = None;
+        let viewport = ScrollHandle::new();
+        viewport.scroll_to_bottom();
         chat.queue.edit = Some(Edit {
             id,
+            viewport,
             token,
             input: input.clone(),
             _typed: typed,

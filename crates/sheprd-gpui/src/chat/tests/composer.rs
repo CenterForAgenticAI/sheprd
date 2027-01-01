@@ -410,6 +410,57 @@ fn repeat_key(cx: &mut gpui::VisualTestContext, key: &str) {
 }
 
 #[gpui::test]
+fn queue_edit_actions_and_multiline_composer_stay_reachable_in_a_short_pane(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, editable_queue().0, cx);
+    cx.simulate_input(&"draft\n".repeat(7));
+    poll(&view, &program, cx);
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input(&"\nrevision".repeat(10));
+    cx.simulate_resize(size(px(900.), px(500.)));
+    cx.run_until_parked();
+    selection::acknowledge_size(&view, cx);
+    poll(&view, &program, cx);
+    let pane = cx.debug_bounds("chat-view").unwrap();
+    let composer = cx.debug_bounds("chat-composer").unwrap();
+    let area = cx.debug_bounds("chat-queue-viewport").unwrap();
+    assert!(
+        composer.bottom() <= pane.bottom(),
+        "{composer:?} in {pane:?}"
+    );
+    assert!(
+        area.bottom() <= composer.top() && area.size.height > px(0.),
+        "{area:?} above {composer:?}"
+    );
+    assert!(cx.debug_bounds("chat-queue-editor").unwrap().size.height > area.size.height);
+    // Scroll the margin so the field's own text scrolling doesn't consume the wheel.
+    cx.simulate_event(ScrollEvent {
+        position: point(area.left() + px(4.), area.center().y),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-800.))),
+        ..Default::default()
+    });
+    poll(&view, &program, cx);
+    for button in ["chat-queue-cancel", "chat-queue-save"] {
+        let bounds = cx.debug_bounds(button).unwrap();
+        assert!(
+            area.contains(&bounds.center()),
+            "{button} at {bounds:?} in {area:?}"
+        );
+    }
+    let save = cx.debug_bounds("chat-queue-save").unwrap().center();
+    cx.simulate_click(save, Modifiers::default());
+    assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
+        command: Command::EditQueued { text, .. }, ..
+    }) if text == format!("original{}", "\nrevision".repeat(10))));
+}
+
+#[gpui::test]
 fn queue_edit_preserves_attachments_and_draft_until_ack(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

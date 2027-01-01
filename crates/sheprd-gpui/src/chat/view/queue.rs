@@ -36,7 +36,11 @@ pub(crate) struct QueueView {
 }
 
 impl SheprdWindow {
-    pub(super) fn render_chat_queue(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn render_chat_queue(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let theme = &self.theme;
         let transcript = chat.session.transcript();
         let queued = &transcript.queued;
@@ -57,27 +61,38 @@ impl SheprdWindow {
             let index = queued.iter().position(|queued| queued.id == open.id)?;
             Some(self.chat_queue_open(chat, index, queued.get(index)?, open, cx))
         });
-        // A height-limited list that scrolls, so a long queue keeps every
-        // prompt's withdraw button and never pushes the composer out.
         let row = self.chat_text_size() * 1.5 + 10.;
+        let content = div()
+            .flex()
+            .flex_col()
+            .text_color(rgb(theme.foreground))
+            .child(
+                div()
+                    .id("chat-queue")
+                    .debug_selector(|| "chat-queue".into())
+                    .flex()
+                    .flex_col()
+                    .max_h(px(row * QUEUE_ROWS))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
+            .children(opened)
+            .children(self.queue_editor(chat, cx));
+        // The rows scroll independently. Let the entire column, including
+        // the editor's actions, scroll in the space left by the composer.
         Some(
             div()
-                .flex_none()
+                .id("chat-queue-viewport")
+                .debug_selector(|| "chat-queue-viewport".into())
                 .flex()
                 .flex_col()
-                .text_color(rgb(theme.foreground))
-                .child(
-                    div()
-                        .id("chat-queue")
-                        .debug_selector(|| "chat-queue".into())
-                        .flex()
-                        .flex_col()
-                        .max_h(px(row * QUEUE_ROWS))
-                        .overflow_y_scroll()
-                        .children(rows),
-                )
-                .children(opened)
-                .children(self.queue_editor(chat, cx)),
+                .min_h_0()
+                .max_h(relative(0.5))
+                .overflow_y_scroll()
+                .when_some(chat.queue.edit.as_ref(), |area, edit| {
+                    area.track_scroll(&edit.viewport)
+                })
+                .child(self.chat_column(content).flex_none()),
         )
     }
 

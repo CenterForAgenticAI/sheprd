@@ -579,11 +579,7 @@ impl SheprdWindow {
                                 self.render_chat_team(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
                             )
-                            .children(
-                                self.render_chat_queue(chat, cx)
-                                    .into_iter()
-                                    .map(|content| self.chat_column(content)),
-                            )
+                            .children(self.render_chat_queue(chat, cx))
                             .when(chat.input() != ChatInput::Terminal, |view| {
                                 let composer = self.render_chat_composer(
                                     chat,
