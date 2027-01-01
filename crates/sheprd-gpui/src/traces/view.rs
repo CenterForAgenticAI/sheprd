@@ -509,6 +509,7 @@ pub(super) fn agent_color(look: &Look, agent: AgentKind) -> u32 {
         AgentKind::Codex => 4,
         AgentKind::Pi => 5,
         AgentKind::Omp => 6,
+        AgentKind::Antigravity => 1,
         _ => 2,
     };
     look.hue(index)
@@ -520,6 +521,8 @@ pub(crate) fn agent_label(agent: AgentKind) -> String {
         AgentKind::Codex => fl!("traces-agent-codex"),
         AgentKind::Pi => fl!("traces-agent-pi"),
         AgentKind::Omp => fl!("traces-agent-omp"),
+        AgentKind::Opencode => fl!("traces-agent-opencode"),
+        AgentKind::Antigravity => fl!("traces-agent-antigravity"),
         other => other.name().to_owned(),
     }
 }

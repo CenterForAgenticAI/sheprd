@@ -11,9 +11,12 @@
 use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
-    github::{Server, ServerToken},
+    github::{Server, ServerToken, Tokens},
+    i18n::Localize,
     nudges::Pending,
-    pull_request::{MergeState, PullRequest, State},
+    pr_actions::{self, Target},
+    pull_request::{MergeState, PullRequest, State, Writes},
+    window::Flash,
 };
 use gpui::Context;
 use sheprd_chat_protocol::{
@@ -281,15 +284,83 @@ impl SheprdWindow {
         self.menu.pr_cache.by_url(url)
     }
 
-    /// Ends the rail's read of `key`, keeping what it found in the shared
-    /// store.
-    pub(super) fn finish_rail_read(&mut self, key: Key, found: Option<PullRequest>) {
+    /// The button names a destination. Never invert a newer status if the
+    /// cache changed between drawing the row and receiving the click.
+    pub(crate) fn set_rail_draft(&mut self, url: &str, draft: bool, cx: &mut Context<Self>) {
+        let Some(target) = self
+            .rail_pull_request(url)
+            .filter(|pr| pr.is_draft != draft)
+            .map(|pr| Target::try_from(&*pr))
+        else {
+            return;
+        };
+        let Ok(target) = target else {
+            self.show_flash(Flash::warning(pr_actions::Error::Target.localize()), cx);
+            return;
+        };
+        let Some(token) = self
+            .pr_tokens()
+            .and_then(|tokens| tokens.for_owner(&target.server, &target.owner).cloned())
+        else {
+            self.show_flash(
+                Flash::warning(sheprd_github::Error::Authentication.localize()),
+                cx,
+            );
+            return;
+        };
+        let Ok(reservation) = Writes::of(cx).borrow_mut().draft(&target) else {
+            self.show_flash(Flash::warning(pr_actions::Error::Busy.localize()), cx);
+            return;
+        };
+        let store = self.menu.pr_cache.shared_store();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (target, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = target.set_draft(draft, &token);
+                    (target, result)
+                })
+                .await;
+            drop(reservation);
+            if let Ok(status) = &result {
+                store
+                    .borrow_mut()
+                    .mark_draft(&target, draft, *status, Instant::now());
+            }
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    this.show_flash(Flash::warning(error.localize()), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A login name can be reused after sign-out. Compare token allocations
+    /// before publishing any result, including a merge preflight.
+    pub(super) fn rail_account_current(&self, requested: &Tokens) -> bool {
+        self.pr_tokens().is_some_and(|now| now.same(requested))
+    }
+
+    fn finish_rail_read(
+        &mut self,
+        key: Key,
+        found: Option<PullRequest>,
+        started: Instant,
+        requested: &Tokens,
+    ) {
+        let mut reads = self.rail_pulls.borrow_mut();
+        if !self.rail_account_current(requested) {
+            reads.in_flight.remove(&key);
+            reads.read.remove(&key);
+            return;
+        }
         let now = Instant::now();
-        self.rail_pulls
-            .borrow_mut()
-            .finish(key, found.as_ref(), now);
+        reads.finish(key, found.as_ref(), now);
         if let Some(pr) = found {
-            self.menu.pr_cache.record_read(pr, now);
+            self.menu.pr_cache.record_read(pr, started, now);
         }
     }
 
@@ -309,11 +380,10 @@ impl SheprdWindow {
             let Some((owner, ..)) = parts(&url) else {
                 continue;
             };
-            let tokens = tokens.get_or_insert_with(|| self.pr_tokens());
-            let Some((token, account)) = tokens
-                .as_ref()
-                .and_then(|tokens| tokens.reader(&Server::GitHub, &owner))
-            else {
+            let Some(tokens) = tokens.get_or_insert_with(|| self.pr_tokens()).as_ref() else {
+                return;
+            };
+            let Some((token, account)) = tokens.reader(&Server::GitHub, &owner) else {
                 continue;
             };
             let key = Key::new(&url, account);
@@ -326,6 +396,7 @@ impl SheprdWindow {
                 continue;
             }
             let token = token.clone();
+            let requested = tokens.clone();
             let reads = self.rail_pulls.clone();
             reads.borrow_mut().start(&key);
             cx.spawn(async move |this, cx| {
@@ -339,13 +410,11 @@ impl SheprdWindow {
                     .flatten();
                 if this.upgrade().is_none() {
                     // Its window closed: another may read it.
-                    reads
-                        .borrow_mut()
-                        .finish(key, found.as_ref(), Instant::now());
+                    reads.borrow_mut().in_flight.remove(&key);
                     return;
                 }
                 let _ = this.update(cx, |this, cx| {
-                    this.finish_rail_read(key, found);
+                    this.finish_rail_read(key, found, now, &requested);
                     cx.notify();
                 });
             })

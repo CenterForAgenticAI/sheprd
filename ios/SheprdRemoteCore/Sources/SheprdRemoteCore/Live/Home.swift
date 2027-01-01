@@ -449,6 +449,16 @@ public struct Home: Codable, Hashable, Sendable {
         return (parent, child.creator != nil)
     }
 
+    /// Chats started by this pane, including starred and independently
+    /// steered ones. Only older workers without a creator use the coordinator.
+    public func workers(of pane: String) -> [ChatRow] {
+        let rows = workspaces.lazy.flatMap(\.chats)
+        guard let target = rows.first(where: { $0.pane == pane })?.labelTarget, !target.isEmpty else { return [] }
+        return rows.filter {
+            $0.pane != pane && $0.labelTarget != target && ($0.creator ?? $0.coordinator) == target
+        }.sorted { $0.workerPriority < $1.workerPriority }
+    }
+
     /// What names the creator of the chat in `pane` when no chat listed here
     /// is it, as when it was closed; nil while it is listed or there is none.
     public func unlistedCreator(of pane: String) -> String? {
@@ -488,6 +498,21 @@ public struct Home: Codable, Hashable, Sendable {
         public var summary: Summary?
 
         public var id: String { pane }
+
+        public var workerRunning: Bool {
+            switch ChatStatusLine.standing(of: self, answered: false) {
+            case .working?, .starting?: true
+            default: false
+            }
+        }
+
+        fileprivate var workerPriority: Int {
+            switch ChatStatusLine.standing(of: self, answered: false) {
+            case .asking?, .signIn?, .failed?, nil: 0
+            case .working?, .starting?: 1
+            default: 2
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
             case labels, pane, tab, title, agent, status, favorite, unread, backend, summary, recommendations

@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sheprd_client::herdr::AgentKind;
 
+mod antigravity;
 mod claude;
 mod codex;
+mod opencode;
 mod pi;
 
 /// The longest event text kept, in bytes. The full text stays in the
@@ -25,7 +27,7 @@ pub(crate) const MAX_TEXT: usize = 4096;
 /// The longest title kept, in bytes.
 const MAX_TITLE: usize = 160;
 /// The longest identifier, model, branch, or version kept, in bytes.
-const MAX_FIELD: usize = 512;
+pub(crate) const MAX_FIELD: usize = 512;
 /// The most events one record yields; `seq` leaves room for exactly these.
 pub(crate) const BLOCKS: i64 = 64;
 
@@ -89,12 +91,26 @@ impl Parser {
         events: &mut Vec<Event>,
         usage: &mut Vec<Usage>,
     ) {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            return;
-        };
+        if let Ok(record) = serde_json::from_str::<Value>(line) {
+            self.value(agent, offset, &record, redactor, events, usage);
+        }
+    }
+
+    /// [`Self::read`] for a record already parsed.
+    pub(crate) fn value(
+        &mut self,
+        agent: AgentKind,
+        offset: u64,
+        record: &Value,
+        redactor: &Redactor,
+        events: &mut Vec<Event>,
+        usage: &mut Vec<Usage>,
+    ) {
         let mut out = Out {
             base: i64::try_from(offset).unwrap_or(i64::MAX / BLOCKS) * BLOCKS,
-            at: string(&record, "timestamp").and_then(millis),
+            at: string(record, "timestamp")
+                .or_else(|| string(record, "created_at"))
+                .and_then(millis),
             redactor,
             events,
             count: 0,
@@ -106,34 +122,19 @@ impl Parser {
             self.meta.updated_at = Some(self.meta.updated_at.map_or(at, |u| u.max(at)));
         }
         match agent {
-            AgentKind::Antigravity => {
-                let text = string(&record, "content").unwrap_or_default();
-                match string(&record, "type") {
-                    Some("USER_INPUT") => {
-                        let prompt = text
-                            .split_once("<USER_REQUEST>")
-                            .map_or(text, |(_, body)| {
-                                body.split_once("</USER_REQUEST>")
-                                    .map_or(body, |(prompt, _)| prompt)
-                            })
-                            .trim();
-                        self.title_from(prompt, redactor);
-                        out.push(EventKind::User, None, prompt);
-                    }
-                    Some("PLANNER_RESPONSE") => {
-                        if let Some(model) = field(&record, "model") {
-                            self.meta.model = Some(model);
-                        }
-                        out.push(EventKind::Agent, None, text);
-                    }
-                    _ => {}
-                }
-            }
-            AgentKind::Claude => self.claude(&record, &mut out),
-            AgentKind::Codex => self.codex(&record, &mut out),
-            AgentKind::Pi | AgentKind::Omp => self.pi(&record, &mut out),
+            AgentKind::Claude => self.claude(record, &mut out),
+            AgentKind::Codex => self.codex(record, &mut out),
+            AgentKind::Pi | AgentKind::Omp => self.pi(record, &mut out),
+            AgentKind::Antigravity => self.antigravity(record, &mut out),
+            AgentKind::Opencode => self.opencode(record, &mut out),
             _ => {}
         }
+    }
+
+    /// Takes `title`, the name the agent itself gave the session.
+    pub(crate) fn name(&mut self, title: &str, redactor: &Redactor) {
+        self.meta.title = None;
+        self.title_from(title, redactor);
     }
 
     /// Takes `text`, the first prompt, as the title when none is known.

@@ -22,10 +22,11 @@ use std::{
 };
 use uuid::Uuid;
 
-mod antigravity;
 mod backfill;
 mod chats;
 mod open;
+mod stored;
+pub(crate) use stored::stored;
 
 /// The most bytes read from one file in one scan; the rest waits.
 const CHUNK: u64 = 32 * 1024 * 1024;
@@ -141,7 +142,7 @@ pub(crate) fn session_file(root: &Path, path: &Path) -> bool {
 pub(crate) fn reported_file<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, PathBuf)> {
     let root = roots
         .iter()
-        .find(|root| root.agent != AgentKind::Antigravity && session_file(&root.dir, path))?;
+        .find(|root| !stored(root.agent) && session_file(&root.dir, path))?;
     let relative = path.strip_prefix(&root.dir).ok()?;
     let mut file = root.dir.clone();
     file.extend(relative.components());
@@ -298,45 +299,13 @@ impl Batch {
         path: &Path,
         redactor: &Redactor,
     ) -> Result<()> {
-        self.prepare_with_summary(reader, host, root, path, redactor, None)
-    }
-
-    fn prepare_with_summary(
-        &mut self,
-        reader: &Store,
-        host: &Host,
-        root: &Root,
-        path: &Path,
-        redactor: &Redactor,
-        summary: Option<antigravity::Summary>,
-    ) -> Result<()> {
         self.report.files += 1;
         let key = path.to_string_lossy();
         let pending = self.updates.iter_mut().find(|u| u.path == key);
         let cursor = pending.as_deref().map(|u| &u.cursor);
         let mut next = match prepare_file(reader, host, root, path, redactor, cursor) {
-            Ok(Some(mut update)) => {
-                if let Some(summary) = summary {
-                    summary.apply(host, &mut update, redactor);
-                }
-                update
-            }
-            Ok(None) => {
-                // A catalog edit can arrive without a new transcript line.
-                // Only refresh sessions we already indexed, keeping the
-                // parser, usage and optimistic cursor guard intact.
-                let Some(summary) = summary else {
-                    return Ok(());
-                };
-                let saved = match cursor {
-                    Some(cursor) => Some(cursor.clone()),
-                    None => reader.cursor(&host.id, &key)?,
-                };
-                let Some(update) = summary.refresh(host, &key, saved, redactor) else {
-                    return Ok(());
-                };
-                update
-            }
+            Ok(Some(update)) => update,
+            Ok(None) => return Ok(()),
             Err(Error::Io { path, source }) => {
                 self.report
                     .skipped
@@ -365,6 +334,17 @@ impl Batch {
             self.updates.push(next);
         }
         Ok(())
+    }
+
+    /// Takes an update never merged with an earlier one: a session, or the
+    /// next piece of the one pushed last.
+    fn push(&mut self, update: PreparedUpdate) {
+        self.rows += update.events.len() + update.usage.len();
+        if self.report.sessions.last() != Some(&update.cursor.session_id) {
+            self.report.changed += 1;
+            self.report.sessions.push(update.cursor.session_id.clone());
+        }
+        self.updates.push(update);
     }
 
     pub(crate) fn full(&self) -> bool {
@@ -421,20 +401,38 @@ impl Backend<'_> {
                 writer.write_low(move |store| store.host(&host, "local", now))?;
             }
         }
-        let files = roots.iter().flat_map(|root| {
-            let files = if root.agent == AgentKind::Antigravity {
-                antigravity::files(root)
-            } else {
+        let files = roots
+            .iter()
+            .filter(|root| !stored(root.agent))
+            .flat_map(|root| {
                 let mut files = Vec::new();
                 walk(&root.dir, DEPTH, &mut files);
                 files.sort();
-                files.into_iter().map(|path| (path, None)).collect()
-            };
-            files
-                .into_iter()
-                .map(move |(path, summary)| (root, path, summary))
-        });
-        let report = self.scan(host, files, redactor)?;
+                files.into_iter().map(move |path| (root, path))
+            });
+        let mut batch = self.collect(host, files, redactor)?;
+        // The databases come last: a first scan lists the file-based agents
+        // before it reads what can be a large database.
+        for root in roots.iter().filter(|root| stored(root.agent)) {
+            // Both closures need the backend, one at a time.
+            let backend = std::cell::RefCell::new(&mut *self);
+            stored::scan(
+                root,
+                host,
+                redactor,
+                now,
+                &mut batch,
+                |batch| {
+                    let mut backend = backend.borrow_mut();
+                    if batch.full() {
+                        batch.commit(&mut backend, host)?;
+                    }
+                    Ok(!backend.stopped())
+                },
+                |key| backend.borrow().store().cursor(&host.id, key),
+            )?;
+        }
+        let report = batch.finish(self, host)?;
         if let Err(error) = self.local_chats(redactor) {
             tracing::warn!(%error, "could not index saved chat threads");
         }
@@ -448,30 +446,27 @@ impl Backend<'_> {
         paths: &[PathBuf],
         redactor: &Redactor,
     ) -> Result<Report> {
-        let files = paths
-            .iter()
-            .filter_map(|path| reported_file(roots, path))
-            .map(|(root, path)| (root, path, None));
-        self.scan(host, files, redactor)
+        let files = paths.iter().filter_map(|path| reported_file(roots, path));
+        self.collect(host, files, redactor)?.finish(self, host)
     }
 
-    fn scan<'a>(
+    fn collect<'a>(
         &mut self,
         host: &Host,
-        files: impl Iterator<Item = (&'a Root, PathBuf, Option<antigravity::Summary>)>,
+        files: impl Iterator<Item = (&'a Root, impl AsRef<Path>)>,
         redactor: &Redactor,
-    ) -> Result<Report> {
+    ) -> Result<Batch> {
         let mut batch = Batch::default();
-        for (root, path, summary) in files {
+        for (root, path) in files {
             if self.stopped() {
                 break;
             }
-            batch.prepare_with_summary(self.store(), host, root, &path, redactor, summary)?;
+            batch.prepare(self.store(), host, root, path.as_ref(), redactor)?;
             if batch.full() {
                 batch.commit(self, host)?;
             }
         }
-        batch.finish(self, host)
+        Ok(batch)
     }
 
     fn flush(&mut self, host: &Host, batch: Vec<PreparedUpdate>) -> Result<usize> {

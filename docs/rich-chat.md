@@ -4,6 +4,39 @@ Sheprd renders Markdown, equations, code and native interactive cards in ACP
 chats. It can also show existing Codex and Claude CLI conversations above their
 original terminal input, without restarting, resuming or replacing the agent.
 
+## First launch
+
+On a computer where Sheprd has never run, the window opens on one question,
+**What should we work on?**, with no sidebar, status bar or terminal. Type a
+task and press Enter. The screen is drawn at once, and the rest fills in as it
+is found, without moving the text box or replacing something you picked:
+
+- **Agent**: one that is installed and already signed in. If there is none,
+  the screen offers agents to install or sign in to.
+- **Folder**: the Git repository you last used with a coding agent, then
+  `zoxide`'s folders, then those in your zsh, bash or fish history. A worktree
+  counts as its main repository. Sheprd reads these files on your computer and
+  keeps only the folder paths. If it finds no repository, choose a folder.
+- **Run on**: this computer, those already connected, and servers from your SSH
+  config and Tailscale. Listing a server does not connect to it. Picking one
+  that is not set up yet opens **Add Device** with its address filled in.
+- **Add a computer**: over Bluetooth, for a nearby computer whose Sheprd shows
+  **Remote control > Pair device**, or over SSH. After Bluetooth pairing, the
+  two connect through the other computer's relays, on any network. Bluetooth is
+  not used until you choose it.
+- **Follow your agents from your phone**: opens the pairing window for the iPhone
+  and Android apps. The agents still run on your computers.
+
+If you send before the folder or agent is known, Sheprd keeps the prompt and
+sends it once both are.
+
+The first chat also has no sidebar. It appears with your second task, along
+with a card that explains it once. The sidebar button opens it at any time.
+**Open a terminal instead** leaves the first screen for the usual window.
+
+Later new chats in a Git repository show the computer and the folder above the
+text box. Click the folder for your recent projects.
+
 ## Enable and configure
 
 **ACP chats** are on by default; Settings > General turns them off. Configure
@@ -968,6 +1001,13 @@ following an existing CLI session can only show what that CLI saves to its log.
 
 ## Sub-agents, background shells, and monitors
 
+**Sub-agents** in the desktop Context rail and in Activity on iOS and
+Android also lists the chats this chat started, across workspaces on the
+same computer. Select a chat to open it and steer its agent. It stays
+listed while open, including after it reports back or you prompt it
+yourself. A worker's own chats appear in that worker's rail. On desktop,
+the Board tab gives more detail about requests and checks.
+
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
 the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 shell`.
@@ -1709,10 +1749,24 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
-After you stop a turn, or switch to another agent, the only suggestion is
-**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
-switch, that prompt also hands the new agent the conversation. It goes away
-once you send a message.
+On desktop, iPhone, iPad and Android, **Stop** cancels the running turn.
+With the composer empty, choose **Edit prompt** to restore the last prompt’s
+text as a draft. Reattach any files you need and press
+**Send** when ready. Choose × to dismiss the choices and leave the turn
+cancelled. You can dismiss an attachment-only turn or a guest’s request,
+but only your own text can become an editable draft. Queued follow-ups stay on hold.
+
+Once the agent confirms the stop, Sheprd tells it with the next ordinary
+prompt to leave the cancelled request and its edits out of future commits
+unless you explicitly resume it. Sheprd marks withdrawn prompts when handing
+the conversation to another agent or moving it to another computer.
+If those edits overlap other work and the agent cannot separate them safely,
+it should ask before committing. The original turn stays in the transcript.
+Stop leaves files and Git’s staging
+area untouched, so review the diff before committing manually.
+
+**Continue where you left off** resumes the task. After an agent switch, that
+prompt hands the new agent the conversation. It goes away once you send a message.
 
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.

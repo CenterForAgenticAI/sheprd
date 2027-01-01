@@ -161,6 +161,8 @@ pub(crate) struct State {
     pub(crate) load: tokio::sync::watch::Receiver<Option<crate::load::Load>>,
     /// This computer's busy peaks over the last 90 days.
     pub(crate) load_history: Arc<crate::load::history::Store>,
+    /// When devices on each local network last connected to `port`.
+    pub(crate) local_reached: crate::server::LocalReached,
     /// The status marks the lists draw, as Sheprd last sent them.
     pub(crate) look: Look,
     pub(crate) names: RwLock<Names>,

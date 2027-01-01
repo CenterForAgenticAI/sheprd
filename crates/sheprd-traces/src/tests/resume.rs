@@ -161,7 +161,8 @@ fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id(
     let mut store = Store::open(&path).unwrap();
     let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
     assert_eq!(report.sessions.len(), 2);
-    assert_eq!(report.events, 4);
+    // Traces includes the thinking event, but chat search must exclude it.
+    assert_eq!(report.events, 6);
     assert_eq!(
         index(&mut store, &host(), &roots, &redactor(), NOW)
             .unwrap()
@@ -188,7 +189,8 @@ fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id(
     );
     fs::remove_file(transcript(&ids[1])).unwrap();
     let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
-    assert_eq!(report.events, 1);
+    // The stored-session scanner replaces just the changed conversation.
+    assert_eq!((report.changed, report.events), (1, 4));
     drop(store);
     let store = Store::open_read_only(&path).unwrap().unwrap();
     let search = |query| store.chat_history(&host().id, query, 10, |_| true).unwrap();

@@ -457,6 +457,7 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
     pr.url = OWN.into();
     pr.number = 1400;
     seed(pr.clone(), cx);
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_some());
     assert!(cx.debug_bounds(MERGE_CLI).is_none());
     let button = cx.debug_bounds(MERGE_NOW).expect("merge now");
     let state = |cx: &mut gpui::VisualTestContext| {
@@ -667,4 +668,110 @@ fn the_branchs_pull_request_shows_the_pencil_while_work_waits_for_a_commit(
     });
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-pull-request-dirty").is_some());
+}
+
+#[gpui::test]
+fn mentioned_pr_offers_the_matching_draft_action_without_opening_github(cx: &mut TestAppContext) {
+    use crate::{i18n::Localize, pull_request::State};
+    use std::time::Instant;
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut snapshot = idle(vec![agent(1, "Opened it.")]);
+    let ServerMessage::Snapshot { transcript, .. } = &mut snapshot else {
+        unreachable!("idle is a snapshot");
+    };
+    transcript.pull_requests = vec![PullRequest::parse(URL).unwrap()];
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_none());
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+
+    let mut pr = crate::pull_request::fixture().unwrap();
+    pr.url = URL.into();
+    pr.number = 1446;
+    pr.is_draft = true;
+    let show = |pr, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let now = Instant::now();
+            view.menu.pr_cache.record_read(pr, now, now);
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+    show(pr.clone(), cx);
+    let button = cx
+        .debug_bounds("chat-rail-to-review-0")
+        .expect("mark ready");
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_none());
+    // With no account the click must leave the draft alone.
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    view.read_with(cx, |view, _| {
+        let (flash, _) = view.flash.as_ref().expect("sign-in warning");
+        assert_eq!(
+            flash.text.as_ref(),
+            sheprd_github::Error::Authentication.localize()
+        );
+    });
+    assert!(cx.opened_url().is_none());
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_some());
+
+    pr.is_draft = false;
+    show(pr.clone(), cx);
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_some());
+
+    for state in [State::Merged, State::Closed] {
+        pr.state = state;
+        show(pr.clone(), cx);
+        assert!(cx.debug_bounds("chat-rail-to-draft-0").is_none());
+        assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+    }
+}
+
+#[gpui::test]
+fn inserting_a_mentioned_pr_during_a_press_does_not_change_it(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(vec![agent(1, "Opened it.")]), cx);
+    let mention = |stream: &mut Peer, number, seq, cx: &mut gpui::VisualTestContext| {
+        let mut pr = crate::pull_request::fixture().unwrap();
+        pr.number = number;
+        pr.url = format!("https://github.com/example/project/pull/{number}");
+        let pull_request = PullRequest::parse(&pr.url).unwrap();
+        view.update(cx, |view, _| {
+            let now = Instant::now();
+            view.menu.pr_cache.record_read(pr, now, now);
+        });
+        send(
+            stream,
+            &ServerMessage::Change {
+                change: Change::PullRequest { pull_request },
+                cursor: cursor(1, seq),
+            },
+        );
+    };
+    mention(&mut stream, 8, 1, cx);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-rail-to-draft-0").is_some()
+    });
+    let point = cx.debug_bounds("chat-rail-to-draft-0").unwrap().center();
+    cx.simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
+    mention(&mut stream, 9, 2, cx);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-rail-to-draft-1").is_some()
+    });
+    assert!(
+        cx.debug_bounds("chat-rail-to-draft-0")
+            .unwrap()
+            .contains(&point)
+    );
+    view.update(cx, |view, _| view.flash = None);
+    cx.simulate_mouse_up(point, MouseButton::Left, Modifiers::default());
+    poll(&view, &program, cx);
+    // Signed out, either handler firing would show a sign-in warning.
+    view.read_with(cx, |view, _| assert!(view.flash.is_none()));
 }

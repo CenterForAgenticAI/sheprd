@@ -24,6 +24,8 @@ pub(super) enum Action {
         snapshot: Snapshot,
     },
     Prepare {
+        #[serde(default)]
+        withdrawals: thread::Withdrawals,
         source: ThreadId,
         agent: Agent,
         snapshot: Snapshot,
@@ -221,9 +223,19 @@ pub(super) fn locate(state: &Shared, job: Uuid) -> Result<String> {
 /// may be lost before or after the first local prompt consumes the excerpt.
 fn mark_arrived(dir: &std::path::Path, thread: ThreadId, job: Uuid) -> Result<()> {
     match continuation::read(dir, thread)? {
-        Some(Fence::Receiving { job: id, history }) if job == id => {
-            continuation::store(dir, thread, Some(&Fence::Arrived { job, history }))?
-        }
+        Some(Fence::Receiving {
+            job: id,
+            history,
+            withdrawals,
+        }) if job == id => continuation::store(
+            dir,
+            thread,
+            Some(&Fence::Arrived {
+                job,
+                history,
+                withdrawals,
+            }),
+        )?,
         Some(Fence::Arrived { job: id, .. }) if job == id => {}
         None => {}
         _ => return Err(Error::Changed),
@@ -291,6 +303,7 @@ async fn handle(
         snapshot,
         place,
         digest,
+        withdrawals,
         ..
     } = action
     else {
@@ -322,6 +335,16 @@ async fn handle(
     if io.read_u8().await? != 1 {
         return Err(Error::Cancelled);
     }
+    withdrawals.validate().map_err(|_| Error::Changed)?;
+    if withdrawals.remap(
+        history
+            .iter()
+            .filter(|e| matches!(e.kind, EntryKind::User { .. }))
+            .map(|e| (e.id, e.id)),
+    ) != withdrawals
+    {
+        return Err(Error::Changed);
+    }
     if hash(&pack) != digest || continuation::excerpt(&history).1 != history || history.is_empty() {
         return Err(Error::Changed);
     }
@@ -333,7 +356,15 @@ async fn handle(
     authorize(state, member, &grant)?;
     let thread = ThreadId::random();
     let dir = directory()?;
-    continuation::store(&dir, thread, Some(&Fence::Receiving { job, history }))?;
+    continuation::store(
+        &dir,
+        thread,
+        Some(&Fence::Receiving {
+            job,
+            history,
+            withdrawals,
+        }),
+    )?;
     let pane = state
         .hub
         .receive_chat(cwd.to_string_lossy().into_owned(), agent, thread)
@@ -382,6 +413,7 @@ mod tests {
             Some(&Fence::Receiving {
                 job,
                 history: Vec::new(),
+                withdrawals: Default::default(),
             }),
         )?;
         assert!(mark_arrived(dir, thread, other).is_err());

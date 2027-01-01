@@ -19,6 +19,7 @@ mod resume;
 mod runs;
 mod scan_links;
 mod search;
+mod stored;
 mod structured_redaction;
 mod watch;
 mod writes;

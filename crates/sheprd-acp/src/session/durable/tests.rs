@@ -21,6 +21,7 @@ fn cli_reports_only_public_turn_metadata() {
     let id = CommandId::random();
     let state = Snapshot {
         version: 1,
+        withdrawn: false,
         thread: ThreadId::random(),
         active: Some(Saved {
             origin: None,

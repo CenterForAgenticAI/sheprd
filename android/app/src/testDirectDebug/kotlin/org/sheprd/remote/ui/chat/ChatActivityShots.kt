@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.chat
 
 import android.app.Application
+import android.provider.Settings
 import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -94,6 +95,41 @@ class ChatActivityShots {
                 )
             }
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-xhdpi")
+    fun steerableChatsOpenFromActivity() {
+        // The working indicators otherwise keep Compose waiting for an idle frame.
+        Settings.Global.putFloat(compose.activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        val workers = listOf(
+            "Authentication and discovery", "Streaming runner", "Provider transports",
+            "Desktop settings", "Provider management", "Built-in harness", "Model contracts",
+        ).mapIndexed { index, title ->
+            val status = when (index) {
+                0 -> Home.AgentStatus.BLOCKED
+                6 -> Home.AgentStatus.DONE
+                else -> Home.AgentStatus.WORKING
+            }
+            Home.ChatRow(pane = "worker-$index", tab = "t$index", title = title, status = status)
+        }
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                AgentActivityContent(
+                    transcript, knownPulls = emptyList(), workers = workers,
+                    actions = RailActions(openPullRequest = {}, openWorker = { did += it.pane }),
+                    onStopActivity = { null },
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow),
+                    page = page, onPage = { page = it },
+                )
+            }
+        }
+        compose.shoot("android-activity")
+        compose.onNodeWithText("5 running").assertExists()
+        compose.onNodeWithText("Sub-agents").performClick()
+        compose.shoot("android-workers")
+        compose.onNodeWithText("Provider transports").performClick()
+        assertEquals(listOf("worker-2"), did)
     }
 
     @Test

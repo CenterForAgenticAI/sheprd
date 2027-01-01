@@ -359,6 +359,8 @@ impl super::Chats {
             "Chat attaching without a transcript"
         );
         let mut pane = ChatPane::new(target);
+        pane.arrival
+            .set_starts(self.home.started.contains(&pane.target.pane_id));
         pane.rail = !self.rail_starts_closed;
         if let Some(files) = self.parked.remove(&pane.target) {
             pane.attachments = files;
@@ -375,6 +377,7 @@ impl ChatPane {
     /// re-downloading the entire transcript on every tab or host switch.
     fn rest(&mut self) {
         self.link = None;
+        self.arrival.set_starts(false);
         self.live_since = None;
         self.retry_at = None;
         self.failures = 0;

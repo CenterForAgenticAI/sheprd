@@ -17,6 +17,7 @@ use crate::SheprdWindow;
 use gpui::{Context, Task};
 use std::{
     net::IpAddr,
+    path::Path,
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     time::Duration,
 };
@@ -318,6 +319,65 @@ pub(crate) fn tailscale_route_peers() -> Vec<(String, String)> {
         .into_iter()
         .map(|candidate| (candidate.name, candidate.target))
         .collect()
+}
+
+/// A computer this one already knows how to reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Known {
+    pub(crate) name: String,
+    /// What SSH connects to.
+    pub(crate) target: String,
+    /// Where it was found, in words.
+    pub(crate) source: String,
+    machine: Suggestion,
+}
+
+impl Known {
+    /// Whether the saved SSH target `target` already names this computer.
+    pub(crate) fn saved_as(&self, target: &str) -> bool {
+        self.machine.saved_as(target)
+    }
+}
+
+/// The computers named by the SSH configuration, then with Tailscale's too:
+/// `found` is told the whole list after each, and answers whether anyone
+/// still listens. Neither source reaches the network or makes macOS ask for
+/// permission, as Bonjour would: what `allowed` refuses of the configuration is
+/// never opened. Blocks: call off the UI thread.
+pub(crate) fn known_computers(
+    allowed: impl Fn(&Path) -> bool + 'static,
+    mut found: impl FnMut(Vec<Known>) -> bool,
+) {
+    let mut machines = Vec::new();
+    let sources: [Box<dyn FnOnce() -> crate::Result<Vec<Candidate>>>; 2] = [
+        Box::new(move || ssh_config::hosts_within(allowed)),
+        Box::new(tailscale::peers),
+    ];
+    for source in sources {
+        // Neither has to be installed; the Add Device form says why one failed.
+        let Ok(candidates) = source() else { continue };
+        if candidates.is_empty() {
+            continue;
+        }
+        for candidate in candidates {
+            merge(&mut machines, candidate);
+        }
+        // The person's own configuration comes before what a network lists.
+        let mut known: Vec<Known> = machines.iter().map(known).collect();
+        known.sort_by_key(|known| known.machine.sources[0]);
+        if !found(known) {
+            return;
+        }
+    }
+}
+
+fn known(machine: &Suggestion) -> Known {
+    Known {
+        name: machine.name.clone(),
+        source: machine.sources[0].name(),
+        target: machine.target.clone(),
+        machine: machine.clone(),
+    }
 }
 
 /// Local network `_ssh._tcp` peers discovered over Bonjour within `duration`

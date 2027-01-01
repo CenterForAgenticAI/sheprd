@@ -130,9 +130,12 @@ impl SheprdWindow {
             let token = self
                 .pr_token()
                 .ok_or(sheprd_github::Error::Authentication)?;
-            Ok(self
-                .pr_actions
-                .start(Action::Merge(method), &allowed, token)?)
+            Ok(self.pr_actions.start_with(
+                Action::Merge(method),
+                &allowed,
+                token,
+                &mut crate::pull_request::Writes::of(cx).borrow_mut(),
+            )?)
         })();
         match result {
             Ok(()) => {

@@ -4,6 +4,8 @@
 //! chat waits for a prompt to receive the conversation, or after the person
 //! stopped a turn, perhaps by a stray click, a chip offers to continue.
 
+pub(super) mod stopped;
+
 use crate::chat::rich::Fence;
 use crate::i18n::fl;
 use sheprd_chat_protocol::{
@@ -216,7 +218,7 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
         || transcript.turn.is_some()
         || transcript.read_only
         || !transcript.permissions.is_empty()
-        || !transcript.queued.is_empty()
+        || transcript.queued.iter().any(|row| !row.held)
     {
         return None;
     }
@@ -227,6 +229,11 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
                 author: Author::User,
                 ..
             } => return None,
+            // Stop holds follow-ups indefinitely. Only the stopped turn's
+            // own controls may coexist with those held rows.
+            EntryKind::Agent { .. } | EntryKind::Handoff(_) if !transcript.queued.is_empty() => {
+                return None;
+            }
             EntryKind::Agent { text } => {
                 let steps = if Some(entry.id) == dismissed {
                     Vec::new()

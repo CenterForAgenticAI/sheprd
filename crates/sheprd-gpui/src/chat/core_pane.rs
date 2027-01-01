@@ -103,11 +103,32 @@ fn target_on(
     route: &Route,
     info: &TerminalInfo,
 ) -> Option<Target> {
+    target_at(
+        host,
+        route,
+        info,
+        sheprd_core_client::convert::chat_endpoint(info)?,
+    )
+}
+
+/// The endpoint a terminal this window just started is labelled with. The
+/// label is its own, so it holds before the backend names the program in
+/// front, which `chat_endpoint` waits for.
+fn started_endpoint(info: &TerminalInfo) -> Option<EndpointId> {
+    info.labels.get(TOKEN)?.parse().ok()
+}
+
+fn target_at(
+    host: &crate::core_terminals::Host,
+    route: &Route,
+    info: &TerminalInfo,
+    endpoint: EndpointId,
+) -> Option<Target> {
     if info.id.as_str().contains('/') || info.state != sheprd_backend::RunState::Running {
         return None;
     }
     Some(Target {
-        endpoint: sheprd_core_client::convert::chat_endpoint(info)?,
+        endpoint,
         existing: None,
         pane_id: key_on(host, &info.id),
         route: route.clone(),
@@ -203,9 +224,25 @@ impl SheprdWindow {
                         return None;
                     }
                     let route = self.core_chat_route(host)?;
-                    target_on(host, &route, info)
+                    if self.core_terminals.just_started(host, &info.id) {
+                        target_at(host, &route, info, started_endpoint(info)?)
+                    } else {
+                        target_on(host, &route, info)
+                    }
                 }),
         )
+    }
+
+    /// Notes the chats this window just started, before they are dialed:
+    /// nothing may listen there yet. Those found running show their terminal
+    /// when their program is gone.
+    pub(super) fn note_started_chats(&mut self) {
+        self.chats.home.started = self
+            .core_terminals
+            .routed_chat_terminals()
+            .filter(|(host, info)| self.core_terminals.just_started(host, &info.id))
+            .map(|(host, info)| key_on(host, &info.id))
+            .collect();
     }
 
     /// Whether the terminal `key` names runs a chat whose current transcript
@@ -682,7 +719,20 @@ impl SheprdWindow {
             .flatten();
         let Some(chat) = chat else {
             view.update(cx, |view, _| view.set_covered(false));
-            return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
+            let area = self.core_pane_menu_area(tab, terminal, view.clone(), cx);
+            if !self.starts_as_chat(tab, terminal) {
+                return area;
+            }
+            return div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .size_full()
+                .child(area)
+                .child(self.render_chat_ground())
+                .into_any_element();
         };
         // The cells' last size shapes the chat's rail; it covers the pane.
         let size = view
@@ -698,6 +748,8 @@ impl SheprdWindow {
             self.render_chat_switch(&pane_id, Place::Fill(size), cx)
         } else if chat.loading() && !raw {
             self.render_acp_chat_loading(chat, Place::Fill(size), cx)
+        } else if chat.settling_at(std::time::Instant::now()) && !raw {
+            self.render_chat_ground()
         } else {
             view.update(cx, |view, _| view.set_covered(false));
             return self.core_pane_menu_area(tab, terminal, view.clone(), cx);
@@ -716,6 +768,29 @@ impl SheprdWindow {
             // Turned to its terminal, the pane still opens its menu there.
             .child(self.core_pane_menu_area(tab, terminal, view.clone(), cx))
             .child(overlay)
+            .into_any_element()
+    }
+
+    /// Whether this window just started `terminal` as a chat it is about to
+    /// attach to.
+    fn starts_as_chat(&self, tab: TabId, terminal: &TerminalId) -> bool {
+        let host = self.core_terminals.host_of(tab);
+        self.config.features.acp_chats
+            && self.core_terminals.drives(tab)
+            && self.core_terminals.just_started(&host, terminal)
+            && self.core_terminals.info(tab, terminal).is_some_and(|info| {
+                info.state == sheprd_backend::RunState::Running && started_endpoint(info).is_some()
+            })
+    }
+
+    /// The bare ground of a chat about to show, over its terminal.
+    fn render_chat_ground(&self) -> gpui::AnyElement {
+        use gpui::{InteractiveElement as _, IntoElement as _, Styled as _};
+        gpui::div()
+            .debug_selector(|| "chat-ground".into())
+            .absolute()
+            .inset_0()
+            .bg(gpui::rgb(self.theme.background))
             .into_any_element()
     }
 

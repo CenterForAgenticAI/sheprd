@@ -51,6 +51,10 @@ pub fn configured_roots(
             dir: omp.join("sessions"),
         },
         Root {
+            agent: AgentKind::Opencode,
+            dir: directory("XDG_DATA_HOME", ".local/share").join("opencode"),
+        },
+        Root {
             agent: AgentKind::Antigravity,
             dir: home.join(".gemini/antigravity-cli"),
         },

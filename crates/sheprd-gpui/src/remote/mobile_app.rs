@@ -21,7 +21,7 @@ impl MobileApp {
         }
     }
 
-    fn icon(self) -> &'static str {
+    pub(crate) fn icon(self) -> &'static str {
         match self {
             Self::Iphone => "icons/platforms/apple.svg",
             Self::Android => "icons/platforms/android.svg",

@@ -908,6 +908,10 @@ fn stop(message: &Value, interrupted: bool) -> Result<wire::StopReason, String> 
     let field = |key: &str| message.get(key).and_then(Value::as_str);
     let failed = message.get("is_error").and_then(Value::as_bool) == Some(true);
     match (interrupted, field("subtype")) {
+        // A completed result can already be in transit when Stop arrives.
+        (true, Some("success")) if !failed && field("stop_reason") == Some("end_turn") => {
+            Ok(wire::StopReason::EndTurn)
+        }
         (true, _) => Ok(wire::StopReason::Cancelled),
         (false, Some("success")) if !failed => Ok(match field("stop_reason") {
             Some("max_tokens") => wire::StopReason::MaxTokens,

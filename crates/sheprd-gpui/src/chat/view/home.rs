@@ -1,5 +1,8 @@
 //! The first prompt, in the same composer as every later turn.
 
+mod card;
+mod first;
+mod folders;
 mod hosts;
 
 use super::{ChatInput, Hues, Status, agent_icon, settings::bypass};
@@ -175,7 +178,10 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane(pane_id) else {
             return false;
         };
-        let open = matches!(chat.menu, Some(Menu::HomeModes | Menu::HomeHosts));
+        let open = matches!(
+            chat.menu,
+            Some(Menu::HomeModes | Menu::HomeHosts | Menu::HomeFolders)
+        );
         if open && event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
             self.toggle_chat_menu(
                 pane_id,
@@ -263,6 +269,8 @@ impl SheprdWindow {
                 && chat.menu == Some(Menu::HomeHosts)
             {
                 content = content.child(self.home_hosts(chat, place, cx));
+            } else if chat.place.is_some() && chat.menu == Some(Menu::HomeFolders) {
+                content = content.child(self.home_folders(chat, cx));
             } else if chat.menu == Some(Menu::HomeModes) {
                 content = content.child(self.home_permissions(chat, cx));
             } else {
@@ -337,7 +345,13 @@ impl SheprdWindow {
             .place
             .as_ref()
             .map(|place| self.home_location(chat, place, cx));
-        let branch = if chat.place.as_ref().is_some_and(|place| place.worktree) {
+        let elsewhere = chat.place.as_ref().and_then(|place| place.folder.as_ref());
+        let branch = if let Some(folder) = elsewhere {
+            folder
+                .branch
+                .as_deref()
+                .map(|branch| safe_text(branch, 120))
+        } else if chat.place.as_ref().is_some_and(|place| place.worktree) {
             Some(fl!(
                 "chat-home-base",
                 branch = safe_text(branch.unwrap_or("HEAD"), 120)
