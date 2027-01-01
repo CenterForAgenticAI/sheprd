@@ -2466,8 +2466,10 @@ A chat on an SSH host shows in the native chat view like a local one. Sheprd
 runs `sheprd-acp connect ID` on the host over the same SSH connection it uses
 for Herdr, and the program there sees an ordinary client on its own socket.
 Starting a chat there (`chat new`, or the workspace menu) runs the host's own
-`sheprd-acp`, looked for in `~/.herdr/bin`, `~/.cargo/bin`, `~/.local/bin`, and
-then the remote `PATH`. Install it on the host with:
+`sheprd-acp`. Sheprd tries the matching version installed during pairing,
+then the Linux suite or user-installed Mac app, then `~/.herdr/bin`,
+`~/.cargo/bin`, `~/.local/bin`, other Mac app bundles and the remote `PATH`.
+To install just the chat helper on the host, run
 
 ```sh
 cargo install --locked --git https://github.com/sheprd-labs/sheprd sheprd-acp --root ~/.herdr

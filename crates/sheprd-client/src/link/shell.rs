@@ -30,7 +30,7 @@ done
     };
     (@installed) => {
         // i18n: data
-        r#""$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control" "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control" /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control "$HOME/Applications/Herdr.app/Contents/MacOS/herdr-remote-control" /Applications/Herdr.app/Contents/MacOS/herdr-remote-control"#
+        r#""$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control" "$HOME/.local/share/sheprd/desktop/bin/sheprd-remote-control" "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control" /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control "$HOME/Applications/Herdr.app/Contents/MacOS/herdr-remote-control" /Applications/Herdr.app/Contents/MacOS/herdr-remote-control"#
     };
     ($capability:literal) => {
         $crate::find_remote_control!(@probe r#""$1" --help </dev/null 2>&1 || true"#, $capability)

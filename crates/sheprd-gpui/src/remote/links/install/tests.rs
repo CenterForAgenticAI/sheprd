@@ -231,6 +231,29 @@ fn signing_helper_repairs_cached_links_and_preserves_custom_installs() {
     install_helper(&host, path, "1", &cancelled).unwrap();
     assert_eq!(std::fs::read_link(&link).unwrap(), original);
     assert_eq!(std::fs::read_link(&legacy).unwrap(), original);
+    for managed in [
+        PathBuf::from("/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"),
+        home.path()
+            .join("Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"),
+        home.path()
+            .join(".local/share/sheprd/desktop/bin/sheprd-remote-control"),
+    ] {
+        for command in [&link, &legacy] {
+            std::fs::remove_file(command).unwrap();
+            std::os::unix::fs::symlink(&managed, command).unwrap();
+        }
+        install_helper(&host, path, "1", &cancelled).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), original);
+        assert_eq!(std::fs::read_link(&legacy).unwrap(), original);
+    }
+    let custom = home
+        .path()
+        .join("Custom/Sheprd.app/Contents/MacOS/sheprd-remote-control");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&custom, &link).unwrap();
+    assert!(install_helper(&host, path, "2", &cancelled).is_err());
+    assert_eq!(std::fs::read_link(&link).unwrap(), custom);
+    assert_eq!(std::fs::read_link(&legacy).unwrap(), original);
     std::fs::remove_file(&link).unwrap();
     std::fs::write(&link, b"custom").unwrap();
     copy(&host, path, "3", &cancelled, host_build::stage_script).unwrap();

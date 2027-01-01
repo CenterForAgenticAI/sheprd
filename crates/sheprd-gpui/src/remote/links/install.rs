@@ -163,6 +163,9 @@ mkdir -p "$HOME/.local/bin"
 for link in "$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control"; do
     if [ -e "$link" ] || [ -L "$link" ]; then
         case "$(readlink "$link" || true)" in
+            /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control|\
+            "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"|\
+            "$HOME/.local/share/sheprd/desktop/bin/sheprd-remote-control"|\
             "$HOME/.local/share/herdr-remote-control/bin/"*/herdr-remote-control) ;;
             *) echo "Not replacing a custom helper at $link" >&2; exit 1 ;;
         esac
