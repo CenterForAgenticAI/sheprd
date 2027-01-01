@@ -54,7 +54,7 @@ pub(crate) fn open(store: Entity<InteractionStore>, cx: &mut App) {
     if store.read(cx).hud_open {
         return;
     }
-    store.update(cx, |s, _| s.hud_open = true);
+    set_hud_open(&store, true, cx);
     let bounds = hud_bounds(cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -78,11 +78,17 @@ pub(crate) fn open(store: Entity<InteractionStore>, cx: &mut App) {
         move |opened, cx| {
             if let Err(error) = opened {
                 tracing::warn!(%error, "Cannot open global agent HUD window");
-                store.update(cx, |s, _| s.hud_open = false);
+                set_hud_open(&store, false, cx);
             }
         },
         cx,
     );
+}
+
+fn set_hud_open(store: &Entity<InteractionStore>, open: bool, cx: &mut App) {
+    store.update(cx, |s, _| s.hud_open = open);
+    // Hand the overlay between windows even when the item itself is unchanged.
+    cx.refresh_windows();
 }
 
 fn hud_bounds(cx: &App) -> Bounds<Pixels> {
@@ -162,7 +168,7 @@ impl GlobalHud {
             let now = Instant::now();
             let empty = store.read(cx).global_hud_items(now).is_empty();
             if empty {
-                store.update(cx, |s, _| s.hud_open = false);
+                set_hud_open(&store, false, cx);
                 window.remove_window();
             } else {
                 cx.notify();
@@ -210,8 +216,10 @@ impl Render for GlobalHud {
                 s.progress_items(now).into_iter().cloned().collect();
             (blocker, progress, s.pill_expanded, blockers.len())
         };
-        if blocker.is_none() && progress.is_empty() {
-            self.store.update(cx, |s, _| s.hud_open = false);
+        if (blocker.is_none() && progress.is_empty())
+            || self.store.read(cx).foreground_card(now, cx)
+        {
+            set_hud_open(&self.store, false, cx);
             window.remove_window();
             return div().into_any_element();
         }

@@ -242,7 +242,7 @@ pub(crate) struct InteractionStore {
     pub(crate) pill_expanded: bool,
     /// Last explicit audio/Edge Light cue fired.
     edge_cue: Option<EdgeCue>,
-    /// Handle to the floating always-on-top HUD window, if open.
+    /// The floating HUD owns the overlay while opening or open.
     pub(crate) hud_open: bool,
 }
 
@@ -737,13 +737,34 @@ impl InteractionStore {
         self.deck_index = next as usize;
     }
 
-    /// Ensures the floating global HUD window is open whenever any global
-    /// modal or progress pill is active.
+    /// A foreground window can show the full controls, including OAuth codes
+    /// and secret inputs that the floating summary lacks. Check every main
+    /// window because global cards can originate in another window.
+    fn foreground_card(&self, now: Instant, cx: &App) -> bool {
+        // A progress pill animates every frame. It needn't inspect other
+        // windows unless there is also a card that could occupy its spot.
+        if !self.items.iter().any(|item| {
+            !item.is_progress()
+                && item.display_level != EscalationLevel::InlineOnly
+                && item.is_visible(now)
+        }) {
+            return false;
+        }
+        MainWindow::all(cx).into_iter().any(|main| {
+            main.read(cx).is_ok_and(|view| {
+                view.active
+                    && view.can_show_agent_card()
+                    && !self.for_window(main.window_id(), now).is_empty()
+            })
+        })
+    }
+
+    /// Run outside main window updates so their views are available to read.
     pub(crate) fn ensure_hud(store: &Entity<Self>, cx: &mut App) {
         let now = Instant::now();
         let needs_hud = {
             let s = store.read(cx);
-            !s.hud_open && !s.global_hud_items(now).is_empty()
+            !s.hud_open && !s.global_hud_items(now).is_empty() && !s.foreground_card(now, cx)
         };
         if needs_hud {
             hud_window::open(store.clone(), cx);
