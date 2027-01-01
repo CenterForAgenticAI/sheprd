@@ -45,7 +45,7 @@ enum Signer {
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+pub(crate) const SOCKETFILTERFW: &str = "/usr/libexec/ApplicationFirewall/socketfilterfw";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const CODESIGN: &str = "/usr/bin/codesign";
 

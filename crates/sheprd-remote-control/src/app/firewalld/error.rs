@@ -21,6 +21,13 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    /// Removing or replacing an exception in the NixOS firewall failed.
+    /// Settings explains it apart from firewalld's failures.
+    #[error("{cause}")]
+    Nixos {
+        #[source]
+        cause: Box<Error>,
+    },
     /// A process this module started would not run, printed nothing to read,
     /// or did not finish. Defined once, in [`firewall`], which starts them;
     /// this module only says which port's rules it was carrying out.

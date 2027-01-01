@@ -78,7 +78,7 @@ fn edited(path: &str) -> Option<String> {
 }
 
 /// Only excerpt mode reads a terminal's final screen.
-pub(crate) fn recapped(mut finished: Notification, recap: &str) -> Notification {
+pub fn recapped(mut finished: Notification, recap: &str) -> Notification {
     if finished.kind == Kind::TerminalDone {
         let result = verdict(recap);
         if !result.is_empty() {

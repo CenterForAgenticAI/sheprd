@@ -46,7 +46,7 @@ impl SheprdWindow {
         let theme = frame.look.theme;
         let nothing = every.is_empty()
             && self.overview.closed.is_empty()
-            && self.overview_alerts().is_empty();
+            && !self.has_any_overview_alerts(cx);
         let list = if nothing {
             overview_empty(&frame.look)
         } else if self.overview.board {
@@ -520,10 +520,13 @@ impl SheprdWindow {
 
         let closed = self.overview.closed.len();
         let alerts = self.overview_alerts();
+        let desktop_alerts = self.overview_desktop_alerts(cx);
+        let total_alerts =
+            (alerts.len() + desktop_alerts.len()).min(crate::notifications::HISTORY_LIMIT);
         if sections.snoozed.is_empty()
             && sections.settled.is_empty()
             && closed == 0
-            && alerts.is_empty()
+            && total_alerts == 0
         {
             return list;
         }
@@ -554,12 +557,37 @@ impl SheprdWindow {
                 list = list.child(row(&agent.row, Shelf::Closed(agent.id, agent.closed), cx));
             }
         }
-        if !alerts.is_empty() {
-            list = list.child(self.overview_shelf(look, ShelfId::Alerts, alerts.len(), cx));
+        if total_alerts > 0 {
+            list = list.child(self.overview_shelf(look, ShelfId::Alerts, total_alerts, cx));
         }
         if self.overview.alerts_open {
-            for alert in alerts {
-                list = list.child(self.overview_alert(frame, alert, cx));
+            let mut h1 = alerts.into_iter().peekable();
+            let mut desk = desktop_alerts.into_iter().peekable();
+            let mut emitted = 0;
+            while emitted < crate::notifications::HISTORY_LIMIT {
+                match (h1.peek(), desk.peek()) {
+                    (Some(a), Some(b)) => {
+                        if b.at >= a.alert.at {
+                            if let Some(entry) = desk.next() {
+                                list = list.child(self.overview_desktop_alert(frame, entry, cx));
+                            }
+                        } else if let Some(alert) = h1.next() {
+                            list = list.child(self.overview_alert(frame, alert, cx));
+                        }
+                    }
+                    (Some(_), None) => {
+                        if let Some(alert) = h1.next() {
+                            list = list.child(self.overview_alert(frame, alert, cx));
+                        }
+                    }
+                    (None, Some(_)) => {
+                        if let Some(entry) = desk.next() {
+                            list = list.child(self.overview_desktop_alert(frame, entry, cx));
+                        }
+                    }
+                    (None, None) => break,
+                }
+                emitted += 1;
             }
         }
         list

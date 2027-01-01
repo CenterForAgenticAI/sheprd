@@ -3,11 +3,14 @@
 //! person's attention, `::next` suggests the person's next message, and no
 //! directive belongs in a notification's text.
 
+#[cfg(feature = "server")]
+use sheprd_chat_protocol::action_button::{ActionButton, MAX_BUTTONS};
 use sheprd_chat_protocol::{
-    action_button::{ActionButton, MAX_BUTTONS, button_line},
+    action_button::button_line,
     directive::{self, Directive, Interaction},
     next_step::{self, next_line},
 };
+#[cfg(feature = "server")]
 use std::borrow::Cow;
 
 pub(crate) use crate::reply::prose;
@@ -34,6 +37,7 @@ pub(crate) fn next_steps(text: &str) -> Vec<String> {
 
 /// A stretch of an agent's reply as the phone web app draws it: Markdown,
 /// or one row of action buttons.
+#[cfg(feature = "server")]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Segment<'a> {
     Markdown(String),
@@ -45,6 +49,7 @@ pub(crate) enum Segment<'a> {
 /// allowed, make one row; `openable` says which destinations may be a
 /// button. A button whose destination may not, or one beyond
 /// [`MAX_BUTTONS`], stays in the Markdown as a link.
+#[cfg(feature = "server")]
 pub(crate) fn segments(text: &str, openable: impl Fn(&str) -> bool) -> Vec<Segment<'_>> {
     let mut out = Vec::new();
     let mut markdown: Vec<Cow<'_, str>> = Vec::new();
@@ -145,6 +150,7 @@ fn shown(text: &str) -> Option<&str> {
 }
 
 /// Live Activity metadata extracted from interaction blocks in an agent reply.
+#[cfg(feature = "server")]
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct LiveInteraction {
     pub(crate) progress_percent: Option<u8>,
@@ -157,6 +163,7 @@ pub(crate) struct LiveInteraction {
 /// Extracts `:::progress` and urgent blocker metadata (`:::urgent`, `:::otp`,
 /// `:::oauth`, `:::secret`, `:::countdown`) from an agent reply for Live
 /// Activity `ContentState` updates.
+#[cfg(feature = "server")]
 pub(crate) fn extract_live_interaction(text: &str) -> LiveInteraction {
     let mut out = LiveInteraction::default();
     let lines: Vec<(&str, bool)> = prose(text).collect();

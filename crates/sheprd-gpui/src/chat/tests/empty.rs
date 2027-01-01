@@ -263,6 +263,67 @@ fn host_sheet_dismisses_and_a_stale_destination_never_sends_here(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn another_project_is_picked_beside_the_computer(cx: &mut TestAppContext) {
+    use crate::chat::home::first::folders::Folder;
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
+    view.update(cx, |view, _| {
+        // The chat's own project is listed, but past those shown.
+        let own = view.pane_folder("w1:p1").unwrap();
+        let others = (1..8).map(|index| format!("/elsewhere/other-{index}").into());
+        let paths = std::iter::once("/elsewhere/api".into()).chain(others);
+        let listed = paths.chain([own]).map(|path| Folder {
+            path,
+            branch: Some("main".into()),
+        });
+        view.chats.home.folders = Some(listed.collect());
+        let place = &mut view.chats.pane_mut("w1:p1").unwrap().place;
+        *place = Some(Default::default());
+        place.as_mut().unwrap().worktree = true;
+    });
+    overlay::poll(&view, &program, cx);
+    let folder = cx.debug_bounds("chat-home-folder").unwrap();
+    assert!(folder.left() >= cx.debug_bounds("chat-home-host").unwrap().right());
+    cx.simulate_click(folder.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let row = cx.debug_bounds("chat-home-project-0").unwrap();
+    cx.simulate_click(row.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-home-folders").is_none());
+    view.read_with(cx, |view, _| {
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert_eq!(place.folder.as_ref().unwrap().name(), "api");
+        assert!(!place.worktree && place.host.is_none());
+        // A worktree would be made of the chat's own project instead.
+        assert!(!place.takes_worktree());
+    });
+    // The chat's own project leads the list now, and leads back.
+    let own = view.read_with(cx, |view, _| view.pane_folder("w1:p1"));
+    assert!(own.is_some());
+    for target in ["chat-home-folder", "chat-home-project-0"] {
+        let target = cx.debug_bounds(target).unwrap();
+        cx.simulate_click(target.center(), Modifiers::default());
+        overlay::poll(&view, &program, cx);
+    }
+    view.read_with(cx, |view, _| {
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert!(place.folder.is_none() && place.takes_worktree());
+    });
+    // A folder around the chat's own one is another project.
+    view.update(cx, |view, cx| {
+        let around = own.as_deref().and_then(std::path::Path::parent).unwrap();
+        let around = Folder {
+            path: around.to_owned(),
+            branch: None,
+        };
+        view.pick_home_folder("w1:p1", around.clone(), cx);
+        let place = view.chats.pane("w1:p1").unwrap().place.as_ref().unwrap();
+        assert_eq!(place.folder, Some(around));
+    });
+}
+
+#[gpui::test]
 fn startup_keeps_the_composer_in_place_until_enter(cx: &mut TestAppContext) {
     let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
     let program = Program::new();

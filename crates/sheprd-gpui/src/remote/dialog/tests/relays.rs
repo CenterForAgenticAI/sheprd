@@ -26,6 +26,7 @@ pub(super) fn status(restarted: bool) -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A:C1:9E".into(),
         computer: String::new(),

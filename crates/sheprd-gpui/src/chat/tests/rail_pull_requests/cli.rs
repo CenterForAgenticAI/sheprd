@@ -131,7 +131,9 @@ fn confirm(cx: &mut TestAppContext, login: &str) -> (String, Vec<(bool, Value)>)
     view.update(cx, |view, _| {
         let mut open = crate::pull_request::green_fixture().unwrap();
         open.url = PR.into();
-        view.menu.pr_cache.record_read(open, Instant::now());
+        view.menu
+            .pr_cache
+            .record_read(open, Instant::now(), Instant::now());
     });
     assert_eq!(state(cx), Some(crate::pull_request::State::Open));
     let mut flash = String::new();

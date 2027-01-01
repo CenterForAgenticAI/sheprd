@@ -170,6 +170,7 @@ impl SheprdWindow {
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
         self.chats
             .set_rail_starts_closed(!self.config.chat.rail_starts_open);
+        self.note_started_chats();
         let painted = self.chat_turns.panes();
         let shown_target = |target: &super::Target| {
             super::background::is_shown_target(target, route.as_ref(), &on_screen, &painted)
@@ -199,8 +200,11 @@ impl SheprdWindow {
         }
         // Painted chats, the host layout's among them, prepare their views.
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
+        self.sync_chat_notify_contexts(cx);
         changed |= self.chats.poll_targets(now, shown_target);
+        self.process_chat_notifications(window, cx);
         self.poll_home_launches(window, cx);
+        self.poll_first_run(window, cx);
         self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();
         if !flushed_uses.is_empty() {

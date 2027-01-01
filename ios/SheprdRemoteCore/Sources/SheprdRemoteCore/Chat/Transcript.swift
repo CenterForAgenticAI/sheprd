@@ -156,6 +156,10 @@ public struct Transcript: Codable, Hashable, Sendable {
 
     /// The index of `id`; entries are kept in increasing id order.
     func position(of id: EntryId) -> Int? {
+        Self.position(of: id, in: entries)
+    }
+
+    static func position(of id: EntryId, in entries: [Entry]) -> Int? {
         var low = 0
         var high = entries.count
         while low < high {

@@ -79,6 +79,12 @@ pub enum ChatOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
+    /// Open an independent chat through a saved user prompt.
+    Fork {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        entry: u64,
+    },
     /// Lists the earlier agent sessions of a project on this computer that
     /// a chat can continue, newest first, or continues one in a new chat
     /// tab, as a chat's `/resume` does. A session a chat already runs is
@@ -222,6 +228,7 @@ impl ChatOp {
                         0
                     }
             }
+            Self::Fork { .. } => 15,
             Self::Convert { .. } => CONVERT_WAIT_SECONDS,
             Self::Switch { agent: Some(_), .. } | Self::Switch { model: Some(_), .. } => {
                 SWITCH_WAIT_SECONDS

@@ -35,6 +35,7 @@ pub(crate) mod drafts;
 mod earlier;
 pub(crate) mod effects;
 mod existing;
+pub(crate) mod fork;
 mod glide;
 mod harnesses;
 mod home;
@@ -76,7 +77,7 @@ pub(crate) mod resume;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;
-mod session;
+pub(crate) mod session;
 mod shortcuts;
 pub(crate) mod start;
 mod summary;
@@ -105,6 +106,7 @@ pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
 pub(crate) use discovery::{endpoint as endpoint_of, holds_chat};
+pub(crate) use home::first::FirstRun;
 pub(crate) use text::duration as format_duration;
 pub(crate) use view::autopilot::status as autopilot_status;
 #[cfg(feature = "diagram")]

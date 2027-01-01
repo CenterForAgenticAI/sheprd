@@ -56,6 +56,7 @@ impl SheprdWindow {
     pub(crate) fn open_some_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
+            use crate::window::update_here::UpdateHere as _;
             let read = cx
                 .background_executor()
                 .spawn(async { crate::machine::list() });
@@ -66,7 +67,7 @@ impl SheprdWindow {
                     .into_iter()
                     .map(|listing| listing.name)
                     .collect();
-                let _ = this.update_in(cx, |this, window, cx| {
+                let _ = this.update_here(cx, |this, window, cx| {
                     crate::machine::known::remember(names.clone(), cx);
                     let running = crate::machine::running();
                     let pick = match (names.as_slice(), running.as_slice()) {

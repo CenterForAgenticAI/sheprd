@@ -268,7 +268,8 @@ fn a_checkout_and_its_address_give_one_status() {
     // The rail reads GitHub itself: checks still run.
     let mut read = reported(7, Tone::Waiting);
     read.title = "Read".into();
-    peer.cache.record_read(read, now + Duration::from_secs(5));
+    peer.cache
+        .record_read(read, now, now + Duration::from_secs(5));
     assert_eq!(tones(&peer), (Some(Tone::Waiting), Some(Tone::Waiting)));
 
     // A newer report of it still open has no checks: the read keeps
@@ -295,7 +296,7 @@ fn signing_out_forgets_reads_by_address() {
     let now = Instant::now();
     let mut peer = Peer::new();
     let url = "https://github.com/acme/api/pull/7";
-    peer.cache.record_read(reported(7, Tone::Waiting), now);
+    peer.cache.record_read(reported(7, Tone::Waiting), now, now);
     assert!(peer.cache.by_url(url).is_some());
     peer.cache.clear();
     assert!(peer.cache.by_url(url).is_none());

@@ -5,6 +5,7 @@
 
 use super::SheprdWindow;
 use crate::i18n::{Localize, fl};
+use crate::window::update_here::UpdateHere as _;
 use crate::{WINDOW_TITLE, sidebar, state::LiveState};
 use gpui::{Context, Pixels, Point, Window};
 use serde_json::json;
@@ -171,7 +172,7 @@ impl SheprdWindow {
     pub(crate) fn preview_bell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(BELL_PREVIEW_DELAY).await;
-            let _ = this.update_in(cx, |_, window, _| {
+            let _ = this.update_here(cx, |_, window, _| {
                 ring_bell(
                     window,
                     crate::bell::Ring {

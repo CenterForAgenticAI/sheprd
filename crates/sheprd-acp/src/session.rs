@@ -274,6 +274,8 @@ struct Subscriber {
     /// Oldest entry id sent to a slim-tail subscriber; mutations to older
     /// entries are replaced with a no-op cursor advance until paged in.
     floor: Option<sheprd_chat_protocol::EntryId>,
+    /// Reads waiting for the saved IDs of a replay. Detaching drops them.
+    history_reads: Vec<(CommandId, Command)>,
     local: bool,
     media_budget: media::MediaBudget,
     shares: sharing::Shares,
@@ -414,6 +416,7 @@ impl<R: FnMut(Update)> Session<R> {
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.
         let mut told = crate::context::Told::default();
+        let native_history = config.history.is_some();
         if let Some(mut history) = config.history.take() {
             told = crate::context::hide(&mut history);
             for entry in &mut history.entries {
@@ -444,6 +447,7 @@ impl<R: FnMut(Update)> Session<R> {
                     start,
                     agent,
                     config.load.as_deref(),
+                    thread.settled() && (native_history || config.load.is_some()),
                     &mut transcript.entries,
                     config.cwd.clone(),
                 )
@@ -848,7 +852,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(last) = clipped.last() {
             // The kept thread holds every entry whole: those still waiting
             // to be written go before their output is clipped.
-            self.keep_before_truncate(sheprd_chat_protocol::EntryId(last.id.0 + 1));
+            self.keep_before_clip(sheprd_chat_protocol::EntryId(last.id.0 + 1));
             self.compacting = true;
             for entry in clipped {
                 self.emit(Change::Replace { entry });
@@ -878,6 +882,12 @@ impl<R: FnMut(Update)> Session<R> {
     fn status(&mut self, status: Status) {
         if self.transcript.status != status {
             self.emit(Change::Status { status });
+            if matches!(
+                self.transcript.status,
+                Status::Failed { .. } | Status::Exited { .. }
+            ) {
+                self.finish_history_reads(Err(Rejection::NotReady));
+            }
         }
     }
 

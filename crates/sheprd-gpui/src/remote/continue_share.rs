@@ -13,6 +13,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     chat::StartError,
@@ -346,7 +347,7 @@ impl SheprdWindow {
             .spawn(async move { write(&context::markdown(&shared.transcript, &shared.relay)) });
         sheet.task = Some(cx.spawn_in(window, async move |this, cx| {
             let written = written.await;
-            let _ = this.update_in(cx, |view, window, cx| {
+            let _ = this.update_here(cx, |view, window, cx| {
                 view.finish_continue_share(written, agent, &folder, window, cx);
             });
         }));

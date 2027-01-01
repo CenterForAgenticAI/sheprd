@@ -638,7 +638,13 @@ fun ChatScreen(
                                 when (row) {
                                     is ChatListItem.Prompt -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         row.role?.takeIf { it.switched }?.let { RoleSwitchLine(it) }
-                                        ChatPrompt(row.text, row.guest)
+                                        val session = transcript.session?.id
+                                        val onFork: (() -> Unit)? = if (row.guest || transcript.readOnly || session == null || workspace == null) {
+                                            null
+                                        } else {
+                                            { fork(promptFork(key.pane, session, row.turnId)) }
+                                        }
+                                        ChatPrompt(row.text, onFork = onFork)
                                         row.role?.role?.takeIf { row.answered }?.let { RoleByline(it, transcript.agent) }
                                     }
 
