@@ -457,6 +457,7 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
     pr.url = OWN.into();
     pr.number = 1400;
     seed(pr.clone(), cx);
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_some());
     assert!(cx.debug_bounds(MERGE_CLI).is_none());
     let button = cx.debug_bounds(MERGE_NOW).expect("merge now");
     let state = |cx: &mut gpui::VisualTestContext| {
@@ -667,4 +668,89 @@ fn the_branchs_pull_request_shows_the_pencil_while_work_waits_for_a_commit(
     });
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-pull-request-dirty").is_some());
+}
+
+#[gpui::test]
+fn mentioned_draft_changes_status_in_place_without_opening_github(cx: &mut TestAppContext) {
+    use crate::pull_request::{MergeState, State};
+    use std::time::Instant;
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    transcript.pull_requests = vec![PullRequest::parse(URL).unwrap()];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_none());
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+
+    let mut pr = crate::pull_request::fixture().unwrap();
+    pr.url = URL.into();
+    pr.number = 1446;
+    pr.is_draft = true;
+    let target = crate::pr_actions::Target::try_from(&pr).unwrap();
+    let show = |pr, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.menu.pr_cache.record_read(pr, Instant::now());
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+    show(pr.clone(), cx);
+    let button = cx
+        .debug_bounds("chat-rail-to-review-0")
+        .expect("mark ready");
+    assert!(
+        button.top()
+            >= cx
+                .debug_bounds("chat-rail-pull-request-0")
+                .unwrap()
+                .bottom()
+    );
+    // With no account the click must leave the draft alone.
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.opened_url().is_none());
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_some());
+
+    view.update(cx, |view, cx| {
+        view.record_rail_draft(&target, false, MergeState::Blocked);
+        let updated = view.rail_pull_request(URL).unwrap();
+        assert!(!updated.is_draft);
+        assert_eq!(updated.merge_state_status, MergeState::Blocked);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+    assert!(cx.debug_bounds("chat-rail-to-draft-0").is_some());
+
+    pr.head_ref_oid = "newer".into();
+    pr.merge_state_status = MergeState::Dirty;
+    pr.is_draft = false;
+    show(pr.clone(), cx);
+    view.update(cx, |view, cx| {
+        view.record_rail_draft(&target, true, MergeState::Draft);
+        let updated = view.rail_pull_request(URL).unwrap();
+        assert!(updated.is_draft);
+        assert_eq!(updated.merge_state_status, MergeState::Dirty);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-to-review-0").is_some());
+    for state in [State::Merged, State::Closed] {
+        pr.state = state;
+        show(pr.clone(), cx);
+        assert!(cx.debug_bounds("chat-rail-to-draft-0").is_none());
+        assert!(cx.debug_bounds("chat-rail-to-review-0").is_none());
+    }
 }

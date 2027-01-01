@@ -58,6 +58,16 @@ const CONVERSATION_QUERY: &str = r#"query($owner: String!, $repo: String!, $numb
 const COMMENT_MUTATION: &str = r#"mutation($subject: ID!, $body: String!) {
   addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { url } } }
 }"#;
+const DRAFT_MUTATION: &str = r#"mutation($id: ID!) {
+  convertPullRequestToDraft(input: {pullRequestId: $id}) {
+    pullRequest { id isDraft mergeStateStatus headRefOid }
+  }
+}"#;
+const READY_MUTATION: &str = r#"mutation($id: ID!) {
+  markPullRequestReadyForReview(input: {pullRequestId: $id}) {
+    pullRequest { id isDraft mergeStateStatus headRefOid }
+  }
+}"#;
 const DEQUEUE_MUTATION: &str = r#"mutation($id: ID!) {
   dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { pullRequest { url } } }
 }"#;
@@ -92,6 +102,54 @@ impl Target {
     /// through it are refused unless the pull request is open.
     pub fn for_reading(pr: &PullRequest) -> crate::Result<Self> {
         Self::of(pr, pr.state == State::Open)
+    }
+
+    /// Change review readiness once, on a background thread. A push while
+    /// this ran invalidates the merge status for the head we displayed.
+    pub fn set_draft(
+        &self,
+        draft: bool,
+        token: &ServerToken,
+    ) -> crate::Result<pull_request::MergeState> {
+        if !self.writable || token.server != self.server {
+            return Err(Error::Target.into());
+        }
+        let response = crate::mutation(
+            "pr_draft",
+            token,
+            if draft {
+                DRAFT_MUTATION
+            } else {
+                READY_MUTATION
+            },
+            serde_json::json!({"id": self.id}),
+            API_TIMEOUT,
+        )?;
+        self.draft_response(draft, &response)
+    }
+
+    fn draft_response(
+        &self,
+        draft: bool,
+        response: &Value,
+    ) -> crate::Result<pull_request::MergeState> {
+        let field = if draft {
+            "convertPullRequestToDraft"
+        } else {
+            "markPullRequestReadyForReview"
+        };
+        let pr = &response["data"][field]["pullRequest"];
+        if pr["id"].as_str() != Some(&self.id) {
+            return Err(pull_request::Error::Identity.into());
+        }
+        if pr["isDraft"].as_bool() != Some(draft) {
+            return Err(crate::Error::Query);
+        }
+        Ok(pr["mergeStateStatus"]
+            .as_str()
+            .filter(|_| pr["headRefOid"].as_str() == Some(&self.head))
+            .map(|state| state.to_owned().into())
+            .unwrap_or_default())
     }
 
     /// The head commit a merge through this target names.

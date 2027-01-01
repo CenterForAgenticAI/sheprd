@@ -12,8 +12,11 @@ use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
+    i18n::{Localize, fl},
     nudges::Pending,
+    pr_actions::{self, Target},
     pull_request::{MergeState, PullRequest, State},
+    window::Flash,
 };
 use gpui::Context;
 use sheprd_chat_protocol::{
@@ -73,6 +76,7 @@ impl Key {
 #[derive(Default)]
 pub(crate) struct RailPulls {
     read: HashMap<Key, Read>,
+    changing_draft: BTreeSet<String>,
     in_flight: HashMap<Key, Pending>,
     /// Repositories nudges report on now.
     covered: BTreeSet<String>,
@@ -96,6 +100,10 @@ struct Read {
 }
 
 impl RailPulls {
+    pub(super) fn changing_draft(&self, url: &str) -> bool {
+        self.changing_draft.contains(url)
+    }
+
     /// Sets the repositories (`owner/name`, lowercase) nudges report on now.
     pub(crate) fn cover(&mut self, repos: &BTreeSet<String>) {
         if self.covered != *repos {
@@ -279,6 +287,73 @@ impl SheprdWindow {
     /// gives too.
     pub(crate) fn rail_pull_request(&self, url: &str) -> Option<Ref<'_, PullRequest>> {
         self.menu.pr_cache.by_url(url)
+    }
+
+    /// The button names a destination. Never invert a newer status if the
+    /// cache changed between drawing the row and receiving the click.
+    pub(super) fn set_rail_draft(&mut self, url: &str, draft: bool, cx: &mut Context<Self>) {
+        let Some(pr) = self
+            .rail_pull_request(url)
+            .filter(|pr| pr.is_draft != draft)
+        else {
+            return;
+        };
+        let target = Target::try_from(&*pr);
+        drop(pr);
+        let Ok(target) = target else {
+            self.show_flash(Flash::warning(pr_actions::Error::Target.localize()), cx);
+            return;
+        };
+        let Some(token) = self
+            .pr_tokens()
+            .and_then(|tokens| tokens.for_owner(&target.server, &target.owner).cloned())
+        else {
+            self.show_flash(
+                Flash::warning(sheprd_github::Error::Authentication.localize()),
+                cx,
+            );
+            return;
+        };
+        let reads = self.rail_pulls.clone();
+        if !reads.borrow_mut().changing_draft.insert(target.url.clone()) {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (target, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = target.set_draft(draft, &token);
+                    (target, result)
+                })
+                .await;
+            reads.borrow_mut().changing_draft.remove(&target.url);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(status) => this.record_rail_draft(&target, draft, status),
+                    Err(error) => this.show_flash(Flash::warning(error.localize()), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Keep checks and reviews that arrived during the write. Never restore
+    /// an evicted PR or replace a newer head's merge state.
+    pub(super) fn record_rail_draft(&self, target: &Target, draft: bool, status: MergeState) {
+        let Some(mut pr) = self
+            .rail_pull_request(&target.url)
+            .filter(|pr| pr.state == State::Open)
+            .map(|pr| pr.clone())
+        else {
+            return;
+        };
+        pr.is_draft = draft;
+        if pr.head_ref_oid == target.head() {
+            pr.merge_state_status = status;
+        }
+        self.menu.pr_cache.record_read(pr, Instant::now());
     }
 
     /// Ends the rail's read of `key`, keeping what it found in the shared

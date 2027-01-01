@@ -2115,6 +2115,12 @@ agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
 
+On desktop, open pull requests with full GitHub details show **Mark ready for
+review** or **Convert to draft**, including those under **Mentioned**. The
+button uses Sheprd’s GitHub sign-in for that repository. The equivalent CLI
+actions are `gh pr ready URL` and `gh pr ready URL --undo`. Changing review
+status does not start the **Get ready** agent.
+
 `gh pr view`, `diff`, `checks`, and `checkout`, a `gh api` `GET` of
 `repos/OWNER/REPO/pulls/N`, and `sheprd chat pr comments` list a pull request as `viewed`, while the chat
 has fewer than 32. Reading one the chat already lists changes nothing.

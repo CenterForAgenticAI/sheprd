@@ -868,3 +868,34 @@ fn oversized_missed_recovery_streams_in_chunks_without_stalling() {
         }
     }
 }
+
+#[test]
+fn demo_pull_request_keeps_draft_changes_across_reads() {
+    let gh = github::DemoGitHub::new("demo-studio", Journal::default(), false);
+    let post = |query: &str| {
+        let request = serde_json::json!({
+            "query": query,
+            "variables": {"id": "PR_demo_acme-api_142", "number": 142}
+        });
+        let github::Reply::Json(200, reply) = gh.handle("POST", "/graphql", Some(&request)) else {
+            panic!("expected GraphQL reply");
+        };
+        reply
+    };
+    for (action, draft) in [
+        ("convertPullRequestToDraft", true),
+        ("markPullRequestReadyForReview", false),
+    ] {
+        let mutation = format!(
+            "mutation($id: ID!) {{ {action}(input: {{pullRequestId: $id}}) {{ pullRequest {{ id isDraft }} }} }}"
+        );
+        let reply = post(&mutation);
+        let pr = &reply["data"][action]["pullRequest"];
+        assert_eq!(pr["isDraft"], draft);
+        let read = post(
+            "query($number: Int!) { repository(owner: \"acme\", name: \"acme-api\") { pullRequest(number: $number) { id isDraft } } }",
+        );
+        assert_eq!(&read["data"]["repository"]["pullRequest"]["id"], &pr["id"]);
+        assert_eq!(read["data"]["repository"]["pullRequest"]["isDraft"], draft);
+    }
+}
