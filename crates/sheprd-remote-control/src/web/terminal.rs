@@ -668,7 +668,9 @@ mod tests {
         });
         for &agent in Agent::ALL {
             t.agent = agent.display_name().into();
-            let close = ChatClose::capture(&t).unwrap();
+            let Some(close) = ChatClose::capture(&t) else {
+                panic!("failed to capture {agent:?}");
+            };
             assert_eq!(close.agent, agent);
             assert_eq!(close.session, "saved-chat");
         }

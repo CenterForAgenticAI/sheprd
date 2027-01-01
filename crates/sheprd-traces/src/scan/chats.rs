@@ -119,8 +119,9 @@ mod tests {
     };
 
     #[test]
-    fn older_threads_are_discoverable_without_fabricating_a_close() {
-        let temp = tempfile::tempdir().unwrap();
+    fn older_threads_are_discoverable_without_fabricating_a_close()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
         let dir = temp.path().join("threads");
         let id = ThreadId::random();
         let mut thread = Thread::new(id, Agent::Gemini);
@@ -132,80 +133,57 @@ mod tests {
             thread,
             title: "Original chat".into(),
         };
-        record.write(&dir).unwrap();
-        let mut writer = Writer::open(&dir, &id).unwrap();
-        writer
-            .append(&[&Entry {
-                id: EntryId(1),
-                kind: EntryKind::User {
-                    text: "Find the windmill".into(),
-                    guest: None,
-                    files: 0,
-                    note: None,
-                },
-            }])
-            .unwrap();
+        record.write(&dir)?;
+        let mut writer = Writer::open(&dir, &id)?;
+        writer.append(&[&Entry {
+            id: EntryId(1),
+            kind: EntryKind::User {
+                text: "Find the windmill".into(),
+                guest: None,
+                files: 0,
+                note: None,
+            },
+        }])?;
         drop(writer);
-        let mut store = Store::open(&temp.path().join("db/index")).unwrap();
+        let mut store = Store::open(&temp.path().join("db/index"))?;
         for _ in 0..2 {
-            Backend::Direct(&mut store)
-                .import_chats(&dir, &Redactor::new(None))
-                .unwrap();
+            Backend::Direct(&mut store).import_chats(&dir, &Redactor::new(None))?;
         }
-        assert!(
-            store
-                .conversations(None, "", None, true, 10)
-                .unwrap()
-                .is_empty()
-        );
-        let rows = store
-            .conversations(None, "windmill", None, false, 10)
-            .unwrap();
+        assert!(store.conversations(None, "", None, true, 10)?.is_empty());
+        let rows = store.conversations(None, "windmill", None, false, 10)?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].agent, Agent::Gemini);
         assert_eq!(rows[0].session, "older");
         let transcript = thread::transcript_path(&dir, &id);
-        let mtime = transcript.metadata().unwrap().modified().unwrap();
-        let millis = mtime
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
+        let mtime = transcript.metadata()?.modified()?;
+        let millis = mtime.duration_since(std::time::UNIX_EPOCH)?.as_millis();
         assert_eq!(rows[0].updated_at, Some(millis as i64));
         drop(store);
 
         // Normal turns append without rewriting the record. Even a filesystem
         // with coarse timestamps must notice the additional bytes.
-        let mut writer = Writer::open(&dir, &id).unwrap();
-        writer
-            .append(&[&Entry {
-                id: EntryId(2),
-                kind: EntryKind::Agent {
-                    text: "Newly added turbine".into(),
-                },
-            }])
-            .unwrap();
+        let mut writer = Writer::open(&dir, &id)?;
+        writer.append(&[&Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "Newly added turbine".into(),
+            },
+        }])?;
         drop(writer);
         std::fs::File::options()
             .write(true)
-            .open(&transcript)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
+            .open(&transcript)?
+            .set_modified(mtime)?;
 
-        let mut store = Store::open(&temp.path().join("db/index")).unwrap();
-        Backend::Direct(&mut store)
-            .import_chats(&dir, &Redactor::new(None))
-            .unwrap();
-        let rows = store
-            .conversations(None, "turbine", None, false, 10)
-            .unwrap();
+        let mut store = Store::open(&temp.path().join("db/index"))?;
+        Backend::Direct(&mut store).import_chats(&dir, &Redactor::new(None))?;
+        let rows = store.conversations(None, "turbine", None, false, 10)?;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].messages, 2);
         assert!(rows[0].closed_at.is_none());
         let writes = store.connection.total_changes();
-        Backend::Direct(&mut store)
-            .import_chats(&dir, &Redactor::new(None))
-            .unwrap();
+        Backend::Direct(&mut store).import_chats(&dir, &Redactor::new(None))?;
         assert_eq!(store.connection.total_changes(), writes);
+        Ok(())
     }
 }
