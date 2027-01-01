@@ -58,16 +58,6 @@ const CONVERSATION_QUERY: &str = r#"query($owner: String!, $repo: String!, $numb
 const COMMENT_MUTATION: &str = r#"mutation($subject: ID!, $body: String!) {
   addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { url } } }
 }"#;
-const DRAFT_MUTATION: &str = r#"mutation($id: ID!) {
-  convertPullRequestToDraft(input: {pullRequestId: $id}) {
-    pullRequest { id isDraft mergeStateStatus headRefOid }
-  }
-}"#;
-const READY_MUTATION: &str = r#"mutation($id: ID!) {
-  markPullRequestReadyForReview(input: {pullRequestId: $id}) {
-    pullRequest { id isDraft mergeStateStatus headRefOid }
-  }
-}"#;
 const DEQUEUE_MUTATION: &str = r#"mutation($id: ID!) {
   dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { pullRequest { url } } }
 }"#;
@@ -114,31 +104,29 @@ impl Target {
         if !self.writable || token.server != self.server {
             return Err(Error::Target.into());
         }
-        let response = crate::mutation(
-            "pr_draft",
-            token,
-            if draft {
-                DRAFT_MUTATION
-            } else {
-                READY_MUTATION
-            },
-            serde_json::json!({"id": self.id}),
-            API_TIMEOUT,
-        )?;
-        self.draft_response(draft, &response)
-    }
-
-    fn draft_response(
-        &self,
-        draft: bool,
-        response: &Value,
-    ) -> crate::Result<pull_request::MergeState> {
-        let field = if draft {
+        let action = if draft {
             "convertPullRequestToDraft"
         } else {
             "markPullRequestReadyForReview"
         };
-        let pr = &response["data"][field]["pullRequest"];
+        let query = format!(
+            "mutation($id: ID!) {{
+                {action}(input: {{pullRequestId: $id}}) {{
+                    pullRequest {{ id isDraft mergeStateStatus headRefOid }}
+                }}
+            }}"
+        );
+        let response = crate::mutation(
+            "pr_draft",
+            token,
+            &query,
+            serde_json::json!({"id": self.id}),
+            API_TIMEOUT,
+        )?;
+        self.draft_response(draft, &response["data"][action]["pullRequest"])
+    }
+
+    fn draft_response(&self, draft: bool, pr: &Value) -> crate::Result<pull_request::MergeState> {
         if pr["id"].as_str() != Some(&self.id) {
             return Err(pull_request::Error::Identity.into());
         }

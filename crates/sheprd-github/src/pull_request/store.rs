@@ -157,7 +157,24 @@ pub struct Store {
     pub(super) revision: u64,
 }
 
+// Draft status belongs to the PR, but mergeability belongs to a specific commit.
+fn apply_draft(pr: &mut PullRequest, draft: bool, head: &str, status: MergeState) {
+    pr.is_draft = draft;
+    if pr.head_ref_oid == head {
+        pr.merge_state_status = status;
+    }
+}
+
 impl Store {
+    fn at_url_mut<'a>(&'a mut self, key: &'a str) -> impl Iterator<Item = &'a mut PullRequest> {
+        self.pull_requests
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.read)
+            .filter(move |stored| stored.url == key)
+            .map(|stored| &mut stored.value)
+    }
+
     /// Confirmed writes also cover PRs opened by URL without a checkout.
     pub fn mark_merged(&mut self, url: &str) {
         let Some(key) = canonical_url(url) else {
@@ -169,16 +186,9 @@ impl Store {
         if self.confirmed.len() == CACHE_LIMIT {
             self.confirmed.pop_front();
         }
-        for stored in self
-            .pull_requests
-            .iter_mut()
-            .chain(&mut self.recent)
-            .chain(&mut self.read)
-        {
-            if stored.url == key {
-                stored.value.state = State::Merged;
-                stored.value.is_in_merge_queue = false;
-            }
+        for pr in self.at_url_mut(&key) {
+            pr.state = State::Merged;
+            pr.is_in_merge_queue = false;
         }
         self.confirmed.push_back(key);
         self.merge_revision = self.merge_revision.wrapping_add(1);
@@ -196,19 +206,9 @@ impl Store {
     ) {
         let key = target.url.to_ascii_lowercase();
         let mut found = false;
-        for stored in self
-            .pull_requests
-            .iter_mut()
-            .chain(&mut self.recent)
-            .chain(&mut self.read)
-        {
-            if stored.url == key && stored.value.state == State::Open {
-                stored.value.is_draft = draft;
-                if stored.value.head_ref_oid == target.head() {
-                    stored.value.merge_state_status = status;
-                }
-                found = true;
-            }
+        for pr in self.at_url_mut(&key).filter(|pr| pr.state == State::Open) {
+            apply_draft(pr, draft, target.head(), status);
+            found = true;
         }
         if !found {
             return;
@@ -234,10 +234,12 @@ impl Store {
             return true;
         }
         if let Some(current) = self.by_url(&pr.url).filter(|pr| pr.state == State::Open) {
-            pr.is_draft = current.is_draft;
-            if pr.head_ref_oid == current.head_ref_oid {
-                pr.merge_state_status = current.merge_state_status;
-            }
+            apply_draft(
+                pr,
+                current.is_draft,
+                &current.head_ref_oid,
+                current.merge_state_status,
+            );
         }
         false
     }

@@ -292,14 +292,13 @@ impl SheprdWindow {
     /// The button names a destination. Never invert a newer status if the
     /// cache changed between drawing the row and receiving the click.
     pub(super) fn set_rail_draft(&mut self, url: &str, draft: bool, cx: &mut Context<Self>) {
-        let Some(pr) = self
+        let Some(target) = self
             .rail_pull_request(url)
             .filter(|pr| pr.is_draft != draft)
+            .map(|pr| Target::try_from(&*pr))
         else {
             return;
         };
-        let target = Target::try_from(&*pr);
-        drop(pr);
         let Ok(target) = target else {
             self.show_flash(Flash::warning(pr_actions::Error::Target.localize()), cx);
             return;

@@ -395,32 +395,29 @@ fn asking_for_a_review_names_the_person_and_keeps_the_others_asked() {
 fn draft_response_checks_the_action_identity_and_head() {
     use crate::pull_request::MergeState;
     let target = target();
-    for (draft, field) in [
-        (true, "convertPullRequestToDraft"),
-        (false, "markPullRequestReadyForReview"),
-    ] {
-        let mut reply = json!({"data": { (field): {"pullRequest": {
-            "id": target.id, "headRefOid": target.head, "isDraft": draft, "mergeStateStatus": "BLOCKED"
-        }}}});
-        assert_eq!(
-            target.draft_response(draft, &reply).unwrap(),
-            MergeState::Blocked
-        );
-        assert!(target.draft_response(!draft, &reply).is_err());
-        reply["data"][field]["pullRequest"]["headRefOid"] = json!("new");
-        assert_eq!(
-            target.draft_response(draft, &reply).unwrap(),
-            MergeState::Unknown
-        );
-        reply["data"][field]["pullRequest"]["isDraft"] = json!(!draft);
-        assert!(matches!(
-            target.draft_response(draft, &reply),
-            Err(crate::Error::Query)
-        ));
-        reply["data"][field]["pullRequest"]["id"] = json!("other");
-        assert!(matches!(
-            target.draft_response(draft, &reply),
-            Err(crate::Error::PullRequest(pull_request::Error::Identity))
-        ));
-    }
+    let pr = json!({
+        "id": target.id, "headRefOid": target.head, "isDraft": true, "mergeStateStatus": "BLOCKED"
+    });
+    assert_eq!(
+        target.draft_response(true, &pr).unwrap(),
+        MergeState::Blocked
+    );
+    assert!(matches!(
+        target.draft_response(false, &pr),
+        Err(crate::Error::Query)
+    ));
+
+    let mut pushed = pr.clone();
+    pushed["headRefOid"] = json!("new");
+    assert_eq!(
+        target.draft_response(true, &pushed).unwrap(),
+        MergeState::Unknown
+    );
+
+    let mut other = pr;
+    other["id"] = json!("other");
+    assert!(matches!(
+        target.draft_response(true, &other),
+        Err(crate::Error::PullRequest(pull_request::Error::Identity))
+    ));
 }

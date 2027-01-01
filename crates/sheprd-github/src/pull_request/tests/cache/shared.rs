@@ -170,8 +170,18 @@ fn draft_confirmation_outlives_the_window_and_both_late_reads() {
     draft.head_ref_oid = "new-head".into();
     draft.merge_state_status = MergeState::Dirty;
     assert!(!other.cache.record_read(draft, now, later(6)));
+    {
+        let pr = other.cache.by_url(&target.url).unwrap();
+        assert!(!pr.is_draft);
+        assert_eq!(pr.merge_state_status, MergeState::Dirty);
+    }
+
+    // A write for the old head changes readiness but preserves the new head's conflict.
+    store
+        .borrow_mut()
+        .mark_draft(&target, true, MergeState::Draft, later(7));
     let pr = other.cache.by_url(&target.url).unwrap();
-    assert!(!pr.is_draft);
+    assert!(pr.is_draft);
     assert_eq!(pr.merge_state_status, MergeState::Dirty);
 }
 
