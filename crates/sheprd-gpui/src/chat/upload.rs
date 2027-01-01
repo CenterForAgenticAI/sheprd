@@ -5,6 +5,7 @@
 use super::chats::ChatInput;
 use crate::multiline_input::FileKey;
 use crate::upload_chips::{Reporter, Upload};
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
@@ -80,7 +81,7 @@ impl SheprdWindow {
         cx.spawn_in(window, async move |this, cx| {
             let uploaded = upload.await;
             let accepted = this
-                .update_in(cx, |this, window, cx| {
+                .update_here(cx, |this, window, cx| {
                     // A chat resting while its host reconnects takes the
                     // files itself, or it could never send again.
                     let attached = this

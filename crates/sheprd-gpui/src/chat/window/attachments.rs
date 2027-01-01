@@ -1,6 +1,7 @@
 //! Prompt file attachments for the chats a window shows: local paths, SSH
 //! uploads, the file picker, and removing queued files.
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     chat::{Route, chats::ChatInput},
@@ -154,7 +155,7 @@ impl SheprdWindow {
             let Ok(Ok(Some(paths))) = paths.await else {
                 return;
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 this.attach_chat_files(&pane_id, paths, window, cx);
             });
         })

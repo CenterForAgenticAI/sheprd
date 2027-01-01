@@ -1,4 +1,5 @@
 use super::*;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     core_terminals::{Host, LinkClick},
     link_handlers,
@@ -90,7 +91,7 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if !this
                     .links
                     .core_handler
