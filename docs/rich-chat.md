@@ -305,6 +305,35 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Copy a chat link
+
+On desktop, choose **Copy chat link** beside **Share** in the ACP chat header.
+On iOS and Android, tap the context ring to open **Session**, then choose
+**Copy chat link**. From the chat list, press and hold a chat and choose
+**Copy chat link** to copy it without opening it or marking it as read.
+
+Paste the link into another chat and add your question, such as “Does this
+fix the issue in [Sheprd chat]?”
+
+The clipboard holds a Markdown link labeled **Sheprd chat**. Its address
+includes the pane ID, a desktop host ID or the first 16 hex digits of a
+paired computer’s certificate fingerprint, and the thread UUID when known.
+It omits the display title because that can contain your first prompt.
+Copying a link shares no transcript or access grant.
+
+A link like `sheprd://chat-thread/core:t7?on=local&thread=UUID` follows the
+conversation even when the receiving device calls that computer `ssh:studio`.
+It requires a unique matching thread. Phones verify the current conversation
+against the live transcript before displaying it. Older apps that do not
+recognize `chat-thread` cannot open it. A connected legacy chat without a
+thread uses `sheprd://chat/PANE?on=HOST` and depends on the original pane
+address. Wait for a chat to connect before copying its link.
+
+The receiving agent can look up the chat’s host and session with
+`sheprd chat link --thread UUID --json` where the desktop CLI is available.
+The SSH shim does not provide this lookup. Use **Share** to give a guest
+read access.
+
 ## Copy a prompt on a phone
 
 On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
@@ -868,6 +897,13 @@ what streamed, and other ACP agents show whatever updates they send. A chat
 following an existing CLI session can only show what that CLI saves to its log.
 
 ## Sub-agents, background shells, and monitors
+
+**Sub-agents** in the desktop Context rail and in Activity on iOS and
+Android also lists the chats this chat started, across workspaces on the
+same computer. Select a chat to open it and steer its agent. It stays
+listed while open, including after it reports back or you prompt it
+yourself. A worker's own chats appear in that worker's rail. On desktop,
+the Board tab gives more detail about requests and checks.
 
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
@@ -1525,7 +1561,9 @@ agent has no chat), or `sheprd://term/PANE`, with Herdr's ids
 it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-something)
 is given does: a host's id in the desktop app, or on a phone the first 16 hex
 digits (or more) of a paired computer's certificate fingerprint. One that
-names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+names a computer not known there opens nothing. [Copied chat links](#copy-a-chat-link)
+use `sheprd://chat-thread/PANE?on=ID&thread=UUID` when available.
+This lets a phone resolve a desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 For tmux, the phone matches the desktop's `core:tmux-UUID` to its own
@@ -1608,10 +1646,24 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
-After you stop a turn, or switch to another agent, the only suggestion is
-**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
-switch, that prompt also hands the new agent the conversation. It goes away
-once you send a message.
+On desktop, iPhone, iPad and Android, **Stop** cancels the running turn.
+With the composer empty, choose **Edit prompt** to restore the last prompt’s
+text as a draft. Reattach any files you need and press
+**Send** when ready. Choose × to dismiss the choices and leave the turn
+cancelled. You can dismiss an attachment-only turn or a guest’s request,
+but only your own text can become an editable draft. Queued follow-ups stay on hold.
+
+Once the agent confirms the stop, Sheprd tells it with the next ordinary
+prompt to leave the cancelled request and its edits out of future commits
+unless you explicitly resume it. Sheprd marks withdrawn prompts when handing
+the conversation to another agent or moving it to another computer.
+If those edits overlap other work and the agent cannot separate them safely,
+it should ask before committing. The original turn stays in the transcript.
+Stop leaves files and Git’s staging
+area untouched, so review the diff before committing manually.
+
+**Continue where you left off** resumes the task. After an agent switch, that
+prompt hands the new agent the conversation. It goes away once you send a message.
 
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.
@@ -1791,8 +1843,14 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   same rules, for a space kept in herdr-core's shared document or by Sheprd's
   own daemon. One started from a phone so has its name with the desktop app
   closed, or before a window shows it. The shared document marks a name an
-  agent gave (`titled`), so every client knows a later title may replace it.
-  Typing that same name, on any client, makes it the person's.
+  agent gave (`titled`) or taken from the first prompt (`prompted`), so every
+  client knows a later title may replace it (`NamedBy`). Typing that same
+  name, on any client, makes it the person's. A typed name that only looks
+  made up, such as `release-notes-2026`, stays: one is the worktree's own
+  only when its folder is called the same.
+- A title is written with the name it replaces, and changes nothing once the
+  space is called something else. A name the person types on another device at
+  the same moment so stays.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any

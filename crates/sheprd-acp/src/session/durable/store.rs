@@ -43,6 +43,10 @@ pub(super) struct Saved {
 pub(super) struct Snapshot {
     pub version: u8,
     pub thread: ThreadId,
+    /// Committed with the terminal response. Never infer it from a replay,
+    /// which cannot distinguish Stop from an interruption for Send Now.
+    #[serde(default)]
+    pub withdrawn: bool,
     pub active: Option<Saved>,
     pub waiting: Vec<Saved>,
     pub accepted: VecDeque<CommandId>,

@@ -1,16 +1,19 @@
 //! What opens over the page to ask one thing: a new machine, a name, or
 //! whether the person is sure.
 
+mod connect;
 mod resources;
 mod source;
 
+use connect::AGENTS;
 pub(crate) use source::Source;
 
 use super::{
     CloseSheet, SubmitSheet,
+    agent_log_setup::Place,
     shell::AppView,
     theme::{CARD_RADIUS, Palette},
-    widgets::{Weight, button, icon, segments},
+    widgets::{Weight, button, icon},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, MouseButton, Role,
@@ -28,7 +31,7 @@ use sheprd_vm_menubar::{
 
 /// A text field that belongs to a sheet.
 pub(crate) struct Field {
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     _events: Subscription,
 }
 
@@ -47,13 +50,6 @@ pub(crate) enum Agent {
     Cursor,
     Other,
 }
-
-const AGENTS: [(Agent, &str); 4] = [
-    (Agent::ClaudeCode, "Claude Code"),
-    (Agent::Codex, "Codex"),
-    (Agent::Cursor, "Cursor"),
-    (Agent::Other, "Other"),
-];
 
 pub(crate) enum Sheet {
     Resources(resources::Editor),
@@ -75,6 +71,11 @@ pub(crate) enum Sheet {
         agent: Agent,
         name: Field,
     },
+    /// The prompt that lets an agent write to the agent log.
+    LogSetup {
+        place: Place,
+        host: Field,
+    },
     Confirm {
         title: String,
         body: String,
@@ -94,13 +95,14 @@ impl Sheet {
         match self {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
+            Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
             Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) | Self::Update(_) => None,
         }
     }
 }
 
 impl AppView {
-    fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
+    pub(super) fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let events = cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => view.submit_sheet(window, cx),
@@ -436,6 +438,7 @@ impl AppView {
                 .iter()
                 .find(|(known, _)| known == agent)
                 .map(|(_, name)| MenuAction::ConnectAgent((*name).to_owned())),
+            Sheet::LogSetup { place, .. } => self.log_setup_action(*place, typed),
             Sheet::Confirm { action, .. } => Some(action.clone()),
             Sheet::Quit { .. } if self.data.snapshot.machines_end_with_app => {
                 Some(MenuAction::Quit)
@@ -499,10 +502,16 @@ impl AppView {
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
             Sheet::Connect { .. } => (
-                "Connect an agent".to_owned(),
-                "Copy setup",
+                "Connect with a key".to_owned(),
+                "Copy prompt",
                 Weight::Primary,
                 false,
+            ),
+            Sheet::LogSetup { .. } => (
+                "Set up an agent".to_owned(),
+                "Copy prompt",
+                Weight::Primary,
+                true,
             ),
             Sheet::Confirm { title, button, .. } => (title.clone(), *button, Weight::Danger, false),
             Sheet::Quit { .. } => (
@@ -536,6 +545,7 @@ impl AppView {
                 self.name_field("Name", name, Some(*taken), colors, cx),
             ],
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
+            Sheet::LogSetup { place, host } => self.log_setup_form(*place, host, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
             Sheet::Update(offer) => self.update_details(offer, colors, cx),
             Sheet::Quit { machines } => {
@@ -613,6 +623,28 @@ impl AppView {
                                 |view, _: &ClickEvent, window, cx| {
                                     view.close_sheet(window, cx);
                                     view.act(MenuAction::QuitWith { suspend: false }, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(ready && matches!(sheet, Sheet::Connect { .. }), |buttons| {
+                        buttons.child(
+                            button(
+                                "sheet-settings",
+                                None,
+                                "Copy settings only",
+                                Weight::Plain,
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                |view, _: &ClickEvent, window, cx| {
+                                    if let Some(MenuAction::ConnectAgent(name)) =
+                                        view.sheet_action(cx)
+                                    {
+                                        view.close_sheet(window, cx);
+                                        view.act(MenuAction::ConnectApp(name), cx);
+                                    }
                                 },
                             )),
                         )
@@ -833,49 +865,6 @@ impl AppView {
         cx.notify();
     }
 
-    fn connect_form(
-        &self,
-        agent: Agent,
-        name: &Field,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let view = cx.entity().downgrade();
-        let mut form = vec![
-            words(
-                "This makes a key for one agent and copies its setup. Paste that into the agent’s MCP settings. The key is shown only this once.",
-                colors,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .child(segments(
-                    "agent",
-                    &AGENTS,
-                    agent,
-                    colors,
-                    move |choice, window, cx| {
-                        let _ = view.update(cx, |view, cx| view.choose_agent(choice, window, cx));
-                    },
-                ))
-                .into_any_element(),
-        ];
-        if agent == Agent::Other {
-            form.push(self.name_field("Agent", name, None, colors, cx));
-        }
-        form
-    }
-
-    fn choose_agent(&mut self, choice: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Sheet::Connect { agent, name }) = &mut self.sheet {
-            *agent = choice;
-            if choice == Agent::Other {
-                name.input.update(cx, |input, cx| input.focus(window, cx));
-            }
-            cx.notify();
-        }
-    }
-
     fn name_field(
         &self,
         label: &'static str,
@@ -972,6 +961,6 @@ impl AppView {
     }
 }
 
-fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
+pub(super) fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
     div().text_color(colors.sub).child(text.into())
 }

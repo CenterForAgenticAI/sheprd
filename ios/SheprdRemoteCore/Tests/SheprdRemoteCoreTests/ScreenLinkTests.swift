@@ -46,6 +46,70 @@ struct ScreenLinkTests {
         }
     }
 
+    @Test func copiedChatFollowsTheThreadAcrossHostsAndRefusesReuse() throws {
+        let computer = Computer(
+            device: "studio", name: "Studio", origins: [],
+            fingerprint: try #require(Fingerprint(String(repeating: "A", count: 64))),
+            keyKind: .software, keyData: Data()
+        )
+        let id = "0123abcd-0123-4567-89ab-0123456789ab"
+        let thread = try #require(UUID(uuidString: id))
+        let epoch = UUID()
+        var summary = Home.Summary(connected: true, status: .idle, question: nil, questions: 0,
+                                   lastText: nil, turnStartedMs: nil, usagePercent: nil)
+        summary.epoch = epoch.uuidString
+        summary.firstPrompt = "Private prompt"
+        func copy(_ summary: Home.Summary?) -> String? {
+            ScreenLink.chatReference(pane: "a/b", computer: computer, summary: summary)
+        }
+        #expect(copy(nil) == nil)
+        #expect(copy(summary) == "[Sheprd chat](sheprd://chat/a%2Fb?on=AAAAAAAAAAAAAAAA)")
+        summary.threadID = "bad"
+        #expect(copy(summary) == nil)
+        summary.threadID = id
+        summary.epoch = nil
+        #expect(copy(summary) == nil)
+        summary.epoch = epoch.uuidString
+        #expect(copy(summary) == "[Sheprd chat](sheprd://chat-thread/a%2Fb?on=AAAAAAAAAAAAAAAA&thread=\(id))")
+        let selection = ScreenLink.ChatSelection(pane: "a/b", computer: computer, summary: summary)
+        #expect(selection.reference(on: computer, current: summary) == copy(summary))
+        #expect(selection.reference(on: computer, current: nil) == nil)
+        var reused = summary
+        reused.epoch = UUID().uuidString
+        #expect(selection.reference(on: computer, current: reused) == nil)
+        reused = summary
+        reused.threadID = nil
+        #expect(selection.reference(on: computer, current: reused) == nil)
+        let other = Computer(
+            device: "other", name: "Studio", origins: [], fingerprint: computer.fingerprint,
+            keyKind: .software, keyData: Data()
+        )
+        #expect(selection.reference(on: other, current: summary) == nil)
+        let link = "sheprd://chat-thread/core:t7?on=ssh:studio&thread=\(id)"
+        let url = try #require(URL(string: link))
+        let row: ScreenLink.Candidate = (summary, "studio", "core:0a1b2c3d-7437")
+        let found = ScreenLink.destination(url, own: "other", among: [computer], chats: [row])
+        #expect(found?.device == "studio")
+        #expect(found?.screen == .chat(pane: row.pane))
+        #expect(found?.thread == thread)
+        #expect(ScreenLink.matches(summary, thread: thread, epoch: epoch))
+        #expect(!ScreenLink.matches(summary, thread: thread, epoch: UUID()))
+        #expect(!ScreenLink.matches(summary, thread: UUID(), epoch: epoch))
+        #expect(ScreenLink.destination(url, own: "other", among: [computer], chats: [row, row]) == nil)
+        summary.connected = false
+        #expect(copy(summary) == nil)
+        let stale: ScreenLink.Candidate = (summary, "studio", "core:t7")
+        #expect(ScreenLink.destination(url, own: "other", among: [computer], chats: [stale]) == nil)
+        for invalid in [
+            "sheprd://chat-thread/p?on=BBBBBBBBBBBBBBBB&thread=\(id)",
+            "sheprd://chat-thread/p?on=local", "sheprd://chat/p?on=local&thread=\(id)",
+            "\(link)&thread=\(id)", "\(link)&on=local",
+        ] {
+            let invalidURL = try #require(URL(string: invalid))
+            #expect(ScreenLink.destination(invalidURL, own: "studio", among: [computer], chats: [row]) == nil)
+        }
+    }
+
     @Test func refusesAnythingElse() throws {
         for text in [
             "https://x.dev/workspace/wF9",

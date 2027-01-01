@@ -108,14 +108,14 @@ impl Links {
             }
             return;
         }
-        if let Some(target) = crate::chat::screen_link::target(destination) {
-            if let Some(host) = crate::chat::screen_link::host(destination) {
+        if let Some(link) = crate::chat::screen_link::parse(destination) {
+            if let crate::chat::screen_link::Link::Screen { target, host: None } = link {
+                self.open_screen(&target, window, cx);
+            } else {
                 let _ = self.view.update(cx, |view, cx| {
-                    view.open_place(Some(&host), &target, window, cx);
+                    view.open_scoped_link(link, window, cx);
                 });
-                return;
             }
-            self.open_screen(&target, window, cx);
             return;
         }
         self.open_with(

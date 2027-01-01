@@ -25,6 +25,7 @@ pub(super) enum SidebarKey {
     PullRequestsCount,
     IssuesCount,
     AutoWorkspaceGroups,
+    FoldOlderWorktrees,
     MergeHosts,
     ChangeCounts,
     Host(String),
@@ -44,6 +45,7 @@ impl SidebarKey {
         Self::PullRequestsCount,
         Self::IssuesCount,
         Self::AutoWorkspaceGroups,
+        Self::FoldOlderWorktrees,
         Self::MergeHosts,
         Self::ChangeCounts,
     ];
@@ -66,6 +68,7 @@ impl SidebarKey {
             Self::AutoWorkspaceGroups => {
                 to.workspace_groups.automatic = from.workspace_groups.automatic;
             }
+            Self::FoldOlderWorktrees => to.fold_older_worktrees = from.fold_older_worktrees,
             Self::MergeHosts => to.merge_hosts = from.merge_hosts,
             Self::ChangeCounts => to.change_counts = from.change_counts,
             Self::Host(host) => match from.hosts.get(host) {
@@ -99,6 +102,9 @@ impl SidebarKey {
             Self::AutoWorkspaceGroups => {
                 Preference::SidebarAutoWorkspaceGroups(style.workspace_groups.automatic)
             }
+            Self::FoldOlderWorktrees => {
+                Preference::SidebarFoldOlderWorktrees(style.fold_older_worktrees)
+            }
             Self::MergeHosts => Preference::SidebarMergeHosts(style.merge_hosts),
             Self::ChangeCounts => Preference::SidebarChangeCounts(style.change_counts),
             Self::Host(host) => Preference::HostColor {
@@ -125,6 +131,7 @@ impl SidebarKey {
             Self::AutoWorkspaceGroups => {
                 before.workspace_groups.automatic != after.workspace_groups.automatic
             }
+            Self::FoldOlderWorktrees => before.fold_older_worktrees != after.fold_older_worktrees,
             Self::MergeHosts => before.merge_hosts != after.merge_hosts,
             Self::ChangeCounts => before.change_counts != after.change_counts,
             Self::Host(host) => before.hosts.get(host) != after.hosts.get(host),

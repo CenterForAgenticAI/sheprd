@@ -16,6 +16,8 @@ settings-sidebar-merge-hosts-title = Merge all hosts
 settings-sidebar-merge-hosts-hint = Choose whether workspaces group by host, merge by project with host sub-groups, or hide host headings to list every worktree directly under its project.
 settings-sidebar-auto-workspace-groups-title = Group folders automatically
 settings-sidebar-auto-workspace-groups-hint = An open folder heads a foldable group once two Git projects inside it are open too, or two whose names start with its own and an underscore. Off, only the folders listed under [sidebar] workspace_groups group their projects.
+settings-sidebar-fold-older-worktrees-title = Collapse inactive worktrees
+settings-sidebar-fold-older-worktrees-hint = When two or more of a repository's worktrees have had no new commit for a week, they collapse into an "N older" row at the bottom of the repository's group.
 settings-sidebar-automations-hint = The activity bar's Automations and Webhooks sections. Off, Sheprd neither reads nor starts any host's automation daemon.
 settings-sidebar-agents-header-hint = The Agents title row with the sort toggle. Hidden, the order follows Herdr's ui.agent_panel_sort unless a plugin sets the agent view, which keeps the row.
 

@@ -2,11 +2,13 @@
 //! select saved keys, by ID and scope, for this particular sharing window.
 #[cfg(any(target_os = "macos", test))]
 use crate::Error;
-use crate::{Result, TokenStore, TokenSummary};
+use crate::{KeyScope, Result, TokenStore, TokenSummary};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
 pub(super) struct Credentials {
     primary: Arc<TokenStore>,
+    /// The only keys this endpoint takes.
+    scope: KeyScope,
     saved: Option<Saved>,
 }
 
@@ -63,8 +65,21 @@ impl Credentials {
     pub(super) fn single(primary: Arc<TokenStore>) -> Self {
         Self {
             primary,
+            scope: KeyScope::Machines,
             saved: None,
         }
+    }
+
+    /// For the endpoint that only writes to the agent log.
+    pub(super) fn log(primary: Arc<TokenStore>) -> Self {
+        Self {
+            scope: KeyScope::Log,
+            ..Self::single(primary)
+        }
+    }
+
+    pub(super) fn is_log(&self) -> bool {
+        self.scope == KeyScope::Log
     }
 
     #[cfg(any(target_os = "macos", test))]
@@ -115,7 +130,8 @@ impl Credentials {
 
     pub(super) fn verify(&self, raw: &str) -> Result<Option<TokenSummary>> {
         let Some(saved) = &self.saved else {
-            return self.primary.verify(raw);
+            let token = self.primary.verify(raw)?;
+            return Ok(token.filter(|token| token.scope == self.scope));
         };
         if Instant::now() < saved.temporary_until
             && let Some(token) = self.primary.verify(raw)?

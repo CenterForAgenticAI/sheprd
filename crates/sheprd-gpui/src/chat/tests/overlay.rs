@@ -184,6 +184,82 @@ fn a_shared_chats_live_pill_opens_its_popover(cx: &mut TestAppContext) {
     assert!(panel.top() >= pill.bottom(), "{panel:?} {pill:?}");
 }
 
+fn chat_with_thread(id: sheprd_chat_protocol::thread::ThreadId) -> ServerMessage {
+    use sheprd_chat_protocol::{Agent, thread::Thread};
+    let mut transcript = Transcript::new("Claude");
+    transcript.thread = Some(Thread::new(id, Agent::Claude));
+    transcript.status = Status::Idle;
+    transcript.entries.push(agent(1, "Private reply"));
+    ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    }
+}
+
+#[gpui::test]
+fn a_link_from_another_desktop_uses_this_windows_host_and_pane(cx: &mut TestAppContext) {
+    use crate::{NavigationTarget, chat::screen_link::parse};
+    use sheprd_chat_protocol::thread::ThreadId;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let id = ThreadId::random();
+    let _stream = attach_with(&view, &program, chat_with_thread(id), cx);
+    view.read_with(cx, |view, _| {
+        let resolve = |url: &str| view.scoped_destination(parse(url).unwrap());
+        let source = "sheprd://chat/core:t7?on=ssh:studio";
+        assert_eq!(
+            resolve(&format!(
+                "sheprd://chat-thread/core:t7?on=ssh:studio&thread={id}"
+            )),
+            Some((
+                view.endpoints[0].id.clone(),
+                NavigationTarget::Pane("w1:p1".into())
+            ))
+        );
+        assert_eq!(
+            resolve(source),
+            Some((
+                "ssh:studio".into(),
+                NavigationTarget::Pane("core:t7".into())
+            ))
+        );
+        let missing = ThreadId::random();
+        assert!(
+            resolve(&format!(
+                "sheprd://chat-thread/w1:p1?on=local&thread={missing}"
+            ))
+            .is_none()
+        );
+    });
+}
+
+#[gpui::test]
+fn copying_either_header_keeps_the_source_thread_and_draft(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::thread::ThreadId;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let id = ThreadId::random();
+    let _stream = attach_with(&view, &program, chat_with_thread(id), cx);
+    cx.simulate_input("Draft");
+    for expanded in [false, true] {
+        if expanded {
+            expand_header(&view, &program, cx);
+        }
+        let button = cx.debug_bounds("chat-copy-link").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap());
+        assert!(copied.starts_with("[Sheprd chat](sheprd://chat-thread/w1:p1?on="));
+        assert!(copied.ends_with(&format!("&thread={id})")));
+        assert!(!copied.contains("Private reply"));
+        assert!(!copied.contains("Draft"));
+        view.read_with(cx, |view, cx| {
+            let pane = view.chats.pane("w1:p1").unwrap();
+            assert_eq!(pane.composer.as_ref().unwrap().read(cx).text(), "Draft");
+        });
+    }
+}
+
 #[gpui::test]
 fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);

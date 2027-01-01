@@ -13,6 +13,11 @@ pub struct Tally {
 }
 
 impl Tally {
+    /// How many `address` holds.
+    pub fn held(&self, address: IpAddr) -> usize {
+        self.sources.get(&source_key(address))
+    }
+
     /// Counts one more for `address`, unless it already holds `per_source`
     /// or its block holds [`WIDE_SHARE`] times that.
     pub fn try_add(&mut self, address: IpAddr, per_source: usize) -> bool {

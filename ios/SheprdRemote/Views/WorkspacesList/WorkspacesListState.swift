@@ -261,7 +261,9 @@ struct WorkspacesListState {
 
     /// Builds a fresh snapshot from the current model state.
     @MainActor
-    static func build(model: AppModel, hostRows: ((Computer) -> [HostLink])? = nil) -> WorkspacesListState {
+    static func build(
+        model: AppModel, sort: WorktreeSort = .standard, hostRows: ((Computer) -> [HostLink])? = nil
+    ) -> WorkspacesListState {
         let shown = model.tagFilter.shown(among: model.shownComputers)
         let machines = model.fleet.machines.filter { shown.contains($0.computer.device) }
         var state = WorkspacesListState()
@@ -442,7 +444,7 @@ struct WorkspacesListState {
                         ownCheckoutSession: own?.session
                     )
                     var wsIDs: [String] = []
-                    for workspace in repository.workspaces {
+                    for workspace in sort.ordered(repository.workspaces) {
                         let badge = GitHubDirect.shared.badge(for: workspace)
                         let row = WorkspaceRowData.make(
                             device: machine.id,

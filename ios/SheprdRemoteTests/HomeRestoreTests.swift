@@ -58,7 +58,9 @@ final class HomeRestoreTests: XCTestCase {
         let online = LinkStatus.online(origin: "demo")
         machine.status = online
         machine.lastKnownStatus = online
+        let beforeUnlock = machine.homeRevision
         XCTAssertTrue(machine.restore(snapshot, for: pairing))
+        XCTAssertNotEqual(machine.homeRevision, beforeUnlock)
         XCTAssertEqual(machine.home, home)
         XCTAssertEqual(machine.status, online)
         XCTAssertEqual(machine.lastKnownStatus, online)
@@ -73,7 +75,9 @@ final class HomeRestoreTests: XCTestCase {
         var newer = home
         newer.workspaces = []
         live.home = newer
+        let liveRevision = live.homeRevision
         XCTAssertFalse(live.restore(snapshot, for: pairing))
+        XCTAssertEqual(live.homeRevision, liveRevision)
         XCTAssertEqual(live.home, newer)
 
         var replacement = Fleet.Machine(computer: computer)

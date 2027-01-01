@@ -3,27 +3,33 @@
 use super::{ChatPane, room::thread};
 
 impl super::Chats {
+    /// Test visibility without collecting or sorting children on every layout.
+    pub(in crate::chat) fn has_children(&self, parent: &ChatPane) -> bool {
+        self.children(parent).next().is_some()
+    }
+
     /// The listed chats `parent` started, oldest first where that is known.
     pub(crate) fn children_of(&self, parent: &ChatPane) -> Vec<&ChatPane> {
-        let id = thread(parent);
-        let mut children: Vec<&ChatPane> = self
-            .origin_candidates()
-            .filter(|child| {
-                let transcript = child.session.transcript();
-                // Only one that could be the parent's is looked up in full.
-                let named = transcript.creator.as_ref() == Some(&parent.chat_target)
-                    || transcript
-                        .creator_thread
-                        .as_ref()
-                        .is_some_and(|creator| Some(creator.id) == id);
-                named
-                    && self
-                        .creator_of(child)
-                        .is_some_and(|creator| creator.target == parent.target)
-            })
-            .collect();
+        let mut children: Vec<_> = self.children(parent).collect();
         children.sort_by_key(|child| started_ms(child));
         children
+    }
+
+    fn children(&self, parent: &ChatPane) -> impl Iterator<Item = &ChatPane> {
+        let id = thread(parent);
+        self.origin_candidates().filter(move |child| {
+            let transcript = child.session.transcript();
+            // Only one that could be the parent's is looked up in full.
+            let named = transcript.creator.as_ref() == Some(&parent.chat_target)
+                || transcript
+                    .creator_thread
+                    .as_ref()
+                    .is_some_and(|creator| Some(creator.id) == id);
+            named
+                && self
+                    .creator_of(child)
+                    .is_some_and(|creator| creator.target == parent.target)
+        })
     }
 }
 

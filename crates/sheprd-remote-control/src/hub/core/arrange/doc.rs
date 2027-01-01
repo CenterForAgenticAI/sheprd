@@ -41,7 +41,8 @@ impl Source {
                 let edit = Edit::RenameWorkspace {
                     id: workspace.clone(),
                     label: name.trim().to_owned(),
-                    titled: false,
+                    by: sheprd_session::NamedBy::Person,
+                    over: None,
                 };
                 spaces::update(&core, &[edit])?;
                 return Ok(None);

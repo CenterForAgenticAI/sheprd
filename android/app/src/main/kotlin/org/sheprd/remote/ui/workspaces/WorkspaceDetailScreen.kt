@@ -93,6 +93,8 @@ import org.sheprd.model.RowLines
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.chat.chatReference
+import org.sheprd.remote.ui.chat.copyChatLink
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.components.EmptyStateView
@@ -357,6 +359,7 @@ fun WorkspaceDetailScreen(
                         onManageLabels = { manageLabels(HomeRow.Chat(item)) },
                         onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
                         onSummarize = { fleet.summarizeChat(item.key) },
+                        onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(item)) },
                         onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
                         onRestart = { fleet.restartAgent(item.key) },
                     )

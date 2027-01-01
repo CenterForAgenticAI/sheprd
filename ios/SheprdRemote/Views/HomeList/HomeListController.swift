@@ -32,6 +32,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var open: (Route) -> Void = { _ in }
         var selectChat: ((PaneKey) -> Void)?
+        var copyLink: (ScreenLink.ChatSelection) -> Void = { _ in }
         var toggle: (String) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var refresh: () -> Void = {}

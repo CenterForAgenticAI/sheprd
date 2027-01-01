@@ -18,6 +18,27 @@ struct RecentFoldersTests {
         return home.recentFolders(options: options, made: own)
     }
 
+    @Test func lastUpdatedOrdersCheckoutsByActivityAndKeepsTiesStable() {
+        let main = Self.workspace("/code/api", at: 20, repository: "api")
+        var active = Self.workspace("/wt/active", at: 10, repository: "api", linked: true)
+        active.chats[0].summary?.turnStartedMs = 40
+        func terminal(_ name: String, primary: UInt64, split: UInt64) -> Home.Workspace {
+            func agent(_ ms: UInt64) -> Home.TerminalRow.DetectedAgent {
+                .init(name: nil, status: .idle, pane: nil, title: nil, changedMs: ms, preview: nil, transcript: nil)
+            }
+            var row = Self.workspace(name, at: nil, repository: "api", linked: true)
+            let pane = Home.TerminalRow.Pane(pane: "p", label: nil, cwd: nil, focused: false, agent: agent(split))
+            row.terminals = [.init(tab: name, label: name, cwd: nil, zoomed: false, panes: [pane], agent: agent(primary), convert: nil)]
+            return row
+        }
+        let rows = [
+            main, Self.workspace("z", at: nil), terminal("split", primary: 1, split: 50), Self.workspace("tie", at: 20),
+            active, Self.workspace("a", at: nil), terminal("primary", primary: 30, split: 2),
+        ]
+        #expect(WorktreeSort.standard.ordered(rows) == rows)
+        #expect(WorktreeSort.updated.ordered(rows).map(\.id) == ["split", "/wt/active", "primary", "/code/api", "tie", "z", "a"])
+    }
+
     @Test func theLastWorkedInComesFirstAndTheUnknownIsLeftOut() {
         #expect(Self.recent([
             Self.workspace("/code/a", at: 1), Self.workspace("/code/b", at: 3), Self.workspace("/code/c", at: nil),

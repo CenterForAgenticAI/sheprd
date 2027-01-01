@@ -20,7 +20,7 @@ use sheprd_client::new_command;
 use sheprd_daemon::{
     client::{CHAT_MUX_VERSION_ENV, ConnectOptions, DaemonClient, MuxV3Client, SheprdBackend},
     paths::DaemonPaths,
-    protocol::{Edit, Workspace},
+    protocol::{Edit, NamedBy, Workspace},
 };
 use tempfile::TempDir;
 
@@ -85,8 +85,7 @@ fn real_daemon_local_and_multiplex_v3_roundtrip() {
         .spaces_edit(&[Edit::KeepWorkspace(Workspace {
             id: "ws-e2e".to_owned(),
             label: "E2E".to_owned(),
-            custom: true,
-            titled: false,
+            named: NamedBy::Person,
             cwd: dir.path().to_string_lossy().into_owned(),
         })])
         .unwrap();

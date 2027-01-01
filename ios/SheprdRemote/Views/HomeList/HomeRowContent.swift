@@ -127,7 +127,8 @@ final class HomeRowContent {
     let favorite: FavoriteTarget?
     let close: CloseTarget?
     /// A chat, which a swipe can ask to summarize.
-    let summarize: PaneKey?
+    let chatSelection: ScreenLink.ChatSelection?
+    var summarize: PaneKey? { chatSelection.map { PaneKey(device: $0.device, pane: $0.pane) } }
     /// A chat waiting on a question, drawn as `AnswerCard` instead.
     let card: ChatItem?
     /// The caller whose folded workers a tap shows or hides.
@@ -139,7 +140,7 @@ final class HomeRowContent {
 
     init(
         id: String, face: Face, status: Home.AgentStatus, route: Route?, read: ReadTarget?, favorite: FavoriteTarget?,
-        close: CloseTarget?, summarize: PaneKey?, card: ChatItem?, folds: String? = nil
+        close: CloseTarget?, chatSelection: ScreenLink.ChatSelection?, card: ChatItem?, folds: String? = nil
     ) {
         self.id = id
         self.face = face
@@ -148,7 +149,7 @@ final class HomeRowContent {
         self.read = read
         self.favorite = favorite
         self.close = close
-        self.summarize = summarize
+        self.chatSelection = chatSelection
         self.card = card
         self.folds = folds
     }
@@ -156,7 +157,7 @@ final class HomeRowContent {
     /// Whether `other` draws as this does and offers the same.
     func looks(like other: HomeRowContent) -> Bool {
         face == other.face && status == other.status && route == other.route && read == other.read && favorite == other.favorite
-            && close == other.close && card == other.card
+            && close == other.close && card == other.card && chatSelection == other.chatSelection
     }
 
     // MARK: Building
@@ -200,7 +201,7 @@ final class HomeRowContent {
         let close = CloseTarget.chat(item.key, title: item.chat.title)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
-            favorite: row.favoriteTarget, close: close, summarize: item.key, card: item.question == nil ? nil : item
+            favorite: row.favoriteTarget, close: close, chatSelection: item.linkSelection, card: item.question == nil ? nil : item
         )
     }
 
@@ -224,7 +225,7 @@ final class HomeRowContent {
         face.accessibility = spoken(face, status: status == .idle || status == .unknown ? nil : status.label, lastAnswer: item.changed)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
-            close: item.closeTarget, summarize: nil, card: nil
+            close: item.closeTarget, chatSelection: nil, card: nil
         )
     }
 

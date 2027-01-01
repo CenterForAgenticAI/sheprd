@@ -58,6 +58,7 @@ struct WorkspacesTab: View {
     /// What the table shows, as the toolbar needs it: updated only when a
     /// value changes so live fleet reports never rebuild this view tree.
     @State private var summary = WorkspacesSummary()
+    @AppStorage(WorktreeSort.key) private var sort = WorktreeSort.standard
 
     var body: some View {
         Group {
@@ -109,6 +110,9 @@ struct WorkspacesTab: View {
                 }
             } else if query.isEmpty, summary.hasMachines {
                 ToolbarItem(placement: .topBarLeading) {
+                    WorktreeSortMenu(sort: $sort)
+                }
+                ToolbarItem(placement: .topBarLeading) {
                     TagFilterMenu(showAttention: { attention = .shown })
                 }
             }
@@ -141,6 +145,7 @@ struct WorkspacesTab: View {
         WorkspacesTable(
             model: model,
             summary: summary,
+            sort: sort,
             covered: attention != nil,
             actions: WorkspacesListController.Actions(
                 openWorkspace: { key in
@@ -202,13 +207,17 @@ struct WorkspacesTab: View {
 private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     let model: AppModel
     let summary: WorkspacesSummary
+    let sort: WorktreeSort
     let covered: Bool
     let actions: WorkspacesListController.Actions
 
-    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool { lhs.covered == rhs.covered }
+    nonisolated static func == (lhs: WorkspacesTable, rhs: WorkspacesTable) -> Bool {
+        lhs.covered == rhs.covered && lhs.sort == rhs.sort
+    }
 
     func makeUIViewController(context: Context) -> WorkspacesListController {
         let controller = WorkspacesListController(model: model)
+        controller.sort = sort
         controller.summary = summary
         controller.actions = actions
         controller.covered = covered
@@ -217,6 +226,7 @@ private struct WorkspacesTable: UIViewControllerRepresentable, Equatable {
     }
 
     func updateUIViewController(_ controller: WorkspacesListController, context: Context) {
+        controller.sort = sort
         controller.summary = summary
         controller.actions = actions
         controller.covered = covered

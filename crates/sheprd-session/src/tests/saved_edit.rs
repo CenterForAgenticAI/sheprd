@@ -154,7 +154,7 @@ fn a_workspace_is_renamed_as_the_user_named_it() {
     let saved = SavedTabs::parse(&renamed).unwrap();
     let workspace = saved.workspaces("s").next().unwrap();
     assert_eq!(workspace.label, "API");
-    assert!(workspace.custom);
+    assert!(workspace.named.custom());
     assert!(matches!(
         edit::rename_workspace(&file(), "other", "w", "API"),
         Err(Error::Workspace)

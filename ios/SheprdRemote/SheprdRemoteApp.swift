@@ -92,6 +92,7 @@ private struct RouteWindow: View {
         NavigationStack(path: $path) {
             Group {
                 switch route {
+                case let .linkedChat(key, thread)?: ChatScreen(key: key, title: "Sheprd chat", expectedThread: thread)
                 case let .chat(key, title)?: ChatScreen(key: key, title: title)
                 case let .term(key, title)?: TerminalScreen(key: key, title: title)
                 case let .workspace(key)?: WorkspaceScreen(key: key)

@@ -25,6 +25,7 @@ pub(super) enum Pane {
     Remote,
     Fleet,
     Vault,
+    CommitSigning,
     Labs,
     Configuration,
 }
@@ -52,6 +53,7 @@ impl Pane {
         Self::Remote,
         Self::Fleet,
         Self::Vault,
+        Self::CommitSigning,
         Self::Labs,
         Self::Configuration,
     ];
@@ -78,6 +80,7 @@ impl Pane {
             Self::Remote => Section::RemoteControl,
             Self::Fleet => Section::Fleet,
             Self::Vault => Section::Vault,
+            Self::CommitSigning => Section::CommitSigning,
             Self::Labs => Section::Labs,
             Self::Configuration => Section::Configuration,
         }
@@ -101,7 +104,7 @@ impl Pane {
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => 2,
-            Self::Remote | Self::Fleet | Self::Vault => 2,
+            Self::Remote | Self::Fleet | Self::Vault | Self::CommitSigning => 2,
             Self::Labs | Self::Configuration => 3,
         }
     }
@@ -131,6 +134,7 @@ impl Pane {
             Self::Remote => "settings-section-remote-control",
             Self::Fleet => "settings-fleet-section",
             Self::Vault => "settings-vault-section",
+            Self::CommitSigning => "settings-signing-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -157,6 +161,7 @@ impl Pane {
             Self::Remote => "icons/phone.svg",
             Self::Fleet => "icons/link.svg",
             Self::Vault => "icons/lock.svg",
+            Self::CommitSigning => "icons/signature.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }
@@ -184,6 +189,7 @@ impl Pane {
             Self::Remote => 0x16a34a,
             Self::Fleet => 0x7c3aed,
             Self::Vault => 0x8b6cf6,
+            Self::CommitSigning => 0x15803d,
             Self::Labs => 0xd97706,
             Self::Configuration => 0x475569,
         }
@@ -249,6 +255,7 @@ pub(super) enum Section {
     ServerDeploy,
     Fleet,
     Vault,
+    CommitSigning,
     Labs,
     Configuration,
 }
@@ -259,6 +266,7 @@ impl Section {
             Self::Browser => "browser",
             Self::Fleet => "fleet",
             Self::Vault => "vault",
+            Self::CommitSigning => "commit-signing",
             Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
             Self::Roles => "roles",
@@ -300,6 +308,7 @@ impl Section {
         Self::ServerDeploy,
         Self::Fleet,
         Self::Vault,
+        Self::CommitSigning,
         Self::Labs,
         Self::Configuration,
     ];
@@ -326,6 +335,7 @@ impl Section {
             Self::RemoteControl | Self::ServerDeploy => Pane::Remote,
             Self::Fleet => Pane::Fleet,
             Self::Vault => Pane::Vault,
+            Self::CommitSigning => Pane::CommitSigning,
             Self::Labs => Pane::Labs,
             Self::Configuration => Pane::Configuration,
         }
@@ -371,6 +381,7 @@ impl Section {
             Self::ServerDeploy => "server-deploy-section",
             Self::Fleet => "settings-fleet-section",
             Self::Vault => "settings-vault-section",
+            Self::CommitSigning => "settings-signing-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -403,6 +414,7 @@ impl Section {
             Self::ServerDeploy => "server-deploy-lead",
             Self::Fleet => "settings-fleet-lead",
             Self::Vault => "settings-vault-lead",
+            Self::CommitSigning => "settings-signing-lead",
             Self::Labs => "settings-lead-labs",
             Self::Configuration => "settings-lead-configuration",
             Self::Tabs | Self::Notifications => return None,
@@ -441,6 +453,7 @@ impl Section {
             Self::ServerDeploy => "icons/globe.svg",
             Self::Fleet => "icons/link.svg",
             Self::Vault => "icons/lock.svg",
+            Self::CommitSigning => "icons/signature.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }

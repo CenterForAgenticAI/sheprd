@@ -114,7 +114,7 @@ fn closing_last_herdr_1_pane_promotes_workspace_with_herdr_2_tabs_and_keeps_focu
         let saved = store.kept_workspace(&tab_scope, &kept_id).unwrap();
         assert_eq!(saved.label, "lucky-valley");
         assert_eq!(saved.cwd, "/work/lucky-valley");
-        assert!(saved.custom);
+        assert!(saved.named.custom());
         assert_eq!(store.get(core_tab).unwrap().workspace_id, kept_id);
         assert_eq!(store.get(web_tab).unwrap().workspace_id, kept_id);
         assert!(

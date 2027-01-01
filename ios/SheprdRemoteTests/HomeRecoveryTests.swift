@@ -157,7 +157,7 @@ final class HomeRecoveryTests: XCTestCase {
             $0[0].home = nil
         }
         let offer = HostLink(host: "ssh:test", name: "Test", state: .offered)
-        let state = WorkspacesListState.build(model: model) { _ in [offer] }
+        let state = WorkspacesListState.build(model: model, sort: .updated) { _ in [offer] }
         let section = try XCTUnwrap(state.sections.first { if case .machine = $0.kind { true } else { false } })
         let rows = section.rows.compactMap { state.rows[$0] }
         XCTAssertEqual(rows.count, 2)

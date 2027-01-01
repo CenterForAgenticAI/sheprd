@@ -2,9 +2,10 @@
 # в зоне действия Bluetooth или в другой сети. $computer — имя, которое этот
 # компьютер даёт себе сам.
 
-devices-nearby-intro = Для компьютера рядом, который находится в другой сети. На нём откройте «Удалённое управление» > «Сопряжение устройства»; после этого он появится здесь, и Sheprd достучится до него через его релеи.
-devices-nearby-looking = Поиск компьютеров, показывающих «Сопряжение устройства»…
+devices-nearby-intro = На другом компьютере нажмите значок телефона справа вверху. Если откроется меню, выберите «Сопрячь устройство». Здесь нажмите имя компьютера. Сети Wi-Fi могут быть разными.
+devices-nearby-looking = Поиск компьютеров по Bluetooth…
 devices-nearby-pair = Сопряжение
+devices-nearby-pair-named = Сопрячь с { $computer }
 devices-nearby-platform-unsupported = Для поиска компьютеров по Bluetooth нужны macOS, Linux или Windows.
 devices-nearby-bluetooth-off = Включите Bluetooth, чтобы найти компьютеры рядом.
 devices-nearby-bluetooth-allow = Чтобы находить компьютеры рядом, разрешите Sheprd в «Системные настройки» > «Конфиденциальность и безопасность» > Bluetooth.
@@ -26,7 +27,7 @@ devices-nearby-save-failed = { $computer } сопряжён, но не удал�
 
 ## Ссылка для сопряжения — для компьютера в другой сети вне зоны Bluetooth.
 
-devices-nearby-link-intro = Вне зоны Bluetooth? На другом компьютере откройте «Удалённое управление» > «Сопряжение устройства», нажмите «Копировать ссылку» и вставьте ссылку здесь.
+devices-nearby-link-intro = Вне зоны Bluetooth? На другом компьютере нажмите «Скопировать ссылку» и вставьте ссылку сюда.
 devices-nearby-link-placeholder = Ссылка для сопряжения
 devices-nearby-link-pair = Сопряжение
 

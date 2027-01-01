@@ -2,9 +2,10 @@
 # Bluetooth range, on another network. $computer is the name that computer
 # gives itself.
 
-devices-nearby-intro = For a computer nearby that is on another network. On it, open Remote control > Pair device; it then shows up here, and Sheprd reaches it through its relays.
-devices-nearby-looking = Looking for computers showing Pair device…
+devices-nearby-intro = On the other computer, click the phone icon at the top right. If a menu opens, choose Pair device. Then click its name here. Different Wi-Fi networks are fine.
+devices-nearby-looking = Looking for computers over Bluetooth…
 devices-nearby-pair = Pair
+devices-nearby-pair-named = Pair with { $computer }
 devices-nearby-platform-unsupported = Finding computers over Bluetooth needs macOS, Linux, or Windows.
 devices-nearby-bluetooth-off = Turn on Bluetooth to find computers nearby.
 devices-nearby-bluetooth-allow = To find computers nearby, allow Sheprd in System Settings > Privacy & Security > Bluetooth.
@@ -26,7 +27,7 @@ devices-nearby-save-failed = { $computer } was paired, but could not be saved: {
 
 ## A pairing link, for a computer on another network out of Bluetooth range.
 
-devices-nearby-link-intro = Out of Bluetooth range? On the other computer, open Remote control > Pair device, click Copy link, and paste the link here.
+devices-nearby-link-intro = Out of Bluetooth range? Click Copy link on the other computer and paste the link here.
 devices-nearby-link-placeholder = Pairing link
 devices-nearby-link-pair = Pair
 

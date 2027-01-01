@@ -178,7 +178,7 @@ mod linux {
 
     /// Whether the record says the keyring has the seed: it may be locked.
     fn in_keyring(dir: &Path) -> bool {
-        matches!(commit_key::held(dir), Ok(Some(held)) if held.protection == Some(Protection::Keyring))
+        matches!(commit_key::held(dir), Ok(Some(held)) if held.key.protection() == Some(Protection::Keyring))
     }
 
     /// Whether the keyring may have the seed, whatever the record says.

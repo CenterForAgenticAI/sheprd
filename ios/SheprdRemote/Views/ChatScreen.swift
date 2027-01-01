@@ -11,6 +11,7 @@ struct ChatScreen: View {
     @Environment(AppModel.self) private var model
     let key: PaneKey
     let title: String
+    let expectedThread: UUID?
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
@@ -18,6 +19,7 @@ struct ChatScreen: View {
     @State private var historyAfterSession = false
     @State private var roleAfterSession = false
     @State private var showingPanel = false
+    @State private var workerAfterPanel: Route?
     @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
@@ -32,8 +34,11 @@ struct ChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
     @Environment(\.stackPush) private var stackPush
+    @Environment(\.windowRoutes) private var windowRoutes
+    @Environment(\.routeOpener) private var routeOpener
 
-    init(key: PaneKey, title: String) {
+    init(key: PaneKey, title: String, expectedThread: UUID? = nil) {
+        self.expectedThread = expectedThread
         self.key = key
         self.title = title
         _observer = State(initialValue: ChatScreenObserver(key: key, fallbackTitle: title))
@@ -74,6 +79,88 @@ struct ChatScreen: View {
     }
 
     var body: some View {
+        ZStack {
+            if let expectedThread, !verified(expectedThread) {
+                if store == nil || (store?.stale == true && store?.problem == nil && model.fleet.liveChatSummary(key) != nil) {
+                    ProgressView("Verifying chat…")
+                } else {
+                    ContentUnavailableView("Can’t verify this chat", systemImage: "link",
+                                           description: Text("Reconnect or open a fresh link."))
+                }
+            } else {
+                chatContent
+            }
+        }
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "promptsOnly") { filter.promptsOnly = true }
+            if key == .sample {
+                let s = ChatStore(key: key, sample: .sample)
+                store = s
+                observer.attach(store: s, model: model)
+                if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+                return
+            }
+            if key == .benchSample {
+                let s = ChatStore(key: key, sample: .benchSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
+            if key == .activitySample {
+                let s = ChatStore(key: key, sample: .activitySample, rail: .activitySample)
+                store = s
+                observer.attach(store: s, model: model)
+                openPanelForLaunchArgument()
+                return
+            }
+            if key == .componentsSample {
+                let s = ChatStore(key: key, sample: .componentsSample)
+                store = s
+                observer.attach(store: s, model: model)
+                return
+            }
+            if key == .effectsSample {
+                let play = UserDefaults.standard.string(forKey: "samplePlay")
+                let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
+                store = sample
+                observer.attach(store: sample, model: model)
+                if let play {
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        sample.playSample(play)
+                    }
+                }
+                return
+            }
+            #endif
+            let s = model.fleet.openChat(key)
+            store = s
+            observer.attach(store: s, model: model)
+            model.recentDevice = key.device
+            #if DEBUG
+            // The simulator loop's `-session YES` opens the session sheet.
+            if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
+            // `-agentPanel YES` opens the activity panel, `-agentPanel large`
+            // at full height.
+            openPanelForLaunchArgument()
+            #endif
+        }
+        .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
+            observer.detach()
+            ChatVideos.shared.leave(key)
+            if let store { model.fleet.closeChat(store) }
+            nearby.stop()
+        }
+    }
+
+    private func verified(_ thread: UUID) -> Bool {
+        guard let store, store.connected, !store.stale else { return false }
+        return ScreenLink.matches(model.fleet.liveChatSummary(key), thread: thread, epoch: store.cursor?.epoch)
+    }
+
+    private var chatContent: some View {
         Group {
             if let store, observer.hasTranscript, let composerTranscript = observer.composerTranscript {
                 ChatDocument(
@@ -162,27 +249,23 @@ struct ChatScreen: View {
             if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
             if roleAfterSession { roleAfterSession = false; observer.pickingRole = true }
         }) {
+            if let store { sessionSheet(store) }
+        }
+        .sheet(isPresented: $showingPanel, onDismiss: {
+            guard let route = workerAfterPanel else { return }
+            workerAfterPanel = nil
+            LibraryNavigation.open(route, window: windowRoutes, opener: routeOpener, stack: stackPush, model: model)
+        }) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
-                    historyAfterSession = true
-                    showingSession = false
-                }, pickRole: {
-                    roleAfterSession = true
-                    showingSession = false
-                }) {
-                    showingSession = false
-                    dismiss()
+                AgentPanel(
+                    key: key, store: store, branchPullRequest: observer.branchPullRequest, workers: observer.workers
+                ) { worker in
+                    workerAfterPanel = .chat(PaneKey(device: key.device, pane: worker.pane), title: worker.title)
+                    showingPanel = false
                 }
                 .environment(model)
-                .presentationDetents([.medium, .large])
-            }
-        }
-        .sheet(isPresented: $showingPanel) {
-            if let store {
-                AgentPanel(key: key, store: store, branchPullRequest: observer.branchPullRequest)
-                    .environment(model)
-                    .presentationDetents([.medium, .large], selection: $panelDetent)
-                    .presentationBackground(Color(.systemGroupedBackground))
+                .presentationDetents([.medium, .large], selection: $panelDetent)
+                .presentationBackground(Color(.systemGroupedBackground))
             }
         }
         .fullScreenCover(isPresented: $showingDevices) {
@@ -228,68 +311,6 @@ struct ChatScreen: View {
         .sheet(item: question) { permission in
             QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
-        }
-        .onAppear {
-            #if DEBUG
-            if UserDefaults.standard.bool(forKey: "promptsOnly") { filter.promptsOnly = true }
-            if key == .sample {
-                let s = ChatStore(key: key, sample: .sample)
-                store = s
-                observer.attach(store: s, model: model)
-                if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
-                return
-            }
-            if key == .benchSample {
-                let s = ChatStore(key: key, sample: .benchSample)
-                store = s
-                observer.attach(store: s, model: model)
-                return
-            }
-            if key == .activitySample {
-                let s = ChatStore(key: key, sample: .activitySample, rail: .activitySample)
-                store = s
-                observer.attach(store: s, model: model)
-                openPanelForLaunchArgument()
-                return
-            }
-            if key == .componentsSample {
-                let s = ChatStore(key: key, sample: .componentsSample)
-                store = s
-                observer.attach(store: s, model: model)
-                return
-            }
-            if key == .effectsSample {
-                let play = UserDefaults.standard.string(forKey: "samplePlay")
-                let sample = ChatStore(key: key, sample: .effectsSample(screen: play.flatMap(ScreenEffect.init(rawValue:)) ?? .confetti))
-                store = sample
-                observer.attach(store: sample, model: model)
-                if let play {
-                    Task {
-                        try? await Task.sleep(for: .seconds(1))
-                        sample.playSample(play)
-                    }
-                }
-                return
-            }
-            #endif
-            let s = model.fleet.openChat(key)
-            store = s
-            observer.attach(store: s, model: model)
-            model.recentDevice = key.device
-            #if DEBUG
-            // The simulator loop's `-session YES` opens the session sheet.
-            if UserDefaults.standard.bool(forKey: "session") { showingSession = true }
-            // `-agentPanel YES` opens the activity panel, `-agentPanel large`
-            // at full height.
-            openPanelForLaunchArgument()
-            #endif
-        }
-        .onDisappear {
-            if !expandedMachine { machineStream.recording.stop() }
-            observer.detach()
-            ChatVideos.shared.leave(key)
-            if let store { model.fleet.closeChat(store) }
-            nearby.stop()
         }
         .readsPane(key)
         .onChange(of: inFront, initial: true) { _, now in observer.reading = now }
@@ -356,6 +377,45 @@ struct ChatScreen: View {
 
     private var extraButtons: Int {
         [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+    }
+
+    private func sessionSheet(_ store: ChatStore) -> some View {
+        let reference: (() -> String?)?
+        if canCopyChat {
+            reference = { chatReference() }
+        } else {
+            reference = nil
+        }
+        return SessionSheet(
+            key: key, store: store, name: observer.name, backend: observer.backendName,
+            credit: observer.credit, chatReference: reference,
+            history: {
+                historyAfterSession = true
+                showingSession = false
+            },
+            pickRole: {
+                roleAfterSession = true
+                showingSession = false
+            }
+        ) {
+            showingSession = false
+            dismiss()
+        }
+        .environment(model)
+        .presentationDetents([.medium, .large])
+    }
+
+    private var canCopyChat: Bool {
+        observer.hasTranscript && observer.terminal == nil && observer.computer != nil && !LockState.shared.hidesNames
+    }
+
+    private func chatReference() -> String? {
+        guard canCopyChat, let computer = observer.computer,
+              let store, !store.stale, store.connected, let epoch = store.cursor?.epoch,
+              let summary = model.fleet.liveChatSummary(key),
+              (summary.epoch == nil && summary.threadID == nil) || summary.epoch.flatMap(UUID.init(uuidString:)) == epoch,
+              expectedThread.map(verified) ?? true else { return nil }
+        return ScreenLink.chatReference(pane: key.pane, computer: computer, summary: summary)
     }
 
     /// Whether the bar has room for every button and the workspace's name.

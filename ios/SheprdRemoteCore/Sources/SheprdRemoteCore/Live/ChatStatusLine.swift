@@ -191,7 +191,7 @@ extension ChatStatusLine {
     /// Where `chat` stands: as its computer says, else, from an older
     /// computer or a standing this app does not know, as its question and
     /// statuses tell. `nil` when it needs the person and nothing says why.
-    private static func standing(of chat: Home.ChatRow, answered: Bool) -> Home.Standing? {
+    static func standing(of chat: Home.ChatRow, answered: Bool) -> Home.Standing? {
         let summary = chat.summary
         if summary?.question != nil { return answered ? .working : .asking }
         // A transcript still on its way reads as starting; the pane's status
