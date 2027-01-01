@@ -1,7 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{MACOS_LABEL, ServiceConfig, render_launchd_plist, render_systemd_unit};
-use std::path::PathBuf;
+use super::{MACOS_LABEL, ServiceConfig, render_launchd_plist, render_systemd_unit, wait_until};
+use std::{path::PathBuf, time::Duration};
+
+#[test]
+fn waiting_ends_once_it_is_so_or_the_time_is_up() {
+    let mut looks = 0;
+    assert!(wait_until(Duration::from_secs(5), || {
+        looks += 1;
+        looks == 3
+    }));
+    assert_eq!(looks, 3);
+    assert!(!wait_until(Duration::ZERO, || false));
+}
 
 #[test]
 fn launchd_plist_renders_and_escapes_arguments() {

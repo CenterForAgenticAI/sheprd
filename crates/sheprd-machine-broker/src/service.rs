@@ -2,7 +2,14 @@
 //! (LaunchAgent on macOS, systemd user unit on Linux).
 
 use crate::{Error, Result};
+#[cfg(target_os = "macos")]
+use sheprd_machine_broker_client::{Client, paths};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
@@ -14,6 +21,15 @@ use std::{
 pub const MACOS_LABEL: &str = "so.pen.sheprd.machine-broker";
 /// Systemd user unit name on Linux.
 pub const LINUX_UNIT: &str = "sheprd-machine-broker.service";
+
+/// How long an old service may take to end. launchd kills it after 20 seconds.
+#[cfg(target_os = "macos")]
+const UNLOAD_TIMEOUT: Duration = Duration::from_secs(25);
+/// How long a new one may take until it answers.
+#[cfg(target_os = "macos")]
+const BIND_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(any(target_os = "macos", test))]
+const POLL: Duration = Duration::from_millis(50);
 
 /// Configuration for the installed background broker service.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,6 +202,14 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
     {
         fs::create_dir_all(log_parent)?;
     }
+    // A menu bar takes this lock before it binds a broker of its own, which
+    // would leave none to the service. Writing keeps the file it is on.
+    let definition = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    definition.lock()?;
     let plist = render_launchd_plist(MACOS_LABEL, config);
     fs::write(&path, plist)?;
 
@@ -193,6 +217,16 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
     let target = format!("{domain}/{MACOS_LABEL}");
     // Best-effort unload any existing definition before bootstrapping the new one.
     let _ = run_command("launchctl", &["bootout", &target]);
+    // That returns while the old process may still be ending, and until it has,
+    // launchd refuses the new definition.
+    let is_loaded = || {
+        run_command("launchctl", &["print", &target]).is_ok_and(|output| output.status.success())
+    };
+    if !wait_until(UNLOAD_TIMEOUT, || !is_loaded()) {
+        return Err(Error::Internal(
+            "the background broker that was running did not stop".into(),
+        ));
+    }
     let def_str = path.to_string_lossy().into_owned();
     let output = run_command("launchctl", &["bootstrap", &domain, &def_str])?;
     if !output.status.success() {
@@ -201,7 +235,30 @@ pub fn install(config: &ServiceConfig) -> Result<ServiceStatus> {
             String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
+    let socket = config
+        .socket
+        .clone()
+        .or_else(|| paths::default_socket_path().ok());
+    if let Some(socket) = socket {
+        wait_until(BIND_TIMEOUT, || Client::connect(&socket).is_ok());
+    }
+    drop(definition);
     status()
+}
+
+/// Checks `done` until it is so or `timeout` has passed. Returns whether it is.
+#[cfg(any(target_os = "macos", test))]
+fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(POLL);
+    }
 }
 
 /// Stops and removes the per-user background broker service.
