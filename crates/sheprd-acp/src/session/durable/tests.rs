@@ -26,6 +26,7 @@ fn cli_reports_only_public_turn_metadata() {
         active: Some(Saved {
             origin: None,
             row: Queued {
+                once: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/private/chat.txt".into(),
                 }],

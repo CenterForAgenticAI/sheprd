@@ -111,3 +111,34 @@ fn a_shortcut_saved_here_is_approved_unless_it_hides_something(cx: &mut TestAppC
     assert!(cx.debug_bounds("text-shortcut-form").is_some());
     assert!(!allows(cx, hidden));
 }
+
+#[gpui::test]
+fn another_agent_answers_what_a_shortcut_sends(cx: &mut TestAppContext) {
+    let (view, cx) = page(cx);
+    click(cx, "text-shortcuts-add-button");
+    write(&view, "Update the changelog", cx);
+    assert!(cx.debug_bounds("text-shortcut-once").is_none());
+    click(cx, "text-shortcut-answered-1");
+    assert!(cx.debug_bounds("text-shortcut-once").is_some());
+    // Nobody is named yet.
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_some());
+    click(cx, "text-shortcut-model");
+    cx.simulate_input("sonnet");
+    draw(cx);
+    assert!(cx.debug_bounds("text-shortcut-invalid").is_none());
+    let short = "$ sheprd chat once --model sonnet --prompt 'Update the changelog'";
+    assert_eq!(saved(cx), short);
+    // Opened again it is the same, and what the agent sees can change.
+    click(cx, "text-shortcut-edit-2");
+    assert!(cx.debug_bounds("text-shortcut-once").is_some());
+    click(cx, "text-shortcut-context-0");
+    assert_eq!(
+        saved(cx),
+        "$ sheprd chat once --model sonnet --context prompt --prompt 'Update the changelog'"
+    );
+    // The chat's own agent again: words, as any other shortcut.
+    click(cx, "text-shortcut-edit-2");
+    click(cx, "text-shortcut-answered-0");
+    assert!(cx.debug_bounds("text-shortcut-once").is_none());
+    assert_eq!(saved(cx), "Update the changelog");
+}

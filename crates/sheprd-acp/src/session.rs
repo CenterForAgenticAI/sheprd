@@ -27,6 +27,7 @@ mod known;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
+mod once;
 mod outbox;
 mod picks;
 mod pictures;
@@ -291,6 +292,8 @@ struct Asked {
 pub(crate) struct Session<R: FnMut(Update)> {
     /// What the agent takes in a prompt besides text, from its handshake.
     accepts: crate::files::Accepts,
+    /// The model the running turn was sent to, as people know it.
+    answering: Option<String>,
     acp_session: Option<wire::SessionId>,
     standing: Option<Standing>,
     asked: HashMap<PermissionId, Asked>,
@@ -356,6 +359,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     next_permission: u64,
     next_pod: Option<std::time::Instant>,
     next_request: i64,
+    /// The chat is lent to another agent for one prompt, or coming back.
+    once: Option<once::Lent>,
     outbox: rpc::Outbox,
     pending: HashMap<i64, Pending>,
     pending_model: Option<String>,
@@ -434,7 +439,7 @@ impl<R: FnMut(Update)> Session<R> {
         });
         known::seed(&config.known, config.harness, &mut transcript);
         let budget = budget::State::new(config.thread.as_ref());
-        let thread = thread::Thread::starting(&config, &mut transcript);
+        let mut thread = thread::Thread::starting(&config, &mut transcript);
         let opened = config
             .thread
             .take()
@@ -453,6 +458,9 @@ impl<R: FnMut(Update)> Session<R> {
         let mut last = transcript.last_entry_id();
         let (keep, thread_lock) = opened
             .map(|opened| {
+                if let Some(seen) = opened.thread.unheard_after {
+                    thread.rejoin(seen);
+                }
                 transcript.thread = Some(opened.thread);
                 transcript.truncated |= opened.has_earlier;
                 // The thread's file goes on from its newest entry, so ids never
@@ -497,6 +505,7 @@ impl<R: FnMut(Update)> Session<R> {
         let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
         let mut session = Self {
             accepts: crate::files::Accepts::default(),
+            answering: None,
             acp_session: None,
             checkpoint: None,
             standing: None,
@@ -537,6 +546,7 @@ impl<R: FnMut(Update)> Session<R> {
             next_permission: 0,
             next_pod: None,
             next_request: 0,
+            once: None,
             outbox,
             pending: HashMap::new(),
             pending_model: transcript.named_model.clone(),
@@ -645,7 +655,7 @@ impl<R: FnMut(Update)> Session<R> {
                 stderr,
             } if harness == self.harness => {
                 self.exited(code, &stderr);
-                if self.config.exit_with_agent {
+                if self.config.exit_with_agent && self.once.is_none() {
                     self.keep_entries();
                     self.bye(ByeReason::Exiting);
                     return Flow::Exit;
@@ -679,6 +689,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.release_unused_pod();
         self.save_history(turning != self.turn.is_some());
         self.shelve_later(std::time::Instant::now());
+        self.settle_once();
         self.take_launch().unwrap_or(Flow::Continue)
     }
 
@@ -693,6 +704,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.watches.deadline())
             .chain(self.briefs.children.deadline())
             .chain(self.inbox.next)
+            .chain(self.once_over().then(std::time::Instant::now))
             .min()
     }
 
@@ -738,6 +750,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.poll_runs(now);
         self.poll_plan(now);
         self.poll_watchdog(now);
+        self.settle_once();
     }
 
     pub(crate) fn cursor(&self) -> Cursor {

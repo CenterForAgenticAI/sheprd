@@ -205,6 +205,10 @@ pub struct Thread {
     /// The title its agent last gave the chat's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_title: Option<crate::SpaceTitle>,
+    /// The last entry the current segment's session knows, 0 for none, while
+    /// it has yet to be told what followed. Lets a chat started again tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unheard_after: Option<EntryId>,
 }
 
 impl Thread {
@@ -218,6 +222,7 @@ impl Thread {
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
             space_title: None,
+            unheard_after: None,
         }
     }
 
@@ -234,6 +239,7 @@ impl Thread {
     /// oldest two segments fold into one: the second, from where the first
     /// began.
     pub fn switch(&mut self, agent: Agent, after: Option<EntryId>) {
+        self.unheard_after = None;
         self.segments.push(Segment::new(agent, after));
         if self.segments.len() == MAX_SEGMENTS {
             self.attributed_after = Some(EntryId(0));
@@ -245,6 +251,13 @@ impl Thread {
                 next.after = oldest.after;
             }
         }
+    }
+
+    /// The agent and session a later start of the chat continues. While
+    /// another agent answers one prompt, these stay the chat's own.
+    pub fn continues(&self) -> Option<(Agent, &str)> {
+        let current = self.current()?;
+        Some((current.agent, current.session.as_deref()?))
     }
 
     /// Records the session the current segment opened.

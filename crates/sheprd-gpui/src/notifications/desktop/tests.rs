@@ -205,6 +205,7 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
             entry: Entry {
                 id: EntryId(3),
                 kind: EntryKind::Turn(TurnSummary {
+                    model: None,
                     end: TurnEnd::Done,
                     ended_ms: None,
                     duration_ms: 400,
@@ -262,6 +263,7 @@ fn live_session_changes_emit_pr_watch_permission_clear_error_and_wizz() {
             entry: Entry {
                 id: EntryId(6),
                 kind: EntryKind::Turn(TurnSummary {
+                    model: None,
                     end: TurnEnd::Done,
                     ended_ms: None,
                     duration_ms: 1200,

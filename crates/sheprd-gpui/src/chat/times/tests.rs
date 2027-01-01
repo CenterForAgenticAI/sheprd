@@ -45,6 +45,7 @@ fn end(id: u64, ended_ms: Option<u64>) -> Entry {
     entry(
         id,
         EntryKind::Turn(TurnSummary {
+            model: None,
             duration_ms: 300,
             ended_ms,
             end: TurnEnd::Done,

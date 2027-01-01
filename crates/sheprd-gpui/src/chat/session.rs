@@ -130,6 +130,11 @@ pub(crate) struct Session {
     welcomed: bool,
 }
 
+/// Whether `command` has an agent answer the person, the chat's own or not.
+fn is_prompt(command: &Command) -> bool {
+    matches!(command, Command::Prompt { .. } | Command::PromptOnce { .. })
+}
+
 impl Session {
     /// A new connection: it must greet before anything else counts.
     pub(crate) fn begin(&mut self) {
@@ -238,7 +243,7 @@ impl Session {
     pub(super) fn sending_prompt(&self) -> bool {
         self.pending
             .iter()
-            .any(|pending| matches!(pending.command, Command::Prompt { .. }))
+            .any(|pending| is_prompt(&pending.command))
     }
 
     /// A prompt can be in flight before either daemon reports work, and a
@@ -874,7 +879,7 @@ impl Session {
                     if pending.id != id {
                         return true;
                     }
-                    if rejected.is_none() && matches!(pending.command, Command::Prompt { .. }) {
+                    if rejected.is_none() && is_prompt(&pending.command) {
                         self.conversation_started = true;
                     }
                     mode_changed =

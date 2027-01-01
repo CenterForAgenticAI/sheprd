@@ -17,3 +17,9 @@ chat-handoff-resumed = Возврат к { $agent }: { $kept ->
 # Added after either line when entries did not fit.
 chat-handoff-omitted = { $line }, { $omitted } пропущено из-за длины
 
+chat-handoff-once = { $model } на один запрос · { $given }
+chat-handoff-once-prompt = только запрос
+chat-handoff-once-short = краткая передача
+chat-handoff-once-full = весь разговор
+chat-handoff-once-back = Снова { $model }
+chat-handoff-once-queued = { $model }, один раз
