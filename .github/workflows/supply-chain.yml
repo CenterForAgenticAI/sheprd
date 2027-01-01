@@ -6,7 +6,7 @@ on:
     paths: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml', '.github/workflows/supply-chain.yml']
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths: ['**/Cargo.toml', 'Cargo.lock', 'deny.toml', 'scripts/check-new-advisories.py', 'scripts/install-cargo-deny.sh', '.github/workflows/supply-chain.yml']
   # Advisories are filed against dependencies that are not changing, so this
   # has to run on a clock to be useful at all.
@@ -27,6 +27,7 @@ jobs:
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       ((github.event_name == 'pull_request' &&
+        !contains(github.event.pull_request.labels.*.name, 'skip-ci') &&
         github.event.pull_request.user.login == 'penso' &&
         github.event.pull_request.head.repo.full_name == github.repository) ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||

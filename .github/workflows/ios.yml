@@ -35,7 +35,7 @@ on:
       - '.github/actions/ghostty-vt/**'
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - 'ios/**'
       - '!ios/**/*.md'
@@ -76,7 +76,13 @@ concurrency:
 jobs:
   check:
     # Drafts run nothing until marked ready for review.
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     name: Swift tests and simulator build
     # Our own Macs when CI_IOS_RUNNER names ones with Xcode 27, which not
     # every Mac CI_MACOS_RUNNER names has, for members' code only, as in CI's

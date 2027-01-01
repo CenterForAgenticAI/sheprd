@@ -6,7 +6,7 @@ name: Updater Packaging
 on:
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - 'crates/sheprd-updater/**'
       - 'crates/sheprd-client/**'
@@ -42,7 +42,13 @@ concurrency:
 jobs:
   rust-harness:
     # Drafts run nothing until marked ready for review.
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     name: Rust Updater (${{ matrix.os }})
     strategy:
       fail-fast: false
