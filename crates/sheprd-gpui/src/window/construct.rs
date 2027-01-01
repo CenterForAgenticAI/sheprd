@@ -527,9 +527,10 @@ impl SheprdWindow {
         cx.on_app_quit(|this, cx| {
             this.port_forwards.stop_all();
             this.tunnels.close_all();
-            this.flush_undo_close(cx);
+            let closes = this.flush_undo_close(cx);
             let memory_flush = this.flush_memory_on_quit(cx);
             async move {
+                closes.await;
                 memory_flush.await;
             }
         })
@@ -537,7 +538,7 @@ impl SheprdWindow {
         // Closing the window, the tabs it hid for undo still close, and any
         // staged memory deletions commit before app exit.
         cx.on_release(|this, cx| {
-            this.flush_undo_close(cx);
+            this.flush_undo_close(cx).detach();
             this.flush_memory_on_release(cx);
         })
         .detach();

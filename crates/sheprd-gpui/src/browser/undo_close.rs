@@ -13,9 +13,9 @@
 //! again rather than closed under the user. A Herdr 1 workspace's last tab
 //! closes at once, as does a Herdr 1 tab alone in its group. Herdr 2 can
 //! show an empty space, so even its last chat can wait. As the app
-//! quits or the window closes, waiting closes are queued at once, but only
-//! queued: the connection drops queued work as it stops, so a close behind
-//! another request, or on a connection already gone, leaves its tab open.
+//! quits or the window closes, waiting closes are dispatched at once. A
+//! Herdr 1 connection can still drop queued work as it stops. Herdr 2
+//! workers get the app's quit window to send their requests.
 mod core;
 
 use super::{Pick, Scope, Store, view::scope};
@@ -264,12 +264,11 @@ impl SheprdWindow {
     }
 
     /// Sends every waiting close now, as the app quits or the window goes:
-    /// a tab the user closed must not outlive the window that hid it. Only
-    /// queued: a close the connection drops as it stops leaves its tab open.
-    pub(crate) fn flush_undo_close(&mut self, cx: &mut App) {
+    /// a tab the user closed must not depend on another tick to end.
+    pub(crate) fn flush_undo_close(&mut self, cx: &mut App) -> Task<()> {
         self.browser.undo.wake = None;
-        for entry in std::mem::take(&mut self.browser.undo.pending) {
-            let Target::Herdr { boot, closed } = &entry.target else {
+        for mut entry in std::mem::take(&mut self.browser.undo.pending) {
+            let Target::Herdr { boot, closed } = &mut entry.target else {
                 self.settle_undo_close(&entry, entry.due, cx);
                 continue;
             };
@@ -280,9 +279,12 @@ impl SheprdWindow {
                 .and_then(|endpoint| endpoint.connection.handle.as_ref());
             if let Some(handle) = handle {
                 let params = json!({ "tab_id": closed.tab_id });
-                let _ = handle.request(boot, Method::TabClose, params);
+                if handle.request(boot, Method::TabClose, params).is_ok() {
+                    closed.remember_chats(cx);
+                }
             }
         }
+        self.flush_closed_core_terminals(cx)
     }
 
     fn settle_undo_close(&mut self, entry: &Pending, now: Instant, cx: &mut App) -> Outcome {
@@ -343,14 +345,12 @@ impl SheprdWindow {
                         self.host_chat(index, id)
                     }
                 });
-                let closed = if current.chat.is_some() {
+                let mut closed = if current.chat.is_some() {
                     current
                 } else {
                     closed.clone()
                 };
-                if let Some(chat) = &closed.chat {
-                    chat.remember(cx);
-                }
+                closed.remember_chats(cx);
                 Store::update(cx, |store| {
                     store.unmark_archiving_herdr_tab(
                         &entry.scope,

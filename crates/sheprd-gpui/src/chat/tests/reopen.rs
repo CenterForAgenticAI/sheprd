@@ -31,7 +31,11 @@ fn chat_with_agent(view: &mut SheprdWindow, session: &str, name: &str) {
     view.chats.set_selected_route(Some(Route::Local));
     view.chats
         .reconcile(targets, Instant::now(), &mut |_, _, _| Err(Error::Closed));
-    let pane = view.chats.pane_mut("w1:p1").unwrap();
+    set_session(view, "w1:p1", session, name);
+}
+
+fn set_session(view: &mut SheprdWindow, id: &str, session: &str, name: &str) {
+    let pane = view.chats.pane_mut(id).unwrap();
     pane.session.receive(welcome()).unwrap();
     let mut transcript = Transcript::new(name);
     transcript.entries = vec![agent(1, "Ready.")];
@@ -118,7 +122,7 @@ fn reopen(cx: &mut TestAppContext, session: &str, name: &str) -> String {
 }
 
 #[gpui::test]
-fn closing_a_chat_records_the_provider_session_in_recently_closed(cx: &mut TestAppContext) {
+fn closing_the_last_tab_records_all_split_chats_without_a_later_snapshot(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     resume_picker::index(dir.path(), "/repo/api", cx);
     let peer = MockPeer::advertising(&["tab.close"]);
@@ -127,7 +131,21 @@ fn closing_a_chat_records_the_provider_session_in_recently_closed(cx: &mut TestA
         view.update(cx, |view, cx| {
             start::local_window(view, &peer, cx);
             view.endpoints[0].request_surface_for_test();
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.tabs.truncate(1);
+            let mut pane = snapshot.panes[0].clone();
+            pane.pane_id = "w1:p99".into();
+            pane.focused = false;
+            let mut sibling = snapshot.agents[0].clone();
+            sibling.pane_id = pane.pane_id.clone();
+            sibling.tokens = vec![(
+                sheprd_chat_protocol::TOKEN.into(),
+                "abcdef0123456789abcdef0123456789".into(),
+            )];
+            snapshot.panes.push(pane);
+            snapshot.agents.push(sibling);
             chat(view, "earlier");
+            set_session(view, "w1:p99", "sibling", "Claude");
             view.config.confirm_close_tab = false;
             view.open_tab_close("w1:t1", window, cx);
         })
@@ -135,9 +153,10 @@ fn closing_a_chat_records_the_provider_session_in_recently_closed(cx: &mut TestA
     cx.run_until_parked();
     let pool = cx.update(|_, cx| resume::traces_pool(cx).unwrap());
     let rows = resume::recently_closed(&pool, &resume::Scope::All, "").unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].session, "earlier");
-    assert!(rows[0].closed_at.is_some());
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row.session == "earlier"));
+    assert!(rows.iter().any(|row| row.session == "sibling"));
+    assert!(rows.iter().all(|row| row.closed_at.is_some()));
 }
 
 #[gpui::test]

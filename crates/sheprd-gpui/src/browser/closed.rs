@@ -38,6 +38,8 @@ pub(crate) struct ClosedHerdrTab {
     pub(crate) label: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) chat: Option<ClosedChat>,
+    /// Other splits go to Recently Closed, but Reopen Tab still uses the preferred chat.
+    pub(super) siblings: Vec<ClosedChat>,
 }
 
 impl ClosedHerdrTab {
@@ -87,9 +89,11 @@ impl ClosedHerdrTab {
             .iter()
             .filter(|pane| pane.tab_id == tab.tab_id && pane.workspace_id == tab.workspace_id);
         let focused = panes.clone().find(|pane| pane.focused);
-        let mut preferred = focused.into_iter().chain(panes);
+        let mut preferred = focused
+            .into_iter()
+            .chain(panes.filter(|pane| !pane.focused));
         // Prefer the chat in use, then another chat in this split tab.
-        let chat = preferred.clone().find_map(|pane| {
+        let mut chats = preferred.clone().filter_map(|pane| {
             let chat = chat_for(&pane.pane_id)?;
             let (chat, folder) = snapshot
                 .agents
@@ -102,7 +106,7 @@ impl ClosedHerdrTab {
                 .find_map(|agent| ClosedChat::capture(chat, agent))?;
             Some((chat, folder.or_else(|| pane_cwd(pane))))
         });
-        let (chat, cwd) = match chat {
+        let (chat, cwd) = match chats.next() {
             Some((chat, cwd)) => (Some(chat), cwd),
             None => (None, preferred.find_map(pane_cwd)),
         };
@@ -113,6 +117,16 @@ impl ClosedHerdrTab {
             label,
             cwd,
             chat,
+            siblings: chats.map(|(chat, _)| chat).collect(),
+        }
+    }
+
+    pub(super) fn remember_chats(&mut self, cx: &gpui::App) {
+        for chat in self.siblings.drain(..) {
+            chat.remember(cx);
+        }
+        if let Some(chat) = &self.chat {
+            chat.remember(cx);
         }
     }
 
@@ -435,11 +449,13 @@ impl Store {
 impl SheprdWindow {
     /// Remembers a Herdr tab whose close was just sent to the daemon so it can
     /// be reopened right away and in the order it was closed.
-    pub(crate) fn record_closed_herdr_tab(&mut self, tab: ClosedHerdrTab, cx: &mut Context<Self>) {
+    pub(crate) fn record_closed_herdr_tab(
+        &mut self,
+        mut tab: ClosedHerdrTab,
+        cx: &mut Context<Self>,
+    ) {
         let scope = scope(&self.endpoints[self.selected_endpoint]);
-        if let Some(chat) = &tab.chat {
-            chat.remember(cx);
-        }
+        tab.remember_chats(cx);
         Store::update(cx, |store| store.record_closed_herdr_tab(scope, tab));
     }
 
@@ -483,7 +499,7 @@ impl SheprdWindow {
             .iter()
             .map(|workspace| workspace.workspace_id.as_str())
             .collect();
-        let closed: Vec<ClosedHerdrTab> = seen
+        let mut closed: Vec<ClosedHerdrTab> = seen
             .tabs
             .iter()
             .filter(|tab| {
@@ -495,17 +511,8 @@ impl SheprdWindow {
         if closed.is_empty() {
             return;
         }
-        // A tab can contain more than the focused chat. Remember every
-        // conversation from the previous snapshot while still attached.
-        for agent in &seen.agents {
-            if closed
-                .iter()
-                .any(|tab| tab.tab_id == agent.tab_id && tab.workspace_id == agent.workspace_id)
-                && let Some(pane) = self.chats.launching_chat(&agent.pane_id)
-                && let Some((chat, _)) = ClosedChat::capture(pane, agent)
-            {
-                chat.remember(cx);
-            }
+        for tab in &mut closed {
+            tab.remember_chats(cx);
         }
         Store::update(cx, |store| {
             for tab in closed {

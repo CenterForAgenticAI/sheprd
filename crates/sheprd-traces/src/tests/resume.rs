@@ -168,6 +168,17 @@ fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id(
             .changed,
         0
     );
+    // Rename and move a session in the catalog without touching either log.
+    let moved = home.path().join("other folder");
+    let uri = url::Url::from_directory_path(&moved).unwrap();
+    db.execute(
+        "UPDATE conversation_summaries SET title='Retitled', workspace_uris=?1 WHERE conversation_id=?2",
+        rusqlite::params![serde_json::json!([uri.as_str()]).to_string(), ids[1].to_string()],
+    ).unwrap();
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    assert_eq!((report.changed, report.events), (1, 0));
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    assert_eq!(report.changed, 0);
     append(
         &transcript(&ids[0]),
         concat!(
@@ -184,6 +195,8 @@ fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id(
     assert!(search("hidden").is_empty());
     assert!(search("ignored").is_empty());
     assert_eq!(search("Antigravity").len(), 2);
+    assert_eq!(search("retitled")[0].session.native_id, ids[1].to_string());
+    assert_eq!(search("Bug fix").len(), 1);
     let appended = search("subsequent");
     assert_eq!(appended.len(), 1);
     assert_eq!(appended[0].session.native_id, ids[0].to_string());
@@ -198,7 +211,8 @@ fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id(
             .pop()
             .unwrap();
         assert_eq!(row.agent, AgentKind::Antigravity);
-        assert_eq!(row.cwd.as_deref().map(Path::new), Some(folder.as_path()));
+        let expected = if id == &ids[0] { &folder } else { &moved };
+        assert_eq!(row.cwd.as_deref().map(Path::new), Some(expected.as_path()));
         assert_eq!(row.messages, if id == &ids[0] { 3 } else { 2 });
     }
 }

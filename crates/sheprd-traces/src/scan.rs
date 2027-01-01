@@ -315,8 +315,28 @@ impl Batch {
         let pending = self.updates.iter_mut().find(|u| u.path == key);
         let cursor = pending.as_deref().map(|u| &u.cursor);
         let mut next = match prepare_file(reader, host, root, path, redactor, cursor) {
-            Ok(Some(update)) => update,
-            Ok(None) => return Ok(()),
+            Ok(Some(mut update)) => {
+                if let Some(summary) = summary {
+                    summary.apply(host, &mut update, redactor);
+                }
+                update
+            }
+            Ok(None) => {
+                // A catalog edit can arrive without a new transcript line.
+                // Only refresh sessions we already indexed, keeping the
+                // parser, usage and optimistic cursor guard intact.
+                let Some(summary) = summary else {
+                    return Ok(());
+                };
+                let saved = match cursor {
+                    Some(cursor) => Some(cursor.clone()),
+                    None => reader.cursor(&host.id, &key)?,
+                };
+                let Some(update) = summary.refresh(host, &key, saved, redactor) else {
+                    return Ok(());
+                };
+                update
+            }
             Err(Error::Io { path, source }) => {
                 self.report
                     .skipped
@@ -325,9 +345,6 @@ impl Batch {
             }
             Err(error) => return Err(error),
         };
-        if let Some(summary) = summary {
-            summary.apply(host, &mut next, redactor);
-        }
         self.rows += next.events.len() + next.usage.len();
         if let Some(old) = pending {
             if next.restart {

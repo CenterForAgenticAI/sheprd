@@ -111,6 +111,23 @@ fn undo_returns_the_same_live_chat_even_as_the_last_tab(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn quitting_during_undo_dispatches_the_close_without_another_tick(cx: &mut TestAppContext) {
+    fixture(cx, |view, tab, window, cx| {
+        view.close_strip_tab(Pick::Page(tab), window, cx);
+        assert!(cx.global::<Store>().get(tab).is_some());
+        view.flush_undo_close(cx).detach();
+        assert!(cx.global::<Store>().get(tab).is_none());
+        assert!(!cx.global::<Store>().has_ending());
+        // The fixture is disconnected. Dispatch routes the kill into the
+        // shared retry queue so another window can finish it.
+        assert_eq!(
+            view.core_terminals.unended_for_test(),
+            [(Host::Local, TerminalId::new("t1").unwrap())]
+        );
+    });
+}
+
+#[gpui::test]
 fn expiry_resumes_the_latest_session_in_its_own_folder(cx: &mut TestAppContext) {
     fixture(cx, |view, tab, window, cx| {
         let key = view.browser_key().unwrap();

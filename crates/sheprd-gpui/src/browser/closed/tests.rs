@@ -17,6 +17,7 @@ fn herdr(tab: &str, workspace: &str) -> ClosedHerdrTab {
         label: None,
         cwd: None,
         chat: None,
+        siblings: Vec::new(),
     }
 }
 

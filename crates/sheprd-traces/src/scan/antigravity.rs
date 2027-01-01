@@ -1,7 +1,7 @@
 //! Antigravity stores session identity outside its JSONL transcripts. Ask
 //! its read-only catalog for the exact files instead of walking or watching
 //! the entire brain directory (which also holds tools and subagents).
-use super::{MAX_FILES, PreparedUpdate, Root, open, session_id};
+use super::{AgentKind, Cursor, MAX_FILES, PreparedUpdate, Root, open, session_id};
 use crate::{Host, parse::bounded, redact::Redactor};
 use rusqlite::{Connection, OpenFlags};
 use std::{fs, path::PathBuf, time::Duration};
@@ -14,6 +14,28 @@ pub(crate) struct Summary {
 }
 
 impl Summary {
+    pub(super) fn refresh(
+        self,
+        host: &Host,
+        path: &str,
+        saved: Option<Cursor>,
+        redactor: &Redactor,
+    ) -> Option<PreparedUpdate> {
+        let cursor = saved.filter(|cursor| cursor.counted)?;
+        let before = cursor.parser.meta.clone();
+        let mut update = PreparedUpdate {
+            agent: AgentKind::Antigravity,
+            path: path.to_owned(),
+            previous: Some((cursor.ident.clone(), cursor.offset)),
+            cursor,
+            events: Vec::new(),
+            usage: Vec::new(),
+            restart: false,
+        };
+        self.apply(host, &mut update, redactor);
+        (before != update.cursor.parser.meta).then_some(update)
+    }
+
     pub(super) fn apply(self, host: &Host, update: &mut PreparedUpdate, redactor: &Redactor) {
         // Every log has the same basename, so key by the conversation ID.
         update.cursor.session_id =

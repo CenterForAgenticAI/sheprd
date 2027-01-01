@@ -313,6 +313,7 @@ fn promoting_a_herdr_workspace_moves_tabs_without_ending_terminals() {
         crate::browser::ClosedHerdrTab {
             pane_only: false,
             chat: None,
+            siblings: Vec::new(),
             workspace_id: "w1".into(),
             tab_id: "w1:t1".into(),
             label: Some("1".into()),
