@@ -40,6 +40,15 @@ private fun Home.projectFolder(workspace: Home.Workspace, offered: List<String>)
 }
 
 /** When a chat or terminal agent in it last did something; 0 when unknown. */
-private val Home.Workspace.lastActivityMs: Long
-    get() = (chats.flatMap { listOf(it.summary?.turnStartedMs, it.summary?.lastTurnEndedMs) } +
-        terminals.map { it.agent?.changedMs }).filterNotNull().maxOrNull() ?: 0L
+internal val Home.Workspace.lastActivityMs: Long
+    get() {
+        var latest = 0L
+        for (chat in chats) {
+            latest = maxOf(latest, chat.summary?.turnStartedMs ?: 0L, chat.summary?.lastTurnEndedMs ?: 0L)
+        }
+        for (terminal in terminals) {
+            latest = maxOf(latest, terminal.agent?.changedMs ?: 0L)
+            for (pane in terminal.panes) latest = maxOf(latest, pane.agent?.changedMs ?: 0L)
+        }
+        return latest
+    }

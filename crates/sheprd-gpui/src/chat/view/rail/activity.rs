@@ -6,7 +6,7 @@
 use super::{ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_folds::RailSection},
+    chat::{chats::ChatPane, rail_folds::RailSection, team::Member},
     config::corners,
     fonts::StyledFont,
     i18n::fl,
@@ -99,11 +99,15 @@ impl SheprdWindow {
         chat: &ChatPane,
         section: RailSection,
         group: &Group<'_>,
+        workers: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Div {
         let now_ms = crate::chat::now_ms();
         let read_only = chat.session.transcript().read_only;
         let mut list = div().flex().flex_col().gap(px(4.));
+        for member in workers {
+            list = list.child(self.board_row(member, false, cx));
+        }
         for activity in &group.running {
             list = list.child(self.render_chat_rail_running(chat, activity, read_only, now_ms, cx));
         }

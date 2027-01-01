@@ -12,6 +12,30 @@ struct AgentNestingTests {
         return chat
     }
 
+    @Test func activityUsesDirectLinksEvenWhenHomeListsWorkersSeparately() {
+        var worker = chat("worker", creator: "lead", managed: false)
+        worker.status = .working
+        worker.favorite = true
+        var legacy = chat("legacy")
+        legacy.coordinator = "target-lead"
+        var grandchild = chat("nested", creator: "worker")
+        grandchild.coordinator = "target-lead"
+        var asking = chat("question", creator: "lead")
+        asking.status = .blocked
+        func space(_ id: String, _ chats: [Home.ChatRow]) -> Home.Workspace {
+            Home.Workspace(id: id, label: id, branch: nil, cwd: "/", worktree: nil, session: nil,
+                           pullRequest: nil, chats: chats, terminals: [])
+        }
+        let home = RepositoriesTests.home([
+            space("main", [chat("lead"), legacy, grandchild]), space("other", [worker, asking, chat("unrelated")]),
+        ])
+        let workers = home.workers(of: "lead")
+        #expect(workers == [asking, worker, legacy])
+        #expect(workers.filter(\.workerRunning) == [worker])
+        #expect(home.workers(of: "worker") == [grandchild])
+        #expect(home.workers(of: "missing").isEmpty)
+    }
+
     @Test func workersListUnderTheChatThatBeganItAll() {
         let rows = [chat("review", creator: "lead"), chat("lead"), chat("helper", creator: "review")]
         #expect(AgentNesting.callers(of: rows) == ["review": "lead", "helper": "lead"])

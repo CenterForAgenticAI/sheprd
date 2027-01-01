@@ -195,6 +195,9 @@ pub(crate) enum Preference {
     /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
     /// projects open beneath them without being listed.
     SidebarAutoWorkspaceGroups(bool),
+    /// `[sidebar] fold_older_worktrees`: whether worktrees left alone for a
+    /// week move behind their repository's "N older" row.
+    SidebarFoldOlderWorktrees(bool),
     /// `[sidebar] merge_hosts`: how workspaces from multiple hosts are grouped
     /// (`by-host` / `false`, `merged` / `true`, or `hide-host`).
     SidebarMergeHosts(MergeHosts),
@@ -586,6 +589,9 @@ impl Config {
                 }
                 Preference::SidebarAutoWorkspaceGroups(value) => {
                     (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
+                }
+                Preference::SidebarFoldOlderWorktrees(value) => {
+                    (Some("sidebar"), "fold_older_worktrees", Some(value.into()))
                 }
                 Preference::SidebarMergeHosts(mode) => (
                     Some("sidebar"),
