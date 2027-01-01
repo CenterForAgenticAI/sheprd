@@ -19,7 +19,7 @@ class ChatCreditTests {
     fun `the desktop's fixture decodes and reads as the desktop shows it`() {
         val credit = SheprdJson.decodeFromString<ChatCredit?>(fixture())!!
         assertEquals(DemoChatCredit.sample, credit)
-        assertEquals("1.1%/prompt · 11% this chat · 4.5% last hour", credit.line)
+        assertEquals("24h 50% · 11% chat", credit.line)
         assertEquals(CreditBasis.PARTLY, credit.basis)
         assertEquals("~0.4×", credit.factor("model", "sonnet"))
         assertEquals("~1.7×", credit.factor("effort", "max"))
@@ -35,19 +35,44 @@ class ChatCreditTests {
         assertEquals("1d 4h", pace.runsOut)
         assertEquals("3d 12h", pace.resetsIn)
         assertFalse(pace.exhausted)
-        assertEquals("Using 1.5× weekly credit · runs out in 1d 4h", pace.line)
+        assertEquals("1d 4h left", pace.line)
         assertTrue(credit.hint.contains("$4.12 at API prices"))
         assertTrue(credit.hint.contains("Using 1.5× your weekly credit pace; runs out in 1d 4h"))
+        assertTrue(credit.hint.contains("This provider used 50% in the last 24 hours."))
+    }
+
+    @Test
+    fun `day shows provider total and scales to the busiest clock hour`() {
+        val day = SheprdJson.decodeFromString<ChatCredit>(fixture()).displayDay!!
+        assertEquals(24, day.hours.size)
+        assertEquals("24h 50%", day.label(null))
+        assertEquals(0f, day.heights[1])
+        assertEquals(1f, day.heights[15])
+        assertEquals(0.5f, day.heights[16])
+        assertTrue(day.label(15).endsWith(" · 8%"))
+        assertEquals("now · 3%", day.label(23))
+        assertEquals(day.label(null), day.label(24))
+    }
+
+    @Test
+    fun `flat and incomplete days keep the credit line`() {
+        val hour = ChatCredit.Day.Hour(1000, 0.0, "$0.00")
+        fun credit(count: Int) = ChatCredit(hour = "$0.00", day = ChatCredit.Day("$0.00", List(count) { hour }))
+        val flat = credit(24).displayDay!!
+        assertEquals(List(24) { 0f }, flat.heights)
+        assertEquals("24h $0.00", flat.label(null))
+        assertNull(credit(23).displayDay)
+        assertNull(credit(25).displayDay)
     }
 
     @Test
     fun `pace reads calmly when under budget and warns when spent`() {
         val calm = CreditPace(rate = "0.6×", ratio = 0.6, window = CreditPaceWindow.WEEKLY, resetsIn = "3d 12h")
-        assertEquals("Using 0.6× weekly credit · lasts until reset", calm.line)
+        assertEquals("0.6× weekly", calm.line)
         assertEquals("Using 0.6× your weekly credit pace; lasts until reset in 3d 12h.", calm.hint)
 
         val spent = CreditPace(rate = "2.0×", ratio = 2.0, window = CreditPaceWindow.MONTHLY, resetsIn = "4d 2h", exhausted = true)
-        assertEquals("Monthly credit spent · resets in 4d 2h", spent.line)
+        assertEquals("Spent · resets in 4d 2h", spent.line)
         assertEquals("Monthly credit is spent; resets in 4d 2h.", spent.hint)
     }
 
@@ -58,6 +83,7 @@ class ChatCreditTests {
             """{"family":"x","prompt":null,"chat":null,"hour":"0.2%","basis":"someday","spans":0,"factors":{},"suggestion":null}""",
         )!!
         assertEquals("0.2% last hour", bare.line)
+        assertNull(bare.displayDay)
         assertEquals(CreditBasis.ESTIMATED, bare.basis)
         val deep = SheprdJson.decodeFromString<CreditSuggestion>(
             """{"need":"deep","option":"model","choice":"opus","name":"Opus","factor":"~2.1×"}""",

@@ -75,6 +75,7 @@ commands-recent-pane = Недавняя панель
 commands-recent-pane-reverse = Недавняя панель (назад)
 commands-reload-config = Перезагрузить конфигурацию
 commands-remote-pair = Удалённое управление: привязать устройство
+commands-pair-computer = Сопрячь с другим компьютером
 commands-remove-merged-worktrees = Удалить слитые рабочие деревья
 commands-remove-worktree = Удалить копию рабочего дерева
 commands-rename-pane = Переименовать панель

@@ -21,7 +21,7 @@ fn another_computer_lists_and_changes_what_one_kept() {
     desk.settle(&mut core);
     assert_eq!(desk.labels(), ["backend"]);
     let renamed = desk.store.kept_workspace(&scope(), &api).unwrap();
-    assert!(renamed.custom);
+    assert!(renamed.named.custom());
 
     // A split here shows there, and the pane in use stays each one's own.
     let mut panes = Panes::single(id("t1"));

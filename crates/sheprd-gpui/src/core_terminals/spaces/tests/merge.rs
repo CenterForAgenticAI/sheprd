@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_session::NamedBy;
 
 #[test]
 fn a_new_title_here_does_not_hold_back_changes_from_elsewhere() {
@@ -16,6 +17,85 @@ fn a_new_title_here_does_not_hold_back_changes_from_elsewhere() {
     desk.settle(&mut core);
     assert_eq!(desk.labels(), ["backend"]);
     assert_eq!(desk.store.get(shown).unwrap().title, "vim");
+}
+
+#[test]
+fn a_title_an_agent_gave_is_known_as_one_elsewhere_until_the_person_renames() {
+    let mut core = FakeCore::default();
+    let mut desk = Client::new();
+    let api = desk.keep("api", "/src/api");
+    desk.settle(&mut core);
+    let mut laptop = Client::new();
+    laptop.settle(&mut core);
+    let titled = |client: &Client| {
+        let kept = client.store.kept_workspace(&scope(), &api).unwrap();
+        (kept.label.clone(), kept.named)
+    };
+
+    assert!(
+        laptop
+            .store
+            .name_kept(&scope(), &api, "Fix login", NamedBy::Agent)
+    );
+    laptop.settle(&mut core);
+    desk.settle(&mut core);
+    assert_eq!(titled(&desk), ("Fix login".into(), NamedBy::Agent));
+
+    assert!(desk.store.rename_kept(&scope(), &api, "Fix login"));
+    desk.settle(&mut core);
+    laptop.settle(&mut core);
+    assert_eq!(titled(&laptop), ("Fix login".into(), NamedBy::Person));
+}
+
+#[test]
+fn a_title_does_not_undo_a_name_the_person_gave_elsewhere_meanwhile() {
+    let mut core = FakeCore::default();
+    let mut desk = Client::new();
+    let api = desk.keep("api", "/src/api");
+    desk.settle(&mut core);
+    let mut phone = Client::new();
+    phone.settle(&mut core);
+
+    assert!(phone.store.rename_kept(&scope(), &api, "Mine"));
+    phone.settle(&mut core);
+    // Before this app reads that name.
+    assert!((desk.store).name_kept(&scope(), &api, "Fix login", NamedBy::Agent));
+    desk.settle(&mut core);
+    phone.settle(&mut core);
+    for client in [&desk, &phone] {
+        let kept = client.store.kept_workspace(&scope(), &api).unwrap();
+        assert_eq!((kept.label.as_str(), kept.named), ("Mine", NamedBy::Person));
+    }
+}
+
+#[test]
+fn a_title_given_while_a_read_is_on_its_way_does_not_undo_a_name_typed_elsewhere() {
+    for (by, name) in [
+        (NamedBy::Agent, ("Mine", NamedBy::Person)),
+        // The person's own rename here is the latest, and stands.
+        (NamedBy::Person, ("Fix login", NamedBy::Person)),
+    ] {
+        let mut core = FakeCore::default();
+        let mut desk = Client::new();
+        let api = desk.keep("api", "/src/api");
+        desk.settle(&mut core);
+        let mut phone = Client::new();
+        phone.settle(&mut core);
+        assert!(phone.store.rename_kept(&scope(), &api, "Mine"));
+        phone.settle(&mut core);
+
+        let read = desk.send().unwrap();
+        assert!(matches!(read, Job::Read));
+        let outcome = core.run(read);
+        assert!(desk.store.name_kept(&scope(), &api, "Fix login", by));
+        desk.finish(outcome);
+        desk.settle(&mut core);
+        phone.settle(&mut core);
+        for client in [&desk, &phone] {
+            let kept = client.store.kept_workspace(&scope(), &api).unwrap();
+            assert_eq!((kept.label.as_str(), kept.named), name);
+        }
+    }
 }
 
 #[test]

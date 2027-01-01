@@ -398,3 +398,60 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         assert_eq!(view.menu.add.page, Some(Page::AddNearby));
     });
 }
+
+#[gpui::test]
+fn the_computer_shortcut_scans_and_one_click_connects_only_the_selected_peer(
+    cx: &mut TestAppContext,
+) {
+    use crate::remote::nearby;
+    if !nearby::SCANS {
+        return;
+    }
+    let lines = cx.update(nearby::Station::fixture);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update_in(cx, |view, window, cx| {
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
+            name: "default".into(),
+            development: false,
+        };
+        assert!(view.open_computer_pairing(false, window, cx));
+        assert!(view.menu.add.device_setup.is_none());
+        assert_eq!(lines.try_recv().unwrap(), nearby::scan(true));
+        view.nearby_event(found("00000000-0000-0000-0000-000000000001", "Laptop"), cx);
+        view.nearby_event(found(STUDIO, "Studio"), cx);
+        assert_eq!(setup(view).step, Step::Looking);
+        assert!(lines.try_recv().is_err());
+    });
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    let row = add.debug_bounds("nearby-computer-1").unwrap();
+    add.simulate_click(row.center(), gpui::Modifiers::none());
+    assert_eq!(lines.try_recv().unwrap(), nearby::connect(STUDIO));
+    view.update_in(cx, |view, window, cx| {
+        assert!(view.open_computer_pairing(false, window, cx));
+        assert_eq!(setup(view).step, Step::Connecting(studio()));
+        assert!(lines.try_recv().is_err());
+    });
+}
+
+#[gpui::test]
+fn reopening_nearby_keeps_a_supplied_link_and_its_confirmation(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update_in(cx, |view, window, cx| {
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
+            name: "default".into(),
+            development: false,
+        };
+        assert!(view.open_computer_pairing(false, window, cx));
+        let attempt = setup(view).attempt;
+        let input = setup(view).link.clone();
+        input.update(cx, |input, cx| input.set_text_at("sheprd-pair:abc", 0, cx));
+        assert!(!view.menu.add.opened_without_user_gesture);
+        view.command_from_script(crate::controls::Command::PairComputer, window, cx);
+        assert!(view.menu.add.opened_without_user_gesture);
+        assert!(view.open_computer_pairing(false, window, cx));
+        assert_eq!(setup(view).attempt, attempt);
+        assert_eq!(setup(view).link.read(cx).text(), "sheprd-pair:abc");
+        assert!(view.menu.add.opened_without_user_gesture);
+        assert_eq!(setup(view).step, Step::Looking);
+    });
+}

@@ -124,7 +124,7 @@ plan has hit a limit, is 80% used, or is half used and on
 pace to run out before it resets, the button starts the installed agent with
 the most room instead, and its tooltip says why. Usage comes from the status
 bar's last reading of the selected host, matched by name (Claude, Codex,
-Copilot, Gemini, Kimi Code, Muse Code, OpenCode, Pi); every window counts, so a weekly limit
+Copilot, Gemini, Kimi Code, Muse Code, OMP, OpenCode, Pi); every window counts, so a weekly limit
 running out matters even when a session window is fuller. An agent without
 a reading, or whose limits have reset since, counts as having room, and one
 tight plan never replaces another. With usage turned off
@@ -304,6 +304,35 @@ its forwarding label does not identify a saved authenticated chat route.
 Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
+
+## Copy a chat link
+
+On desktop, choose **Copy chat link** beside **Share** in the ACP chat header.
+On iOS and Android, tap the context ring to open **Session**, then choose
+**Copy chat link**. From the chat list, press and hold a chat and choose
+**Copy chat link** to copy it without opening it or marking it as read.
+
+Paste the link into another chat and add your question, such as “Does this
+fix the issue in [Sheprd chat]?”
+
+The clipboard holds a Markdown link labeled **Sheprd chat**. Its address
+includes the pane ID, a desktop host ID or the first 16 hex digits of a
+paired computer’s certificate fingerprint, and the thread UUID when known.
+It omits the display title because that can contain your first prompt.
+Copying a link shares no transcript or access grant.
+
+A link like `sheprd://chat-thread/core:t7?on=local&thread=UUID` follows the
+conversation even when the receiving device calls that computer `ssh:studio`.
+It requires a unique matching thread. Phones verify the current conversation
+against the live transcript before displaying it. Older apps that do not
+recognize `chat-thread` cannot open it. A connected legacy chat without a
+thread uses `sheprd://chat/PANE?on=HOST` and depends on the original pane
+address. Wait for a chat to connect before copying its link.
+
+The receiving agent can look up the chat’s host and session with
+`sheprd chat link --thread UUID --json` where the desktop CLI is available.
+The SSH shim does not provide this lookup. Use **Share** to give a guest
+read access.
 
 ## Copy a prompt on a phone
 
@@ -705,7 +734,7 @@ Limitations:
   folder could be handed the old chat.
 - A chat whose shell folder differs from the chat's own (started with
   `--cwd`) is not continued.
-- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`,
+- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`,
   `opencode`, `pi`) started without extra agent arguments. Custom commands
   are not continued.
 - `[chat.env]` variables are not set again: typing their values into a shell
@@ -826,9 +855,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
-During a turn, the tool activity pane above the composer shows up to five rows.
-Its header counts the turn's calls and how many are running, waiting, failed,
-and done. Click the tool count to collapse or expand the list.
+During a turn, the tool activity pane above the composer counts the turn's calls
+and how many are running, waiting, failed, and done. Its list starts collapsed:
+click the tool count to expand it, up to five rows at a time, or collapse it again.
 The chat keeps this choice for later turns in the same session.
 By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
@@ -911,7 +940,9 @@ in this chat, newest first.
 
 Under the branch's own pull request are the first lines of its description.
 Click them, **Read more**, or its title to read all of it over the chat, with
-its tables and screenshots; Escape closes it. The tab with its number beside
+its tables and screenshots; Escape closes it. It is set as a page, not as a
+message: text runs across the sheet, sections have ruled headings, and only
+links are colored. The tab with its number beside
 **Context** shows the same text in the pane, to read next to the conversation,
 and **Expand** opens it over the chat. To go to GitHub, click the number,
 Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's
@@ -922,7 +953,8 @@ background when a pull request is opened or changes, and keeps it, with its
 GitHub-hosted pictures, in the app's private data folder
 (`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
 hosted anywhere but GitHub shows as a link, because fetching one would tell
-that site your address.
+that site your address. For the same reason of trust, its text links only to web
+pages: a link to a file or to a screen of the app shows its target as text.
 
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
@@ -1187,11 +1219,31 @@ ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
 edits); the default **Review agent** and **Security review** shortcuts start a chat
 that reads those files, and Settings > Text Shortcuts lets you open the folder,
-edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
+edit a top-level file, or draft a shortcut for it. Shortcuts sync as one list. Each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
+
+#### Review prompts by language
+
+Keep shared checks in `review.md`. On the computer running the review agent,
+create a `review/` folder beside it and add one Markdown file per language.
+For example, a change to both `Cargo.toml` and a Swift file calls for
+`review/rust.md` and `review/swift.md`. A Swift-only change skips Rust even
+in a Rust workspace. The agent chooses which files to read from the changes
+under review. Missing files are fine. These files stay on that host and
+do not appear as separate shortcuts.
+
+Sheprd preserves existing prompts. To enable this in an older or customized
+`review.md`, add this instruction after gathering the diff.
+
+> Identify languages only from files changed in this review, including build
+> files. For each language, read and apply the matching `review/<language>.md`
+> beside this prompt in Sheprd's prompts folder, never from the worktree. Use
+> lowercase names like `review/rust.md` for Rust or Cargo changes and
+> `review/swift.md` for Swift. Skip missing files and always apply the shared
+> checklist.
 
 #### Shortcuts that run something
 
@@ -1502,7 +1554,9 @@ agent has no chat), or `sheprd://term/PANE`, with Herdr's ids
 it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-something)
 is given does: a host's id in the desktop app, or on a phone the first 16 hex
 digits (or more) of a paired computer's certificate fingerprint. One that
-names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+names a computer not known there opens nothing. [Copied chat links](#copy-a-chat-link)
+use `sheprd://chat-thread/PANE?on=ID&thread=UUID` when available.
+This lets a phone resolve a desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 For tmux, the phone matches the desktop's `core:tmux-UUID` to its own
@@ -1811,6 +1865,18 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   A chat's title that matches the name does not make it an agent's, since
   the agent is told the name. A computer that did not see the agent name the
   space therefore offers its titles, as for a name the person gave.
+- The remote control daemon renames it too (`hub/space_title.rs`), by the
+  same rules, for a space kept in herdr-core's shared document or by Sheprd's
+  own daemon. One started from a phone so has its name with the desktop app
+  closed, or before a window shows it. The shared document marks a name an
+  agent gave (`titled`) or taken from the first prompt (`prompted`), so every
+  client knows a later title may replace it (`NamedBy`). Typing that same
+  name, on any client, makes it the person's. A typed name that only looks
+  made up, such as `release-notes-2026`, stays: one is the worktree's own
+  only when its folder is called the same.
+- A title is written with the name it replaces, and changes nothing once the
+  space is called something else. A name the person types on another device at
+  the same moment so stays.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
@@ -2048,13 +2114,16 @@ next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS and Android, Home lists a chat another chat's agent started with a
-brief as a line under that chat, with a connector, its title, and a short
-status. **Reported** means it finished and its caller has the answer. These
-lines have no unread mark and count for nothing in the unread badge or the
-section's count, nor on the app's badge unless they need an answer. Mark All
-Read skips nested replies. Account groups chats within each inbox folder, so
-an active worker still counts when its caller is snoozed or settled.
-Past three they fold into **2 more**. A chat at rest while
+brief as a line under that chat. A column of connected status icons leaves
+the rest of each line for the title. **Reported** means it finished and its
+caller has the answer. These lines have no unread mark and do not add to the
+unread badge or the section count. They add to the app badge only when they
+need an answer. Mark All Read skips nested replies. Account groups chats
+within each inbox folder, so an active worker still counts when its caller
+is snoozed or settled.
+
+Only agents that have reported fold under a count showing the latest report
+time when known. Tap the count to show or hide their chats. A chat at rest while
 its agents work says **Waiting on 2 agents**. An agent's question still shows
 in full under its caller, which moves to Needs you with it and stays listed
 under Unread Only. Tap a line to open that chat. On Android, long-press it

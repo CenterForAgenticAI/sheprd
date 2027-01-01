@@ -17,16 +17,7 @@ def test_environment(home):
     if display and runtime and os.path.isabs(runtime):
         env["WAYLAND_DISPLAY"] = os.path.join(runtime, display)
 
-    for key in (
-        "HERDR_CONFIG_PATH", "HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH",
-        "HERDR_AUTOMATE_CONFIG_DIR", "HERDR_AUTOMATE_STATE_DIR", "HERDR_AUTOMATE_HOME",
-        "HERDR_PLUGIN_CONFIG_DIR", "HERDR_PLUGIN_STATE_DIR", "SHEPRD_DEMO_HOME",
-        "SHEPRD_DAEMON_STATE_DIR",
-        "HC_SOCKET", "HC_TERMINAL_SOCKET", "SHEPRD_CHAT_ENDPOINT",
-        # A chat's shell adds commit signing this way, and code that reads Git's
-        # files itself defers to Git while any of them is set.
-        "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL",
-    ):
+    for key in Path(__file__).with_name("test-home-unset").read_text().split():
         env.pop(key, None)
 
     # Nested Cargo builds cannot use host wrappers that load credentials

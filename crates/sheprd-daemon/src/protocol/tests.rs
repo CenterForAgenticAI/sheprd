@@ -76,7 +76,7 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
     let ws = Workspace {
         id: "space-1".into(),
         label: "sheprd".into(),
-        custom: true,
+        named: NamedBy::Person,
         cwd: "/repo".into(),
     };
     let tab = Tab {

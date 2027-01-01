@@ -918,6 +918,7 @@ impl SheprdWindow {
                     .children(usage)
                     .children(self.render_chat_machine_control(chat, cx))
                     .children(self.render_chat_display_control(chat, cx))
+                    .children(self.chat_link_button(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

@@ -26,7 +26,7 @@ impl SheprdWindow {
         place: &'static str,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if member.standing != Standing::NotReady {
+        if !member.live || member.standing != Standing::NotReady {
             return None;
         }
         let pane = &member.chat.target.pane_id;
@@ -64,7 +64,7 @@ impl SheprdWindow {
             return;
         }
         let member = self.chat_member(chat, cx);
-        let asked = (member.standing == Standing::NotReady)
+        let asked = (member.live && member.standing == Standing::NotReady)
             .then(|| missing(&member.proof))
             .flatten();
         let Some(text) = asked else {

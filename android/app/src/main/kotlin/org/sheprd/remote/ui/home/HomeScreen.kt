@@ -89,12 +89,13 @@ import org.sheprd.model.LibraryEntry
 import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
-import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.matchesSearch
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.chat.chatReference
+import org.sheprd.remote.ui.chat.copyChatLink
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.account.LocalTabChrome
@@ -822,6 +823,7 @@ fun HomeScreen(
                                             offline = entry.item.computer.device in offlineDevices,
                                             onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, entry.item.key) },
                                             onSummarize = { fleet.summarizeChat(entry.item.key) },
+                                            onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(entry.item)) },
                                             onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(entry.item.computer.device, entry.item.workspace.id)) },
                                             onClick = { onOpenChat(entry.item.key, entry.item.chat.title) },
                                             onManageLabels = { manageLabels(HomeRow.Chat(entry.item)) },
@@ -834,27 +836,18 @@ fun HomeScreen(
                                 if (entry is HomeEntry.Fold) {
                                     val caller = entry.caller.id
                                     WorkerFoldRow(
-                                        hidden = entry.hidden,
+                                        count = entry.count,
+                                        latest = entry.latest,
+                                        expanded = entry.expanded,
                                         onClick = { expandedCallers = if (caller in expandedCallers) expandedCallers - caller else expandedCallers + caller },
                                         shape = position.shape,
                                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                        modifier = Modifier.animateItem().padding(bottom = position.gap),
+                                        modifier = Modifier.animateItem().agentDivider(position),
                                     )
                                 }
                                 val row = (entry as? HomeEntry.Row)?.row ?: return@itemsIndexed
-                                val placeVisibility = RowText.placeVisibility(
-                                    sort = settings.agentSort,
-                                    machineCount = state.machines.size,
-                                    filteredByDevice = selectedDevice != null,
-                                )
                                 val offline = row.computer.device in offlineDevices
-                                val inStarred = section.id == "starred"
-                                val showsWorkspace = inStarred || placeVisibility.showsWorkspace
-                                val showsComputer = if (inStarred) {
-                                    selectedDevice == null && state.machines.size > 1
-                                } else {
-                                    placeVisibility.showsComputer
-                                }
+                                val showsWorkspace = settings.agentSort != AgentSort.WORKSPACE || row.favorite
                                 // Rows slide to their new place when the list reorders, and fade
                                 // in and out as they come and go, as iOS's table animates its moves.
                                 Box(Modifier.animateItem()) {
@@ -866,6 +859,7 @@ fun HomeScreen(
                                                     AnswerCard(
                                                         item = row.item,
                                                         question = question,
+                                                        onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(row.item)) },
                                                         onFilterLabel = filterLabel,
                                                         onManageLabels = { manageLabels(row) },
                                                         activity = activity,
@@ -877,14 +871,12 @@ fun HomeScreen(
                                                         onAnswerQuestion = { answers ->
                                                             fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
                                                         },
-                                                        showsComputer = showsComputer,
                                                         offline = offline,
                                                     )
                                                 }
                                             } else {
                                                 ChatListCard(
                                                     item = row.item,
-                                                    showsComputer = showsComputer,
                                                     offline = offline,
                                                     showsWorkspace = showsWorkspace,
                                                     position = position,
@@ -896,6 +888,7 @@ fun HomeScreen(
                                                     onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
                                                     onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                     onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                    onCopyLink = { context.copyChatLink(fleet.state.value.chatReference(row.item)) },
                                                     onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, row.item.key) },
                                                     onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                                     onRestart = { fleet.restartAgent(row.item.key) },
@@ -908,7 +901,6 @@ fun HomeScreen(
                                             val favPane = row.item.agent?.pane
                                             AgentTerminalCard(
                                                 item = row.item,
-                                                showsComputer = showsComputer,
                                                 offline = offline,
                                                 showsWorkspace = showsWorkspace,
                                                 position = position,

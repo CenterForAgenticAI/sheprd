@@ -222,7 +222,7 @@ struct CatalogControls: View {
                     adding: true, send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
-            CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {
+            CatalogSection(title: "Plan credit", note: "Use applies the suggested model above the composer. The row below shows 24 hours of usage, this chat and the plan pace. Drag across the bars to read an hour.") {
                 let credit = DemoData.chatCredit(draft: "Rename the helper")
                 if let suggestion = credit.suggestion {
                     CreditSuggestionLine(suggestion: suggestion) {}

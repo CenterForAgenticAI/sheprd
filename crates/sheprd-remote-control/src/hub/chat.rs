@@ -802,7 +802,7 @@ fn write(
 /// would keep to guest prompts from then on: none go through it.
 pub(crate) fn relays_guest(command: &Command) -> bool {
     match command {
-        Command::GuestPrompt { .. } => true,
+        Command::GuestPrompt { .. } | Command::SignCommit { .. } => true,
         Command::Prompt { origin, .. } => {
             origin.as_ref().is_some_and(|origin| origin.guest.is_some())
         }

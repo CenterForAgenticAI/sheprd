@@ -35,7 +35,9 @@ use sheprd_chat_protocol::{Device, Origin, RoleBrief, Via};
 use std::path::{Path, PathBuf};
 
 pub(crate) use launch::Running;
-pub(crate) use note::{Place, Told, checkpoint_role, checksum, guest_of, hide, roles, split};
+pub(crate) use note::{
+    Place, Told, after_stop, checkpoint_role, checksum, guest_of, hide, roles, split,
+};
 pub(crate) use prompts::{Facts, Kind, Prompts};
 pub(crate) use recall::Recall;
 pub(crate) use starts::Starts;

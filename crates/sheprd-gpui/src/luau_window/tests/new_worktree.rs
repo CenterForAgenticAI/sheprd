@@ -149,7 +149,7 @@ fn the_native_header_replaces_the_system_title_without_covering_the_form() {
         workspace.flush();
         let slot = workspace.slot("new_worktree").unwrap();
         let sizing = slot.meta().unwrap().window.unwrap();
-        assert_eq!(sizing.titlebar, Titlebar::Hidden);
+        assert_eq!(sizing.titlebar, Some(Titlebar::Hidden));
         assert_eq!(sizing.traffic_lights, Some((9., 9.)));
         assert_eq!(
             sizing.min_size,

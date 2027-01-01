@@ -148,7 +148,10 @@ import org.sheprd.remote.ui.design.settingsItemShape
 import org.sheprd.remote.ui.design.WorkerFoldRow
 import org.sheprd.remote.ui.design.WorkerRow
 import org.sheprd.remote.ui.design.settingsPositionFor
+import org.sheprd.remote.ui.home.HomeEntry
 import org.sheprd.remote.ui.home.HomeIndex
+import org.sheprd.remote.ui.home.groupRowShape
+import org.sheprd.remote.ui.home.homeEntries
 import org.sheprd.remote.ui.home.sectionHeaderKey
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -296,13 +299,22 @@ internal fun ListsPage() {
         }
     }
     CatalogSection("Managed agents") {
-        val caller = rows.last()
-        val workers = remember { CatalogSamples.statusRows() }
+        val caller = remember { HomeRow.Chat(rows.last().copy(workers = CatalogSamples.statusRows())) }
+        var expanded by remember { mutableStateOf(true) }
+        val entries = homeEntries(listOf(caller), if (expanded) setOf(caller.id) else emptySet())
         Column {
-            workers.forEachIndexed { i, item -> WorkerRow(item, caller.chat.title, continues = true, onClick = {}, arrives = i == 0) }
-            WorkerFoldRow(hidden = 2, onClick = {})
+            entries.forEachIndexed { i, entry ->
+                val shape = groupRowShape(entries, i).shape
+                when (entry) {
+                    is HomeEntry.Worker -> WorkerRow(
+                        entry.item, caller.item.chat.title, entry.first, entry.continues, onClick = {}, arrives = i == 1, shape = shape,
+                    )
+                    is HomeEntry.Fold -> WorkerFoldRow(entry.count, entry.latest, expanded, onClick = { expanded = !expanded }, shape = shape)
+                    is HomeEntry.Row -> Unit
+                }
+            }
         }
-        CatalogCaption("Lines under the row of the chat whose agent runs them. The connector draws itself in when one is started.")
+        CatalogCaption("Status icons connect each group. Tap the report count to fold or show finished agents.")
     }
     CatalogSection("Section headers") {
         var folded by remember { mutableStateOf(false) }

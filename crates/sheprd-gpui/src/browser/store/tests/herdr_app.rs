@@ -83,7 +83,7 @@ fn the_documents_first_workspace_goes_before_herdrs_spaces() {
         workspaces: vec![sheprd_session::spaces::Workspace {
             id: "space-1".to_owned(),
             label: "api".to_owned(),
-            custom: false,
+            named: sheprd_session::NamedBy::Nobody,
             cwd: "/src/api".to_owned(),
         }],
         tabs: Vec::new(),

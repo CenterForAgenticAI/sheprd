@@ -11,6 +11,11 @@ pub enum ChatOp {
         until_ms: Option<u64>,
     },
     Status,
+    /// Print a reference for a pane, or locate an open thread across hosts.
+    Link {
+        pane: Option<String>,
+        thread: Option<String>,
+    },
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by
     /// name, or with none, the caller's own chat's agent and settings.
     New {
@@ -284,6 +289,7 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    Link(Box<LinkInfo>),
     Inbox {
         pane_id: String,
         state: sheprd_remote_control::control::inbox::State,
@@ -388,6 +394,17 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scheduled: bool,
     },
+}
+
+/// A chat reference and its resolved address. Boxed in [`Reply::Link`] to
+/// keep the shared control response small.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkInfo {
+    pub reference: String,
+    pub host: String,
+    pub pane_id: String,
+    pub thread_id: Option<String>,
+    pub session_id: Option<String>,
 }
 
 /// One of the last 100 distinct suggestions, newest reply first. Shortcut

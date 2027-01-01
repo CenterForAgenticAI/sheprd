@@ -545,7 +545,7 @@ impl SettingsWindow {
     ) {
         if !self.offers(section) {
             // The page is about this computer.
-            return self.request_place(Place::Here, section, window, cx);
+            return self.request_place(Place::Here, section, false, window, cx);
         }
         let previous = self.section;
         if self.switch_section(section, window, cx) && previous != section {
@@ -674,6 +674,11 @@ impl SettingsWindow {
             self.open_vault_page(cx);
         } else {
             self.close_vault_page();
+        }
+        if section == Section::CommitSigning {
+            self.open_commit_signing(cx);
+        } else {
+            self.close_commit_signing();
         }
         self.body_scroll.set_offset(Point::default());
         window.focus(&self.focus, cx);

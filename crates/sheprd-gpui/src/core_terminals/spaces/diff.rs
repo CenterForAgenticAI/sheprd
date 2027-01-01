@@ -5,7 +5,10 @@
 use crate::browser::shared::View;
 use crate::core_terminals::panes::{Axis, Panes};
 use sheprd_backend::TerminalId;
-use sheprd_session::spaces::{Edit, Tab, TabEdit};
+use sheprd_session::{
+    NamedBy,
+    spaces::{Edit, Tab, TabEdit},
+};
 
 /// The edits from `base`, the document as last read, to `local`, the
 /// store's view of the same scope now. None when nothing changed.
@@ -16,16 +19,22 @@ pub(crate) fn edits(base: &View, local: &View) -> Vec<Edit> {
             edits.push(Edit::KeepWorkspace(workspace.clone()));
             continue;
         };
-        if workspace.custom && (workspace.label != was.label || !was.custom) {
+        let custom = workspace.named.custom();
+        if custom && workspace.name() != was.name() {
             edits.push(Edit::RenameWorkspace {
                 id: workspace.id.clone(),
                 label: workspace.label.clone(),
+                by: workspace.named,
+                // The person's own name replaces any other. One given for
+                // them replaces only the name it was given over, which
+                // another client may have changed since.
+                over: (workspace.named != NamedBy::Person).then(|| was.name()),
             });
         }
         // Other clients read a workspace's checkout, branch, and pull
         // request from its folder, and show the name the document holds:
         // both follow the workspace here, a name only while no one gave one.
-        let renamed = !workspace.custom && !was.custom && workspace.label != was.label;
+        let renamed = !custom && !was.named.custom() && workspace.label != was.label;
         if !workspace.cwd.is_empty() && (workspace.cwd != was.cwd || renamed) {
             edits.push(Edit::FollowWorkspace {
                 id: workspace.id.clone(),

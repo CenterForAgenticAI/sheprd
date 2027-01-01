@@ -7,7 +7,7 @@ mod error;
 
 pub use error::Error;
 
-use crate::panes::Panes;
+use crate::{NamedBy, panes::Panes};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -53,12 +53,15 @@ pub struct SavedTabs {
 pub struct SavedWorkspace {
     /// Where its new terminals start.
     pub cwd: String,
-    /// Whether the user named it; otherwise the app named it after its
-    /// folder, and a linked worktree's row shows its branch instead. Always
+    /// Who gave it `label`, as [`crate::spaces::Workspace`] has it. Always
     /// written, so a record without it is from before it was, and keeps the
     /// name it has.
-    #[serde(default = "named")]
-    pub custom: bool,
+    #[serde(
+        flatten,
+        deserialize_with = "crate::named::read_saved",
+        serialize_with = "crate::named::write"
+    )]
+    pub named: NamedBy,
     /// Unique among the app's workspaces; its tabs name it.
     pub id: String,
     pub label: String,
@@ -75,10 +78,6 @@ impl SavedWorkspace {
             && self.label.chars().count() <= MAX_LABEL_CHARS
             && self.cwd.len() <= MAX_CWD_BYTES
     }
-}
-
-fn named() -> bool {
-    true
 }
 
 /// The saved workspaces that read, each on its own, so one damaged record

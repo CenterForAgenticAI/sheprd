@@ -9,6 +9,16 @@ use std::{
 
 const BIN: &str = env!("CARGO_BIN_EXE_sheprd-notify");
 
+// A failed assertion must not leave the daemon running on the CI host.
+struct Daemon(Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn wait_for(limit: Duration, mut pred: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
@@ -36,8 +46,6 @@ fn wait_exit(child: &mut Child, limit: Duration) -> std::process::ExitStatus {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let _ = child.kill();
-    let _ = child.wait();
     panic!("sheprd-notify did not exit within {limit:?}");
 }
 
@@ -60,7 +68,7 @@ fn spawn_notify(home: &Path, ignore_hup: bool) -> Child {
         .env("XDG_CONFIG_HOME", &config)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
         .unwrap()
 }
@@ -75,22 +83,30 @@ fn status_running(home: &Path) -> bool {
         .env("XDG_CONFIG_HOME", &config)
         .output()
         .unwrap();
-    if !out.status.success() {
-        return false;
-    }
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    value.get("running").and_then(serde_json::Value::as_bool) == Some(true)
+    assert!(out.status.success(), "notify status failed: {out:?}");
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    value["running"].as_bool().unwrap()
 }
 
 #[test]
 fn sigterm_stops_notify_daemon_cleanly_and_nohup_preserves_sighup() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = spawn_notify(dir.path(), true);
+    let mut daemon = Daemon(spawn_notify(dir.path(), true));
+    let child = &mut daemon.0;
 
+    // `status` briefly takes a shared lock and can beat `serve` to the
+    // exclusive lock. This fresh home's report is published after acquisition.
+    let report = dir.path().join("state/sheprd/app/notify/status.json");
     assert!(
-        wait_for(Duration::from_secs(5), || status_running(dir.path())),
-        "sheprd-notify never acquired its daemon lock"
+        wait_for(Duration::from_secs(5), || {
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("sheprd-notify exited during startup: {status}");
+            }
+            report.is_file()
+        }),
+        "sheprd-notify never published its startup report"
     );
+    assert!(status_running(dir.path()));
 
     // Under nohup (`SIGHUP` ignored), SIGHUP must not stop the daemon.
     send_signal(child.id(), "-HUP");
@@ -103,7 +119,7 @@ fn sigterm_stops_notify_daemon_cleanly_and_nohup_preserves_sighup() {
     // SIGTERM wakes the tick wait immediately and exits cleanly with 0.
     let start = Instant::now();
     send_signal(child.id(), "-TERM");
-    let status = wait_exit(&mut child, Duration::from_secs(5));
+    let status = wait_exit(child, Duration::from_secs(5));
     assert!(
         status.success(),
         "expected clean exit 0 on SIGTERM, got {status:?}"

@@ -303,8 +303,12 @@ pub fn doing(action: &MenuAction) -> &'static str {
         MenuAction::DuplicateVm { .. } => "Duplicating…",
         MenuAction::RenameVm { .. } | MenuAction::RenameImage { .. } => "Renaming…",
         MenuAction::SaveImage { .. } => "Saving…",
-        MenuAction::ConnectAgent(_) => "Connecting…",
+        MenuAction::ConnectAgent(_)
+        | MenuAction::ConnectApp(_)
+        | MenuAction::ConnectLogComputer(_) => "Connecting…",
         MenuAction::RevokeKey(_) => "Revoking…",
+        MenuAction::DisconnectLogComputer(_) => "Removing…",
+        MenuAction::CopyLogPrompt | MenuAction::CopySetupPrompt => "Copying…",
         MenuAction::RestartBroker => "Restarting…",
         _ => "Working…",
     }

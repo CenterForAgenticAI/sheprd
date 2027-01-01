@@ -32,17 +32,49 @@ data class ChatCredit(
     val suggestion: CreditSuggestion? = null,
     /** Pace against the plan's budget window (usually weekly), when known. */
     val pace: CreditPace? = null,
+    val day: Day? = null,
 ) {
     @Serializable
     data class Amount(val amount: String, val dollars: String = "")
 
-    /** The line under the composer: `1.1%/prompt · 11% this chat · 4.5% last hour`. */
+    /** Provider usage in clock hours, oldest first. Keep the computer's units and rounding. */
+    @Serializable
+    data class Day(val total: String, val hours: List<Hour>) {
+        @Serializable
+        data class Hour(val start: Long, val used: Double, val amount: String)
+
+        /** Scale to the busiest clock hour, including a flat day with no use. */
+        val heights: List<Float>
+            get() {
+                val peak = hours.maxOfOrNull { it.used } ?: 0.0
+                return hours.map { if (peak > 0) (it.used / peak).toFloat() else 0f }
+            }
+
+        fun label(index: Int?): String {
+            if (index == null || index !in hours.indices) return "24h $total"
+            val hour = hours[index]
+            val time = if (index == hours.lastIndex) "now" else UsageFormat.bucketLabel(hour.start, hourly = true)
+            return "$time · ${hour.amount}"
+        }
+    }
+
+    val displayDay: Day?
+        get() = day?.takeIf { history ->
+            history.hours.size == 24 && history.total.isNotBlank() &&
+                history.hours.all { it.used.isFinite() && it.used >= 0 }
+        }
+
+    /** With history, keep the day total and chat together beside the bars. */
     val line: String
-        get() = listOfNotNull(
-            prompt?.let { "$it/prompt" },
-            chat?.let { "${it.amount} this chat" },
-            hour.takeIf { it.isNotBlank() }?.let { "$it last hour" },
-        ).joinToString(" · ")
+        get() {
+            val chatAmount = chat?.let { "${it.amount} chat" }
+            displayDay?.let { return listOfNotNull(it.label(null), chatAmount).joinToString(" · ") }
+            return listOfNotNull(
+                chatAmount,
+                prompt?.let { "$it/prompt" },
+                hour.takeIf { it.isNotBlank() }?.let { "$it last hour" },
+            ).joinToString(" · ")
+        }
 
     /** The line's longer reading, one sentence each, as the desktop's tooltip. */
     val hint: String
@@ -51,10 +83,13 @@ data class ChatCredit(
             chat?.let { c -> if (c.dollars.isBlank()) "This chat used ${c.amount}." else "This chat used ${c.amount} (${c.dollars} at API prices)." },
             hour.takeIf { it.isNotBlank() }?.let { "The last hour used $it." },
             pace?.hint,
+            displayDay?.let { "This provider used ${it.total} in the last 24 hours." },
             when (basis) {
                 CreditBasis.MEASURED -> "Measured from your plan's 5-hour window over $spans stretches between reads."
                 CreditBasis.PARTLY -> "Your plan's average is measured over $spans stretches; this model and thinking level are still estimated."
                 CreditBasis.ESTIMATED -> "Estimated from API prices until Sheprd has read your plan's usage enough times."
+                CreditBasis.PLAN -> "Measured from your plan's usage."
+                CreditBasis.TOKENS -> "Usage in processed tokens."
             },
         ).joinToString(" ")
 
@@ -96,7 +131,9 @@ data class ChatCreditRequest(val draft: String)
 enum class CreditBasis(val wire: String) {
     MEASURED("measured"),
     PARTLY("partly"),
-    ESTIMATED("estimated");
+    ESTIMATED("estimated"),
+    PLAN("plan"),
+    TOKENS("tokens");
 
     object Serializer : KSerializer<CreditBasis> {
         override val descriptor = PrimitiveSerialDescriptor("CreditBasis", PrimitiveKind.STRING)
@@ -165,12 +202,12 @@ data class CreditPace(
     /** Whether the window is already at 100% used. */
     val exhausted: Boolean = false,
 ) {
-    /** The pace line under the spend line, such as `Using 1.5× weekly credit · runs out in 1d 4h`. */
+    /** The time left takes priority over the rate in the single-row footer. */
     val line: String
         get() = when {
-            exhausted -> "${window.title} credit spent · resets in $resetsIn"
-            runsOut != null -> "Using $rate ${window.adjective} credit · runs out in $runsOut"
-            else -> "Using $rate ${window.adjective} credit · lasts until reset"
+            exhausted -> "Spent · resets in $resetsIn"
+            runsOut != null -> "$runsOut left"
+            else -> "$rate ${window.adjective}"
         }
 
     /** The pace sentence for TalkBack and tooltips. */
@@ -275,6 +312,13 @@ object DemoChatCredit {
             runsOut = "1d 4h",
             resetsIn = "3d 12h",
             exhausted = false,
+        ),
+        day = ChatCredit.Day(
+            total = "50%",
+            hours = listOf(1, 0, 2, 1, 0, 0, 0, 0, 1, 3, 4, 2, 1, 2, 5, 8, 4, 1, 0, 1, 2, 3, 6, 3)
+                .mapIndexed { index, used ->
+                    ChatCredit.Day.Hour(1_735_689_600_000L + index * 3_600_000L, used.toDouble(), "$used%")
+                },
         ),
     )
 

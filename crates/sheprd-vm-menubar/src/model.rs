@@ -10,12 +10,12 @@ use crate::{
     prefs::{Pref, Prefs},
 };
 use serde_json::json;
-use sheprd_machine_broker::TokenSummary;
+use sheprd_machine_broker::{TokenSummary, setup_prompt};
 use sheprd_machine_broker_client::protocol::{
     AuditEntry, BrokerSettings, CapacityInfo, ImageInfo, InstallInfo, MachineInfo, MachineState,
     OwnerKind, SettingsChange,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 /// Whether a machine can be suspended here. QEMU's cannot yet.
 pub const CAN_SUSPEND: bool = cfg!(target_os = "macos");
@@ -29,6 +29,12 @@ pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
     "this Mac"
 } else {
     "this computer"
+};
+/// The same, where a label starts with it.
+pub const THIS_COMPUTER_LABEL: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
 };
 
 /// Snapshot of broker, MCP, and token state rendered by the menu bar.
@@ -127,8 +133,19 @@ pub enum MenuAction {
     /// Stop the install under way, or dismiss a failed one.
     CancelInstall,
     CopyStdioMcpConfig,
-    /// Create a key named after an agent, and copy what connects it.
+    /// Copy what an agent on this Mac needs to set itself up, without a key.
+    CopySetupPrompt,
+    /// Copy what an agent on this Mac needs to write to the agent log.
+    CopyLogPrompt,
+    /// Let agents on another computer write to it, over SSH, and copy what they
+    /// need. For one that may already, connect again and copy a new prompt.
+    ConnectLogComputer(String),
+    DisconnectLogComputer(String),
+    /// Create a key named after an agent, and copy the prompt that connects it.
     ConnectAgent(String),
+    /// The same, copying the settings alone, for an app that cannot set itself
+    /// up.
+    ConnectApp(String),
     /// Take one key's access away, by its ID.
     RevokeKey(String),
     EmergencyDisconnect,
@@ -156,6 +173,7 @@ impl MenuAction {
             self,
             Self::EmergencyDisconnect
                 | Self::RevokeKey(_)
+                | Self::DisconnectLogComputer(_)
                 | Self::SetPref(Pref::Connections(false))
                 | Self::ReleaseHumanLease(_)
                 | Self::HandBackVm(_)
@@ -184,8 +202,13 @@ impl MenuAction {
             | Self::ReleaseHumanLease(_)
             | Self::HandBackVm(_)
             | Self::CancelInstall
+            | Self::CopySetupPrompt
+            | Self::CopyLogPrompt
             | Self::CopyStdioMcpConfig
             | Self::ConnectAgent(_)
+            | Self::ConnectApp(_)
+            | Self::ConnectLogComputer(_)
+            | Self::DisconnectLogComputer(_)
             | Self::RevokeKey(_)
             | Self::EmergencyDisconnect
             | Self::ChangeSetting(_)
@@ -222,7 +245,12 @@ impl MenuAction {
             Self::InstallMachine { .. } | Self::CancelInstall => "install/".to_owned(),
             Self::DeleteImage(image) | Self::RenameImage { image, .. } => format!("image/{image}"),
             Self::RevokeKey(id) => format!("key/{id}"),
-            Self::ConnectAgent(_) => "connect/".to_owned(),
+            Self::ConnectAgent(_) | Self::ConnectApp(_) => "connect/".to_owned(),
+            Self::CopySetupPrompt => "setup/".to_owned(),
+            Self::CopyLogPrompt => "log/".to_owned(),
+            Self::ConnectLogComputer(host) | Self::DisconnectLogComputer(host) => {
+                format!("log/{host}")
+            }
             Self::RestartBroker => "broker/".to_owned(),
             _ if self.is_setting() => "settings/".to_owned(),
             other => other.machine().unwrap_or_default().to_owned(),
@@ -255,6 +283,14 @@ impl MenuAction {
 }
 
 impl BrokerSnapshot {
+    /// What to paste into an agent on this Mac so that it can use the machines.
+    pub fn setup_prompt(&self) -> String {
+        setup_prompt::machines(&setup_prompt::Server::Program {
+            program: &self.broker_bin_path,
+            socket: Path::new(&self.socket_display),
+        })
+    }
+
     /// Shows a changed setting before the broker or the disk has it.
     pub fn show(&mut self, action: &MenuAction) {
         match action {

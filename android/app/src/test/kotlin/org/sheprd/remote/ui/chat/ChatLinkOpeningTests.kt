@@ -1,22 +1,27 @@
 package org.sheprd.remote.ui.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.Computer
+import org.sheprd.model.Cursor
 import org.sheprd.model.FileLink
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.ChatViewState
+import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.ui.DetailRoute
 
 class ChatLinkOpeningTests {
     private fun machine(device: String, digit: Char, home: Home?) =
-        MachineState(Computer(device, device, emptyList(), Fingerprint("$digit".repeat(64))), MachineLinkState.ONLINE, home = home)
+        MachineState(Computer(device, device, emptyList(), Fingerprint("$digit".repeat(64))), MachineLinkState.ONLINE, home = home, homeLive = true)
 
     private fun home(pane: String) = Home(
         computer = "x",
@@ -40,7 +45,64 @@ class ChatLinkOpeningTests {
         ),
     )
 
+    @Test
+    fun `copied chat references resolve across hosts by thread and never by a reused pane`() {
+        val id = "0123abcd-0123-4567-89ab-0123456789ab"
+        val chat = Home.ChatRow("a/b", "t1", "Fix]\n[login", summary = Home.Summary(connected = true, threadId = id, epoch = "epoch"))
+        val home = home("a/b")
+        val source = machine("studio", 'd', home.copy(workspaces = listOf(home.workspaces.first().copy(chats = listOf(chat)))))
+        val text = requireNotNull(ScreenLink.chatReference(chat, source.computer))
+        assertEquals("[Sheprd chat](sheprd://chat-thread/a%2Fb?on=dddddddddddddddd&thread=$id)", text)
+        val desktop = "sheprd://chat-thread/core:t7?on=ssh:studio&thread=$id"
+        val link = ScreenLink.parse(desktop)!!
+        val opened = ChatLinkOpening.Opens(AgentRoute.Chat(PaneKey("studio", "a/b"), chat.title, id))
+        assertEquals(opened, ChatLinkOpening.of(link, "mac", machines + source))
+        val mobile = ScreenLink.parse(text.substringAfter("](").dropLast(1))!!
+        assertEquals(opened, ChatLinkOpening.of(mobile, "mac", machines + source))
+        val stale = source.copy(homeLive = false)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + stale) is ChatLinkOpening.Refused)
+        assertEquals(opened, ChatLinkOpening.of(link, "mac", machines + source + stale))
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + source.copy(status = MachineLinkState.OFFLINE)) is ChatLinkOpening.Refused)
+        val twin = machine("twin", 'd', null)
+        assertTrue(ChatLinkOpening.of(mobile, "mac", machines + source + twin) is ChatLinkOpening.Refused)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines) is ChatLinkOpening.Refused)
+        assertTrue(ChatLinkOpening.of(link, "mac", machines + source + source) is ChatLinkOpening.Refused)
+        val wrong = ScreenLink.parse("sheprd://chat-thread/p?on=bbbbbbbbbbbbbbbb&thread=$id")!!
+        assertTrue(ChatLinkOpening.of(wrong, "mac", machines + source) is ChatLinkOpening.Refused)
+        assertNull(ScreenLink.parse("$desktop&thread=$id"))
+        assertNull(ScreenLink.parse("sheprd://chat/p?on=local&thread=bad"))
+    }
+
     // "t7" is 0x74 0x37.
+    @Test
+    fun `copy from the list checks the selected host and run again without opening the chat`() {
+        val id = "0123abcd-0123-4567-89ab-0123456789ab"
+        val summary = Home.Summary(connected = true, threadId = id, epoch = "run")
+        val home = home("p")
+        fun host(device: String, digit: Char, live: Home.Summary): MachineState {
+            val row = Home.ChatRow("p", "t1", "private", summary = live)
+            return machine(device, digit, home.copy(workspaces = listOf(home.workspaces.first().copy(chats = listOf(row)))))
+        }
+        val other = host("mac", 'a', summary.copy(threadId = null))
+        val source = host("studio", 'd', summary)
+        val selected = FleetUiState(listOf(source)).chatItems.single()
+        fun copy(current: MachineState) = FleetUiState(listOf(other, current)).chatReference(selected)
+        assertEquals("[Sheprd chat](sheprd://chat-thread/p?on=dddddddddddddddd&thread=$id)", copy(source))
+        assertNull(copy(source.copy(homeLive = false)))
+        assertNull(copy(source.copy(status = MachineLinkState.OFFLINE)))
+        assertNull(copy(host("studio", 'd', summary.copy(epoch = "reused"))))
+        assertNull(copy(host("studio", 'd', summary.copy(threadId = null))))
+        assertNull(copy(host("studio", 'd', summary.copy(connected = false))))
+        assertNull(copy(host("studio", 'c', summary)))
+
+        val fleet = FleetUiState(listOf(other, source))
+        val session = ChatViewState(selected.key, connected = true, stale = false, cursor = Cursor("run", 1))
+        assertEquals(copy(source), fleet.sessionReference(selected, session, id))
+        assertNull(fleet.sessionReference(selected, session.copy(stale = true), id))
+        assertNull(fleet.sessionReference(selected, session.copy(cursor = Cursor("other", 1)), id))
+        assertNull(fleet.sessionReference(selected, session, "wrong-thread"))
+    }
+
     private val machines = listOf(
         machine("mac", 'a', home("core:0a1b2c3d-7437")),
         machine("linux", 'b', home("p2")),

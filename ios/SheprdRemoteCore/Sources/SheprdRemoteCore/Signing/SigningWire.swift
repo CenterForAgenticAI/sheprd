@@ -24,11 +24,13 @@ public struct SigningRequest: Codable, Hashable, Sendable, Identifiable {
     public var chat: String?
     public var pane: String?
     public var remainingMs: UInt64
+    /// Silence stops the commit, where it otherwise leaves it unsigned.
+    public var required: Bool?
     public var proof: [GitObject]
 
     public init(
         id: String, object: String, computer: String, folder: String, repository: String? = nil, branch: String? = nil,
-        chat: String? = nil, pane: String? = nil, remainingMs: UInt64, proof: [GitObject]
+        chat: String? = nil, pane: String? = nil, remainingMs: UInt64, required: Bool? = nil, proof: [GitObject]
     ) {
         self.id = id
         self.object = object
@@ -39,11 +41,12 @@ public struct SigningRequest: Codable, Hashable, Sendable, Identifiable {
         self.chat = chat
         self.pane = pane
         self.remainingMs = remainingMs
+        self.required = required
         self.proof = proof
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, object, computer, folder, repository, branch, chat, pane, proof
+        case id, object, computer, folder, repository, branch, chat, pane, required, proof
         case remainingMs = "remaining_ms"
     }
 }
