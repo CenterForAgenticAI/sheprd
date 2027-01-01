@@ -79,6 +79,9 @@ pub(super) struct Keep {
     cwd: PathBuf,
     pub(super) dir: PathBuf,
     marked: BTreeSet<EntryId>,
+    /// A replayed prompt may need a later reply to identify its saved turn.
+    /// Hold only IDs in the bounded transcript until replay ends or they leave it.
+    replay_messages: BTreeSet<EntryId>,
     /// Provider history is untrusted until matched to an original entry.
     replaying: bool,
     /// Saved entries still available to match during initial recovery.
@@ -172,6 +175,7 @@ impl Keep {
             dir,
             marked: entries.iter().map(|entry| entry.id).collect(),
             recovered,
+            replay_messages: BTreeSet::new(),
             prompts,
             replaying,
             unverified,
@@ -440,15 +444,26 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(keep) = self.keep.as_mut() else {
             return;
         };
-        match change {
-            Change::Push { entry } | Change::Replace { entry } => {
-                keep.marked.insert(entry.id);
-            }
-            Change::Append { id, .. } => {
-                keep.marked.insert(*id);
-            }
-            _ => {}
+        let id = match change {
+            Change::Push { entry } | Change::Replace { entry } => entry.id,
+            Change::Append { id, .. } => *id,
+            _ => return,
+        };
+        if keep.replaying
+            && self.transcript.entry(id).is_some_and(|entry| {
+                matches!(
+                    entry.kind,
+                    EntryKind::User { .. }
+                        | EntryKind::Agent { .. }
+                        | EntryKind::Turn(_)
+                        | EntryKind::Handoff(_)
+                )
+            })
+        {
+            keep.replay_messages.insert(id);
+            return;
         }
+        keep.marked.insert(id);
     }
 
     /// What `change` did to the thread once every client has it: entries
@@ -460,7 +475,7 @@ impl<R: FnMut(Update)> Session<R> {
             .as_ref()
             .is_some_and(|keep| keep.marked.len() >= MARKED)
         {
-            self.keep_entries();
+            self.keep_batch();
         }
         if matches!(change, Change::Options { .. }) {
             let ran = model(&self.transcript)
@@ -477,6 +492,18 @@ impl<R: FnMut(Update)> Session<R> {
     /// Writes entries the transcript is about to drop before `before`. A
     /// failure is said once the change that drops them is out.
     pub(super) fn keep_before_truncate(&mut self, before: EntryId) {
+        let Some(keep) = &mut self.keep else {
+            return;
+        };
+        while let Some(&id) = keep.replay_messages.first().filter(|&&id| id < before) {
+            keep.replay_messages.pop_first();
+            keep.marked.insert(id);
+        }
+        self.keep_before_clip(before);
+    }
+
+    /// Clipping touches tools only. Leave in-progress replay messages alone.
+    pub(super) fn keep_before_clip(&mut self, before: EntryId) {
         let Some(keep) = &mut self.keep else {
             return;
         };
@@ -525,6 +552,14 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Writes every marked entry now.
     pub(super) fn keep_entries(&mut self) {
+        if let Some(keep) = &mut self.keep {
+            keep.marked.append(&mut keep.replay_messages);
+        }
+        self.keep_batch();
+    }
+
+    /// Neither the batch size nor a history read ends a provider replay.
+    fn keep_batch(&mut self) {
         let Some(keep) = &mut self.keep else {
             return;
         };
@@ -588,7 +623,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut disk_entries = Vec::new();
 
         if !has_more {
-            self.keep_entries();
+            self.keep_batch();
             let disk_before = entries.first().map_or(before, |entry| entry.id);
             let remaining_cap = cap.saturating_sub(entries.len());
             let remaining_text = thread::MAX_HISTORY_PAGE_BYTES.saturating_sub(mem.text_bytes);
@@ -681,7 +716,7 @@ impl<R: FnMut(Update)> Session<R> {
         id: sheprd_chat_protocol::CommandId,
         before: EntryId,
     ) {
-        self.keep_entries();
+        self.keep_batch();
         let (start, exclude) = self.older_on_disk(before);
         let (turns, gap) = self
             .keep

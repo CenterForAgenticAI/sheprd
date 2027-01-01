@@ -63,19 +63,7 @@ fn load_replay_preserves_repeated_prompts_and_rejects_unmatched_chunks() {
     let dir = tempfile::tempdir().unwrap();
     let id = ThreadId::random();
     repeated_prompt_history(dir.path(), id);
-    let mut h = harness_with(Config {
-        cwd: work(),
-        load: Some("s1".into()),
-        thread: Some(reopen(dir.path(), id)),
-        ..config()
-    });
-    h.session.start();
-    let init = h.last_request("initialize")["id"].as_i64().unwrap();
-    h.respond(
-        init,
-        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
-    );
-    let load = h.last_request("session/load")["id"].as_i64().unwrap();
+    let (mut h, load) = loading(dir.path(), id);
     for (words, answer) in [
         ("again", "first answer"),
         ("again", "later answer"),
@@ -185,4 +173,76 @@ fn the_preceding_prompt_can_identify_a_repeated_prompt_without_a_reply() {
         fork.text,
         "User · again\n\nUser · change scope\n\nUser · again\n\n"
     );
+}
+
+fn loading(dir: &std::path::Path, id: ThreadId) -> (Harness, i64) {
+    let mut h = harness_with(Config {
+        cwd: work(),
+        load: Some("s1".into()),
+        thread: Some(reopen(dir, id)),
+        ..config()
+    });
+    h.session.start();
+    let init = h.last_request("initialize")["id"].as_i64().unwrap();
+    h.respond(
+        init,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    let load = h.last_request("session/load")["id"].as_i64().unwrap();
+    (h, load)
+}
+
+#[test]
+fn replay_matches_a_repeated_prompt_across_the_batch_limit() {
+    for padding in [62, 63] {
+        let dir = tempfile::tempdir().unwrap();
+        let id = ThreadId::random();
+        repeated_prompt_history(dir.path(), id);
+        let (mut h, load) = loading(dir.path(), id);
+        // The prompt or its first reply chunk used to trigger a premature write.
+        let tool = |i| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": format!("call-{i}"),
+            "title": "tool", "kind": "execute", "status": "completed"})
+        };
+        for i in 0..padding {
+            h.update(tool(i));
+        }
+        h.update(
+            json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"again"}}),
+        );
+        let display = h.transcript().entries.last().unwrap().id;
+        if padding == 63 {
+            // Tools still reach disk before the replay has completed.
+            h.update(tool(63));
+            let saved = contents(dir.path(), &id);
+            assert!(
+                saved
+                    .entries
+                    .iter()
+                    .any(|e| matches!(&e.kind, EntryKind::Tool(t) if t.call_id == "call-63"))
+            );
+            assert!(!saved.entries.iter().any(|e| e.id == display));
+        }
+        h.agent_says("later ");
+        // A mandatory pre-clip write must not commit the partial reply either.
+        h.session.keep_before_clip(display);
+        h.agent_says("answer");
+        h.respond(load, json!({}));
+        let session = h.transcript().session.as_ref().unwrap();
+        let through = excerpt::saved_id(session, display);
+        let fork = excerpt::load(dir.path(), id, through, Boundary::Prompt, str::to_owned).unwrap();
+        assert_eq!(
+            fork.text,
+            "User · again\n\nAgent · first answer\n\nUser · again\n\n"
+        );
+        let saved = contents(dir.path(), &id);
+        assert_eq!(
+            saved
+                .entries
+                .iter()
+                .filter(|e| matches!(e.kind, EntryKind::User { .. }))
+                .count(),
+            2
+        );
+    }
 }

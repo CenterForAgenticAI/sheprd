@@ -838,7 +838,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(last) = clipped.last() {
             // The kept thread holds every entry whole: those still waiting
             // to be written go before their output is clipped.
-            self.keep_before_truncate(sheprd_chat_protocol::EntryId(last.id.0 + 1));
+            self.keep_before_clip(sheprd_chat_protocol::EntryId(last.id.0 + 1));
             self.compacting = true;
             for entry in clipped {
                 self.emit(Change::Replace { entry });
