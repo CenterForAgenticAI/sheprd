@@ -180,6 +180,7 @@ class WebsiteTests(unittest.TestCase):
         self.assertNotIn("style=", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/releases?q=vm-menubar", page)
         self.assertIn("https://github.com/sheprd-labs/sheprd/actions/workflows/vm-menubar.yml", page)
+        self.assertIn('<a class="repo" href="https://github.com/sheprd-labs/sheprd">', page)
         self.assertIn("Sheprd VM.app", page)
         self.assertIn("sheprd-machine-broker", page)
         rule = (WEBSITE / "_headers").read_text().split("\n/vm/*\n", 1)[1].split("\n\n", 1)[0]
