@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, Guest, TurnEnd,
     handoff::{self, Handoff, Scope},
-    thread::file::Trimmed,
+    thread::{Withdrawals, file::Trimmed},
 };
 
 /// How the agent starting now takes over the conversation.
@@ -34,6 +34,17 @@ struct Left {
 
 #[derive(Debug, Default)]
 pub(super) struct Thread {
+    /// Only an explicit Stop followed by a matching cancellation withdraws a request.
+    stop_requested: Option<(i64, Option<EntryId>)>,
+    /// The next ordinary prompt must tell the provider about the cancellation.
+    pub(super) withdrawals: Withdrawals,
+    /// A failed delivery must leave the withdrawal pending, just like a handoff.
+    withdrawal_sent: bool,
+    /// Lent to an agent for one prompt: what it hears of a stop, the chat's
+    /// own agent has yet to hear.
+    lent: bool,
+    /// Several cancelled turns can precede the next ordinary prompt.
+    first_unheard: Option<EntryId>,
     /// The incoming move whose quoted context still needs an acknowledgement.
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
@@ -74,6 +85,10 @@ pub(super) struct Thread {
 /// The part a program taking the chat over needs ([`super::handover`]).
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(super) struct Carried {
+    #[serde(flatten)]
+    withdrawals: Withdrawals,
+    #[serde(default)]
+    first_unheard: Option<EntryId>,
     before: Option<Agent>,
     first_prompt: Option<String>,
     first_guest: Option<Guest>,
@@ -95,6 +110,62 @@ fn has_conversation(entries: &[Entry]) -> bool {
 }
 
 impl Thread {
+    pub(super) fn starting(
+        config: &super::Config,
+        transcript: &mut sheprd_chat_protocol::Transcript,
+    ) -> Self {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        let Some(start) = &config.thread else {
+            return Self::new(config.harness, &transcript.entries);
+        };
+        let (job, history, withdrawals) = match continuation::read(&start.dir, start.id) {
+            Ok(None) => return Self::new(config.harness, &transcript.entries),
+            Ok(Some(Fence::Receiving {
+                job,
+                history,
+                withdrawals,
+            })) => {
+                transcript.read_only = true;
+                (job, history, withdrawals)
+            }
+            Ok(Some(Fence::Arrived {
+                job,
+                history,
+                withdrawals,
+            })) => (job, history, withdrawals),
+            _ => {
+                transcript.read_only = true;
+                return Self::new(config.harness, &transcript.entries);
+            }
+        };
+        transcript.auto_accept = false;
+        transcript.entries = history;
+        let mut thread = Self::new(config.harness, &transcript.entries);
+        if withdrawals.validate().is_ok()
+            && let Some(context) = handoff::build_with(
+                &transcript.entries,
+                Scope::Full {
+                    first_prompt: None,
+                    first_guest: None,
+                },
+                &[],
+                handoff::BUDGET,
+                handoff::Reading {
+                    withdrawals: Some(&withdrawals),
+                    ..Default::default()
+                },
+            )
+        {
+            thread.withdrawals = withdrawals;
+            thread.arrival = Some(job);
+            thread.undelivered = Some(Joining::Fresh);
+            thread.handoff = Some(context.text);
+        } else {
+            transcript.read_only = true;
+        }
+        thread
+    }
+
     /// The thread of a chat started with `agent`, continuing the
     /// conversation `entries` already show, if any.
     pub(super) fn new(agent: Option<Agent>, entries: &[Entry]) -> Self {
@@ -139,6 +210,8 @@ impl Thread {
     /// kept thread, which stays when the shown ones change.
     pub(super) fn carried(&self, saved: impl Fn(EntryId) -> EntryId) -> Carried {
         Carried {
+            withdrawals: self.withdrawals.clone(),
+            first_unheard: self.first_unheard,
             before: self.before,
             first_prompt: self.first_prompt.clone(),
             first_guest: self.first_guest.clone(),
@@ -158,6 +231,8 @@ impl Thread {
     }
 
     pub(super) fn carry(&mut self, carried: Carried) {
+        self.withdrawals = carried.withdrawals;
+        self.first_unheard = carried.first_unheard;
         self.before = carried.before;
         self.first_prompt = carried.first_prompt;
         self.first_guest = carried.first_guest;
@@ -172,7 +247,14 @@ impl Thread {
     }
 
     /// A prompt carrying `handoff` went to the agent.
-    pub(super) fn prompted(&mut self, shown: &str, guest: Option<&Guest>, handoff: Option<String>) {
+    pub(super) fn prompted(
+        &mut self,
+        shown: &str,
+        guest: Option<&Guest>,
+        handoff: Option<String>,
+        withdrawal_sent: bool,
+    ) {
+        self.withdrawal_sent = withdrawal_sent;
         self.in_flight = handoff;
         if self.first_prompt.is_none() {
             self.first_prompt = Some(shown.to_owned());
@@ -208,6 +290,13 @@ impl Thread {
         if let (Some((agent, session)), Some(seen)) = (from, seen)
             && sheprd_chat_protocol::restore::session_id_is_plain(&session)
         {
+            // Provider commands such as /review advance the transcript
+            // without delivering the withdrawal. Remember the gap now,
+            // before another provider can acknowledge the instruction.
+            let seen = match self.first_unheard.or_else(|| self.withdrawals.latest()) {
+                Some(id) if self.withdrawals.pending => seen.min(EntryId(id.0.saturating_sub(1))),
+                _ => seen,
+            };
             self.left.insert(agent, Left { seen, session });
         }
         if !self.held.contains(&to) {
@@ -285,6 +374,7 @@ impl Thread {
                 &others,
                 budget,
                 handoff::Reading {
+                    withdrawals: Some(&self.withdrawals),
                     tool,
                     trimmed: count(trimmed, None),
                 },
@@ -294,6 +384,7 @@ impl Thread {
                 // What it saw before it left, it still holds: only what was
                 // trimmed since is gone for it.
                 let reading = handoff::Reading {
+                    withdrawals: Some(&self.withdrawals),
                     tool,
                     trimmed: count(trimmed, Some(seen)),
                 };
@@ -315,17 +406,50 @@ impl Thread {
         Some((joining, built))
     }
 
-    /// A newly arrived session has not seen the displayed conversation.
-    /// Even an agent restarted in place must get a full handoff until it has.
-    pub(super) fn arrive(&mut self, job: uuid::Uuid, text: String) {
-        self.arrival = Some(job);
-        self.undelivered = Some(Joining::Fresh);
-        self.handoff = Some(text);
+    pub(super) fn waiting_for_withdrawal(&self) -> bool {
+        self.stop_requested.is_some() || (self.withdrawals.pending && !self.withdrawal_sent)
+    }
+
+    pub(super) fn reset_withdrawals(&mut self) {
+        self.stop_requested = None;
+        self.withdrawals = Withdrawals::default();
+        self.withdrawal_sent = false;
+        self.first_unheard = None;
+    }
+
+    /// Capture the live prompt at Stop, before a late provider update can
+    /// change the transcript. Live entries already have stable thread ids.
+    pub(super) fn request_stop(&mut self, turn: Option<i64>, entries: &[Entry]) {
+        self.stop_requested = turn.map(|id| {
+            let prompt = entries
+                .iter()
+                .rev()
+                .take_while(|entry| {
+                    !matches!(entry.kind, EntryKind::Turn(_) | EntryKind::Handoff(_))
+                })
+                .find(|entry| matches!(entry.kind, EntryKind::User { .. }))
+                .map(|entry| entry.id);
+            (id, prompt)
+        });
     }
 
     /// Return the move to retire only for an answered prompt that carried
     /// its context. A slash command can finish without sending the quote.
-    pub(super) fn turn_ended(&mut self, end: TurnEnd) -> Option<uuid::Uuid> {
+    pub(super) fn turn_ended(&mut self, id: i64, end: TurnEnd) -> Option<uuid::Uuid> {
+        if std::mem::take(&mut self.withdrawal_sent)
+            && matches!(end, TurnEnd::Done | TurnEnd::Limit)
+            && !self.lent
+        {
+            self.withdrawals.pending = false;
+            self.first_unheard = None;
+        }
+        if let Some((requested, prompt)) = self.stop_requested.take()
+            && requested == id
+            && end == TurnEnd::Cancelled
+        {
+            self.first_unheard = self.first_unheard.or(prompt);
+            self.withdrawals.record(prompt);
+        }
         let in_flight = self.in_flight.take();
         if end == TurnEnd::Failed
             || (self.arrival.is_some() && !matches!(end, TurnEnd::Done | TurnEnd::Limit))
@@ -354,6 +478,9 @@ impl Thread {
             first_guest: self.first_guest.clone(),
             held: self.held.clone(),
             joining,
+            lent: true,
+            withdrawals: self.withdrawals.clone(),
+            first_unheard: self.first_unheard,
             resumed_history: self.resumed_history,
             undelivered: joining,
             ..Self::default()
@@ -363,6 +490,8 @@ impl Thread {
     /// `theirs`, lent to `by` with [`Self::lend`], is over: the agent that
     /// lent it hears of what followed in at most `budget` bytes.
     pub(super) fn take_back(&mut self, theirs: Self, by: Agent, budget: usize) {
+        self.withdrawals = theirs.withdrawals;
+        self.first_unheard = theirs.first_unheard;
         if self.first_prompt.is_none() {
             self.first_prompt = theirs.first_prompt;
             self.first_guest = theirs.first_guest;

@@ -24,7 +24,7 @@ impl<'a> From<&'a SavedWorkspace> for CoreWorkspace<'a> {
         Self {
             branch: None,
             cwd: &saved.cwd,
-            custom_label: saved.custom,
+            custom_label: saved.named.custom(),
             id: &saved.id,
             label: &saved.label,
             worktree: None,

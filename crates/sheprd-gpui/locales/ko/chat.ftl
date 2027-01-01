@@ -40,6 +40,7 @@ chat-jump-to-end = 최신 메시지로 스크롤
 chat-jump-waiting = 아래에 새 출력이 있습니다
 chat-pinned-prompt = 이 프롬프트로 이동
 chat-first-prompt = 첫 프롬프트
+chat-first-prompt-automated = 자동 실행
 chat-first-prompt-go = 첫 프롬프트로 이동
 chat-first-prompt-copied = 첫 프롬프트를 복사했습니다
 

@@ -86,6 +86,7 @@ struct Review {
     agent: Agent,
     snapshot: Snapshot,
     history: Vec<Entry>,
+    withdrawals: thread::Withdrawals,
     total: usize,
     bytes: usize,
     digest: String,
@@ -175,7 +176,8 @@ async fn capture(
             return Err(Error::Changed);
         }
         let entries = thread::file::Contents::read(&thread::transcript_path(&dir, &id))?;
-        let (total, history) = continuation::excerpt(&entries.entries);
+        let withdrawals = record.thread.withdrawals.unwrap_or_default();
+        let (total, history) = continuation::excerpt_for_move(&entries.entries, &withdrawals);
         if history.is_empty() {
             return Err(Error::Session);
         }
@@ -192,6 +194,7 @@ async fn capture(
                 last,
                 agent,
                 snapshot,
+                withdrawals: withdrawals.remap(history.iter().map(|entry| (entry.id, entry.id))),
                 history,
                 total,
                 bytes,
@@ -564,6 +567,7 @@ async fn transfer(
         step(state, id, Phase::Copying).await?;
         let action = Action::Prepare {
             source: id,
+            withdrawals: r.withdrawals.clone(),
             agent: r.agent,
             snapshot: r.snapshot.metadata(),
             place,

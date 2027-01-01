@@ -303,7 +303,7 @@ fn a_closed_sheprds_workspace_rename_and_close_are_written_to_the_document() {
     };
     source.arrange_saved(&TabRef::File(0), "", &rename).unwrap();
     let kept = shared(&fake).workspace("space-a").cloned().unwrap();
-    assert_eq!((kept.label.as_str(), kept.custom), ("named", true));
+    assert_eq!((kept.label.as_str(), kept.named.custom()), ("named", true));
 
     let close = Op::CloseWorkspace {
         workspace: "space-a".into(),

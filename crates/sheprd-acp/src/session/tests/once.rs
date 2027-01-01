@@ -649,7 +649,7 @@ fn an_agents_own_words_never_lift_the_persons_stop() {
 
 #[test]
 fn both_agents_hear_that_the_person_stopped_the_last_turn() {
-    const STOPPED: &str = "stopped the previous turn";
+    const STOPPED: &str = "last stopped turn";
     let mut harness = talked();
     let work = prompt(&mut harness, 1, "work");
     harness.command(1, Command::Cancel);
@@ -658,12 +658,16 @@ fn both_agents_hear_that_the_person_stopped_the_last_turn() {
     let (_outbox, sent) = answers_as(&mut harness, 1);
     assert!(sent[0].to_string().contains(STOPPED));
     ends_turn(&mut harness, 1, &sent[0]);
+    // A chat lost here still has its own agent to tell.
+    assert!(harness.session.thread.withdrawals.pending);
     let claude = comes_back(&mut harness, 2);
+    assert!(harness.session.thread.withdrawals.pending);
     ask(&mut harness, "go on");
     let sent = requests(&claude);
     let first = sent.last().unwrap();
     assert!(blocks(first).join("\n").contains(STOPPED));
     ends_turn(&mut harness, 2, first);
+    assert!(!harness.session.thread.withdrawals.pending);
     ask(&mut harness, "thanks");
     let sent = requests(&claude);
     assert!(!sent.last().unwrap().to_string().contains(STOPPED));

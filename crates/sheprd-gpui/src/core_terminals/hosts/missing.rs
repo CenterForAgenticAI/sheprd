@@ -48,7 +48,7 @@ impl SheprdWindow {
             let new = (shell && asked_here)
                 .then(|| cx.try_global::<Store>()?.kept_workspace(scope, workspace))
                 .flatten()
-                .map(|kept| kept.custom.then(|| kept.label.clone()));
+                .map(|kept| kept.named.custom().then(|| kept.label.clone()));
             // With no Herdr 1 either, the workspace stays to say what failed.
             if !local || !self.live.missing_installation {
                 self.forget_empty_kept_workspace(scope, workspace, window, cx);

@@ -1670,10 +1670,24 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
-After you stop a turn, or switch to another agent, the only suggestion is
-**Continue where you left off**, on desktop, iPhone, iPad and Android. After a
-switch, that prompt also hands the new agent the conversation. It goes away
-once you send a message.
+On desktop, iPhone, iPad and Android, **Stop** cancels the running turn.
+With the composer empty, choose **Edit prompt** to restore the last prompt’s
+text as a draft. Reattach any files you need and press
+**Send** when ready. Choose × to dismiss the choices and leave the turn
+cancelled. You can dismiss an attachment-only turn or a guest’s request,
+but only your own text can become an editable draft. Queued follow-ups stay on hold.
+
+Once the agent confirms the stop, Sheprd tells it with the next ordinary
+prompt to leave the cancelled request and its edits out of future commits
+unless you explicitly resume it. Sheprd marks withdrawn prompts when handing
+the conversation to another agent or moving it to another computer.
+If those edits overlap other work and the agent cannot separate them safely,
+it should ask before committing. The original turn stays in the transcript.
+Stop leaves files and Git’s staging
+area untouched, so review the diff before committing manually.
+
+**Continue where you left off** resumes the task. After an agent switch, that
+prompt hands the new agent the conversation. It goes away once you send a message.
 
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.
@@ -1853,8 +1867,14 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   same rules, for a space kept in herdr-core's shared document or by Sheprd's
   own daemon. One started from a phone so has its name with the desktop app
   closed, or before a window shows it. The shared document marks a name an
-  agent gave (`titled`), so every client knows a later title may replace it.
-  Typing that same name, on any client, makes it the person's.
+  agent gave (`titled`) or taken from the first prompt (`prompted`), so every
+  client knows a later title may replace it (`NamedBy`). Typing that same
+  name, on any client, makes it the person's. A typed name that only looks
+  made up, such as `release-notes-2026`, stays: one is the worktree's own
+  only when its folder is called the same.
+- A title is written with the name it replaces, and changes nothing once the
+  space is called something else. A name the person types on another device at
+  the same moment so stays.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
