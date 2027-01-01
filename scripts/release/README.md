@@ -92,6 +92,25 @@ remaining builds do not hold up the next beta (and matrix builds fail fast on
 pushes). A dispatched release keeps its builds, so only the failed job can be
 rerun.
 
+On a push to main, the standalone Nix workflow uses `scripts/ci-changes.sh`
+to check whether the release already builds the same commit. A flake-only
+push still runs the standalone matrix. A lockfile update that also changes
+the flake runs the matrix once, inside the release. If the previous commit
+is missing from the shallow checkout, both builds can run.
+
+The flake and the Linux and macOS optimized CI jobs use
+[`test-built-cli.sh`](../../.cargo/test-built-cli.sh) to compile just the CLI
+test harness with `rustc --test`. CI selects libraries from Cargo's JSON
+output so a warm target directory cannot supply stale libraries. Nix builds
+in a clean sandbox. Both run the full CLI suite against the optimized
+executable without building another copy with GPUI test support.
+
+The hosted test matrix shares dependency caches across feature sets on
+each OS and architecture. Only the default leg on main saves them. Release
+builds remain uncached. The two Linux host jobs build the static remote
+helpers alongside the desktop builds. Signing requires both host jobs and
+all desktop jobs to pass for the same commit.
+
 A release runs from its own branch. `dispatch.sh` creates `release/<sha>` on
 GitHub at the main commit it releases, starts a full manual CI run there, and
 dispatches `release.yml` on it. CI cancels runs per branch, so a merge to
@@ -545,8 +564,11 @@ any platform, signature, or checksum algorithm. Creation refuses sets of 128 or
 more assets. Older immutable releases retain their per-file SHA-512 contract
 and remain verifiable. Missing or additional files fail closed.
 `artifact-manifest.py base-names VERSION DIRECTORY` lists the twenty-nine base names.
-The publication job verifies downloaded draft bytes and the complete exact asset
-set before making it public; Homebrew still verifies and uses only the final DMG.
+The attestation job uploads only the new checksums, signatures and certificates.
+Publication downloads the original platform artifacts from the same run,
+checks the exact base set, adds the attestation files, and verifies the full
+manifest before creating the draft. It downloads and verifies the draft again
+before making it public. Homebrew still verifies and uses only the final DMG.
 
 ## Beta Channel
 
@@ -658,8 +680,11 @@ reuse. Neither Cargo.lock nor dependency versions are updated by this command.
 All package interfaces require a nonempty report. macOS includes it in
 `Contents/Resources/THIRD-PARTY-NOTICES.txt`; Linux includes it in
 `share/licenses/herdr-gpui/THIRD-PARTY-NOTICES.txt`; Windows includes it in
-`licenses/THIRD-PARTY-NOTICES.txt`. Secret-free build jobs generate
-reports before packaging. Each macOS binary artifact carries its report; assembly
+`licenses/THIRD-PARTY-NOTICES.txt`. The secret-free metadata job generates
+one report covering all six targets while the binaries build. If the report
+is still unavailable at packaging time, the platform job generates it with
+the same locked command. Download and digest failures stop the build.
+Each macOS binary artifact carries its report. Assembly
 requires the two reports to match byte-for-byte before signing. Local DMG builds
 also generate notices before sourcing signing configuration.
 

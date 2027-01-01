@@ -375,7 +375,12 @@ class CiPolicy(unittest.TestCase):
                 if "actions/checkout@" in job:
                     self.assertIn("persist-credentials: false", job)
                 if "Swatinem/rust-cache@" in job:
-                    self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", job)
+                    save = "github.ref == 'refs/heads/main'"
+                    if name in ("checks", "windows"):
+                        save += " && matrix.features == 'default'"
+                        self.assertNotIn("key: checks-${{ matrix.features }}", job)
+                        self.assertNotIn("key: ${{ matrix.runner }}-${{ matrix.features }}", job)
+                    self.assertIn("save-if: ${{ " + save + " }}", job)
         # Keep runners a fixed hosted set; never accept a PR-controlled label.
         # Members' macOS jobs may move to our own Macs through
         # CI_MACOS_RUNNER, a repository variable only admins set; which runs

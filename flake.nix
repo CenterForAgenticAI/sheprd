@@ -107,6 +107,7 @@
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
+              ./.cargo/test-built-cli.sh
               ./Cargo.toml
               ./Cargo.lock
               ./rust-toolchain.toml
@@ -183,14 +184,12 @@
             "-p"
             "sheprd-vm-menubar"
           ];
-          # The optimized CLI suite CI's main-branch build runs; the rest of
-          # the workspace suite needs a desktop or a live daemon.
-          cargoTestFlags = [
-            "-p"
-            "sheprd-gpui"
-            "--test"
-            "cli"
-          ];
+          # Test the optimized executable without rebuilding it with dev features.
+          checkPhase = ''
+            runHook preCheck
+            bash .cargo/test-built-cli.sh "$(rustc --print host-tuple)"
+            runHook postCheck
+          '';
           nativeBuildInputs = [
             pkgs.pkg-config
             rustPlatform.bindgenHook

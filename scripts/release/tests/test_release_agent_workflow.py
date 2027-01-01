@@ -15,8 +15,8 @@ class ReleaseAgentWorkflow(unittest.TestCase):
     def test_each_platform_builds_its_agent(self):
         self.assertIn('build-agent.sh "$TARGET" "target/$TARGET/release/sheprd-relay-agent"', JOBS["macos-build"])
         self.assertIn("            target/${{ matrix.target }}/release/sheprd-relay-agent\n", JOBS["macos-build"])
-        self.assertIn('build-agent.sh "$HOST_TARGET" "agent/sheprd-relay-agent-$VERSION-$HOST_TARGET"', JOBS["linux"])
-        self.assertIn("name: linux-host-agent-${{ matrix.target }}\n", JOBS["linux"])
+        self.assertIn('build-agent.sh "$HOST_TARGET" "agent/sheprd-relay-agent-$VERSION-$HOST_TARGET"', JOBS["linux-host"])
+        self.assertIn("name: linux-host-agent-${{ matrix.target }}\n", JOBS["linux-host"])
         # Kept out of the Linux packages the attest job publishes as they are.
         self.assertNotIn("sheprd-relay-agent", JOBS["linux"].split("name: linux-package-")[1])
 

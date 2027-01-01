@@ -7,15 +7,45 @@ import re
 import tomllib
 import unittest
 
+import test_ci_changes as changes
 import test_ci_policy as policy
 
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/nix.yml").read_text()
-JOBS = {"build": WORKFLOW.split("\njobs:\n  build:\n", 1)[1]}
+JOBS = {"build": WORKFLOW.split("\n  build:\n", 1)[1]}
+
+
+def eligible(**fields):
+    context = policy.CiPolicy().context(**{"inputs.ref": "", "needs.scope.outputs.covered": "", **fields})
+    return policy.condition_matches("build", context, JOBS)
+
+
+class NixPush(changes.GitFixture):
+    def test_only_one_matrix_for_a_lockfile_and_flake_update(self):
+        self.assertIn("bash scripts/ci-changes.sh >> \"$GITHUB_OUTPUT\"", WORKFLOW)
+        self.assertIn("covered: ${{ steps.changes.outputs.code }}", WORKFLOW)
+        push = {"github.event_name": "push", "github.ref": "refs/heads/main",
+                "github.actor": "penso", "github.triggering_actor": "penso"}
+        self.commit_path("flake.nix")
+        self.assertTrue(eligible(**push, **{"needs.scope.outputs.covered": self.outputs("push")["code"]}))
+        self.commit_path("Cargo.lock")
+        push["needs.scope.outputs.covered"] = self.outputs("push")["code"]
+        self.assertFalse(eligible(**push))
+        self.assertTrue(eligible(**push, **{"inputs.ref": self.git("rev-parse", "HEAD").strip()}))
 
 
 class NixWorkflowTests(unittest.TestCase):
+    def test_cli_suite_targets_the_built_executable_without_rebuilding_it(self):
+        flake = (ROOT / "flake.nix").read_text()
+        phase = flake.split("checkPhase = ''", 1)[1].split("'';", 1)[0]
+        self.assertIn("./.cargo/test-built-cli.sh", flake)
+        self.assertIn('bash .cargo/test-built-cli.sh "$(rustc --print host-tuple)"', phase)
+        script = (ROOT / ".cargo/test-built-cli.sh").read_text()
+        self.assertIn('CARGO_BIN_EXE_sheprd="$release/sheprd"', script)
+        self.assertIn('rustc --edition=2024 --test --target "$target" crates/sheprd-gpui/tests/cli.rs', script)
+        self.assertNotRegex(phase + script, r"\bcargo\s+(?:test|build)\b")
+
     @staticmethod
     def patterns(event):
         section = re.search(rf"^  {event}:\n((?:    .*\n)+)", WORKFLOW, re.M)[1]
@@ -46,25 +76,25 @@ class NixWorkflowTests(unittest.TestCase):
         for repository, actor in itertools.product(
                 ("sheprd-labs/sheprd", "penso/herdr-gpui", "other/sheprd"),
                 ("contributor", "penso")):
-            context = policy.CiPolicy().context(**{
+            context = {
                 "github.repository": repository,
                 "github.triggering_actor": actor,
-            })
-            self.assertEqual(policy.condition_matches("build", context, JOBS), repository != "other/sheprd")
+            }
+            self.assertEqual(eligible(**context), repository != "other/sheprd")
 
     def test_non_pr_builds_keep_the_owner_main_boundary(self):
         for event, ref, actor, triggering_actor in itertools.product(
                 ("push", "workflow_dispatch", "pull_request_target", "workflow_run"),
                 ("refs/heads/main", f"refs/heads/release/{'a' * 40}", "refs/heads/topic"),
                 ("penso", "contributor"), ("penso", "contributor")):
-            context = policy.CiPolicy().context(**{
+            context = {
                 "github.event_name": event, "github.ref": ref,
                 "github.actor": actor, "github.triggering_actor": triggering_actor,
-            })
+            }
             expected = (event in ("push", "workflow_dispatch")
                         and (ref == "refs/heads/main" or ref.startswith("refs/heads/release/"))
                         and actor == triggering_actor == "penso")
-            self.assertEqual(policy.condition_matches("build", context, JOBS), expected)
+            self.assertEqual(eligible(**context), expected)
 
     def test_pr_builds_have_no_persisted_credentials_or_secrets(self):
         self.assertIn("\npermissions: {}\n", WORKFLOW)
