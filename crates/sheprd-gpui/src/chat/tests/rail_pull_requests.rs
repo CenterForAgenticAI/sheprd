@@ -17,6 +17,22 @@ mod description;
 
 const URL: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1446";
 
+// The branch PR's status and actions can fill the test window. Scroll
+// before measuring or clicking a mentioned PR or the reviews below it.
+fn scroll_past_branch_pr(
+    view: &gpui::Entity<crate::SheprdWindow>,
+    program: &Program,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let rail = cx.debug_bounds("chat-rail").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: rail.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1_000.))),
+        ..Default::default()
+    });
+    poll(view, program, cx);
+}
+
 /// The section's header, by the selector `render_chat_rail_section` gives it.
 fn section() -> &'static str {
     let index = RailSection::PullRequests.index();
@@ -303,6 +319,7 @@ fn the_branchs_review_issues_show_without_a_pull_request_in_the_chat(cx: &mut Te
         view.chats.pane("w1:p1").unwrap().composer.clone().unwrap()
     });
     composer.update(cx, |input, cx| input.set_text_at("Existing", 8, cx));
+    scroll_past_branch_pr(&view, &program, cx);
     let button = cx.debug_bounds("chat-rail-review-fix-all").unwrap();
     let selector = format!("chat-rail-section-{}", RailSection::Reviews.index());
     let header = cx
@@ -394,6 +411,7 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
         opens("chat-rail-pull-request-page-0", cx).as_deref(),
         Some(OWN)
     );
+    scroll_past_branch_pr(&view, &program, cx);
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
     assert!(cx.debug_bounds("chat-rail-pr-lines").is_some());
     view.read_with(cx, |view, cx| {
