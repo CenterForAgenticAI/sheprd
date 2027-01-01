@@ -243,6 +243,7 @@ fn continuation_rechecks_the_active_turn_and_revision_on_the_writer() {
     let mut pending = h.transcript().clone();
     assert!(continuation::idle(&pending));
     pending.queued.push(Queued {
+        once: None,
         id: CommandId::random(),
         text: "later".into(),
         edit_token: None,

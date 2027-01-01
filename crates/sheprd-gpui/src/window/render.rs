@@ -651,7 +651,9 @@ impl SheprdWindow {
         let mut terminal = Some(terminal);
         // An activity bar section takes the body; its title bar is the
         // window's own, with no group's tab strip in it.
-        let section = self.render_activity_section(window, cx);
+        let section = self
+            .first_screen_body(cx)
+            .or_else(|| self.render_activity_section(window, cx));
         let merged = section.is_none()
             && slots
                 .first()

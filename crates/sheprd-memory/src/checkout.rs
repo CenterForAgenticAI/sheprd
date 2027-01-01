@@ -30,7 +30,7 @@ impl Checkout {
         {
             Ok(output) => output,
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                return find_from_fs(dir).ok_or(Error::NotInCheckout);
+                return Self::read(dir).ok_or(Error::NotInCheckout);
             }
             Err(source) => {
                 return Err(Error::Git {
@@ -61,7 +61,14 @@ impl Checkout {
     /// The checkout `dir` is in, read from its files alone, with no Git
     /// process: what a caller that must not wait uses.
     pub fn read(dir: &Path) -> Option<Self> {
-        find_from_fs(dir)
+        Self::read_within(dir, |_| true)
+    }
+
+    /// [`Self::read`] that asks `allowed` about each path before it looks
+    /// there, and finds nothing once one is refused: a `.git` file or link
+    /// can lead anywhere.
+    pub fn read_within(dir: &Path, allowed: impl Fn(&Path) -> bool) -> Option<Self> {
+        find_from_fs(dir, allowed)
     }
 
     /// The branch checked out now, `None` when `HEAD` is detached or
@@ -107,10 +114,13 @@ impl Checkout {
 
 /// Pure-filesystem `.git` discovery, for [`Checkout::read`] and when `git`
 /// is unavailable or sealed (demo mode).
-fn find_from_fs(start: &Path) -> Option<Checkout> {
+fn find_from_fs(start: &Path, allowed: impl Fn(&Path) -> bool) -> Option<Checkout> {
     let mut dir = start;
     loop {
         let dot_git = dir.join(".git");
+        if !allowed(&dot_git) {
+            return None;
+        }
         if dot_git.is_dir() {
             let common_dir = std::fs::canonicalize(&dot_git).ok()?;
             return Some(Checkout {
@@ -126,6 +136,9 @@ fn find_from_fs(start: &Path) -> Option<Checkout> {
             } else {
                 dir.join(raw)
             };
+            if !allowed(&git_dir) {
+                return None;
+            }
             let git_dir = std::fs::canonicalize(&git_dir).unwrap_or(git_dir);
             let common = std::fs::read_to_string(git_dir.join("commondir"))
                 .ok()
@@ -138,6 +151,9 @@ fn find_from_fs(start: &Path) -> Option<Checkout> {
                     }
                 })
                 .unwrap_or_else(|| git_dir.clone());
+            if !allowed(&common) {
+                return None;
+            }
             let common_dir = std::fs::canonicalize(&common).unwrap_or(common);
             return Some(Checkout {
                 common_dir,
@@ -208,7 +224,7 @@ mod tests {
             "0123456789abcdef0123456789abcdef01234567\n",
         )
         .unwrap();
-        let found = find_from_fs(dir.path()).unwrap();
+        let found = Checkout::read(dir.path()).unwrap();
         assert_eq!(found.branch().as_deref(), Some("feat/demo"));
         assert_eq!(
             refs_heads_from_fs(&found.common_dir),

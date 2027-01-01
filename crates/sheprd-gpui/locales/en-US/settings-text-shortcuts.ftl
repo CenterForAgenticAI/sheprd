@@ -53,3 +53,19 @@ settings-text-shortcuts-command-placeholder = One line, such as just test
 settings-text-shortcuts-command-invalid = A command is one line without hidden characters.
 settings-text-shortcuts-prompt-invalid = This prompt cannot be passed to a new chat. Start it with a word, and leave out hidden characters.
 settings-text-shortcuts-send-runs = Text that starts with “$ ” runs as a command. Choose “{ settings-text-shortcuts-picked-command }”, or start it with a word.
+# "Another, once" has an agent or model other than the chat’s answer this
+# prompt alone.
+settings-text-shortcuts-answered = Answered by
+settings-text-shortcuts-answered-chat = The chat’s agent
+settings-text-shortcuts-answered-once = Another, once
+settings-text-shortcuts-once-agent = Agent and model
+settings-text-shortcuts-once-context = What it sees
+settings-text-shortcuts-once-prompt = Prompt only
+settings-text-shortcuts-once-short = Short handoff
+settings-text-shortcuts-once-full = Full conversation
+settings-text-shortcuts-once-prompt-note = Sees only this prompt. Cheapest, for tasks that need no background.
+settings-text-shortcuts-once-short-note = Sees a shortened copy of the conversation. The chat’s agent then gets the result.
+settings-text-shortcuts-once-full-note = Rereads the whole conversation on another model. In a long chat this often costs more than not switching.
+settings-text-shortcuts-once-model-placeholder = Such as sonnet; blank uses the agent’s usual one
+settings-text-shortcuts-once-nobody = Choose an agent, a model, or both.
+settings-text-shortcuts-once-invalid = This prompt cannot be sent to another agent. Start it with a word, and leave out hidden characters.

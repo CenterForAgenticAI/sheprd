@@ -209,6 +209,8 @@ impl<R: FnMut(Update)> Session<R> {
         // Only a new turn can carry the withdrawal, including when a slash
         // command runs between Stop and the person's next message.
         self.can_steer
+            // The agent that answers one prompt takes no other.
+            && !self.lent()
             && !self.thread.waiting_for_withdrawal()
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
@@ -270,10 +272,14 @@ impl<R: FnMut(Update)> Session<R> {
             };
         }
         next.held = false;
+        // One another agent answers takes no part in this one's turn.
+        let steers = self.steers_now() && next.once.is_none();
         // An attempted steer may retain the exact prepared bytes even when
         // returned to the queue. Never advertise an edit for those bytes.
-        next.edit_token = None;
-        if self.steers_now() {
+        if next.once.is_none() {
+            next.edit_token = None;
+        }
+        if steers {
             // Commands need a new turn. Reject a steer without interrupting
             // this turn or taking the command out of the queue.
             if self.runs_command(&next.text) {
@@ -513,6 +519,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.guest,
             outgoing.role,
         );
+        self.keep_entries();
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }
 

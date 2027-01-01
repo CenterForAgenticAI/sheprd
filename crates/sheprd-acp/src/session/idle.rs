@@ -183,6 +183,7 @@ impl<R: FnMut(Update)> Session<R> {
             && self.pending.is_empty()
             && self.steering.is_empty()
             && self.pending_switch.is_none()
+            && self.once.is_none()
             && self.auth_runner.is_none()
             && !self.runs.any()
             && self.transcript.auth.is_none()

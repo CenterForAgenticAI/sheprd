@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Author, CommandId, Image};
 
 mod activity;
+mod handed_over;
 mod pull_request;
 mod question;
 mod question_answers;
@@ -17,6 +18,7 @@ pub use activity::{
     Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, MAX_HIDDEN_STEPS,
     Running,
 };
+pub use handed_over::HandedOver;
 pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
 pub use question_answers::{MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT, valid_question_answers};
@@ -395,60 +397,6 @@ impl EntryKind {
     }
 }
 
-/// An agent taking over the conversation: the divider clients draw where
-/// it began.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HandedOver {
-    /// The agent that held the conversation before, when one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<crate::Agent>,
-    /// Entries handed over, in full or cut.
-    pub kept: usize,
-    /// Entries left out of the handoff for length.
-    pub omitted: usize,
-    /// It continued its own earlier session and was handed only what
-    /// happened since it last took part.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resumed: bool,
-    pub to: crate::Agent,
-}
-
-impl HandedOver {
-    /// What a client before revision 5 and the phone apps show instead, as
-    /// a notice. The phone apps offer to continue by its words (`NextStep`
-    /// in each), so keep them.
-    pub fn notice_text(&self) -> String {
-        let what = if self.resumed {
-            "what happened since it last took part"
-        } else {
-            "the conversation so far"
-        };
-        let mut text = format!(
-            "{} continues this conversation and gets {what} with your next prompt",
-            self.to.display_name()
-        );
-        if self.omitted > 0 {
-            text.push_str(&format!(
-                ": {} entries, {} more left out for length.",
-                self.kept, self.omitted
-            ));
-        } else {
-            text.push('.');
-        }
-        text
-    }
-
-    /// The entry as a client before revision 5 reads it.
-    pub fn as_notice(&self) -> EntryKind {
-        EntryKind::Notice {
-            answers: Vec::new(),
-            details: None,
-            level: NoticeLevel::Info,
-            text: self.notice_text(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeLevel {
@@ -674,6 +622,9 @@ pub struct Queued {
     #[serde(default, skip_serializing_if = "is_false")]
     pub held: bool,
     pub id: CommandId,
+    /// Who answers it in place of the chat's agent (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::Once>,
     /// Already sent into the running turn, waiting for the agent to take it
     /// at its next step; it can no longer be withdrawn.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -851,6 +802,9 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The model that answered, as people know it (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The provider's cumulative unified diff for this turn, when available.
     /// An empty patch means no net changes. Absent on older computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

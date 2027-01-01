@@ -1,6 +1,8 @@
 //! Writing one text shortcut: its title, what picking it does
 //! ([`Action`]), and the text, prompt, or command that goes with it.
 // i18n: migrated
+mod once;
+
 use super::{SettingsWindow, no_room_for, ui};
 use crate::{
     config::corners,
@@ -10,12 +12,12 @@ use crate::{
     settings_window::inputs::DropdownField,
     text_shortcuts::{
         self, Store,
-        action::{Action, NewChat},
+        action::{Action, NewChat, OncePrompt},
         approved::Approved,
     },
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, Once, OnceContext};
 use sheprd_remote_control::control::shortcuts::{MAX_SHORTCUTS, MAX_TEXT_CHARS, TextShortcut};
 
 /// What the shortcut being written does once picked.
@@ -32,6 +34,10 @@ enum Invalid {
     Blank,
     Command,
     Prompt,
+    /// Another agent answers, and none is named.
+    Nobody,
+    /// A prompt another agent answers that cannot be written as a command.
+    Once,
     /// Text to send that would run instead, as it starts like a command.
     Runs,
 }
@@ -40,7 +46,10 @@ enum Invalid {
 pub(super) struct Editing {
     pub(super) id: String,
     kind: Kind,
-    /// The new chat's agent, else the one of the chat it is picked in.
+    /// Another agent answers what [`Kind::Send`] sends, seeing this much.
+    once: Option<OnceContext>,
+    /// The agent of the new chat, or of the one prompt, else the one of the
+    /// chat it is picked in.
     agent: Option<Agent>,
     model: Entity<SearchInput>,
     /// Kept from a command that says so; the form does not offer it.
@@ -55,31 +64,47 @@ impl Editing {
     fn written(&self, cx: &App) -> Result<String, Invalid> {
         let text = self.text.read(cx).text();
         let blank = text.trim().is_empty();
-        let action = match self.kind {
-            Kind::Send if blank => return Err(Invalid::Blank),
-            Kind::Send if Action::of(text) != Action::Send => return Err(Invalid::Runs),
-            Kind::Send => return Ok(text.to_owned()),
-            Kind::Run if blank => return Err(Invalid::Blank),
-            Kind::Run => Action::Run(text.trim().to_owned()),
-            Kind::Chat => {
-                let model = self.model.read(cx).text().trim();
-                Action::Chat(NewChat {
+        let model = self.model.read(cx).text().trim();
+        let model = (!model.is_empty()).then(|| model.to_owned());
+        let action = match (self.kind, self.once) {
+            (Kind::Send, _) if blank => return Err(Invalid::Blank),
+            (Kind::Send, Some(context)) => {
+                let once = Once {
                     agent: self.agent,
-                    model: (!model.is_empty()).then(|| model.to_owned()),
-                    prompt: (!blank).then(|| text.trim().to_owned()),
-                    muted: self.muted && !blank,
+                    model,
+                    context,
+                };
+                if !once.is_valid() {
+                    return Err(Invalid::Nobody);
+                }
+                Action::Once(OncePrompt {
+                    once,
+                    prompt: text.trim().to_owned(),
                 })
             }
+            (Kind::Send, None) if Action::of(text) != Action::Send => return Err(Invalid::Runs),
+            (Kind::Send, None) => return Ok(text.to_owned()),
+            (Kind::Run, _) if blank => return Err(Invalid::Blank),
+            (Kind::Run, _) => Action::Run(text.trim().to_owned()),
+            (Kind::Chat, _) => Action::Chat(NewChat {
+                agent: self.agent,
+                model,
+                prompt: (!blank).then(|| text.trim().to_owned()),
+                muted: self.muted && !blank,
+            }),
         };
         let invalid = match action {
             Action::Run(_) => Invalid::Command,
+            Action::Once(_) => Invalid::Once,
             _ => Invalid::Prompt,
         };
         let text = action.text().ok_or(invalid)?;
-        // A command may itself start a chat, which reads back as one.
+        // A command may itself be one Sheprd acts on, which reads back as
+        // that.
         let same = match (&action, Action::of(&text)) {
-            (Action::Run(_), Action::Run(_) | Action::Chat(_)) => true,
+            (Action::Run(_), Action::Run(_) | Action::Chat(_) | Action::Once(_)) => true,
             (Action::Chat(chat), Action::Chat(read)) => *chat == read,
+            (Action::Once(once), Action::Once(read)) => *once == read,
             _ => false,
         };
         same.then_some(text).ok_or(invalid)
@@ -101,6 +126,7 @@ impl SettingsWindow {
             uses: 0,
             pinned: false,
         });
+        let mut once = None;
         let (kind, chat, body) = match Action::of(&shortcut.text) {
             Action::Send => (Kind::Send, NewChat::default(), shortcut.text),
             // As a command, it says why it cannot be saved as it is.
@@ -109,6 +135,15 @@ impl SettingsWindow {
                 (Kind::Run, NewChat::default(), line.to_owned())
             }
             Action::Run(line) => (Kind::Run, NewChat::default(), line),
+            Action::Once(OncePrompt { once: by, prompt }) => {
+                once = Some(by.context);
+                let chat = NewChat {
+                    agent: by.agent,
+                    model: by.model,
+                    ..NewChat::default()
+                };
+                (Kind::Send, chat, prompt)
+            }
             Action::Chat(mut chat) => {
                 let prompt = chat.prompt.take().unwrap_or_default();
                 (Kind::Chat, chat, prompt)
@@ -126,7 +161,6 @@ impl SettingsWindow {
         let model = cx.new(|cx| {
             let mut input = SearchInput::new(cx);
             input.set_appearance(font.clone(), theme.clone(), cx);
-            input.set_placeholder_with(|| fl!("settings-text-shortcuts-model-placeholder"), cx);
             input.set_text_at(&model, model.len(), cx);
             input
         });
@@ -149,6 +183,7 @@ impl SettingsWindow {
         self.text_shortcuts.editing = Some(Editing {
             id: shortcut.id,
             kind,
+            once,
             agent: chat.agent,
             model,
             muted: chat.muted,
@@ -166,6 +201,15 @@ impl SettingsWindow {
             return;
         };
         editing.kind = kind;
+        editing.model.update(cx, |input, cx| {
+            input.set_placeholder_with(
+                move || match kind {
+                    Kind::Send => fl!("settings-text-shortcuts-once-model-placeholder"),
+                    Kind::Chat | Kind::Run => fl!("settings-text-shortcuts-model-placeholder"),
+                },
+                cx,
+            );
+        });
         editing.text.update(cx, |input, cx| {
             input.set_placeholder_with(
                 move || match kind {
@@ -235,8 +279,13 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The agent of the chat the shortcut starts: the chat's own, or one.
-    fn shortcut_agent_menu(&self, agent: Option<Agent>, cx: &Context<Self>) -> Stateful<Div> {
+    /// The agent of the chat the shortcut starts, or of the one prompt it
+    /// sends: the chat's own, or one.
+    pub(super) fn shortcut_agent_menu(
+        &self,
+        agent: Option<Agent>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         const FIELD: DropdownField = DropdownField::ShortcutAgent;
         let options: Vec<SharedString> =
             std::iter::once(fl!("settings-text-shortcuts-agent-same").into())
@@ -351,6 +400,9 @@ impl SettingsWindow {
             .child(label(fl!("settings-text-shortcuts-picked")))
             .child(div().flex().child(kinds))
             .children(note.map(label))
+            .when(editing.kind == Kind::Send, |form| {
+                form.child(self.shortcut_answered_by(editing, cx))
+            })
             .when(editing.kind == Kind::Chat, |form| {
                 form.child(label(fl!("settings-text-shortcuts-agent")))
                     .child(
@@ -391,6 +443,14 @@ impl SettingsWindow {
                 Err(Invalid::Prompt) => Some(warning(
                     "text-shortcut-invalid",
                     fl!("settings-text-shortcuts-prompt-invalid"),
+                )),
+                Err(Invalid::Nobody) => Some(warning(
+                    "text-shortcut-invalid",
+                    fl!("settings-text-shortcuts-once-nobody"),
+                )),
+                Err(Invalid::Once) => Some(warning(
+                    "text-shortcut-invalid",
+                    fl!("settings-text-shortcuts-once-invalid"),
                 )),
                 Err(Invalid::Runs) => Some(warning(
                     "text-shortcut-invalid",

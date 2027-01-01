@@ -82,8 +82,20 @@ add-device-skip-host-key = Skip host key verification (dangerous)
 # Shown while the opt-in is on. Coder is a product name; keep it as it is.
 add-device-skip-host-key-warning = Herdr will accept any key this host offers, now and on every connection. Anyone who can intercept the connection can impersonate the host and read your terminals. Use it only for hosts that keep no key, such as Coder workspaces.
 # The SSH host form's choice to merge the newly added host into this computer's fleet.
-add-device-add-to-fleet = Add to your fleet
-add-device-add-to-fleet-description = Invites a computer running Sheprd as a member, or installs sheprd-relay-agent on a plain SSH host so your fleet can reach it.
+add-device-share = Let my other computers reach it too
+add-device-share-detail = Through a relay, with no SSH to set up on each one. This computer keeps using its own SSH.
+add-device-share-more = How it works, and how safe it is
+add-device-share-less = Hide details
+add-device-share-what = What it does
+add-device-share-what-detail = Every computer in your fleet can open terminals on this host, from any network.
+add-device-share-adds = What it adds there
+add-device-share-adds-detail = A server gets a small program, sheprd-relay-agent, in your own account, without admin rights. It connects out to your relays, so no port is opened. A computer running Sheprd joins your fleet instead, and each can then open terminals on the other.
+add-device-share-private = What the relay sees
+add-device-share-private-detail = Network addresses, public keys, timing and sizes. The connection is encrypted end to end, so it cannot read your terminals or files.
+add-device-share-access = Who gets in
+add-device-share-access-detail = Only computers in your fleet, each with its own key. Any of them can open a terminal here, so if you lose one, remove it in Settings > Fleet. Hosts drop its access as they hear of the removal.
+add-device-share-no-fleet = This computer is not in a fleet yet, so there is no other computer to share with. You can share this host later in Settings > Fleet.
+add-device-share-settings = Open Fleet settings
 add-device-add-to-fleet-unchecked = Unchecked SSH hosts cannot be added to your fleet.
 
 add-device-suite = Install Sheprd and its tools if missing, including sheprd-acp for chats

@@ -14,3 +14,14 @@ chat-handoff-resumed = Back to { $agent }: { $kept ->
 }
 # Added after either line when entries did not fit.
 chat-handoff-omitted = { $line }, { $omitted } left out for length
+
+# One prompt another agent or model answers. $model names it, such as
+# "Sonnet 5.6"; $given is one of the three lines after it.
+chat-handoff-once = { $model } for one prompt · { $given }
+chat-handoff-once-prompt = prompt only
+chat-handoff-once-short = short handoff
+chat-handoff-once-full = full conversation
+# The chat then goes back to its own.
+chat-handoff-once-back = Back to { $model }
+# On a waiting message, whose answer comes from $model.
+chat-handoff-once-queued = { $model }, once

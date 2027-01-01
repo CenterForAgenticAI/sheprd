@@ -6,6 +6,7 @@
 //! not in the catalog.
 use super::setup;
 use crate::i18n::fl;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     config::{Config, KeybindingSource},
@@ -476,7 +477,7 @@ impl SheprdWindow {
             .spawn(async move { rename(&saved, &label) });
         cx.spawn_in(window, async move |this, cx| {
             let result = background.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 // The menu may have closed or moved to another device meanwhile.
                 let Some(host) = this
                     .menu

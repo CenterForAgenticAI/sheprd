@@ -88,6 +88,7 @@ impl TlsListener {
         local: SocketAddr,
         config: Arc<rustls::ServerConfig>,
         resolver: Arc<crate::tls::Resolver>,
+        reached: super::LocalReached,
         direct: Option<Direct>,
     ) -> Self {
         let local = Ok(local);
@@ -110,6 +111,7 @@ impl TlsListener {
                         continue;
                     }
                 };
+                reached.note(peer.ip());
                 let _ = tcp.set_nodelay(true);
                 let Ok(address) = tcp.local_addr() else {
                     continue;

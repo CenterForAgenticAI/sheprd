@@ -186,9 +186,17 @@ impl Record {
     }
 
     /// The relay that last carried a connection to the machine `id`, if
-    /// one is kept. Blocking.
+    /// recently enough to prefer it. The UI can still show the last hop.
     pub(crate) fn last_relay(state_dir: &Path, id: &str) -> Option<String> {
-        let bytes = files::read_bounded(&last_relay_path(state_dir, id), MAX_RELAY).ok()??;
+        let path = last_relay_path(state_dir, id);
+        // Successful reuse does not rewrite the file. Even a continuously
+        // busy host gets a fresh race after a change of network.
+        if path.metadata().ok()?.modified().ok()?.elapsed().ok()?
+            >= std::time::Duration::from_secs(300)
+        {
+            return None;
+        }
+        let bytes = files::read_bounded(&path, MAX_RELAY).ok()??;
         String::from_utf8(bytes).ok()
     }
 

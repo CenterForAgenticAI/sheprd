@@ -115,9 +115,13 @@ impl SheprdWindow {
             window: handle,
             target: Target::Core(terminal.clone()),
             request,
+            permission_key: None,
+            pr_url: None,
             at: Instant::now(),
             #[cfg(target_os = "linux")]
             bus_id: None,
+            #[cfg(target_os = "linux")]
+            dismiss_epoch: 0,
         });
         deliver(notification, cx);
     }
