@@ -230,6 +230,50 @@ fn remote_file_destinations_match_visible_expanded_labels() {
 }
 
 #[test]
+fn screen_buttons_copy_the_original_address_only_when_inert() {
+    let (transcript, mut prepared, keys) = prepare(vec![agent(
+        1,
+        "`core:t7`, space-0123456789abcdef, sheprd://chat/core:t8, \
+         [`core:t9`](sheprd://chat/core:t9), [Review](sheprd://chat/core:t7), \
+         [Studio](sheprd://chat/core:t7?on=studio).",
+    )]);
+    let copy = |prepared: &Prepared| {
+        let mut selection = Selection::default();
+        selection.select_all(prepared.text());
+        selection.text(prepared.text()).unwrap()
+    };
+    let local = copy(&prepared);
+    assert!(!local.contains("core:") && !local.contains("space-"));
+    prepared.set_remote_links(true);
+    prepared.update(&transcript, &keys);
+    assert_eq!(
+        copy(&prepared),
+        "core:t7, space-0123456789abcdef, sheprd://chat/core:t8, core:t9, Review, Studio."
+    );
+    prepared.set_remote_links(false);
+    prepared.update(&transcript, &keys);
+    assert_eq!(copy(&prepared), local);
+}
+
+#[test]
+fn screen_buttons_copy_safe_text_for_inert_ssh_destinations() {
+    let (transcript, mut prepared, keys) = prepare(vec![agent(
+        1,
+        "[ ](sheprd://chat/a\u{202e}b) then continue.",
+    )]);
+    prepared.set_remote_links(true);
+    prepared.update(&transcript, &keys);
+    let mut selection = Selection::default();
+    selection.select_all(prepared.text());
+    let copied = selection.text(prepared.text()).unwrap();
+    assert!(!copied.contains(crate::notifications::unsafe_char));
+    assert!(
+        copied.ends_with("sheprd://chat/ab) then continue."),
+        "{copied}"
+    );
+}
+
+#[test]
 fn notice_answers_and_inert_source_have_distinct_segments() {
     let (transcript, mut prepared, keys) = prepare(vec![Entry {
         id: EntryId(4),

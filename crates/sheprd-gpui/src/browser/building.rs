@@ -10,6 +10,7 @@
 
 use super::TabId;
 use crate::SheprdWindow;
+use crate::window::update_here::UpdateHere as _;
 use gpui::{Context, Window};
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -38,7 +39,7 @@ pub(super) fn start(
                 .map_err(crate::Error::from),
             Err(error) => Err(error),
         };
-        let _ = this.update_in(cx, |this, window, cx| {
+        let _ = this.update_here(cx, |this, window, cx| {
             this.page_built(id, number, built, window, cx)
         });
     })

@@ -73,6 +73,13 @@ public struct ChatHistory: Sendable {
 
     public init() {}
 
+    /// Both the contiguous pages and the older prompt list are in ID order.
+    public func entry(_ id: EntryId) -> Entry? {
+        if let index = Transcript.position(of: id, in: entries) { return entries[index] }
+        guard let index = Transcript.position(of: id, in: olderPrompts) else { return nil }
+        return olderPrompts[index]
+    }
+
     public mutating func begin(_ live: Transcript, epoch: UUID, promptsOnly: Bool = false) -> Request? {
         switch promptsOnly ? promptState : state {
         case .available, .failed: break

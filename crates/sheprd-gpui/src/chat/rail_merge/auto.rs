@@ -243,6 +243,9 @@ impl SheprdWindow {
                 changed = true;
                 continue;
             }
+            if crate::pull_request::Writes::of(cx).borrow().busy(&url) {
+                continue;
+            }
             let Some(pr) = self
                 .rail_pull_request(&url)
                 .map(|pr| PullRequest::clone(&pr))

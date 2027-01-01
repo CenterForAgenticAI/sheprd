@@ -211,6 +211,7 @@ pub(crate) struct MenuState {
     /// What a new worktree's first pane shows, when its host can start agents.
     pub(crate) landing: Option<crate::worktree_landing::Picker>,
     pub(crate) pr: crate::pull_request::Lookup,
+    pub(crate) pr_draft: Option<crate::menu::DraftRequest>,
     /// Also read by the sidebar, which paints each worktree's cached PR badge.
     pub(crate) pr_cache: crate::pull_request::Cache,
     pub(super) pr_cache_connection:
@@ -527,6 +528,7 @@ impl MenuState {
             code_search: None,
             close: None,
             pr: Default::default(),
+            pr_draft: None,
             // Every window reads and refreshes the same answers.
             pr_cache: cx
                 .try_global::<crate::pull_request::Shared>()
@@ -587,6 +589,7 @@ impl MenuState {
         self.open_checkout = None;
         self.open_link = None;
         self.port_signal = None;
+        self.pr_draft = None;
         self.lock_unlock = None;
         self.lock_inspect = None;
         #[cfg(feature = "cloud")]

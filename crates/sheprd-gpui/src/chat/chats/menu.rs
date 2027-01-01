@@ -5,6 +5,8 @@
 pub(crate) enum Menu {
     /// The agents the chat may still switch to.
     Agent,
+    /// Recent projects, to run the first prompt in another one.
+    HomeFolders,
     HomeHosts,
     HomeModes,
     /// The agent's older list of session modes.

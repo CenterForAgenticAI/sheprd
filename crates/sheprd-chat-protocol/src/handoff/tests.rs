@@ -1,4 +1,4 @@
-use super::*;
+use crate::handoff::*;
 use crate::{EntryId, NoticeLevel, ToolKind};
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
@@ -122,6 +122,25 @@ fn a_long_conversation_keeps_its_first_and_latest_exchange_and_the_newest_rest()
 }
 
 #[test]
+fn a_larger_entry_limit_keeps_long_messages_whole() {
+    let long = format!("{}END", "x".repeat(5 * ENTRY_CAP));
+    let entries = [user(1, "Ask"), agent(2, &long), user(3, "Then")];
+    let whole = Limits {
+        total: 512 * 1024,
+        entry: 128 * 1024,
+    };
+    let full_text = build(&entries, full(), &[], whole).unwrap().text;
+    assert!(full_text.contains(&long) && !full_text.contains("[cut]"));
+    let short = build(&entries, full(), &[], whole.total).unwrap().text;
+    assert!(!short.contains("END") && short.contains("[cut]"));
+
+    // One that no limit should let through is still cut.
+    let huge = [user(1, "Ask"), agent(2, &"y".repeat(whole.total))];
+    let text = build(&huge, full(), &[], whole).unwrap().text;
+    assert!(text.contains("[cut]") && text.len() < whole.total);
+}
+
+#[test]
 fn a_first_prompt_the_transcript_dropped_is_still_quoted_first() {
     let entries = [user(50, "Later ask"), agent(51, "Later answer")];
     let scope = Scope::Full {
@@ -176,6 +195,23 @@ fn a_resumed_agent_hears_only_what_happened_since() {
     assert!(handoff.text.contains("your earlier session"));
     assert!(handoff.text.contains("with Codex and Pi"));
     assert_eq!(handoff.kept, 2);
+}
+
+#[test]
+fn clipping_releases_the_large_buffer_without_copying_short_lines() {
+    let short = String::from("Agent: done");
+    let buffer = short.as_ptr();
+    let kept = cap(short, ENTRY_CAP);
+    assert_eq!(kept.as_ptr(), buffer);
+
+    let clipped = cap("🦀".repeat(ENTRY_CAP * 64), ENTRY_CAP);
+    assert!(clipped.ends_with(" [cut]"));
+    assert!(clipped.len() <= ENTRY_CAP);
+    assert!(
+        clipped.capacity() <= ENTRY_CAP * 2,
+        "{}",
+        clipped.capacity()
+    );
 }
 
 #[test]

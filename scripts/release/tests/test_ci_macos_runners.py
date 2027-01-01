@@ -100,6 +100,40 @@ def macos_legs(values):
 
 
 class MacosRunners(unittest.TestCase):
+    def test_release_builds_use_the_same_macs_as_trusted_pull_requests(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        sections = re.split(r"^  ([a-z-]+):\n", release.split("\njobs:\n", 1)[1], flags=re.M)
+        jobs = dict(zip(sections[1::2], sections[2::2]))
+        build = jobs["macos-build"]
+        expr = re.search(r"^    runs-on: (.+)$", build, re.M)[1]
+        for labels in (LABELS, '["self-hosted","macOS","ARM64","mbp"]', ""):
+            expected = runs_on("build-macos", context("pull_request", labels=labels))
+            for event in ("push", "workflow_dispatch"):
+                with self.subTest(event=event, labels=labels):
+                    self.assertEqual(evaluate(expr, context(event, labels=labels)), expected)
+        self.assertIn("    needs: validate\n", build)
+        self.assertIn("          clean: true\n", build)
+        self.assertNotIn("secrets.", build)
+        self.assertIn("    environment: release\n", jobs["sign"])
+        self.assertIn("    runs-on: macos-15\n", jobs["sign"])
+
+    def test_nix_uses_the_same_member_boundary_as_ci(self):
+        nix = (ROOT / ".github/workflows/nix.yml").read_text().split("\n  build:\n", 1)[1]
+        expr = re.search(r"^    runs-on: (.+)$", nix, re.M)[1]
+        for values in (context("push"), context("workflow_dispatch"), context("push", labels=""),
+                       context("pull_request"), context("pull_request", association="MEMBER"),
+                       context("pull_request", association="COLLABORATOR"),
+                       context("pull_request", fork=True), context("pull_request", association="NONE"),
+                       context("pull_request", association="CONTRIBUTOR")):
+            for runner in (HOSTED, "ubuntu-24.04", "ubuntu-24.04-arm"):
+                with self.subTest(event=values, runner=runner):
+                    expected = runs_on("build-macos", values) if runner == HOSTED else runner
+                    self.assertEqual(evaluate(expr, {**values, "matrix.runner": runner}), expected)
+        self.assertIn("if: runner.environment == 'github-hosted'", nix)
+        self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", nix)
+        self.assertIn("if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]]", nix)
+        self.assertLess(nix.index("shasum -a 256 -c -"), nix.index("sh install-nix --daemon"))
+
     def test_members_code_runs_on_our_macs(self):
         runs = [context(event) for event in ("push", "workflow_dispatch")]
         runs += [context("pull_request", association=association)

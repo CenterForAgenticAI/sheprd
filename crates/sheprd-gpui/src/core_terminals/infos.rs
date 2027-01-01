@@ -46,6 +46,9 @@ pub(super) struct Infos {
     /// Terminals started since the last list was asked for, which a list
     /// already on its way may not name yet.
     fresh: HashSet<TerminalId>,
+    /// Terminals this window started whose foreground no backend has named
+    /// yet, so their labels still say what they run.
+    starting: HashSet<TerminalId>,
     known: HashMap<TerminalId, TerminalInfo>,
     last: Option<Instant>,
     /// When the list known was asked for.
@@ -249,6 +252,7 @@ impl Infos {
         }
         self.fresh
             .retain(|id| id.is_tmux() || id.is_rex() || id.is_sheprd());
+        self.settle_starting();
         self.read = Some(asked);
         self.lists += 1;
         changed
@@ -264,6 +268,7 @@ impl Infos {
         self.read = Some(Instant::now());
         self.core_read = self.read;
         self.lists += 1;
+        self.settle_starting();
     }
 
     /// Marks tmux as available or unavailable on this host for tests.
@@ -290,6 +295,28 @@ impl Infos {
         self.fresh.insert(info.id.clone());
         self.known.insert(info.id.clone(), info.clone());
         info
+    }
+
+    /// [`Self::insert`] for a terminal this window started itself, which
+    /// [`Self::is_starting`] until its foreground is known.
+    pub(super) fn insert_started(&mut self, info: TerminalInfo) -> TerminalInfo {
+        if info.foreground.is_none() {
+            self.starting.insert(info.id.clone());
+        }
+        self.insert(info)
+    }
+
+    /// Whether this window started `id` and no backend has said yet what
+    /// runs in front there.
+    pub(super) fn is_starting(&self, id: &TerminalId) -> bool {
+        self.starting.contains(id)
+    }
+
+    /// Forgets the starts whose foreground a list named, or that are gone.
+    fn settle_starting(&mut self) {
+        let known = &self.known;
+        self.starting
+            .retain(|id| known.get(id).is_some_and(|info| info.foreground.is_none()));
     }
 
     pub(super) fn needs_poll(&self, now: Instant) -> bool {
@@ -375,6 +402,7 @@ impl Infos {
                         }
                     }
                     if succeeded {
+                        self.settle_starting();
                         self.read = Some(asked);
                         self.lists += 1;
                     }

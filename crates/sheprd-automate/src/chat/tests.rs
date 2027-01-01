@@ -203,6 +203,7 @@ fn wait_on_busy_chat_waits_for_queued_prompts_own_turn() {
                 cursor,
                 change: Change::Queue {
                     queued: vec![Queued {
+                        once: None,
                         edit_token: None,
                         attachments: Vec::new(),
                         guest: None,

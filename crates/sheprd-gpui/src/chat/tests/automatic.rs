@@ -96,6 +96,7 @@ fn passing(count: u64) -> ServerMessage {
     let ended = |id| Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            model: None,
             duration_ms: 1_000,
             ended_ms: Some(id * 60_000),
             end: sheprd_chat_protocol::TurnEnd::Done,
@@ -220,6 +221,7 @@ fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
     transcript.queued = [long.as_str(), "short"]
         .into_iter()
         .map(|text| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),
@@ -260,6 +262,7 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
         answered: false,
     });
     transcript.queued = vec![sheprd_chat_protocol::Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),
@@ -291,16 +294,20 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppContext) {
+fn what_an_agent_wrote_is_not_the_persons(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
-    let told = format!(
-        "{}\n\nAdd a test.",
-        sheprd_chat_protocol::WorkerMessage::HEADER
-    );
+    let [creator, own] =
+        sheprd_chat_protocol::Relayed::ALL.map(|from| format!("{}\n\nAdd a test.", from.header()));
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
-    transcript.entries = vec![user(1, "Fix it"), agent(2, "Done."), user(3, &told)];
+    transcript.entries = vec![
+        user(1, "Fix it"),
+        agent(2, "Done."),
+        user(3, &creator),
+        agent(4, "Added."),
+        user(5, &own),
+    ];
     let snapshot = ServerMessage::Snapshot {
         cursor: cursor(1, 0),
         transcript: Box::new(transcript),
@@ -318,7 +325,7 @@ fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppC
                 cx.debug_bounds(selector).is_some()
             })
         };
-        assert!(named(3, cx), "{mode:?}");
+        assert!(named(3, cx) && named(5, cx), "{mode:?}");
         assert!(!named(1, cx), "{mode:?}");
     }
 }

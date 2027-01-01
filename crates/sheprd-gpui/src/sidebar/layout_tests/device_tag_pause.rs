@@ -105,8 +105,11 @@ fn clicking_a_tag_sections_pause_button_pauses_and_resumes_the_whole_group(
 
     // Clicking Work's button pauses every Work device without folding Work or
     // touching Personal.
-    let button = cx.debug_bounds("device-tag-pause-work").unwrap().center();
-    click_without_parking(cx, button);
+    let button = cx.debug_bounds("device-tag-pause-work").unwrap();
+    let resize = cx.debug_bounds("sidebar-resize").unwrap();
+    let grab = view.read_with(cx, |view, _| crate::scrollbar::grab_width(&view.config));
+    assert!(button.right() + grab <= resize.left());
+    click_without_parking(cx, button.center());
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     view.read_with(cx, |view, _| {
         assert!(view.device_paused(WORK_A));

@@ -267,6 +267,8 @@ pub(crate) enum HeaderCase {
 /// Painting, hit testing, and label budgets all read these numbers.
 #[derive(Clone, Copy)]
 pub(super) struct SidebarLook {
+    /// The native width grip overlaps the lists only in a complete sidebar.
+    pub(super) resize_inset: gpui::Pixels,
     pub(super) density: SidebarMetrics,
     /// How far a device and its rows step in under a tag's section heading;
     /// none outside a section.
@@ -651,6 +653,7 @@ const LIFT_RADIUS: f32 = 4.;
 pub(super) fn for_mode(mode: LayoutMode) -> SidebarLook {
     SidebarLook {
         density: SidebarMetrics::for_mode(mode),
+        resize_inset: px(0.),
         group_indent: 0.,
         mark: 1.,
         elastic: true,
@@ -666,6 +669,7 @@ pub(super) fn for_config(config: &crate::config::Config, fill: Fill) -> SidebarL
         density: SidebarMetrics::for_mode(config.layout.mode)
             .with(&config.sidebar_style.overrides)
             .with_guides(config.worktrees.sidebar),
+        resize_inset: px(0.),
         group_indent: 0.,
         mark: fill.mark(),
         elastic: config.sidebar_style.overrides.indent.is_none(),

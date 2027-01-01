@@ -3,7 +3,7 @@
 
 mod store;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::VecDeque;
 
@@ -38,7 +38,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.interrupt_dispatch() {
             return;
         }
-        if self.idle.waking.is_some() {
+        if self.idle.waking.is_some() || self.once.is_some() {
             self.hold_queue();
             return;
         }

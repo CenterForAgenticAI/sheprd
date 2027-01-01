@@ -42,7 +42,7 @@ impl Drop for AliveGuard {
 
 /// The version Sheprd compares to restart an older daemon.
 pub(crate) fn version() -> &'static str {
-    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    crate::version()
 }
 
 /// Whether a daemon already serves `state_dir`: its control socket answers.
@@ -953,6 +953,7 @@ fn status(state: &State) -> Status {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone(),
+        local_reached: state.local_reached.networks(),
         addresses,
         fingerprint: state.fingerprint.clone(),
         computer: state.computer.clone(),

@@ -1,7 +1,7 @@
 //! The rail's Pull requests section: the pull request of the branch the
 //! chat's checkout has out, its icon colored as its badge is, with where it
 //! stands (see `status`) when known. Every other one the agent worked on or
-//! read follows under Mentioned, newest first, without it: its title muted,
+//! read follows under Mentioned, newest first, with its title muted,
 //! its icon and number colored by where it stands, as its sidebar badge
 //! is, and in the text color, never gray, until that is known.
 
@@ -13,7 +13,7 @@ use crate::{
     config::corners,
     i18n::fl,
     notifications::safe_text,
-    pull_request::{Tone, tone_color},
+    pull_request::{State, Tone, tone_color},
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::PullRequest;
@@ -188,6 +188,65 @@ impl SheprdWindow {
         )
     }
 
+    fn render_rail_draft(
+        &self,
+        pr: &crate::pull_request::PullRequest,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if pr.state != State::Open || pr.id.is_empty() || pr.head_ref_oid.is_empty() {
+            return None;
+        }
+        let url = pr.url.clone();
+        let draft = !pr.is_draft;
+        let (state, label, selector) = if draft {
+            (
+                fl!("chat-rail-in-review"),
+                fl!("chat-rail-to-draft"),
+                "chat-rail-to-draft",
+            )
+        } else {
+            (
+                fl!("chat-rail-merge-why-draft"),
+                fl!("chat-rail-to-review"),
+                "chat-rail-to-review",
+            )
+        };
+        let line = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(8.))
+            .pl(px(17.))
+            .text_size(self.chat_small_text() * 0.92)
+            .text_color(rgb(self.theme.subtext()))
+            .child(state);
+        if crate::pull_request::Writes::of(cx).borrow().busy(&url) {
+            return Some(line.child(fl!("chat-rail-draft-updating")));
+        }
+        let hover = self.theme.active;
+        let button = div()
+            .id(SharedString::from(format!("{selector}-{url}")))
+            .debug_selector(move || format!("{selector}-{index}"))
+            .role(Role::Button)
+            .aria_label(format!("{label} #{}", pr.number))
+            .px(px(5.))
+            .py(px(1.))
+            .rounded(px(corners::SMALL))
+            .border_1()
+            .border_color(rgb(self.theme.active))
+            .text_color(rgb(self.theme.primary()))
+            .cursor_pointer()
+            .hover(move |button| button.bg(rgb(hover)))
+            .child(label)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.set_rail_draft(&url, draft, cx);
+            }));
+        Some(line.child(button))
+    }
+
     pub(super) fn render_chat_rail_pull_requests(
         &self,
         chat: &ChatPane,
@@ -230,7 +289,7 @@ impl SheprdWindow {
             .take(ROWS)
             .enumerate()
             .map(|(index, (pull, own))| {
-                let cached = own.then(|| self.rail_pull_request(&pull.url)).flatten();
+                let cached = self.rail_pull_request(&pull.url);
                 let known = self.chat_pull_request_known(pull, cx);
                 let (color, title_color) = row_colors(own, known.tone, theme);
                 let standing = known.tone.is_some();
@@ -313,8 +372,12 @@ impl SheprdWindow {
                     .then(|| self.render_rail_description_lead(chat, &pull.url, cx))
                     .flatten();
 
+                let draft = cached
+                    .as_deref()
+                    .and_then(|pr| self.render_rail_draft(pr, index, cx));
                 let details = cached
                     .as_deref()
+                    .filter(|_| own)
                     .map(|pr| self.render_chat_rail_status(chat, pr, index, cx));
 
                 div()
@@ -322,6 +385,7 @@ impl SheprdWindow {
                     .flex_col()
                     .gap(px(6.))
                     .child(title_row)
+                    .children(draft)
                     .children(summary)
                     .children(details)
                     .children(

@@ -78,6 +78,8 @@ impl SheprdWindow {
     /// Hears what changed in the latest list of the window's terminals.
     /// Call when the list changed.
     pub(super) fn hear_core_agents(&mut self, cx: &mut Context<Self>) {
+        // Always hear remote hosts even if the local core has not reported yet.
+        self.hear_remote_core_agents(cx);
         let Some(read) = self.core_terminals.infos.read_at() else {
             return;
         };
@@ -113,6 +115,54 @@ impl SheprdWindow {
         crate::window::system_notifications::hold_posting(cx);
         // A click on the daemon's notification may wait for this list.
         cx.defer(crate::window::system_notifications::open_waiting_click);
+    }
+
+    /// Hears status transitions for agents in remote hosts' `herdr-core` tabs.
+    fn hear_remote_core_agents(&mut self, cx: &mut Context<Self>) {
+        let mut by_host: std::collections::HashMap<
+            super::Host,
+            Vec<(TerminalId, AgentStatus, Option<AgentKind>)>,
+        > = std::collections::HashMap::new();
+        for (host, info) in self.core_terminals.routed_chat_terminals() {
+            if matches!(host, super::Host::Local) {
+                continue;
+            }
+            by_host.entry(host.clone()).or_default().push((
+                info.id.clone(),
+                info.agent,
+                sheprd_core_client::agent_kind(info),
+            ));
+        }
+        let now = Instant::now();
+        for (host, listed) in by_host {
+            let Some(infos) = self.core_terminals.infos_of(&host) else {
+                continue;
+            };
+            let Some(read) = infos.read_at() else {
+                continue;
+            };
+            let news = {
+                let store = cx.default_global::<crate::notifications::desktop::DesktopAlerts>();
+                let heard = store.remote_heard.entry(host.clone()).or_default();
+                heard.hear(
+                    read,
+                    listed.iter().map(|(id, status, kind)| (id, *status, *kind)),
+                    |terminal| infos.get(terminal).is_some(),
+                )
+            };
+            let heard_news: Vec<(TerminalId, News)> = news
+                .into_iter()
+                .filter(|(terminal, _)| !self.core_terminal_silenced(&host, terminal, cx))
+                .collect();
+            if heard_news.is_empty() {
+                continue;
+            }
+            let store = cx.default_global::<crate::notifications::desktop::DesktopAlerts>();
+            let heard = store.remote_heard.entry(host).or_default();
+            for (terminal, news) in heard_news {
+                heard.push(now, terminal, news);
+            }
+        }
     }
 
     /// Counts on the badge the window's herdr-core agents that need the
@@ -159,6 +209,11 @@ impl SheprdWindow {
     /// `core_terminals.shown` is current. A window that lost the core
     /// counts, shows, and plays nothing, as what it last heard is stale.
     pub(super) fn tell_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.tell_local_core_agents(window, cx);
+        self.tell_remote_core_agents(window, cx);
+    }
+
+    fn tell_local_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
         let id = window.window_handle().window_id();
         let connected = self.core_terminals.hub.backend().is_some();
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -227,12 +282,222 @@ impl SheprdWindow {
         // may differ from the sound's.
         let delay = Duration::from_secs(self.config.notifications.delay_seconds);
         let posts = cx.default_global::<Heard>().take_posts(now, delay);
-        let Some(handle) = crate::window::main_window::MainWindow::of(window, cx) else {
-            return;
-        };
-        for (terminal, news, _) in posts {
-            self.post_core_notification(handle.clone(), &terminal, news, cx);
+        if let Some(handle) = crate::window::main_window::MainWindow::of(window, cx) {
+            for (terminal, news, _) in posts {
+                if self.has_live_chat_for(&super::Host::Local, &terminal) {
+                    continue;
+                }
+                if self.config.notifications.delivery()
+                    == crate::config::NotificationDelivery::System
+                {
+                    self.post_core_notification(handle.clone(), &terminal, news, cx);
+                    self.record_core_history(&super::Host::Local, &terminal, news, cx);
+                } else {
+                    self.post_core_desktop_alert(&super::Host::Local, &terminal, news, window, cx);
+                }
+            }
         }
+    }
+
+    /// Plays sound and dispatches desktop notifications for plain-terminal
+    /// agents running on connected remote `herdr-core` hosts.
+    fn tell_remote_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let hosts: Vec<super::Host> = cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .map(|store| store.remote_heard.keys().cloned().collect())
+            .unwrap_or_default();
+        if hosts.is_empty() {
+            return;
+        }
+        let id = window.window_handle().window_id();
+        let active = window.is_window_active();
+        let open: HashSet<WindowId> = cx
+            .windows()
+            .iter()
+            .map(|handle| handle.window_id())
+            .collect();
+        let now = Instant::now();
+        let sound_delay = Duration::from_secs(self.sound.delay().unwrap_or(1));
+        let post_delay = Duration::from_secs(self.config.notifications.delay_seconds);
+        let mut to_post: Vec<(super::Host, TerminalId, News)> = Vec::new();
+        for host in hosts {
+            // Only windows connected to `host` serve its alerts; clear this
+            // window's stale shown-terminal state before skipping so it cannot
+            // silence another connected window's finished notifications.
+            if !self.core_terminals.answers(&host) {
+                if let Some(heard) = cx
+                    .default_global::<crate::notifications::desktop::DesktopAlerts>()
+                    .remote_heard
+                    .get_mut(&host)
+                {
+                    heard.show(id, HashSet::new(), |window| open.contains(&window));
+                }
+                continue;
+            }
+            let page = self.core_terminals.shown.as_ref().map(|(tab, _)| {
+                self.core_terminals
+                    .tabs
+                    .get(tab)
+                    .filter(|shown| shown.holds_chats() && shown.host == host)
+                    .map(|shown| shown.panes.terminals().into_iter().cloned().collect())
+                    .unwrap_or_default()
+            });
+            let shown = in_front(active, page, None);
+            let waiting: Vec<TerminalId> = {
+                let store = cx.default_global::<crate::notifications::desktop::DesktopAlerts>();
+                let Some(heard) = store.remote_heard.get_mut(&host) else {
+                    continue;
+                };
+                heard.show(id, shown, |window| open.contains(&window));
+                if heard.is_idle() {
+                    continue;
+                }
+                heard.waiting().cloned().collect()
+            };
+            let muted: HashSet<TerminalId> = waiting
+                .into_iter()
+                .filter(|terminal| self.core_terminal_silenced(&host, terminal, cx))
+                .collect();
+            let (due_sounds, posts) = {
+                let sound_filter = self.sound.notification_filter();
+                let store = cx.default_global::<crate::notifications::desktop::DesktopAlerts>();
+                let Some(heard) = store.remote_heard.get_mut(&host) else {
+                    continue;
+                };
+                heard.forget_due(|terminal| muted.contains(terminal));
+                heard.retain_sounds(sound_filter);
+                (
+                    heard.take_due(now, sound_delay),
+                    heard.take_posts(now, post_delay),
+                )
+            };
+            for (terminal, news, kind) in due_sounds {
+                self.sound.play_agent(
+                    news.sound(),
+                    kind.map(|kind| kind.name()),
+                    terminal.as_str(),
+                );
+            }
+            for (terminal, news, _) in posts {
+                if !self.has_live_chat_for(&host, &terminal) {
+                    to_post.push((host.clone(), terminal, news));
+                }
+            }
+        }
+        for (host, terminal, news) in to_post {
+            self.post_core_desktop_alert(&host, &terminal, news, window, cx);
+        }
+    }
+
+    fn build_core_desktop_alert(
+        &self,
+        host: &super::Host,
+        terminal: &TerminalId,
+        news: News,
+        cx: &mut App,
+    ) -> crate::notifications::desktop::DesktopAlert {
+        use crate::notifications::desktop::{
+            DesktopAlert, DesktopAlertKind, DesktopAlertTarget, DesktopAlerts,
+        };
+        let info = self.core_terminals.reported(host, terminal);
+        let agent_name = info
+            .and_then(sheprd_core_client::agent_name)
+            .unwrap_or_else(|| crate::i18n::fl!("core-notifications-agent"));
+        let agent_icon = {
+            let icon =
+                crate::icons::AgentIcon::from_identity(Some(&agent_name.to_ascii_lowercase()));
+            (icon != crate::icons::AgentIcon::Generic).then_some(icon)
+        };
+        let task = info.and_then(|i| i.title.clone());
+        let workspace = self
+            .core_terminals
+            .chat_tab_on(host, terminal)
+            .and_then(|tab| cx.try_global::<crate::browser::Store>()?.get(tab))
+            .and_then(|shown| {
+                self.endpoint_index_for_host(host)
+                    .map(|idx| self.sessions(idx))
+                    .and_then(|sessions| {
+                        sessions
+                            .workspace(&shown.workspace_id)
+                            .map(|ws| ws.label.clone())
+                    })
+            });
+        let kind = match news {
+            News::NeedsYou => DesktopAlertKind::Question,
+            News::Finished => DesktopAlertKind::Finished,
+        };
+        let title = match news {
+            News::NeedsYou => {
+                crate::i18n::fl!("core-notifications-needs-you", agent = agent_name.as_str())
+            }
+            News::Finished => {
+                crate::i18n::fl!("core-notifications-finished", agent = agent_name.as_str())
+            }
+        };
+        let body = [task.as_deref(), workspace.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let host_label = self.host_label_for_host(host);
+        let id = cx.default_global::<DesktopAlerts>().alloc_id();
+        let now = Instant::now();
+        DesktopAlert {
+            id,
+            tag: format!("core:{}:{terminal}", host.endpoint()),
+            kind,
+            host_label,
+            category_pill: (kind == DesktopAlertKind::Question)
+                .then(|| crate::i18n::fl!("notifications-category-approval")),
+            agent: agent_icon,
+            title: crate::notifications::safe_text(&title, 140),
+            digest_line: None,
+            body: (!body.is_empty()).then(|| crate::notifications::safe_text(&body, 240)),
+            wizz: false,
+            target: DesktopAlertTarget::CoreTerminal {
+                host: host.clone(),
+                terminal: terminal.clone(),
+            },
+            request: None,
+            permission_key: None,
+            pr_url: None,
+            next_step: None,
+            at: std::time::SystemTime::now(),
+            expires_at: now + kind.lifetime(),
+            paused_remaining: None,
+        }
+    }
+
+    fn record_core_history(
+        &self,
+        host: &super::Host,
+        terminal: &TerminalId,
+        news: News,
+        cx: &mut Context<Self>,
+    ) {
+        if news == News::Finished && !self.config.notifications.finished {
+            return;
+        }
+        let alert = self.build_core_desktop_alert(host, terminal, news, cx);
+        let fallback_host = crate::i18n::fl!("notifications-host-local");
+        cx.default_global::<crate::notifications::desktop::DesktopAlerts>()
+            .record_history(&alert, &fallback_host);
+    }
+
+    fn post_core_desktop_alert(
+        &mut self,
+        host: &super::Host,
+        terminal: &TerminalId,
+        news: News,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if news == News::Finished && !self.config.notifications.finished {
+            return;
+        }
+        let alert = self.build_core_desktop_alert(host, terminal, news, cx);
+        self.dispatch_desktop_alert(alert, window, cx);
     }
 }
 
