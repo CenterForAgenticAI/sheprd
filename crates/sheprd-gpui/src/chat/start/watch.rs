@@ -3,6 +3,7 @@
 //! until its pane announces a chat. One that stays silent is reported with a
 //! Retry, which starts the same chat in a new tab: the first tab may hold half
 //! a command, or a chat that is only slow, and typing there again would feed it.
+//! One-use forks must instead be prepared again from their source prompt.
 
 use super::{Error, Starting, TabLocation};
 use crate::{
@@ -136,8 +137,12 @@ impl SheprdWindow {
                 // One Retry shows at a time; the next waits its turn.
                 Seen::Late if !chat.told && offered.is_none() && late.is_none() => {
                     chat.told = true;
-                    late = Some((chat.starting.agent, chat.pane.clone()));
-                    true
+                    let retryable = !matches!(
+                        chat.starting.resume.as_ref().map(|r| &r.session),
+                        Some(crate::chat::resume::SessionStart::New(_))
+                    );
+                    late = Some((chat.starting.agent, chat.pane.clone(), retryable));
+                    retryable
                 }
                 Seen::Late | Seen::Waiting => true,
             }
@@ -146,8 +151,12 @@ impl SheprdWindow {
         if withdrawn {
             self.dismiss_flash(cx);
         }
-        if let Some((agent, pane)) = late {
+        if let Some((agent, pane, retryable)) = late {
             tracing::warn!(%agent, %pane, "A new chat did not show in its tab");
+            if !retryable {
+                self.show_flash(Flash::warning(fl!("chat-fork-silent")), cx);
+                return;
+            }
             self.offer_retry(agent, pane, cx);
         }
     }

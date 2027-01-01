@@ -166,7 +166,15 @@ impl OrchestratorView {
             return;
         };
         let methods = pr.merge_methods.clone();
-        let _ = self.pr.start(action, &methods, token);
+        if let Err(error) = self.pr.start_with(
+            action,
+            &methods,
+            token,
+            &mut crate::pull_request::Writes::of(cx).borrow_mut(),
+        ) {
+            self.report(crate::orchestrator::Error::Github(Box::new(error)), cx);
+            return;
+        }
         cx.notify();
     }
 

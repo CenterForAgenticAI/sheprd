@@ -116,11 +116,7 @@ impl SheprdWindow {
             return;
         }
 
-        let agent = self
-            .chats
-            .last_started
-            .filter(|last| agents.contains(last))
-            .or_else(|| agents.first().copied());
+        let agent = self.chats.default_agent(&agents);
         let mode = if agent.is_some() {
             NewSpaceMode::Chat
         } else {
@@ -218,11 +214,7 @@ impl SheprdWindow {
             state.endpoint_id = endpoint_id;
             state.backend_menu_open = false;
             if !state.agent.is_some_and(|a| agents.contains(&a)) {
-                state.agent = self
-                    .chats
-                    .last_started
-                    .filter(|last| agents.contains(last))
-                    .or_else(|| agents.first().copied());
+                state.agent = self.chats.default_agent(&agents);
             }
             if !state.backend.is_some_and(|b| backends.contains(&b)) {
                 state.backend = preferred_backend;

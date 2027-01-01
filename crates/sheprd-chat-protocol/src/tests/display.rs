@@ -30,6 +30,7 @@ fn costs_show_their_currency() {
 #[test]
 fn a_turn_summary_names_how_it_ended() {
     let summary = TurnSummary {
+        model: None,
         patch: None,
         duration_ms: 12_000,
         ended_ms: None,
@@ -47,6 +48,7 @@ fn a_turn_summary_names_how_it_ended() {
         "Worked 12s \u{b7} 3.2k in \u{b7} 450 out"
     );
     let cancelled = TurnSummary {
+        model: None,
         patch: None,
         duration_ms: 3000,
         ended_ms: None,

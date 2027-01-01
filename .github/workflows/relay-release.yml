@@ -3,7 +3,7 @@ name: Relay distribution
 on:
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - '.github/workflows/relay-release.yml'
       - 'crates/sheprd-relay/**'
@@ -30,7 +30,13 @@ concurrency:
 
 jobs:
   clients:
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -71,7 +77,13 @@ jobs:
         run: cargo publish --dry-run --locked --no-verify -p sheprd-relay --registry crates-io
 
   swift:
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     # Members' PR checks run on our own Macs when CI_MACOS_RUNNER names them so
     # PR pushes do not crowd hosted macOS release slots; dispatches, forks, and
     # bots stay on hosted macos-15.

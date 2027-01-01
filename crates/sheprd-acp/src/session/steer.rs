@@ -206,7 +206,12 @@ enum Fallback {
 impl<R: FnMut(Update)> Session<R> {
     /// Whether the running turn takes a prompt now.
     fn steers_now(&self) -> bool {
+        // Only a new turn can carry the withdrawal, including when a slash
+        // command runs between Stop and the person's next message.
         self.can_steer
+            // The agent that answers one prompt takes no other.
+            && !self.lent()
+            && !self.thread.waiting_for_withdrawal()
             && self.recovery.deadline().is_none()
             && self.turn.is_some()
             && self.ready
@@ -267,10 +272,14 @@ impl<R: FnMut(Update)> Session<R> {
             };
         }
         next.held = false;
+        // One another agent answers takes no part in this one's turn.
+        let steers = self.steers_now() && next.once.is_none();
         // An attempted steer may retain the exact prepared bytes even when
         // returned to the queue. Never advertise an edit for those bytes.
-        next.edit_token = None;
-        if self.steers_now() {
+        if next.once.is_none() {
+            next.edit_token = None;
+        }
+        if steers {
             // Commands need a new turn. Reject a steer without interrupting
             // this turn or taking the command out of the queue.
             if self.runs_command(&next.text) {
@@ -302,7 +311,11 @@ impl<R: FnMut(Update)> Session<R> {
             return Ok(());
         }
         if self.turn.is_some() {
-            // The turn's end sends it, first.
+            // The turn's end sends it first. A pending Stop already asked
+            // the agent to end the turn.
+            if self.inbox.stopping {
+                return Ok(());
+            }
             return self.stop_turn();
         }
         self.next_queued();
@@ -479,7 +492,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.steering.retain(|id, outgoing| {
             let kept = keep(*id);
             if !kept {
-                context.unsent(outgoing.sent.as_deref());
+                context.unsent(outgoing.note.as_deref());
             }
             kept
         });
@@ -501,11 +514,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(
             &outgoing.shown,
             outgoing.files,
-            outgoing.sent,
+            outgoing.note,
             outgoing.images,
             outgoing.guest,
             outgoing.role,
         );
+        self.keep_entries();
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }
 

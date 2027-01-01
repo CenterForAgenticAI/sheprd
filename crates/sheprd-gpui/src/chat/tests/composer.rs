@@ -79,6 +79,20 @@ fn a_pasted_prompt_keeps_its_lines(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_mobile_reference_reaches_the_agent_with_its_host_and_thread(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(), cx);
+    let link = "[Sheprd chat](sheprd://chat-thread/core%3Aabc12345-7437?on=0123456789ABCDEF&thread=0123abcd-0123-4567-89ab-0123456789ab)";
+    cx.simulate_input("Compare with ");
+    cx.write_to_clipboard(ClipboardItem::new_string(link.into()));
+    cx.simulate_keystrokes(paste_key());
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(prompt_text(&mut stream), format!("Compare with {link}"));
+}
+
+#[gpui::test]
 fn a_long_prompt_grows_the_field_and_keeps_it_in_the_pane(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -222,6 +236,7 @@ fn a_long_queue_keeps_the_composer_in_the_pane(cx: &mut TestAppContext) {
     transcript.status = Status::Working;
     transcript.queued = (0..20)
         .map(|n| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),
@@ -260,6 +275,7 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
     transcript.queued = [true, false]
         .into_iter()
         .map(|steered| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),

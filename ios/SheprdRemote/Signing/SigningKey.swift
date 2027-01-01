@@ -22,7 +22,7 @@ enum SigningKey {
         var errorDescription: String? {
             switch self {
             case .cancelled: String(localized: "Cancelled.")
-            case .invalidated: String(localized: "\(VaultKeys.biometryName) changed, which ended this signing key. Make a new one in Settings > Commit Signing.")
+            case .invalidated: String(localized: "\(VaultKeys.biometryName) changed, which ended this signing key. Delete it in Settings > Commit Signing, then set this device up again.")
             case .lockedOut: String(localized: "\(VaultKeys.biometryName) is locked. Unlock with the passcode, then try again.")
             case .unavailable: String(localized: "Signing needs a Secure Enclave with \(VaultKeys.biometryName) set up.")
             case let .other(message): message
@@ -36,14 +36,13 @@ enum SigningKey {
         return try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: data).publicKey
     }
 
-    static var canMake: Bool { SecureEnclave.isAvailable && VaultKeys.biometry() == .available }
-
     /// Makes a key in place of any there was.
     static func make() throws -> P256.Signing.PublicKey {
-        guard canMake else { throw Failure.unavailable }
-        guard let access = SecAccessControlCreateWithFlags(
-            nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil
-        ) else { throw Failure.unavailable }
+        guard SecureEnclave.isAvailable, VaultKeys.biometry() == .available,
+              let access = SecAccessControlCreateWithFlags(
+                  nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil
+              )
+        else { throw Failure.unavailable }
         let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
         try Keychain.write(key.dataRepresentation, account: account, group: nil)
         return key.publicKey

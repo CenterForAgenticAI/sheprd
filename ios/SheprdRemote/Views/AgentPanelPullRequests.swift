@@ -36,9 +36,6 @@ struct ChatPullRequestList: View {
         // shows its status without visiting the Pull Requests tab first.
         .onAppear { if GitHubSample.enabled { direct.showSample(GitHubSample.lists) } }
         #endif
-        .navigationDestination(for: PullRequestRoute.self) { route in
-            PullRequestDetailScreen(route: route, title: direct.title(for: route))
-        }
     }
 
     /// What the states are read for: another pull request mentioned, the
@@ -68,8 +65,11 @@ struct ChatPullRequestList: View {
             ForEach(Array(pulls.enumerated()), id: \.element.id) { index, pull in
                 if index > 0 { Divider().padding(.leading, 46) }
                 if let route = Self.route(pull) {
-                    NavigationLink(value: route) { row(pull, listed: direct.listed(route), isOwn: isOwn) }
-                        .buttonStyle(.plain)
+                    NavigationLink(value: PanelPage.pull(pull)) {
+                        row(pull, listed: direct.listed(route), isOwn: isOwn)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("activity-pr-\(pull.repo)-\(pull.number)")
                 } else {
                     row(pull, listed: nil, isOwn: isOwn)
                 }

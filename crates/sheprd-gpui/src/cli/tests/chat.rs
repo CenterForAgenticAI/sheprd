@@ -1,5 +1,25 @@
 use super::*;
-use control::{ChatCommand, ControlCommand, Invocation, Switch};
+use control::{ChatCommand, ControlCommand, Invocation, LinkSelector, Switch};
+
+#[test]
+fn chat_link_takes_a_pane_or_a_thread() {
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let id = thread.to_string();
+    assert_eq!(
+        command(&["chat", "link"]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Current))
+    );
+    assert_eq!(
+        command(&["chat", "link", "--thread", &id]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Thread(thread)))
+    );
+    assert_eq!(
+        command(&["chat", "link", "--pane", "core:t1"]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Pane("core:t1".into())))
+    );
+    assert!(parse(&["chat", "link", "--thread", "t1"]).is_err());
+    assert!(parse(&["chat", "link", "--thread", &id, "--pane", "p"]).is_err());
+}
 
 #[test]
 fn inbox_failover_requests_one_named_agent() {
@@ -94,6 +114,20 @@ fn chat_refuses_what_it_does_not_know() {
         command(&["chat", "--help"]),
         ControlCommand::Help(Some("chat"))
     ));
+}
+
+#[test]
+fn chat_fork_takes_one_prompt_entry() {
+    assert_eq!(
+        command(&["chat", "fork", "42", "--pane", "core:t7"]),
+        ControlCommand::Chat(ChatCommand::Fork {
+            pane: Some("core:t7".into()),
+            entry: 42
+        })
+    );
+    assert!(parse(&["chat", "fork"]).is_err());
+    assert!(parse(&["chat", "fork", "abc"]).is_err());
+    assert!(parse(&["chat", "fork", "1", "2"]).is_err());
 }
 
 #[test]

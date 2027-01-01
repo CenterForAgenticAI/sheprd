@@ -17,6 +17,16 @@ pub(crate) fn open(source: WeakEntity<SheprdWindow>, cx: &mut App) {
     open_place(source, Place::Here, cx);
 }
 
+/// Opens Settings at Chat, where agents are installed and signed in to.
+#[cfg(not(test))]
+pub(crate) fn open_chat(source: WeakEntity<SheprdWindow>, cx: &mut App) {
+    open(source, cx);
+    once_open(
+        |view, window, cx| view.select_section(Section::Chat, window, cx),
+        cx,
+    );
+}
+
 /// Opens Settings for `place`, or switches the open window to it.
 pub(crate) fn open_place(source: WeakEntity<SheprdWindow>, place: Place, cx: &mut App) {
     cx.defer(move |cx| open_now(source, place, cx));
@@ -125,6 +135,7 @@ pub(super) fn show(
     source: WeakEntity<SheprdWindow>,
     place: Place,
     section: Section,
+    search: Option<super::search::SearchState>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -143,6 +154,9 @@ pub(super) fn show(
         };
         view.select_section(section, window, cx);
         view.nav_back.clear();
+        if let Some(search) = search {
+            view.restore_search(search, cx);
+        }
         view.sync_places(cx);
     });
 }
@@ -182,7 +196,7 @@ fn open_settled(
         && handle
             .update(cx, |view, window, cx| {
                 view.retarget_source(source.clone(), cx);
-                view.request_place(place.clone(), view.section, window, cx);
+                view.request_place(place.clone(), view.section, true, window, cx);
                 window.activate_window();
             })
             .is_ok()

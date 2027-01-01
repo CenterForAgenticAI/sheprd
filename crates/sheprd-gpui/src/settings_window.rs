@@ -25,6 +25,8 @@ mod providers;
 #[cfg(feature = "mcp")]
 pub(crate) use gateway::callback::show_server as show_mcp_server;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
+#[cfg(not(test))]
+pub(crate) use open::open_chat;
 #[cfg(test)]
 use open::open_with;
 use open::{SettingsWindowHandle, open_now};
@@ -44,6 +46,7 @@ pub(crate) use providers::ProviderTab;
 pub(crate) use providers::open as open_providers;
 // `sheprd secret open [NAME]` calls it through the control handler.
 #[allow(unused_imports)]
+pub(crate) use pages::commit_signing::open as open_commit_signing;
 pub(crate) use pages::vault::open as open_vault;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
@@ -109,7 +112,7 @@ struct SettingsWindow {
     /// The places the open list after the tabs has, in its order.
     places_listed: Vec<Place>,
     /// What to show instead of closing, once `closing` has saved.
-    next: Option<(Place, Section)>,
+    next: Option<host::NextPlace>,
     _guidance: Option<Subscription>,
     config: Config,
     /// The config as the last successful load read it, which sidebar saves
@@ -138,6 +141,7 @@ struct SettingsWindow {
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
     fleet: pages::fleet::FleetPage,
+    signing: pages::commit_signing::SigningPage,
     vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
     roles: pages::roles::RolesPage,
@@ -330,6 +334,7 @@ impl SettingsWindow {
             machines: Default::default(),
             remote: Default::default(),
             fleet: Default::default(),
+            signing: Default::default(),
             vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             roles: Default::default(),
@@ -617,10 +622,15 @@ impl SettingsWindow {
             && let Some(handle) = self.closing.take()
         {
             let source = self.source.clone();
-            let next = self.next.take();
+            let next = self.next.take().map(|next| {
+                let search = next.keep_search.then(|| self.search_state(cx));
+                (next.place, next.section, search)
+            });
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| match next {
-                    Some((place, section)) => open::show(source, place, section, window, cx),
+                    Some((place, section, search)) => {
+                        open::show(source, place, section, search, window, cx)
+                    }
                     None => window.remove_window(),
                 });
             });

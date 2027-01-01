@@ -59,8 +59,8 @@ sheprd-remote.workspace         = true
 sheprd-relay.workspace          = true
 # Sheprd's signed relay list, for Settings to offer its relays.
 sheprd-relay-directory.workspace = true
-# Remote control without its server: the control protocol and `app`.
-sheprd-remote-control                   = { features = ["disk"], workspace = true }
+# Remote control without its server: the control protocol, `app`, and pure notification triggers.
+sheprd-remote-control                   = { features = ["disk", "notifications"], workspace = true }
 # A plain host's relay agent without its runtime: its `status --json` and
 # the access file the app hands it (Settings > Fleet).
 sheprd-relay-agent.workspace            = true
@@ -74,6 +74,7 @@ if-addrs.workspace             = true
 image                          = { features = ["bmp", "tiff"], workspace = true }
 keepawake.workspace            = true
 mdns-sd.workspace              = true
+moonkit-agents.workspace       = true
 moonkit-voice.workspace        = true
 nucleo-matcher.workspace       = true
 percent-encoding.workspace     = true

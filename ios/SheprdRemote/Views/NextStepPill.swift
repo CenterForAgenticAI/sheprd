@@ -13,39 +13,59 @@ struct NextStepPill: View {
     var shortcut = false
     var command: String?
     var runs = false
+    var editPrompt: (() -> Void)? = nil
     let send: () -> Void
     let edit: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: send) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    SuggestionText(text: text)
+            if let editPrompt {
+                Button(action: editPrompt) {
+                    Label("Edit prompt", systemImage: "pencil")
+                        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTargetIOS)
+                        .contentShape(.rect)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+                .font(.subheadline.weight(.medium))
+                Button(action: send) {
+                    Label("Continue", systemImage: "arrow.up")
+                        .frame(minHeight: Tokens.Size.tapTargetIOS)
+                }
+                .font(.subheadline.weight(.medium))
+                .buttonStyle(.plain)
+                .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+                .accessibilityAction(named: "Add to draft", edit)
+            } else {
+                Button(action: send) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        SuggestionText(text: text)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(SuggestionText.accessibilityLabel(text, shortcut: shortcut, command: command, runs: runs))
+                .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+                .accessibilityAction(named: "Add to draft", edit)
+                .accessibilityAction(named: "Dismiss", dismiss)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(SuggestionText.accessibilityLabel(text, shortcut: shortcut, command: command, runs: runs))
-            .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
-            .accessibilityAction(named: "Add to draft", edit)
-            .accessibilityAction(named: "Dismiss", dismiss)
             Button(action: dismiss) {
                 Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss suggestion")
-            Button(action: send) {
-                Image(systemName: SuggestionText.icon(command: command, runs: runs)).font(.body.bold()).frame(width: 32, height: 32)
+            .accessibilityLabel(editPrompt == nil ? "Dismiss suggestion" : "Keep stopped")
+            if editPrompt == nil {
+                Button(action: send) {
+                    Image(systemName: SuggestionText.icon(command: command, runs: runs)).font(.body.bold()).frame(width: 32, height: 32)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
+                // The text's button already says it, with Add to draft and Dismiss.
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
-            .simultaneousGesture(LongPressGesture().onEnded { _ in edit() })
-            // The text's button already says it, with Add to draft and Dismiss.
-            .accessibilityHidden(true)
         }
         .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
@@ -61,6 +81,7 @@ struct NextStepCard: View {
     var adding = false
     /// Whether the chat runs commands itself (`Transcript.runsCommands`).
     var runs = false
+    var editPrompt: (() -> Void)? = nil
     let send: (NextStep.Suggestion) -> Void
     let edit: ([NextStep.Suggestion]) -> Void
     let dismiss: () -> Void
@@ -68,7 +89,7 @@ struct NextStepCard: View {
     var body: some View {
         if !adding, suggestions.count == 1, let one = suggestions.first {
             NextStepPill(
-                text: one.label, shortcut: one.shortcut != nil, command: one.run, runs: runs,
+                text: one.label, shortcut: one.shortcut != nil, command: one.run, runs: runs, editPrompt: editPrompt,
                 send: { send(one) }, edit: { edit([one]) }, dismiss: dismiss
             )
         } else {

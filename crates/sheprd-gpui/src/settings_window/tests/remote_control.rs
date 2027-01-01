@@ -28,6 +28,7 @@ pub(super) fn status() -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: vec![
             "https://192.168.1.20:7443".into(),
             "https://[fd7a:115c::3]:7443".into(),
@@ -222,16 +223,18 @@ fn revoke_asks_on_the_page_before_it_sends(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn pairing_needs_remote_control_on(cx: &mut TestAppContext) {
+fn pairing_can_start_from_settings_while_remote_control_is_off(cx: &mut TestAppContext) {
     let (view, cx, _) = page(cx);
     view.update(cx, |view, cx| {
         view.config.remote.enabled = false;
         cx.notify();
     });
     draw(cx);
-    let before = view.read_with(cx, |view, _| view.error.clone());
+    let source = cx
+        .update(|window, cx| cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)));
+    view.update(cx, |view, _| view.source = source.downgrade());
     click(cx, "remote-pair-button");
-    view.read_with(cx, |view, _| assert_eq!(view.error, before));
+    assert!(cx.update(|_, cx| crate::remote::dialog::is_open(cx)));
 }
 
 #[test]

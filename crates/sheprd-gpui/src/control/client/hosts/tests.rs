@@ -249,6 +249,14 @@ fn cloud_machines_read_one_per_line() {
 
 #[test]
 fn cloud_help_describes_running_setup_again() {
-    let help = super::super::help::usage(Some("cloud"));
+    let help = crate::control::client::help::usage(Some("cloud"));
     assert!(help.contains("sheprd cloud setup ID"), "{help}");
+}
+
+#[test]
+fn pr_help_explains_that_review_state_changes_need_confirmation() {
+    let help = crate::control::client::help::usage(Some("pr"));
+    assert!(help.contains("sheprd pr draft [URL]"));
+    assert!(help.contains("sheprd pr ready [URL]"));
+    assert!(help.contains("Success means the dialog opened"));
 }

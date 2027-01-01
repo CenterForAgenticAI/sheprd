@@ -21,7 +21,8 @@ use sheprd_chat_protocol::{
 };
 
 use crate::watch::{
-    COVERED_FAST, COVERED_SLOW, FAST, GATHER, LIFETIME, MAX_UPDATE, REVIEWING, SLOW, Watches,
+    COVERED_FAST, COVERED_SLOW, FAST, GATHER, LIFETIME, MAX_UPDATE, RETRY, REVIEWING, SLOW,
+    Watches,
     track::{
         Check, Counted, Event, Note, Outcome, Snapshot, State, Summary, Thread, Tracker, Voice,
         status,
@@ -552,8 +553,9 @@ fn a_held_update_is_sent_again_unless_its_watch_was_stopped() {
     assert!(watches.poll(retry, Path::new(".")).is_none());
 }
 
-#[test]
-fn a_big_wave_of_news_goes_in_updates_that_fit() {
+/// Watches of 16 pull requests whose every check failed at once, with more
+/// to tell by the time returned than one update holds.
+fn big_wave() -> (Watches, Instant) {
     let failing = Arc::new(AtomicBool::new(false));
     let fail = Arc::clone(&failing);
     let mut watches = Watches::new(Arc::new(
@@ -582,8 +584,24 @@ fn a_big_wave_of_news_goes_in_updates_that_fit() {
     failing.store(true, Ordering::SeqCst);
     let later = start + Duration::from_secs(21);
     settle(&mut watches, later);
+    (watches, later + GATHER)
+}
+
+#[test]
+fn a_refused_update_waits_even_when_more_news_is_left() {
+    let (mut watches, now) = big_wave();
+    let update = watches.poll(now, Path::new(".")).unwrap();
+    assert!(!watches.pending.is_empty(), "too much for one update");
+    assert_eq!(watches.due, Some(now), "the rest follows at once");
+    // The chat's queue was full: due at once, it would be tried without end.
+    watches.hold(update, now);
+    assert_eq!(watches.due, Some(now + RETRY));
+}
+
+#[test]
+fn a_big_wave_of_news_goes_in_updates_that_fit() {
+    let (mut watches, mut now) = big_wave();
     let mut told = Vec::new();
-    let mut now = later + GATHER;
     let first = watches.poll(now, Path::new(".")).unwrap();
     assert!(first.text.contains("more checks failed"), "{}", first.text);
     // Looks answer in any order, so any of them may be the ones left out.

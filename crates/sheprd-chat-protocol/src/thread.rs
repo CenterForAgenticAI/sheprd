@@ -110,11 +110,93 @@ impl Segment {
     }
 }
 
+/// A confirmed Stop remains part of the conversation even after the
+/// current provider has received the one-shot withdrawal instruction.
+/// Only entry ids travel with a move, never the original prompt notes.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Withdrawals {
+    // Flattened in checkpoints and handovers to preserve the original
+    // one-shot flag written by earlier versions.
+    #[serde(default, rename = "withdrawn")]
+    pub pending: bool,
+    /// Some stopped requests could not travel with this history. Keep
+    /// their commit restriction without sharing private or oversized text.
+    #[serde(
+        default,
+        rename = "withdrawn_omitted",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub(crate) omitted: bool,
+    #[serde(
+        default,
+        rename = "withdrawn_prompts",
+        skip_serializing_if = "std::collections::BTreeSet::is_empty"
+    )]
+    prompts: std::collections::BTreeSet<EntryId>,
+}
+
+impl Withdrawals {
+    const LIMIT: usize = 64;
+
+    pub fn record(&mut self, prompt: Option<EntryId>) {
+        self.pending = true;
+        self.omitted |= prompt.is_none();
+        self.prompts.extend(prompt);
+        if self.prompts.len() > Self::LIMIT {
+            self.omitted = true;
+            self.prompts.pop_first();
+        }
+    }
+
+    pub fn contains(&self, id: EntryId) -> bool {
+        self.prompts.contains(&id)
+    }
+
+    pub fn has_history(&self) -> bool {
+        self.omitted || !self.prompts.is_empty()
+    }
+
+    pub fn latest(&self) -> Option<EntryId> {
+        self.prompts.last().copied()
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.prompts.len() > Self::LIMIT {
+            return Err(Error::Size);
+        }
+        Ok(())
+    }
+
+    /// Remap only prompts present in the new history. An omitted prompt
+    /// must never match a future entry which happens to reuse its id.
+    pub fn remap(&self, ids: impl Iterator<Item = (EntryId, EntryId)>) -> Self {
+        if self.prompts.is_empty() {
+            return self.clone();
+        }
+        let prompts: std::collections::BTreeSet<_> = ids
+            .filter_map(|(old, new)| self.contains(old).then_some(new))
+            .take(Self::LIMIT)
+            .collect();
+        Self {
+            pending: self.pending,
+            omitted: self.omitted || prompts.len() < self.prompts.len(),
+            prompts,
+        }
+    }
+}
+
 /// A thread as clients see it: its id, and where each agent began.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Thread {
+    /// Absent on older records, which kept only a local journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawals: Option<Withdrawals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<continuation::Parent>,
+    /// Last entry whose original provider has been folded away. Legacy
+    /// records at the segment cap lack this and have an uncertain first segment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributed_after: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_points: Vec<continuation::CodexPoint>,
     pub id: ThreadId,
@@ -123,6 +205,10 @@ pub struct Thread {
     /// The title its agent last gave the chat's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_title: Option<crate::SpaceTitle>,
+    /// The last entry the current segment's session knows, 0 for none, while
+    /// it has yet to be told what followed. Lets a chat started again tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unheard_after: Option<EntryId>,
 }
 
 impl Thread {
@@ -130,10 +216,13 @@ impl Thread {
     pub fn new(id: ThreadId, agent: Agent) -> Self {
         Self {
             id,
+            withdrawals: None,
             parent: None,
+            attributed_after: None,
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
             space_title: None,
+            unheard_after: None,
         }
     }
 
@@ -150,13 +239,25 @@ impl Thread {
     /// oldest two segments fold into one: the second, from where the first
     /// began.
     pub fn switch(&mut self, agent: Agent, after: Option<EntryId>) {
+        self.unheard_after = None;
         self.segments.push(Segment::new(agent, after));
+        if self.segments.len() == MAX_SEGMENTS {
+            self.attributed_after = Some(EntryId(0));
+        }
         while self.segments.len() > MAX_SEGMENTS {
             let oldest = self.segments.remove(0);
             if let Some(next) = self.segments.first_mut() {
+                self.attributed_after = next.after.or(self.attributed_after);
                 next.after = oldest.after;
             }
         }
+    }
+
+    /// The agent and session a later start of the chat continues. While
+    /// another agent answers one prompt, these stay the chat's own.
+    pub fn continues(&self) -> Option<(Agent, &str)> {
+        let current = self.current()?;
+        Some((current.agent, current.session.as_deref()?))
     }
 
     /// Records the session the current segment opened.
@@ -183,6 +284,9 @@ impl Thread {
     /// Checks what a thread from elsewhere holds: at least one and at most
     /// [`MAX_SEGMENTS`] segments, plain session ids, and short model names.
     pub fn validate(&self) -> Result<(), Error> {
+        if let Some(state) = &self.withdrawals {
+            state.validate()?;
+        }
         if self.codex_points.len() > MAX_CODEX_POINTS {
             return Err(Error::Size);
         }

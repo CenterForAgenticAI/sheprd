@@ -5,6 +5,7 @@
 use crate::control::DeviceId;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::ecdsa::VerifyingKey;
+use sheprd_client::commit_key::DEVICES;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -39,7 +40,7 @@ pub(super) fn point(text: &str) -> Option<VerifyingKey> {
 impl Keys {
     /// An unreadable file is no key: its devices enroll again.
     pub(super) fn load(dir: &Path) -> Self {
-        let saved: BTreeMap<String, String> = fs::read(dir.join("keys.json"))
+        let saved: BTreeMap<String, String> = fs::read(dir.join(DEVICES))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
@@ -73,7 +74,7 @@ impl Keys {
 
     /// The file first: a key that could not be saved is not used.
     fn replace(&mut self, keys: BTreeMap<String, VerifyingKey>) -> Result<(), Error> {
-        let file = self.dir.join("keys.json");
+        let file = self.dir.join(DEVICES);
         if keys.is_empty() {
             match fs::remove_file(&file) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => {

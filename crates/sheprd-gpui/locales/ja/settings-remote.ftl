@@ -15,6 +15,16 @@ settings-remote-retry = 再試行
 # macOS firewall is on.
 settings-remote-firewall = このビルドが変わるとスマートフォンがブロックされます
 settings-remote-firewall-note = macOS のファイアウォールがオンで、このデーモンのビルドは Developer ID で署名されていないため、macOS はこのビルドだけを許可します。再ビルドすると、次に Mac またはデーモンを再起動したとき、このコンピュータで誰かが「許可」をクリックするまでスマートフォンがブロックされます。許可を維持するには、署名済みのリリース版でリモートコントロールを実行してください。
+settings-remote-lan-blocked = ファイアウォールが TCP ポート { $port } へのローカル接続を遮断している可能性があります
+settings-remote-lan-note = NixOS ファイアウォールが再読み込みされるまで、{ $subnet } のデバイスからの直接接続を許可します。管理者の承認が必要です。
+settings-remote-lan-allow = LAN 接続を許可
+settings-remote-lan-dismiss = 閉じる
+settings-remote-nixos-failed = Sheprd が NixOS ファイアウォールに追加したルールを変更できませんでした: { $error }。ローカルネットワークのデバイスからの接続がまだ許可されている可能性があります。再試行するか、ファイアウォールを再読み込みして削除してください。
+settings-remote-lan-ufw-note = ufw が有効で、ルールで許可されていない接続を拒否しています。このネットワークのほかのデバイスが直接接続できない場合は、次を実行してください: { $command }。デバイスが接続すると、この警告は消えます。
+settings-remote-lan-rules-note = このコンピュータの { $firewall } ルールは受信接続を破棄し、このポートを指定するルールはありません。このネットワークのほかのデバイスが直接接続できない場合は、{ $subnet } からの TCP ポート { $port } を許可してください。デバイスが接続すると、この警告は消えます。
+settings-remote-lan-macos-all-note = macOS がすべての受信接続をブロックする設定になっています。システム設定 > ネットワーク > ファイアウォール > オプションでオフにしてください。
+settings-remote-lan-macos-app-note = macOS が sheprd-remote-control への受信接続をブロックしています。システム設定 > ネットワーク > ファイアウォール > オプションで許可してください。
+settings-remote-lan-windows-note = デバイスが sheprd-remote-control に接続することを許可する Windows ファイアウォールの規則がありません。Windows セキュリティ > ファイアウォールとネットワーク保護 > ファイアウォールによるアプリケーションの許可で許可してください。
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = ファイアウォールルールの変更が必要です
@@ -95,7 +105,7 @@ settings-remote-device-revoke = アクセスを取り消す
 settings-remote-device-revoke-open = アクセスを取り消す…
 settings-remote-device-revoke-confirm = 取り消しを確定
 
-settings-remote-pair-off = リモートコントロールをオンにしてから、スマートフォンのカメラでコードをスキャンしてください。
+settings-remote-pair-start = ペアリングするとリモートコントロールがオンになり、QR コードが表示されます。
 settings-remote-pair-ready = スマートフォンのカメラでコードをスキャンしてから、ここでそのスマートフォンを承認してください。
 settings-remote-pair-connected = { $count } 台のスマートフォンが接続中です。追加するには、別のスマートフォンのカメラでコードをスキャンしてください。
 settings-remote-pair-button = スマートフォンをペアリング…

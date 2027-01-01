@@ -81,3 +81,29 @@ fn add_device_approves_fleet_merge_only_when_checked_and_verified(cx: &mut gpui:
         });
     });
 }
+
+/// The choice says what it does and how safe it is before anything is
+/// decided, and with no fleet it offers nothing to tick.
+#[gpui::test]
+fn add_device_explains_sharing_with_and_without_a_fleet(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let explained = |view: &gpui::Entity<SheprdWindow>, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let setup = view.menu.add.device_setup.as_ref().unwrap();
+            (setup.add_to_fleet, setup.fleet_explained)
+        })
+    };
+    cx.update(|window, cx| {
+        Fleet::install(cx);
+        view.update(cx, |view, cx| view.open_add_device(window, cx));
+    });
+    assert_eq!(explained(&view, cx), (false, false));
+    cx.update(|_, cx| {
+        Fleet::set_view(cx, Some(member_view()));
+        // Ticking it opens the explanation; unticking leaves it to read.
+        view.update(cx, |view, cx| view.toggle_fleet_choice(cx));
+    });
+    assert_eq!(explained(&view, cx), (true, true));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.toggle_fleet_choice(cx)));
+    assert_eq!(explained(&view, cx), (false, true));
+}

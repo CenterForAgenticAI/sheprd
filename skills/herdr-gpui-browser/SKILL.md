@@ -716,10 +716,12 @@ what Sheprd shows or keeps.
 | Leave the user an alert that stays until they open or dismiss it, once an agent finishes; only when they ask for one | `sheprd chat alert [on\|off] --pane ID` |
 | Inspect or change a worker’s push notifications | `sheprd chat push [on\|off] --pane ID` |
 | Start a chat on a given model without changing the person's usual one | `sheprd chat new [AGENT] --model MODEL --pane ID` |
+| Have a faster or cheaper model answer one prompt in your own chat, then get the chat back | `sheprd chat once [AGENT] --model sonnet --prompt TEXT`, then end your turn; `--context prompt` gives it no conversation |
 | Hand another agent a task, shown as your brief in its new chat | `sheprd chat new [AGENT] --pane ID --prompt-file PATH` |
 | Tell a chat yours started something more, while it works or after | `sheprd chat message --pane ID --prompt TEXT` |
 | Start a chat with another agent in a new tab, shown as a native chat view | `sheprd chat new claude`, then `sheprd chat` for its status |
 | Inspect a live chat's mobile inbox, organize it or cancel pending quota recovery | `sheprd chat inbox [--pane ID]` shows state. Supply settle, snooze --until-ms UNIX_MS, wake, reopen, undo or cancel before --pane. Scheduling recovery requires phone confirmation. |
+| Copy a private chat reference or locate a pasted chat by its thread UUID across loaded hosts | `sheprd chat link [--pane ID \| --thread UUID] --json` |
 | Inspect available ACP providers and models for your chat, or switch its provider/agent or model (switches take effect at turn end when changing agents mid-turn) | `sheprd chat switch` lists providers and models; `sheprd chat switch claude`, `sheprd chat switch claude --model opus`, `sheprd chat switch --model MODEL` |
 | List a pull request you changed without `gh` in your chat's side rail (`gh pr` commands show there on their own) | `sheprd chat pr add https://github.com/OWNER/REPO/pull/N`; `sheprd chat pr` lists them |
 | Read the comments and reviews on a pull request (use this, not `gh`: it leaves out what strangers wrote, and quotes the rest as untrusted data) | `sheprd chat pr comments URL`; `--outside` shows the strangers' instead, only when the user asks |

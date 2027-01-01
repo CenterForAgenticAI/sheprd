@@ -251,6 +251,39 @@ fn focused_agents_keep_title_and_activity_while_null_activity_is_stripped() {
 }
 
 #[test]
+fn chat_timeline_keeps_its_endpoints_when_the_sidebar_alone_is_over_budget() {
+    for total in [1, 2, 3, 30] {
+        let mut payload = fleet_payload(1, 650, 2);
+        let turns: Vec<_> = (1..=total)
+            .map(|id| json!({"id": id.to_string(), "label": "You", "summary": "Prompt"}))
+            .collect();
+        payload["chat_turns"] = json!({"total": total, "entries": turns});
+        fit(&mut payload);
+        assert!(within_limits(&payload));
+        let entries = payload["chat_turns"]["entries"].as_array().unwrap();
+        assert_eq!(entries.first(), turns.first());
+        assert_eq!(entries.last(), turns.last());
+        if total <= 3 {
+            assert_eq!(entries, &turns);
+        } else {
+            assert!(entries[1].get("day").is_some());
+        }
+    }
+}
+
+#[test]
+fn chat_timeline_too_large_by_itself_leaves_no_empty_ruler() {
+    let mut payload = json!({
+        "chat_turns": {"entries": [{"id": "1", "label": "x".repeat(MAX_JSON)}]},
+        "connected": true,
+    });
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+    assert!(payload.get("chat_turns").is_none());
+    assert_eq!(payload["connected"], true);
+}
+
+#[test]
 fn trimmed_chat_turns_keep_the_first_and_count_the_rest_in_a_marker() {
     let turn = |id: usize| json!({"id": id.to_string(), "label": "x".repeat(400)});
     let mut entries: Vec<Value> = (1..=4000).map(turn).collect();

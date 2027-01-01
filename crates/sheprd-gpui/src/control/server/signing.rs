@@ -7,10 +7,11 @@ use crate::{
     commit_keys::{CommitKeys, NotFirst, State},
     control::protocol::{
         Call, Caller, ErrorCode, Response,
-        signing::{Reply, SigningOp},
+        signing::{Approval, Reply, SigningOp},
     },
 };
 use gpui::{App, Context};
+use sheprd_remote_control::control::signing::sshsig;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 /// Less than the caller waits. A TPM takes a second or two.
@@ -38,8 +39,11 @@ pub(super) fn serve(
     if op == SigningOp::Status {
         return incoming.respond(Response::Signing {
             reply: Reply {
+                fingerprint: CommitKeys::public(cx).and_then(|key| sshsig::fingerprint(&key)),
+                devices: CommitKeys::devices(cx),
                 public: CommitKeys::public(cx),
                 computers: CommitKeys::computers(cx),
+                approval: CommitKeys::approval(cx),
             },
         });
     }
@@ -70,8 +74,8 @@ pub(super) fn serve(
 pub(super) fn open(caller: &Caller, cx: &mut App) -> Response {
     in_window(caller, cx, |_, _, cx| {
         let view = cx.entity().downgrade();
-        crate::settings_window::open_vault(view, None, cx);
-        Response::done("Opening Vault in Settings.")
+        crate::settings_window::open_commit_signing(view, cx);
+        Response::done("Opening Commit signing in Settings.")
     })
 }
 
@@ -79,16 +83,19 @@ pub(super) fn open(caller: &Caller, cx: &mut App) -> Response {
 /// which one host has no say in, so the person makes or copies it.
 pub(super) fn open_from_host(cx: &mut Context<SheprdWindow>) -> Response {
     let view = cx.entity().downgrade();
-    crate::settings_window::open_vault(view, None, cx);
+    crate::settings_window::open_commit_signing(view, cx);
     let next = if !CommitKeys::managed(cx) {
         "It says which Sheprd manages the signing key."
+    } else if CommitKeys::approval(cx) == Approval::Phone {
+        "The person's phone signs commits, so no computer has a key; the page says which \
+         computers a phone signs for."
     } else if CommitKeys::public(cx).is_some() {
         "There is a signing key; the person can copy it to a computer that does not have it there."
     } else {
         "No key was made: the person makes it there with Create key, then adds it to GitHub."
     };
     Response::done(format!(
-        "Opened Settings > Vault in Sheprd on the person's computer. {next}"
+        "Opened Settings > Commit signing in Sheprd on the person's computer. {next}"
     ))
 }
 
@@ -124,7 +131,12 @@ fn refusal(why: NotFirst) -> Response {
     match why {
         NotFirst::Exists => Response::done(
             "Agents already have a signing key, so none was made. `sheprd signing status` shows \
-             which computers have it; the person copies or replaces it in Settings > Vault.",
+             which computers have it; the person copies or replaces it in Settings > Commit signing.",
+        ),
+        NotFirst::Phone => Response::error(
+            ErrorCode::Failed,
+            "The person signs commits on their phone, so no key was made; only they can change \
+             that, in Settings > Commit signing",
         ),
         NotFirst::Busy => Response::error(
             ErrorCode::Busy,
@@ -133,7 +145,7 @@ fn refusal(why: NotFirst) -> Response {
         NotFirst::Unread => Response::error(
             ErrorCode::Failed,
             "Sheprd cannot read whether there is a signing key; the person can make a new one in \
-             Settings > Vault",
+             Settings > Commit signing",
         ),
     }
 }
@@ -150,7 +162,7 @@ fn made(cx: &mut App) -> Option<Response> {
             _ => "This computer does not have it, so chats here do not sign with it.",
         };
         return Some(Response::done(format!(
-            "Made a signing key for agents and opened Settings > Vault. The person must add it \
+            "Made a signing key for agents and opened Settings > Commit signing. The person must add it \
              to GitHub there, as a Signing Key; until then its commits show as Unverified. {here} \
              `sheprd signing status` says which computers have the key; a chat on another signs \
              only if it was started once that one had it."

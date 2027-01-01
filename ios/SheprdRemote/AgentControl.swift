@@ -414,7 +414,7 @@ final class AgentControl {
         }
         if voice || front.unnamed { return nil }
         switch front.route {
-        case let .chat(key, _)?: return key.device == device ? .chat(pane: key.pane) : nil
+        case let .chat(key, _)?, let .linkedChat(key, _)?: return key.device == device ? .chat(pane: key.pane) : nil
         case let .term(key, _)?: return key.device == device ? .term(pane: key.pane) : nil
         case let .workspace(key)?: return key.device == device ? .workspace(key.workspace) : nil
         case let .changes(key)?: return key.device == device ? .changes(workspace: key.workspace) : nil

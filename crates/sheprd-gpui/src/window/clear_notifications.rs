@@ -30,6 +30,10 @@ impl SheprdWindow {
         }
         super::system_notifications::withdraw_all(cx);
         crate::core_terminals::forget_pending_posts(cx);
+        if cx.has_global::<crate::notifications::desktop::DesktopAlerts>() {
+            cx.global_mut::<crate::notifications::desktop::DesktopAlerts>()
+                .clear_all();
+        }
     }
 
     /// Drops every host's toasts and alerts in this window, and the daemon

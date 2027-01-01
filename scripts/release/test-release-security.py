@@ -69,7 +69,7 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn("needs.commits.outputs.code == 'true'", jobs[name])
         # Pull requests may run Linux alone (scripts/ci-scope.py); main must
         # run every platform, which the gate checks itself rather than trusting the selection.
-        self.assertIn("    types: [opened, synchronize, reopened, labeled, ready_for_review]\n  workflow_dispatch:\n", workflow)
+        self.assertIn("    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]\n  workflow_dispatch:\n", workflow)
         self.assertIn("python3 scripts/ci-scope.py >> \"$GITHUB_OUTPUT\"", jobs["commits"])
         self.assertIn("python3 scripts/test_ci_scope.py", jobs["commits"])
         self.assertIn("FULL: ${{ needs.commits.outputs.full }}", jobs["checks-passed"])
@@ -135,8 +135,9 @@ class ReleaseTargets(unittest.TestCase):
         runner = (ROOT / ".cargo/ci-tests.sh").read_text()
         for command in ('args=(--locked "${scope[@]}")',
                         'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
-                        'cargo nextest run --profile ci "${args[@]}"',
-                        'cargo nextest run --profile ci --no-tests=pass "${args[@]}"',
+                        'nextest=(cargo nextest run --profile ci)\n'
+                        'if [[ $SCOPE != --workspace ]]; then nextest+=(--no-tests=pass); fi\n'
+                        'env "$runner_var=./$runner" "${nextest[@]}" "${args[@]}"',
                         'cargo test --doc "${args[@]}"'):
             self.assertIn(command, runner)
         # The checks job lints and tests the crates ci-scope.py selected

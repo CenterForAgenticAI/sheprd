@@ -91,6 +91,34 @@ fn a_chat_with_more_than_a_command_line_says_is_not_restarted() {
 }
 
 #[test]
+fn only_a_chat_that_can_move_waits_for_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sheprd-acp");
+    install(&path, "old");
+    let start = Instant::now();
+    let watched = |headless| {
+        let options = Options {
+            agent: AgentChoice::Builtin {
+                agent: crate::agents::Agent::Claude,
+                args: Vec::new(),
+            },
+            headless,
+            ..Options::command("unused".into(), Vec::new())
+        };
+        let endpoint = EndpointId::random();
+        let thread = Some(ThreadId::random());
+        let launch = Launch::of(&options, false, dir.path(), Some(&endpoint), thread);
+        Watch::of(Program::at(path.clone(), start), launch)
+    };
+    // It never looks, so its deadline would stay past and spin the session.
+    assert!(watched(true).is_none());
+    let mut watch = watched(false).unwrap();
+    let due = watch.deadline();
+    assert!(!watch.replaced(due), "nothing changed");
+    assert!(watch.deadline() > due);
+}
+
+#[test]
 fn a_file_that_does_not_read_is_removed_and_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("chat.json");

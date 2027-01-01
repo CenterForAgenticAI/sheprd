@@ -37,6 +37,7 @@ mod long_form;
 mod luau;
 mod machine;
 mod next_steps;
+mod once;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
 #[cfg(test)]
@@ -917,6 +918,7 @@ impl SheprdWindow {
                     .children(usage)
                     .children(self.render_chat_machine_control(chat, cx))
                     .children(self.render_chat_display_control(chat, cx))
+                    .children(self.chat_link_button(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

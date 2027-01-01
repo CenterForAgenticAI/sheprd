@@ -12,7 +12,10 @@ use crate::{
         remote::{RemoteOp, Reply},
     },
     relay_sharing::RelaySharing,
-    remote::{Supervisor, relay_token},
+    remote::{
+        Supervisor, relay_token,
+        supervisor::{Notice, filtered_note},
+    },
 };
 use gpui::App;
 use sheprd_remote_control::control::{Device, Request};
@@ -21,6 +24,12 @@ use std::time::Duration;
 mod push_status;
 
 const OFF: &str = "Remote control is off; turn it on in Settings > Remote control";
+
+/// Whether `op` only reads what this app knows with remote control off. A
+/// firewall rule whose removal was declined or failed is warned of then too.
+fn answers_while_off(op: &RemoteOp) -> bool {
+    matches!(op, RemoteOp::Status | RemoteOp::Firewall)
+}
 
 pub(super) fn serve(
     call: Call<RemoteOp>,
@@ -112,7 +121,7 @@ pub(super) fn serve(
             Err(response) => incoming.respond(response),
         };
     }
-    if !enabled && op != RemoteOp::Status {
+    if !enabled && !answers_while_off(&op) {
         return incoming.respond(Response::error(ErrorCode::Failed, OFF));
     }
     if op == RemoteOp::Restart {
@@ -125,6 +134,22 @@ pub(super) fn serve(
         ));
     };
     let task = match op {
+        RemoteOp::Firewall => {
+            let mut text = Supervisor::firewall_warning(cx)
+                .unwrap_or_else(|| "No firewall warning reported".to_owned());
+            if let Some(Notice::Filtered(found)) = Supervisor::firewall_notice(cx) {
+                text.push('\n');
+                text.push_str(&filtered_note(&found));
+            }
+            return incoming.respond(Response::done(text));
+        }
+        RemoteOp::DismissFirewall => {
+            return incoming.respond(if Supervisor::dismiss_lan(cx) {
+                Response::done("Dismissed the firewall warning")
+            } else {
+                Response::error(ErrorCode::NotFound, "No firewall warning to dismiss")
+            });
+        }
         RemoteOp::Status if !enabled => {
             return incoming.respond(Response::Remote {
                 reply: Reply::Status {

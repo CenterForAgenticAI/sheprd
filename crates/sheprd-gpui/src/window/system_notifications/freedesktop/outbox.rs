@@ -26,10 +26,18 @@ enum Job {
         /// The registry's withdrawals when the post was sent: a reply from
         /// before a withdrawal names a banner that must close.
         withdrawals: u64,
+        /// The posted entry's dismissal epoch when sent: overlapping posts for
+        /// the same tag inherit it, while `dismiss_tag` removes the entry and
+        /// advances the counter so any late reply closes its bus id.
+        dismiss_epoch: u64,
     },
 }
 
 impl Outbox {
+    /// Drops any not-yet-sent post for `tag` when dismissed before dispatch.
+    pub(in super::super) fn cancel_pending(&mut self, tag: &str) {
+        self.pending.retain(|old| old.tag != tag);
+    }
     /// Whether the caller must start the single delivery task.
     fn enqueue(&mut self, notification: SystemNotification) -> bool {
         self.pending.retain(|old| old.tag != notification.tag);
@@ -69,6 +77,7 @@ impl Registry {
                     replaces: posted.bus_id.unwrap_or_default(),
                     notification,
                     withdrawals: self.withdrawals,
+                    dismiss_epoch: posted.dismiss_epoch,
                 });
             }
         }
@@ -143,17 +152,23 @@ fn run_with<F, G>(
                     notification,
                     replaces,
                     withdrawals,
+                    dismiss_epoch,
                 } => {
                     let tag = notification.tag.clone();
                     match send(notification, replaces).await {
                         Ok(bus_id) => cx.update(|cx| {
                             let registry = cx.global_mut::<Registry>();
-                            if registry.withdrawals == withdrawals {
+                            let still_live = registry.withdrawals == withdrawals
+                                && registry
+                                    .find(&tag)
+                                    .is_some_and(|p| p.dismiss_epoch == dismiss_epoch);
+                            if still_live {
                                 registry.set_bus_id(&tag, bus_id);
                             } else {
-                                // Withdrawn while in flight: its id must not
-                                // reach a newer post for the same tag, and it
-                                // closes before anything posts after it.
+                                // Withdrawn or dismissed while in flight: its
+                                // id must not reach a newer post for the same
+                                // tag, and it closes before anything posts
+                                // after it.
                                 registry.outbox.close(bus_id);
                             }
                         }),

@@ -63,14 +63,14 @@ impl ClosedChat {
             return None;
         }
         let transcript = pane.session.transcript();
-        let agent = crate::SheprdWindow::home_agent(transcript)?;
         let info = transcript.session.as_ref();
-        let session = info
+        let (agent, session) = own_session(transcript)?;
+        let session = session
             .filter(|_| {
                 pane.target.is_local() && convertible(agent) && !transcript.entries.is_empty()
             })
-            .filter(|info| restore::session_id_is_plain(&info.id))
-            .map(|info| info.id.clone());
+            .filter(|session| restore::session_id_is_plain(session))
+            .map(str::to_owned);
         let cwd = info
             .and_then(|info| info.cwd.clone())
             .filter(|cwd| !cwd.is_empty());
@@ -85,30 +85,43 @@ impl ClosedChat {
     }
 }
 
-/// What a chat starts with to continue a session: `--resume` and the
-/// session's folder, which its tab opens in.
+/// The chat's own agent and session, which its thread goes on naming while
+/// another agent answers one prompt.
+fn own_session(transcript: &Transcript) -> Option<(Agent, Option<&str>)> {
+    if let Some((agent, session)) = transcript.thread.as_ref().and_then(|t| t.continues()) {
+        return Some((agent, Some(session)));
+    }
+    let session = transcript.session.as_ref().map(|info| info.id.as_str());
+    Some((crate::SheprdWindow::home_agent(transcript)?, session))
+}
+
+pub(crate) use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
-    pub(crate) session: String,
+    pub(crate) session: SessionStart,
     pub(crate) cwd: PathBuf,
 }
 
 impl Resume {
-    /// The program's arguments, before the agent's name.
-    pub(crate) fn args(&self) -> [&str; 2] {
-        ["--resume", self.session.as_str()]
+    pub(crate) fn provider(session: String, cwd: PathBuf) -> Self {
+        Self {
+            session: SessionStart::Resume(session),
+            cwd,
+        }
     }
 
-    /// Puts [`Self::args`] before the agent's name, the last word of `argv`.
+    /// Puts [`SessionStart::args`] before the agent's name, the last word of `argv`.
     pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
         let at = argv.len().saturating_sub(1);
-        argv.splice(at..at, self.args().map(str::to_owned));
+        argv.splice(at..at, self.session.args());
     }
 
-    /// [`Self::args`] as a typed line words them. The id needs no quoting:
+    /// [`SessionStart::args`] as a typed line words them. The id needs no quoting:
     /// only plain ids are offered.
     pub(crate) fn line_words(&self) -> String {
-        format!("--resume {} ", self.session)
+        let [option, id] = self.session.args();
+        format!("{option} {id} ")
     }
 }
 

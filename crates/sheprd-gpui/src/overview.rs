@@ -461,7 +461,7 @@ impl SheprdWindow {
             self.overview.needing_since = needing_since;
             cx.notify();
         }
-        let alerts = self.overview_alerts_revision();
+        let alerts = self.overview_alerts_revision(cx);
         if alerts != self.overview.alerts_drawn {
             self.overview.alerts_drawn = alerts;
             if shown {

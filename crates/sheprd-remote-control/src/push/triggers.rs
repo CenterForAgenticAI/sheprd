@@ -1,11 +1,30 @@
 //! When a chat change is worth a push, and what it says. Pure: the daemon
 //! passes each change with the transcript it applies to, before applying it.
 
+#[cfg(feature = "server")]
+use super::Message;
 use super::{
-    EventId, Message, Urgency,
+    EventId,
     directives::{next_steps, without_directives, wizzes},
     plain::{plain, verdict},
 };
+
+/// How soon a notification should wake the user or device (RFC 8030 section 5.3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Urgency {
+    Normal,
+    High,
+}
+
+impl Urgency {
+    #[cfg(feature = "server")]
+    pub(crate) fn header(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::High => "high",
+        }
+    }
+}
 use crate::control::shortcuts::TextShortcuts;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
@@ -18,7 +37,7 @@ pub(super) const EXCERPT_CHARS: usize = 120;
 
 /// Which chat a change belongs to, as the phone names it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Chat<'a> {
+pub struct Chat<'a> {
     /// The agent's display name, such as `Claude`.
     pub agent: &'a str,
     pub pane: &'a str,
@@ -41,7 +60,7 @@ pub enum Privacy {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Kind {
+pub enum Kind {
     // keep-sorted start
     Error,
     PrReady,
@@ -60,7 +79,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     /// Whether it asks the user something, so it may not wait.
-    pub(crate) fn asks(self) -> bool {
+    pub fn asks(self) -> bool {
         matches!(
             self,
             Self::Question | Self::Signature | Self::TerminalAsking
@@ -68,14 +87,14 @@ impl Kind {
     }
 
     /// Whether it is about a terminal tab rather than a chat.
-    pub(crate) fn is_terminal(self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(self, Self::TerminalAsking | Self::TerminalDone)
     }
 }
 
 /// A push to send for one chat.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Notification {
+pub struct Notification {
     pub body: String,
     /// Closes the chat's notification instead of showing one: its last
     /// question was answered, from whichever client.
@@ -163,7 +182,7 @@ impl Notification {
 
     /// With `pr`, the pull request its turn created or pushed to
     /// ([`super::TurnPull`]), when it is a finished turn's.
-    pub(crate) fn with_pr(self, pr: Option<String>) -> Self {
+    pub fn with_pr(self, pr: Option<String>) -> Self {
         if self.kind != Kind::TurnEnded || self.clear {
             return self;
         }
@@ -174,7 +193,7 @@ impl Notification {
     /// shortcut:ID`) replaced by the text of the one in `shortcuts`, which
     /// a notification's button sends: dropped when this computer holds no
     /// such shortcut or its text is too long for a button.
-    pub(crate) fn with_shortcuts(mut self, shortcuts: &TextShortcuts) -> Self {
+    pub fn with_shortcuts(mut self, shortcuts: &TextShortcuts) -> Self {
         self.next = next_step::collect(self.next.iter().filter_map(|step| {
             if shortcut_hint::shortcut_id(step).is_some() {
                 shortcuts
@@ -192,6 +211,7 @@ impl Notification {
 
     /// A commit or tag waits for this device's signature: request `id` on
     /// `computer`. It names no pane, so the request stands in for one.
+    #[cfg(feature = "server")]
     pub(crate) fn signature(id: &str, computer: &str, subject: Option<&str>, place: &str) -> Self {
         let pane = signature_pane(id);
         Self {
@@ -205,6 +225,7 @@ impl Notification {
     }
 
     /// Closes request `id`'s notification: it was answered or is gone.
+    #[cfg(feature = "server")]
     pub(crate) fn signature_cleared(id: &str) -> Self {
         Self {
             kind: Kind::Signature,
@@ -213,12 +234,14 @@ impl Notification {
     }
 
     /// Moves the badge alone: no pane has this notification to close.
+    #[cfg(feature = "server")]
     pub(crate) fn badge() -> Self {
         Self::cleared("")
     }
 
     /// The payload the service worker receives, with `badge` agents
     /// wanting the user.
+    #[cfg(feature = "server")]
     pub(crate) fn message(&self, badge: u32) -> Message {
         Message {
             badge,
@@ -246,6 +269,7 @@ impl Notification {
 
 /// `text` percent-encoded as one URL path segment: only unreserved
 /// characters stay as they are.
+#[cfg(feature = "server")]
 fn path_segment(text: &str) -> String {
     let mut segment = String::with_capacity(text.len());
     for byte in text.bytes() {
@@ -258,6 +282,7 @@ fn path_segment(text: &str) -> String {
     segment
 }
 
+#[cfg(feature = "server")]
 fn signature_pane(id: &str) -> String {
     format!("sign:{id}")
 }
@@ -268,7 +293,7 @@ pub(crate) fn tag(pane: &str) -> String {
 }
 
 /// The push `change` calls for, given the transcript `before` it applies.
-pub(crate) fn decide(
+pub fn decide(
     chat: &Chat<'_>,
     before: &Transcript,
     change: &Change,
@@ -284,7 +309,7 @@ pub(crate) fn decide(
     match change {
         Change::PermissionAsked { permission } => {
             // Answered by itself at once; nobody needs to look.
-            if before.auto_accept {
+            if before.auto_accept && !permission.waits_for_person() {
                 return None;
             }
             let (question, status) = match &permission.question {
@@ -350,7 +375,7 @@ pub(crate) fn decide(
 /// Whether `change` ends a turn a worker's report woke while the chat has
 /// more of them to hear from, as `working` tells: the last one's turn alerts.
 /// One where the agent buzzes the person alerts anyway.
-pub(crate) fn more_reports_come(
+pub fn more_reports_come(
     before: &Transcript,
     change: &Change,
     working: impl FnOnce() -> bool,
@@ -511,7 +536,7 @@ fn summary(chat: &Chat<'_>, headline: &str, status: &str) -> (String, String) {
 /// when cut. The phone cuts a Live Activity's question the same way
 /// (`ActivityAnswer.excerpt`) to match an answer to it, so the two must not
 /// drift apart.
-pub(crate) fn excerpt(text: &str) -> String {
+pub fn excerpt(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let line = words.join(" ");
     if line.chars().count() <= EXCERPT_CHARS {

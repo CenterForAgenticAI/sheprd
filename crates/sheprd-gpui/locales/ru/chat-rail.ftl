@@ -161,3 +161,8 @@ chat-rail-tabs-undo = Отменить
 chat-rail-tabs-recent = Недавно закрытые
 chat-rail-tabs-reopen = Снова открыть { $title }
 chat-rail-tabs-reopen-short = Открыть снова
+
+chat-rail-in-review = Готов к ревью
+chat-rail-to-draft = В черновик
+chat-rail-to-review = Отметить готовым к ревью
+chat-rail-draft-updating = Обновление…

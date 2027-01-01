@@ -122,6 +122,25 @@ fn a_long_conversation_keeps_its_first_and_latest_exchange_and_the_newest_rest()
 }
 
 #[test]
+fn a_larger_entry_limit_keeps_long_messages_whole() {
+    let long = format!("{}END", "x".repeat(5 * ENTRY_CAP));
+    let entries = [user(1, "Ask"), agent(2, &long), user(3, "Then")];
+    let whole = Limits {
+        total: 512 * 1024,
+        entry: 128 * 1024,
+    };
+    let full_text = build(&entries, full(), &[], whole).unwrap().text;
+    assert!(full_text.contains(&long) && !full_text.contains("[cut]"));
+    let short = build(&entries, full(), &[], whole.total).unwrap().text;
+    assert!(!short.contains("END") && short.contains("[cut]"));
+
+    // One that no limit should let through is still cut.
+    let huge = [user(1, "Ask"), agent(2, &"y".repeat(whole.total))];
+    let text = build(&huge, full(), &[], whole).unwrap().text;
+    assert!(text.contains("[cut]") && text.len() < whole.total);
+}
+
+#[test]
 fn a_first_prompt_the_transcript_dropped_is_still_quoted_first() {
     let entries = [user(50, "Later ask"), agent(51, "Later answer")];
     let scope = Scope::Full {
@@ -287,6 +306,7 @@ fn long_conversation() -> Vec<Entry> {
 #[test]
 fn an_agent_with_thread_read_is_told_the_ids_left_out() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 0,
     };
@@ -313,6 +333,7 @@ fn an_agent_without_the_tool_is_told_only_how_many_were_left_out() {
 #[test]
 fn trimmed_entries_are_counted_as_gone() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 12,
     };
@@ -330,4 +351,57 @@ fn trimmed_entries_are_counted_as_gone() {
             .text
             .contains("12 older entries are no longer kept and cannot be read.")
     );
+}
+
+#[test]
+fn a_withdrawal_stays_with_its_prompt_when_the_middle_is_omitted() {
+    let mut state = crate::thread::Withdrawals::default();
+    state.record(Some(EntryId(2)));
+    state.pending = false;
+    let mut entries = long_conversation();
+    entries[1] = user(2, "Replace the logo");
+    let reading = Reading {
+        withdrawals: Some(&state),
+        ..Default::default()
+    };
+    let handoff = build_with(&entries, full(), &[Agent::Claude], 700, reading).unwrap();
+    assert!(handoff.omitted > 0);
+    assert!(
+        handoff
+            .text
+            .contains("| [withdrawn by Stop] User: Replace the logo")
+    );
+    assert!(handoff.text.contains("| User: And now?"));
+    assert!(!handoff.text.contains("Some withdrawn requests are missing"));
+}
+
+#[test]
+fn withdrawals_over_the_quote_budget_still_protect_later_commits() {
+    let mut state = crate::thread::Withdrawals::default();
+    let text = "x".repeat(ENTRY_CAP);
+    let mut entries = Vec::new();
+    for id in 1..=20 {
+        state.record(Some(EntryId(id)));
+        entries.push(user(id, &text));
+    }
+    entries.push(user(21, "What time is it?"));
+    state.pending = false;
+    assert!(!state.omitted);
+
+    for scope in [full(), Scope::Since] {
+        for tool in [false, true] {
+            let reading = Reading {
+                withdrawals: Some(&state),
+                tool,
+                trimmed: 0,
+            };
+            let handoff = build_with(&entries, scope, &[], BUDGET, reading).unwrap();
+            assert!(handoff.omitted > 0);
+            assert!(handoff.text.contains("Some withdrawn requests are missing"));
+            assert!(handoff.text.contains("Ask the person before committing"));
+            let header = handoff.text.split_once("<<<quote").unwrap().0;
+            assert_eq!(header.contains(" #2 "), tool);
+            assert!(!header.contains(" #20"));
+        }
+    }
 }

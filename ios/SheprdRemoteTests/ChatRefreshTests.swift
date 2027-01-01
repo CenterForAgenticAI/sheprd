@@ -8,6 +8,18 @@ final class ChatRefreshTests: XCTestCase {
     private let key = PaneKey(device: "computer", pane: "chat")
     private let cursor = Cursor(epoch: UUID(), seq: 10)
 
+    func testClosingAWarmChatReleasesTheRowSnapshotButKeepsItsLiveTranscript() {
+        let store = ChatStore(key: key, cached: .init(cursor: cursor, transcript: .sample))
+        let cachedRows = { [weak rows = store.rowCache] in rows }
+        _ = store.rowCache.snapshot(entries: Transcript.sample.entries, shownTurns: 1, filter: TurnFilterState())
+        store.shown(true)
+        XCTAssertTrue(cachedRows() === store.rowCache)
+        store.shown(false)
+        XCTAssertNil(cachedRows())
+        XCTAssertEqual(store.cursor, cursor)
+        XCTAssertNotNil(store.transcript)
+    }
+
     func testRefreshKeepsAnOlderMessageAtTheSameScreenPosition() {
         let store = ChatStore(key: key, cached: .init(cursor: cursor, transcript: .sample))
         let controller = ChatTableController(key: key, store: store, model: AppModel())
@@ -87,6 +99,44 @@ final class ChatRefreshTests: XCTestCase {
             XCTAssertNil(store.resumeCursor)
             XCTAssertFalse(store.connected)
         }
+    }
+
+    func testActivityTracksCrossWorkspaceWorkersAcrossTranscriptAndHomeChanges() throws {
+        let computer = try XCTUnwrap(DemoData.computers.first)
+        var home = try XCTUnwrap(DemoData.home(of: computer.device))
+        var first = try XCTUnwrap(home.workspaces.first)
+        var second = first
+        second.id = "other"
+        var parent = try XCTUnwrap(home.workspaces.flatMap(\.chats).first)
+        parent.labelTarget = "lead"
+        var child = parent
+        child.pane = "child"
+        child.labelTarget = "worker"
+        child.creator = parent.labelTarget
+        child.summary = nil
+        child.status = .working
+        first.chats = [parent]
+        second.chats = [child]
+        home.workspaces = [first, second]
+        var machine = Fleet.Machine(computer: computer, home: home)
+        let observer = ChatScreenObserver(key: PaneKey(device: computer.device, pane: parent.pane), fallbackTitle: parent.title)
+        observer.updateActivities(native: 0, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 1)
+        let worker = try XCTUnwrap(observer.workers.first)
+        let model = AppModel()
+        let route = Route.chat(PaneKey(device: computer.device, pane: worker.pane), title: worker.title)
+        LibraryNavigation.open(route, window: nil, opener: nil, stack: nil, model: model)
+        XCTAssertEqual(model.pendingRoute, .chat(PaneKey(device: computer.device, pane: child.pane), title: child.title))
+
+        observer.updateActivities(native: 2, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 3)
+        machine.home?.workspaces[1].chats[0].status = .done
+        observer.updateActivities(native: 2, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 2)
+        XCTAssertEqual(observer.workers.first?.status, .done)
+        observer.updateActivities(native: 0, machine: nil)
+        XCTAssertTrue(observer.workers.isEmpty)
+        XCTAssertEqual(observer.runningActivities, 0)
     }
 
     func testCachedDetailsAreReadyBeforeLiveSubscription() {

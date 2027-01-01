@@ -92,6 +92,13 @@ impl CoreTerminals {
             })
     }
 
+    /// Whether this window started `terminal` and `host` has yet to say what
+    /// runs in front there.
+    pub(crate) fn just_started(&self, host: &Host, terminal: &TerminalId) -> bool {
+        self.infos_of(host)
+            .is_some_and(|infos| infos.is_starting(terminal))
+    }
+
     pub(crate) fn chat_tab_on(&self, host: &Host, terminal: &TerminalId) -> Option<TabId> {
         self.tabs
             .iter()
@@ -429,6 +436,14 @@ impl CoreTerminals {
     pub(crate) fn record_for_test(&mut self, host: &Host, info: TerminalInfo) {
         if let Some(infos) = self.infos_of_mut(host) {
             infos.insert(info);
+        }
+    }
+
+    /// Records `info` as what this window just started on `host`.
+    #[cfg(test)]
+    pub(crate) fn started_for_test(&mut self, host: &Host, info: TerminalInfo) {
+        if let Some(infos) = self.infos_of_mut(host) {
+            infos.insert_started(info);
         }
     }
 

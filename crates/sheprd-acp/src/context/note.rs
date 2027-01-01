@@ -161,7 +161,29 @@ pub(super) fn wrap(
     if spoken {
         tag.push_str(sheprd_chat_protocol::SPOKEN_TAG);
     }
+    seal(&tag, body)
+}
+
+fn seal(tag: &str, body: &str) -> String {
     format!("{tag} sum=\"{:016x}\">\n{body}{CLOSE}", checksum(body))
+}
+
+/// Keep a single checksummed note so replay hides it with the rest of
+/// the context. Only Sheprd's own prepared note is passed here.
+pub(crate) fn after_stop(note: Option<&str>) -> String {
+    const STOP: &str = "Treat the request in the last stopped turn as withdrawn. \
+        Follow any replacement only as written. Check what already ran before retrying anything. \
+        Unless the person explicitly resumes the request, do not continue it or mention it in \
+        later commit messages. Before committing, review staged, unstaged and untracked files \
+        and exclude changes made solely for the cancelled request unless explicitly resumed. \
+        Preserve all other work. If you cannot separate the changes safely, ask before committing.\n";
+    if let Some((tag, rest)) = note.and_then(|note| note.split_once(" sum=\""))
+        && let Some((_, body)) = rest.split_once("\">\n")
+        && let Some(body) = body.strip_suffix(CLOSE)
+    {
+        return seal(tag, &format!("{STOP}\n{body}"));
+    }
+    seal(OPEN, STOP)
 }
 
 /// The instructions block for `instructions`, already [`escape`]d.

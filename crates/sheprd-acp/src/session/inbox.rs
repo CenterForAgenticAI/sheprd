@@ -30,7 +30,9 @@ pub(super) struct Local {
 /// automations, guests, and other agents send never lifts the person's stop.
 pub(super) const fn prompt_of(id: CommandId, command: &Command) -> Option<CommandId> {
     match command {
-        Command::Prompt { .. } | Command::DeliverPrompt { .. } => Some(id),
+        Command::Prompt { .. }
+        | Command::PromptOnce { relayed: false, .. }
+        | Command::DeliverPrompt { .. } => Some(id),
         Command::SendNow { id } => Some(*id),
         _ => None,
     }

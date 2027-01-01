@@ -18,6 +18,26 @@ class AgentNestingTests {
     private fun items(vararg chats: Home.ChatRow) = chats.map { ChatItem(DemoData.studio, workspace, it) }
 
     @Test
+    fun activityListsDirectWorkersEvenWhenHomeListsThemSeparately() {
+        val parent = chat("lead")
+        val worker = chat("worker", "lead", managed = false, status = Home.AgentStatus.WORKING).copy(favorite = true)
+        val legacy = chat("legacy").copy(coordinator = parent.labelTarget)
+        val nested = chat("nested", "worker").copy(coordinator = parent.labelTarget)
+        val asking = chat("question", "lead", status = Home.AgentStatus.BLOCKED)
+        val home = Home(
+            computer = "host", fingerprint = "", connected = true, waiting = 0,
+            workspaces = listOf(
+                workspace.copy(chats = listOf(parent, legacy, nested)),
+                workspace.copy(id = "other", chats = listOf(worker, asking, chat("unrelated"))),
+            ),
+        )
+        assertEquals(listOf(asking, worker, legacy), home.workersOf(parent))
+        assertEquals(listOf(worker), home.workersOf(parent).filter { it.workerRunning })
+        assertEquals(listOf(nested), home.workersOf(worker))
+        assertTrue(home.workersOf(parent.copy(labelTarget = null)).isEmpty())
+    }
+
+    @Test
     fun workersListUnderTheChatThatBeganItAll() {
         val rows = listOf(chat("review", "lead"), chat("lead"), chat("helper", "review"))
         assertEquals(mapOf("review" to "lead", "helper" to "lead"), AgentNesting.callers(rows))

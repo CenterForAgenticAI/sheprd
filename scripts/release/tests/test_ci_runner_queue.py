@@ -5,6 +5,7 @@ import re
 import unittest
 
 from test_ci_changes import GitFixture
+import test_ci_policy as policy
 from test_ci_policy import JOBS, PR_JOBS, condition_matches
 
 
@@ -32,7 +33,7 @@ class Drafts(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 trigger = re.search(r"^  pull_request:\n((?:    .*\n)+)", text, re.M)[1]
                 self.assertRegex(trigger, r"types: \[opened, synchronize, reopened, "
-                                          r"(?:labeled, )?ready_for_review\]")
+                                          r"(?:labeled, )?unlabeled, ready_for_review\]")
                 for name, job in jobs(text).items():
                     # A job that waits on another is skipped with it.
                     if not needs(job):
@@ -44,12 +45,15 @@ class Drafts(unittest.TestCase):
                             continue
                         self.assertIn(DRAFT, condition[1], name)
 
+    def owner_pr(self):
+        return policy.CiPolicy().context(**{
+            "github.actor": "penso", "github.triggering_actor": "penso",
+            "github.event.pull_request.user.login": "penso",
+            "github.event.pull_request.head.repo.full_name": "sheprd-labs/sheprd",
+        })
+
     def test_ci_runs_nothing_for_a_draft(self):
-        context = {
-            "github.repository": "sheprd-labs/sheprd", "github.event_name": "pull_request",
-            "github.ref": "refs/pull/456/merge", "github.actor": "penso",
-            "github.triggering_actor": "penso",
-        }
+        context = self.owner_pr()
         for draft in (True, False):
             for job in ("zizmor", "commits", "checks-passed"):
                 with self.subTest(job=job, draft=draft):
@@ -58,6 +62,39 @@ class Drafts(unittest.TestCase):
         for name, job in JOBS.items():
             if name not in ("zizmor", "commits", "checks-passed"):
                 self.assertIn("commits", needs(job), name)
+
+    def test_skip_ci_on_each_pr_entry_job_and_required_gate(self):
+        context = self.owner_pr()
+        labeled = {**context, "github.event.pull_request.labels": ["bug", "Skip-CI"]}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text()
+            if "\n  pull_request:\n" not in text:
+                continue
+            workflow = jobs(text)
+            for name, job in workflow.items():
+                if needs(job) and name != "checks-passed":
+                    continue
+                if DRAFT not in job:
+                    continue
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertFalse(condition_matches(name, labeled, workflow))
+                    self.assertTrue(condition_matches(name, context, workflow))
+                    other_labels = {**context, "github.event.pull_request.labels": ["no-skip-ci", "full-ci"]}
+                    self.assertTrue(condition_matches(name, other_labels, workflow))
+                    for key, value in (
+                        ("github.actor", "someone"),
+                        ("github.triggering_actor", "someone"),
+                        ("github.event.pull_request.user.login", "someone"),
+                        ("github.event.pull_request.head.repo.full_name", "fork/sheprd"),
+                    ):
+                        # Some workflows already exclude forks or non-owner events.
+                        ordinary = condition_matches(name, {**context, key: value}, workflow)
+                        self.assertEqual(condition_matches(name, {**labeled, key: value}, workflow),
+                                         ordinary, key)
+                    for event in ("push", "workflow_dispatch", "schedule"):
+                        main = {"github.event_name": event, "github.ref": "refs/heads/main"}
+                        self.assertEqual(condition_matches(name, {**labeled, **main}, workflow),
+                                         condition_matches(name, {**context, **main}, workflow))
 
 
 class Queue(unittest.TestCase):

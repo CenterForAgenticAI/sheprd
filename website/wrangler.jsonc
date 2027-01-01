@@ -1,0 +1,13 @@
+// sheprd.org on Cloudflare: static files only, no Worker script, so requests
+// are not billed. www.sheprd.org is a redirect rule in the zone; see README.md.
+{
+  "name": "sheprd-org",
+  "compatibility_date": "2026-09-29",
+  "workers_dev": true,
+  "routes": [{ "pattern": "sheprd.org", "custom_domain": true }],
+  "assets": {
+    "directory": "site",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

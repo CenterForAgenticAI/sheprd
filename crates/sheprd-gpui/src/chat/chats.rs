@@ -33,7 +33,7 @@ pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
 #[cfg(test)]
-pub(in crate::chat) use retry::HEALTHY_AFTER;
+pub(in crate::chat) use retry::{HEALTHY_AFTER, STARTING};
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -155,14 +155,15 @@ pub(crate) struct ChatPane {
     /// Trying again cannot help: the program speaks another version.
     permanent: bool,
     pub(crate) prepared: Prepared,
-    #[cfg(feature = "integration-test")]
+    /// Connected without a program, for fixtures.
+    #[cfg(any(test, feature = "integration-test"))]
     preview: bool,
     /// Whether the rail shows beside the entries.
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
     pub(crate) rail_state: super::rail_state::RailPanelState,
-    /// Only a global launcher can choose a destination. Pane chats are already there.
+    /// Where the first prompt goes; `None` where it can only stay here.
     pub(super) place: Option<super::home::Place>,
     pub(super) home_sent: Option<Instant>,
     /// The `/resume` picker's project folders, found when it opens.
@@ -347,7 +348,7 @@ impl ChatPane {
             pending_agent: None,
             permanent: false,
             prepared,
-            #[cfg(feature = "integration-test")]
+            #[cfg(any(test, feature = "integration-test"))]
             preview: false,
             rail: true,
             place: None,
@@ -399,7 +400,7 @@ impl ChatPane {
     }
 
     pub(crate) fn attached(&self) -> bool {
-        #[cfg(feature = "integration-test")]
+        #[cfg(any(test, feature = "integration-test"))]
         if self.preview {
             return self.session.live();
         }
@@ -622,6 +623,7 @@ impl ChatPane {
 pub(crate) struct Chats {
     /// Scoped to the synchronous spawn, like the initial brief.
     pub(crate) creator: Option<sheprd_chat_protocol::EndpointId>,
+    pub(super) forking: bool,
     pub(super) home: super::home::Cache,
     pub(crate) audio: Option<crate::chat::audio::Playback>,
     pub(crate) opening_file: Option<crate::window::FileLink>,
@@ -936,7 +938,7 @@ impl Chats {
         self.panes.iter()
     }
 
-    pub(in crate::chat) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+    pub(crate) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
         self.panes.iter_mut()
     }
 

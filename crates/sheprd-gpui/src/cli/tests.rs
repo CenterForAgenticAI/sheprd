@@ -7,6 +7,7 @@ mod capacity;
 mod chat;
 mod chat_alert;
 mod chat_brief;
+mod chat_once;
 mod chat_pull_requests;
 mod chat_rail;
 mod chat_shortcuts;

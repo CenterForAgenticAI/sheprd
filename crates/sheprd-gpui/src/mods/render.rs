@@ -299,7 +299,7 @@ impl SheprdWindow {
             self.show_flash(crate::window::Flash::warning(message), cx);
             return;
         }
-        self.command(command, window, cx);
+        self.command_from_script(command, window, cx);
     }
 
     pub(crate) fn send_to_mod(&mut self, name: &str, msg: Data, cx: &mut Context<Self>) {

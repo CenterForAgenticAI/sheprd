@@ -4,7 +4,7 @@ use super::{MainWindow, Watches, in_window, not_found, socket, window_for, work:
 use crate::chat::brief::Brief;
 use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
-    chat::{ChatOp, MAX_BRIEF, Reply, valid_brief},
+    chat::{ChatOp, LinkInfo, MAX_BRIEF, Reply, valid_brief},
 };
 use crate::finish_alerts::{self, FinishAlerts};
 use gpui::App;
@@ -69,16 +69,70 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             ErrorCode::Failed,
             "A brief is answered once its file is written",
         ),
-        // Parked by `serve_parked` while Git lists the project.
-        ChatOp::Resume { .. } => Response::error(
+        // Parked by `serve_parked` while reading the saved conversation or project.
+        ChatOp::Fork { .. } | ChatOp::Resume { .. } => Response::error(
             ErrorCode::Failed,
-            "A resume is answered by the parked server",
+            "The parked server handles conversation launches",
         ),
         // Parked by `serve_parked` until the agent has moved or stayed.
         ChatOp::Convert { .. } => {
             Response::error(ErrorCode::Failed, "A move is answered by the parked server")
         }
         ChatOp::Role { pane, role } => roles::serve(&caller, pane, role, cx),
+        ChatOp::Link { pane, thread } => in_window(&caller, cx, |view, window, cx| {
+            let chat = match (pane, thread) {
+                (Some(_), Some(_)) => {
+                    return Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Choose either --pane or --thread",
+                    );
+                }
+                (None, Some(thread)) => {
+                    let Ok(id) = thread.parse() else {
+                        return Response::error(ErrorCode::InvalidRequest, "Invalid thread ID");
+                    };
+                    view.chats.by_thread(id)
+                }
+                (pane, None) => {
+                    let key = pane
+                        .or_else(|| callers_pane(&caller))
+                        .or_else(|| view.focused_link_pane(window, cx));
+                    let Some(key) = key else {
+                        return not_found("No chat pane");
+                    };
+                    let index = if caller.workspace_id.is_some() || caller.daemon_socket.is_some() {
+                        let target = super::target(&caller);
+                        let Some((index, _)) = target
+                            .strictness()
+                            .iter()
+                            .find_map(|&strict| view.control_target(&target, strict))
+                        else {
+                            return not_found("The caller’s session is unavailable");
+                        };
+                        index
+                    } else {
+                        view.selected_endpoint
+                    };
+                    view.chat_for_link(&key, index)
+                }
+            };
+            let Some(chat) = chat else {
+                return not_found("No unique loaded ACP chat matches");
+            };
+            let Some((host, reference)) = view.chat_reference(chat) else {
+                return not_found("The ACP conversation is unavailable or still loading");
+            };
+            let transcript = chat.session.transcript();
+            Response::Chat {
+                reply: Reply::Link(Box::new(LinkInfo {
+                    reference,
+                    host,
+                    pane_id: chat.target.pane_id.clone(),
+                    thread_id: transcript.thread.as_ref().map(|t| t.id.to_string()),
+                    session_id: transcript.session.as_ref().map(|s| s.id.clone()),
+                })),
+            }
+        }),
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {
             let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
@@ -614,6 +668,9 @@ pub(super) fn serve_parked(
     } = op
     {
         return inbox::edit(&caller, pane, action, until_ms, incoming, watches, cx);
+    }
+    if let ChatOp::Fork { pane, entry } = op {
+        return resume::fork(caller, pane, entry, incoming, cx);
     }
     if let ChatOp::Resume {
         cwd,

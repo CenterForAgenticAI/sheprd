@@ -25,6 +25,13 @@ pub(super) struct Buffered {
     pub(super) total: u64,
 }
 
+impl Buffered {
+    /// Bytes granted to `address`; none are counted for a private one.
+    pub(super) fn held(&self, address: IpAddr) -> usize {
+        self.sources.get(&source_key(address))
+    }
+}
+
 impl Hub {
     /// Takes `bytes` from the budget for what QUIC peers may have the relay
     /// hold for `address`, or `None` when that would pass `max_buffer`, or

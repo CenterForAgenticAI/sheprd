@@ -19,7 +19,7 @@ use crate::{
     i18n::{Localize, fl},
     motion,
     pull_request::{Tone, tone_color},
-    sidebar::{Indicators, status_indicator},
+    sidebar::{ChatMark, Indicators, status_indicator},
     window::Flash,
 };
 use gpui::{prelude::*, *};
@@ -34,11 +34,12 @@ const ROWS: f32 = 5.;
 /// turn is not over: the ones worth a moving mark.
 fn live_status(standing: Standing) -> Option<AgentStatus> {
     match standing {
-        Standing::Asks => Some(AgentStatus::Blocked),
+        Standing::Asks | Standing::SignIn => Some(AgentStatus::Blocked),
         Standing::Working => Some(AgentStatus::Working),
         Standing::Failed
         | Standing::Ready
         | Standing::NotReady
+        | Standing::Unknown
         | Standing::Done
         | Standing::Merged => None,
     }
@@ -48,11 +49,11 @@ fn live_status(standing: Standing) -> Option<AgentStatus> {
 /// while its turn runs, so one chat never shows in two colors.
 pub(in crate::chat) fn color(standing: Standing, theme: &Theme, indicators: Indicators) -> u32 {
     match standing {
-        Standing::Asks => indicators.color(AgentStatus::Blocked),
+        Standing::Asks | Standing::SignIn => indicators.color(AgentStatus::Blocked),
         Standing::Working => indicators.color(AgentStatus::Working),
         Standing::Failed | Standing::NotReady => theme.ink(theme.palette[1]),
         Standing::Ready => theme.ink(theme.palette[2]),
-        Standing::Done => theme.muted,
+        Standing::Unknown | Standing::Done => theme.muted,
         Standing::Merged => tone_color(Tone::Merged, theme),
     }
 }
@@ -156,6 +157,11 @@ impl SheprdWindow {
     /// The sidebar's mark for `status`, in the set the person chose, centered
     /// in a square of [`Self::chat_status_size`].
     pub(super) fn chat_status_mark(&self, status: AgentStatus, cx: &App) -> Div {
+        self.chat_status_mark_as(status, None, cx)
+    }
+
+    /// [`Self::chat_status_mark`], with `mark` in place of the status's own.
+    fn chat_status_mark_as(&self, status: AgentStatus, mark: Option<ChatMark>, cx: &App) -> Div {
         let font = self.chat_mark_font();
         div()
             .flex_none()
@@ -163,7 +169,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .justify_center()
-            .child(status_indicator(status, &font, self.chat_indicators(cx)).mt_0())
+            .child(status_indicator(status, &font, self.chat_indicators(cx).marked(mark)).mt_0())
     }
 
     pub(super) fn chat_status_size(&self, cx: &App) -> f32 {
@@ -178,9 +184,10 @@ impl SheprdWindow {
         }
     }
 
-    /// The moving mark of a chat at `standing`, or `None` when it rests.
-    pub(super) fn chat_standing_mark(&self, standing: Standing, cx: &App) -> Option<Div> {
-        live_status(standing).map(|status| self.chat_status_mark(status, cx))
+    /// The sidebar's mark for `member`, or `None` when it rests.
+    pub(super) fn chat_standing_mark(&self, member: &Member<'_>, cx: &App) -> Option<Div> {
+        let mark = (member.running > 0).then_some(ChatMark::Background);
+        live_status(member.standing).map(|status| self.chat_status_mark_as(status, mark, cx))
     }
 
     /// The strip, unless the Board is in front beside it, saying the same.
@@ -248,22 +255,22 @@ impl SheprdWindow {
         let board = pane.clone();
         let hover = theme.active;
         let indicators = self.chat_indicators(cx);
-        let counts =
-            team::counts(team)
-                .into_iter()
-                .enumerate()
-                .map(|(index, (standing, words))| {
-                    let ink = match standing {
-                        Standing::Asks | Standing::Failed => color(standing, theme, indicators),
-                        _ => theme.muted,
-                    };
-                    div()
-                        .flex_none()
-                        .flex()
-                        .gap(px(5.))
-                        .when(index > 0, |part| part.child("\u{b7}"))
-                        .child(div().text_color(rgb(ink)).child(words))
-                });
+        let counts = team::counts(team)
+            .enumerate()
+            .map(|(index, (standing, words))| {
+                let ink = match standing {
+                    Standing::Asks | Standing::SignIn | Standing::Failed => {
+                        color(standing, theme, indicators)
+                    }
+                    _ => theme.muted,
+                };
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap(px(5.))
+                    .when(index > 0, |part| part.child("\u{b7}"))
+                    .child(div().text_color(rgb(ink)).child(words))
+            });
         div()
             .id("chat-team-head")
             .debug_selector(|| "chat-team-head".into())
@@ -367,7 +374,7 @@ impl SheprdWindow {
                     .flex()
                     .justify_center()
                     .child(
-                        self.chat_standing_mark(member.standing, cx)
+                        self.chat_standing_mark(member, cx)
                             .unwrap_or_else(|| div().size(px(7.)).rounded_full().bg(rgb(ink))),
                     ),
             )
@@ -399,6 +406,9 @@ impl SheprdWindow {
             .flex_wrap()
             .gap_x(px(6.))
             .text_color(rgb(theme.subtext()));
+        if !member.live {
+            return line.child(member.standing.word());
+        }
         if let Some(request) = &member.request {
             // Whole, with what it would run: nobody should allow a command
             // whose end they were not shown.
@@ -431,6 +441,7 @@ impl SheprdWindow {
                 .child(format!("#{}", pull.number))
         });
         match member.standing {
+            Standing::SignIn | Standing::Unknown => line.child(member.standing.word()),
             Standing::Working => line.child(match &member.doing {
                 Some(doing) => div()
                     .min_w_0()

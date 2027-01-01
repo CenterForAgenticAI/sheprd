@@ -141,6 +141,27 @@ pub(super) enum Side {
 pub(super) struct Voice {
     pub(super) side: Side,
     pub(super) size: f32,
+    /// Set as a document to read across its sheet, not as a message: ink
+    /// for its words, ruled headings, and code in quiet chips.
+    pub(super) page: bool,
+}
+
+impl Voice {
+    pub(super) fn message(side: Side, size: f32) -> Self {
+        Self {
+            side,
+            size,
+            page: false,
+        }
+    }
+
+    pub(super) fn page(size: f32) -> Self {
+        Self {
+            side: Side::Agent,
+            size,
+            page: true,
+        }
+    }
 }
 
 pub(super) fn side(kind: &EntryKind) -> Option<Side> {

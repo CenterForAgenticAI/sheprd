@@ -2,6 +2,7 @@
 
 mod error;
 pub mod herdr_app;
+mod named;
 pub mod panes;
 pub mod saved;
 pub mod session;
@@ -12,6 +13,7 @@ pub mod spaces;
 mod tests;
 
 pub use error::{Error, Result};
+pub use named::{Name, NamedBy};
 pub use saved::{
     CoreTab, DEFAULT_WORKSPACE, Labelled, MAX_FIRST_TABS, MAX_SAVED_BYTES, MAX_SAVED_TABS,
     MAX_SAVED_WORKSPACES, NEW_WORKSPACE_LABEL, NEW_WORKSPACE_TITLE_LABEL, SESSION_LABEL,

@@ -161,6 +161,7 @@ fn entries() -> Vector {
             entry: entry(
                 6,
                 EntryKind::Turn(TurnSummary {
+                    model: None,
                     patch: None,
                     ended_ms: None,
                     duration_ms: 6000,
@@ -299,6 +300,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                once: None,
                 edit_token: None,
                 guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {

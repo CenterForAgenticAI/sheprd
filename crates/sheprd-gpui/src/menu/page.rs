@@ -109,6 +109,7 @@ pub(crate) enum Page {
     /// stopped or paused.
     PortSignal,
     PrComment,
+    PrDraft,
     /// Choosing a merge method, and confirming it.
     PrMerge,
     /// Confirming the open pull request joins or leaves the merge queue.

@@ -411,6 +411,21 @@ fn a_turn_refused_signed_out_fails_as_needing_sign_in() {
 }
 
 #[test]
+fn completion_already_in_transit_wins_over_a_late_stop() {
+    let mut bridge = opened();
+    prompt(&mut bridge, 2, "count");
+    bridge.on_session(Inbound::Notification {
+        method: "session/cancel".to_owned(),
+        params: json!({"sessionId": SESSION}),
+    });
+    let outs = bridge.on_harness(&result("success", Some("end_turn")));
+    assert_eq!(
+        response(outs.last().unwrap(), 2).as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
+}
+
+#[test]
 fn cancelling_interrupts_claude_and_ends_the_turn_as_cancelled() {
     let mut bridge = opened();
     assert!(

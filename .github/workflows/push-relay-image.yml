@@ -27,7 +27,7 @@ on:
       - '.github/workflows/push-relay-image.yml'
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - 'crates/sheprd-apns/**'
       - 'crates/sheprd-relay/**'
@@ -56,6 +56,7 @@ jobs:
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       github.event_name == 'pull_request' &&
+      !contains(github.event.pull_request.labels.*.name, 'skip-ci') &&
       github.event.pull_request.user.login == 'penso' &&
       github.event.pull_request.head.repo.full_name == github.repository
     name: Check (${{ matrix.arch }})
