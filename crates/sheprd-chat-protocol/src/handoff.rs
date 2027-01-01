@@ -469,6 +469,8 @@ fn cap(mut line: String, most: usize) -> String {
     }
     line.truncate(end);
     line.push_str(CUT);
+    // Selection holds every candidate at once, including lines it will omit.
+    line.shrink_to_fit();
     line
 }
 
