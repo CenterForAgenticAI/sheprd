@@ -29,6 +29,14 @@ netlify deploy --prod --dir=website/site --no-build
 
 This skips Netlify's build pipeline; production uploads are serialized.
 
+The same job then uploads the folder to the Cloudflare Worker `sheprd-org`
+([`wrangler.jsonc`](wrangler.jsonc)), which holds only static files, so it can be
+checked on its `workers.dev` address before the domain moves. It uses the
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets of the same
+environment, and is skipped without them. Moving the domain is not done yet: it
+needs the custom domain on the Worker, a redirect rule from `www.sheprd.org`, and
+the domain's email forwarding set up again in Cloudflare.
+
 To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, resolves `/download/*` redirects into

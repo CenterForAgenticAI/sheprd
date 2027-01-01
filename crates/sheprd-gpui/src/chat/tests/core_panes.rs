@@ -206,6 +206,62 @@ fn the_default_pane_is_the_core_chat_holding_the_keyboard(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_chat_just_started_never_shows_its_terminal_first(cx: &mut TestAppContext) {
+    let (view, cx) = unattached_on(cx, ConnectTarget::Local);
+    let pane = cx.update(|_, cx| crate::core_terminals::tests::scripted_view("t1", cx));
+    let ground = |cx: &mut VisualTestContext| {
+        cx.draw(
+            Default::default(),
+            gpui::size(gpui::px(400.), gpui::px(300.)),
+            |_, cx| {
+                view.update(cx, |view, cx| {
+                    view.core_pane_body(TabId::test(DRIVEN), &id("t1"), &pane, cx)
+                })
+            },
+        );
+        cx.debug_bounds("chat-ground").is_some()
+    };
+    let mut started = info("t1", Some("fedcba9876543210fedcba9876543210"));
+    started.foreground = None;
+    // A terminal found running, whose foreground nobody names, may not be a
+    // chat any more: it shows.
+    view.update(cx, |view, _| {
+        let host = crate::core_terminals::Host::Local;
+        view.core_terminals.record_for_test(&host, started.clone());
+    });
+    assert!(!ground(cx));
+    // One this window started is, before the window has reached for it.
+    view.update(cx, |view, _| {
+        let host = crate::core_terminals::Host::Local;
+        view.core_terminals.started_for_test(&host, started);
+    });
+    assert!(ground(cx));
+    // And while it is too early to say the chat is loading.
+    let program = Program::new();
+    poll_core(&view, &program, cx);
+    let (_stream, _) = program.accept();
+    let grace = |view: &mut SheprdWindow, since| {
+        view.chats
+            .pane_mut("core:t1")
+            .unwrap()
+            .restart_loading_grace(since);
+    };
+    let now = Instant::now();
+    view.update(cx, |view, _| {
+        grace(view, now + Duration::from_secs(3_600));
+    });
+    assert!(ground(cx));
+    // Then it says so.
+    view.update(cx, |view, _| {
+        grace(view, now - crate::chat::chats::LOCAL_LOADING_GRACE);
+    });
+    view.read_with(cx, |view, _| {
+        let chat = view.chats.pane("core:t1").unwrap();
+        assert!(chat.loading() && !chat.settling_at(Instant::now()));
+    });
+}
+
+#[gpui::test]
 fn a_core_chat_hides_the_terminal_cells_beneath_it(cx: &mut TestAppContext) {
     let (view, _stream, _program, cx) = attached(cx);
     let pane = cx.update(|_, cx| crate::core_terminals::tests::scripted_view("t1", cx));

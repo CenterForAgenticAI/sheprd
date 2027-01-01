@@ -3,6 +3,7 @@
 mod auto_moves;
 mod browser;
 pub(in crate::settings_window) mod chat;
+pub(in crate::settings_window) mod commit_signing;
 mod configuration;
 pub(in crate::settings_window) mod fleet;
 mod fonts;

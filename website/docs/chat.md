@@ -189,7 +189,9 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
-When you stop a turn, Sheprd tells the agent with your next message to treat the stopped request as withdrawn unless you ask to resume it. Stopping doesn’t undo actions the agent already took.
+After **Stop** cancels a turn, choose **Edit prompt** above the empty composer to revise your last message on desktop or mobile. Reattach any files and press **Send** when ready. Choose **×** to leave the turn stopped, or **Continue** to resume. The original turn stays in the chat. Queued follow-ups stay on hold.
+
+With the next ordinary prompt, Sheprd tells the agent to leave the cancelled request and its edits out of future commits unless you explicitly resume it. Stopping doesn’t undo actions the agent already took. Files and staged changes stay in place. Review the diff before committing manually.
 
 In the prompt box, press **Cmd-Z** to undo and **Cmd-Shift-Z** to redo (use **Ctrl** on Linux and Windows), or choose **Edit → Undo** or **Edit → Redo**. Undo after sending brings the draft back for editing. It leaves sent and queued messages alone. If a long paste became a `.txt` attachment, undo once to put the text in the box and again to restore the previous draft. If both steps won’t fit in the 4 MiB undo history, undo removes the attachment and keeps the draft.
 
@@ -204,6 +206,8 @@ While a turn runs, the row above the composer says what the agent is doing, such
 A folded tool call says what it did: the command, file, search, or sub-agent task. Click its header to open it. Commands show as shell, arguments as JSON, and edits as a red and green diff. **Copy diff** or **Copy code** copies what is drawn, and **Copy original** gives the exact payload. A diff compares only the text the agent reported, so its line numbers are not the file's.
 
 ### Sub-agents and background shells
+
+Open **Sub-agents** in the desktop **Context** rail or in **Activity** on iOS and Android to see chats this agent started. Select a worker to open its chat and steer it. Workers stay listed after they finish, until you close their chats. If a worker starts another agent, open that worker’s **Sub-agents** to find it.
 
 When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
 

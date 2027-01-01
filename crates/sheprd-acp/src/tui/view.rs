@@ -163,9 +163,9 @@ pub(crate) struct View {
     pub completion: usize,
     /// A short message about the last thing that did not work.
     pub flash: Option<String>,
-    /// The guest prompt the last draw showed in full: only that one may be
-    /// sent on from here, so nothing reaches the agent unread.
-    pub guest_shown: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
+    /// The guest prompt or commit the last draw showed in full: only that one
+    /// may be allowed from here, so nothing is sent on or signed unread.
+    pub shown_whole: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
     history: History,
     launch_draft: Option<sheprd_chat_protocol::Draft>,
     quit_armed: bool,
@@ -552,14 +552,16 @@ impl View {
     fn answer(&mut self, index: usize) -> Option<Out> {
         let permission = self.transcript.permissions.first()?;
         let option = permission.options.get(index)?;
-        if permission.guest.is_some()
-            && option.id == sheprd_chat_protocol::GUEST_ALLOW
-            && self.guest_shown.get() != Some(permission.id)
+        if permission.waits_for_person()
+            && option.kind.allows()
+            && self.shown_whole.get() != Some(permission.id)
         {
-            self.flash = Some(
+            let why = if permission.is_commit() {
+                "This commit is too long to show here: read and sign it from Sheprd"
+            } else {
                 "This guest's prompt is too long to show here: read and send it from Sheprd"
-                    .to_owned(),
-            );
+            };
+            self.flash = Some(why.to_owned());
             return None;
         }
         Some(Out::Command(Command::Answer {

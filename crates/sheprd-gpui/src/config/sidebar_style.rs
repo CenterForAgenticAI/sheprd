@@ -262,6 +262,9 @@ pub struct SidebarStyle {
     /// `issues_count`: the number of open issues on the bar's Issues icon.
     /// On unless turned off.
     pub issues_count: bool,
+    /// `fold_older_worktrees`: whether a repository's linked worktrees left
+    /// alone for a week move behind its "N older" row. On unless turned off.
+    pub fold_older_worktrees: bool,
     pub select: SelectMode,
 }
 
@@ -273,6 +276,7 @@ impl Default for SidebarStyle {
             ports_count: true,
             pull_requests_count: true,
             issues_count: true,
+            fold_older_worktrees: true,
             change_counts: ChangeCounts::default(),
             coordinator_suffix: None,
             device_footer: DeviceFooter::default(),
@@ -321,6 +325,7 @@ pub(super) struct SidebarSettings {
     pub(super) ports_count: Option<bool>,
     pub(super) pull_requests_count: Option<bool>,
     pub(super) issues_count: Option<bool>,
+    pub(super) fold_older_worktrees: Option<bool>,
 }
 
 impl SidebarSettings {
@@ -345,6 +350,7 @@ impl SidebarSettings {
             ports_count: self.ports_count.unwrap_or(true),
             pull_requests_count: self.pull_requests_count.unwrap_or(true),
             issues_count: self.issues_count.unwrap_or(true),
+            fold_older_worktrees: self.fold_older_worktrees.unwrap_or(true),
             change_counts: self.change_counts,
             coordinator_suffix: self
                 .coordinator_suffix
@@ -415,6 +421,9 @@ impl<'de> Deserialize<'de> for SidebarSettings {
                             settings.pull_requests_count = Some(map.next_value()?);
                         }
                         "issues_count" => settings.issues_count = Some(map.next_value()?),
+                        "fold_older_worktrees" => {
+                            settings.fold_older_worktrees = Some(map.next_value()?);
+                        }
                         "hosts" => settings.hosts = map.next_value()?,
                         "merge_hosts" => settings.merge_hosts = Some(map.next_value()?),
                         "workspace_groups" => settings.workspace_groups = map.next_value()?,

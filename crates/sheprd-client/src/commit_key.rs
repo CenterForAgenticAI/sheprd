@@ -24,6 +24,15 @@ pub enum Error {
     // keep-sorted end
 }
 
+/// The keys of the paired devices that sign for this computer, there only
+/// while one does.
+pub const DEVICES: &str = "keys.json";
+
+/// Whether a paired device signs for the computer whose folder is `dir`.
+pub fn phone_signs(dir: &Path) -> bool {
+    dir.join(DEVICES).is_file()
+}
+
 /// Where this computer's agents find it, beside the devices that sign.
 pub fn dir() -> Option<PathBuf> {
     Some(

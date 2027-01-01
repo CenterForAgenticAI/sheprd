@@ -94,6 +94,12 @@ pub enum HostOp {
     /// Open it in a browser tab.
     PrOpen,
     PrCreate {},
+    /// Ask the user to change the caller's branch PR or an explicit cached PR.
+    PrDraft {
+        draft: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+    },
     /// Open the Git popup's merge dialog for it, which on a GitHub stack
     /// lands the open layers below it too. Only the dialog opens: the user
     /// picks the method and confirms there.

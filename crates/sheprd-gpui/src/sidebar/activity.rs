@@ -227,7 +227,7 @@ impl Activity {
 impl SheprdWindow {
     /// Whether the window leads with the bar.
     pub(crate) fn activity_bar_shown(&self) -> bool {
-        self.config.sidebar_style.activity_bar
+        self.config.sidebar_style.activity_bar && !self.first_chat_alone()
     }
 
     /// Whether the bar lists `panel`. A section turned off in the settings

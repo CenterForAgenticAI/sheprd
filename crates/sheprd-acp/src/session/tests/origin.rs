@@ -414,3 +414,84 @@ fn an_update_on_what_an_automation_left_running_is_an_automations_turn() {
         }
     }
 }
+
+#[test]
+fn a_stop_withdraws_the_request_from_follow_up_commits_across_devices() {
+    for (start, next) in [(PHONE, DESKTOP), (DESKTOP, PHONE)] {
+        let mut harness = ready();
+        harness.command(0, from(Some(start), "add a badge"));
+        let (id, _) = sent_prompt(&harness);
+        harness.command(0, Command::Cancel);
+        harness.respond(id, json!({"stopReason": "cancelled"}));
+
+        harness.command(0, from(Some(next), "Commit"));
+        let (id, sent) = sent_prompt(&harness);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1], "Commit");
+        assert!(sent[0].contains("exclude changes made solely for the cancelled request"));
+        assert!(sent[0].contains("later commit messages"));
+        assert!(!sent[0].contains("add a badge"));
+        assert!(crate::context::split(&sent[0]).is_some());
+        assert!(matches!(
+            &harness.transcript().entries.last().unwrap().kind,
+            EntryKind::User { text, note: Some(note), .. } if text == "Commit" && note == &sent[0]
+        ));
+        finish(&mut harness, id);
+        harness.command(0, from(None, "next task"));
+        assert!(
+            !sent_prompt(&harness)
+                .1
+                .join(" ")
+                .contains("cancelled request")
+        );
+    }
+}
+
+#[test]
+fn a_stop_that_loses_the_race_with_completion_does_not_withdraw_work() {
+    let mut harness = ready();
+    let id = prompt(&mut harness, 0, "done");
+    harness.command(0, Command::Cancel);
+    finish(&mut harness, id);
+    harness.command(0, from(None, "Commit"));
+    assert_eq!(sent_prompt(&harness).1, ["Commit"]);
+}
+
+#[test]
+fn a_slash_command_leaves_the_withdrawal_for_the_next_ordinary_prompt() {
+    let mut harness = ready();
+    harness.update(json!({"sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": "review", "description": "Review"}]}));
+    let id = prompt(&mut harness, 0, "first draft");
+    harness.command(0, Command::Cancel);
+    harness.respond(id, json!({"stopReason": "cancelled"}));
+    harness.command(0, from(None, "/review"));
+    let (id, sent) = sent_prompt(&harness);
+    assert_eq!(sent, ["/review"]);
+    finish(&mut harness, id);
+    harness.command(0, from(None, "replacement"));
+    let (_, sent) = sent_prompt(&harness);
+    assert!(sent[0].contains("cancelled request"));
+    assert_eq!(sent[1], "replacement");
+}
+
+#[test]
+fn the_withdrawal_survives_a_rejected_follow_up_and_does_not_replace_the_handoff() {
+    let mut harness = ready();
+    let id = prompt(&mut harness, 0, "old task");
+    harness.command(0, Command::Cancel);
+    harness.respond(id, json!({"stopReason": "cancelled"}));
+    harness
+        .session
+        .thread
+        .restore_handoff("quoted history".to_owned());
+    harness.command(0, from(None, "new task"));
+    let (id, sent) = sent_prompt(&harness);
+    assert!(sent[0].contains("cancelled request"));
+    assert_eq!(sent[1..], ["quoted history", "new task"]);
+    harness.fail(id, wire::Error::internal_error());
+    harness.command(0, from(None, "retry"));
+    let (_, sent) = sent_prompt(&harness);
+    assert!(sent[0].contains("cancelled request"));
+    assert_eq!(sent[1..], ["quoted history", "retry"]);
+}

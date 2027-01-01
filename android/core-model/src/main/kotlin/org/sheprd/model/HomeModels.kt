@@ -50,6 +50,15 @@ data class Home(
             .firstOrNull { it.labelTarget == target && it.pane != child.pane }
     }
 
+    /** Direct workers on this computer, even when starred or steered separately on Home. */
+    fun workersOf(parent: ChatRow): List<ChatRow> {
+        val target = parent.labelTarget?.takeIf { it.isNotEmpty() } ?: return emptyList()
+        return workspaces.asSequence().flatMap { it.chats.asSequence() }
+            .filter { it.pane != parent.pane && it.labelTarget != target && (it.creator ?: it.coordinator) == target }
+            .sortedBy { it.workerPriority }
+            .toList()
+    }
+
     /** What names [child]'s creator when no chat listed here is it, as when it was closed; null otherwise. */
     fun unlistedCreatorOf(child: ChatRow): String? =
         if (child.creator.isNullOrEmpty() || originOf(child) != null) {
@@ -293,6 +302,19 @@ data class Home(
         /** Something it started runs on, in or past its turn. */
         val stillRuns: Boolean get() = (summary?.running ?: 0) > 0
 
+        internal val workerPriority: Int
+            get() = when (ChatRowStatus.standing(this)) {
+                Standing.ASKING, Standing.SIGN_IN, Standing.FAILED -> 0
+                Standing.WORKING, Standing.STARTING -> 1
+                else -> 2
+            }
+
+        val workerRunning: Boolean
+            get() = when (ChatRowStatus.standing(this)) {
+                Standing.WORKING, Standing.STARTING -> true
+                else -> false
+            }
+
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
         val backendName: String?
             get() = when (backend) {
@@ -325,6 +347,7 @@ data class Home(
         /** Work its agent started that runs on past its turn, such as a background shell. */
         val running: Int = 0,
         val epoch: String? = null,
+        @SerialName("thread_id") val threadId: String? = null,
     )
 
     /** What a chat is doing, or needs from the person, as the computer reads its transcript. */

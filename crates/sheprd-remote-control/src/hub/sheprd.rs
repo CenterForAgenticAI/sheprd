@@ -28,7 +28,10 @@ use sheprd_daemon::{
     paths::DaemonPaths,
     protocol::{BootPolicy, ChatRecord, StateSnapshot, TerminalRecord},
 };
-use sheprd_session::spaces::{Edit, TabEdit, Workspace as SpaceWorkspace};
+use sheprd_session::{
+    NamedBy,
+    spaces::{Edit, TabEdit, Workspace as SpaceWorkspace},
+};
 use tokio::sync::watch;
 
 use super::{
@@ -595,25 +598,7 @@ fn parse_chat_tab(tab: &str) -> Option<ThreadId> {
         .and_then(|raw| raw.parse::<ThreadId>().ok())
 }
 
-/// Calls `workspace` what `given` says, when its name may be replaced
-/// ([`super::space_title`]). Whether it was.
-pub(super) fn title_space(
-    workspace: &str,
-    given: &sheprd_chat_protocol::SpaceTitle,
-) -> Result<bool> {
-    let Some(id) = raw_workspace_id(workspace) else {
-        return Ok(false);
-    };
-    let client = connect_client(false)?;
-    let (spaces, _) = client.spaces_get()?;
-    let Some(edit) = super::space_title::rename(spaces.workspace(&id), given) else {
-        return Ok(false);
-    };
-    client.spaces_edit(&[edit])?;
-    Ok(true)
-}
-
-fn raw_workspace_id(workspace: &str) -> Option<String> {
+pub(super) fn raw_workspace_id(workspace: &str) -> Option<String> {
     if workspace == SHEPRD_UNLISTED {
         None
     } else {
@@ -706,9 +691,8 @@ pub(super) fn create_workspace_sync(
     if let Err(err) = client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
         id: ws_id.clone(),
         label,
-        custom: new.title.is_some(),
+        named: NamedBy::person_if(new.title.is_some()),
         cwd: target_cwd.clone(),
-        titled: false,
     })]) {
         if let Some((repo, added, branch)) = &added_worktree {
             let _ = worktree::remove_added(repo, added, branch);
@@ -842,7 +826,8 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
             client.spaces_edit(&[Edit::RenameWorkspace {
                 id: raw.to_owned(),
                 label,
-                titled: false,
+                by: NamedBy::Person,
+                over: None,
             }])?;
             Ok(json!({}))
         }

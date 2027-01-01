@@ -2,7 +2,7 @@
 //! restore. The wire can only ask ACP to re-read this decision, never set it.
 use crate::{
     Entry, EntryId, EntryKind, Status, Transcript,
-    thread::{Error, ThreadId},
+    thread::{Error, ThreadId, Withdrawals},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -26,12 +26,16 @@ pub enum Fence {
     Receiving {
         job: Uuid,
         history: Vec<Entry>,
+        #[serde(default)]
+        withdrawals: Withdrawals,
     },
     /// Activated, but still waiting for the first local prompt. Retain
     /// quoted context across a restart until the provider accepts it.
     Arrived {
         job: Uuid,
         history: Vec<Entry>,
+        #[serde(default)]
+        withdrawals: Withdrawals,
     },
 }
 
@@ -71,6 +75,12 @@ pub fn idle(t: &Transcript) -> bool {
 /// Only text which the user actually saw. No prompt notes, tools, images,
 /// attachment paths or guest prompts. Keep whole messages within both caps.
 pub fn excerpt(entries: &[Entry]) -> (usize, Vec<Entry>) {
+    excerpt_for_move(entries, &Withdrawals::default())
+}
+
+/// Prefer withdrawn requests to ordinary tail messages, but never relax
+/// privacy or size restrictions to include one.
+pub fn excerpt_for_move(entries: &[Entry], withdrawals: &Withdrawals) -> (usize, Vec<Entry>) {
     // Select borrowed messages first. A large kept thread may hold many
     // megabytes of text that cannot fit in the quote.
     let messages = || {
@@ -111,9 +121,17 @@ pub fn excerpt(entries: &[Entry]) -> (usize, Vec<Entry>) {
         Some(Entry { id, kind })
     };
     let pinned = first.and_then(&mut take);
-    let mut selected: Vec<_> = messages()
+    let tail = messages()
         .rev()
-        .filter(|(id, _, _)| first.is_none_or(|(first, _, _)| first != *id))
+        .filter(|(id, _, _)| first.is_none_or(|(first, _, _)| first != *id));
+    let withdrawn = |(id, agent, _): &(EntryId, bool, &str)| !agent && withdrawals.contains(*id);
+    let priority = withdrawals
+        .has_history()
+        .then(|| tail.clone().filter(withdrawn));
+    let mut selected: Vec<_> = priority
+        .into_iter()
+        .flatten()
+        .chain(tail.filter(|message| !withdrawn(message)))
         .filter_map(take)
         .take(127)
         .collect();
@@ -159,5 +177,44 @@ mod tests {
         assert_eq!(history[0].id, EntryId(1));
         assert_eq!(history.last().map(|e| e.id), Some(EntryId(99)));
         assert!(!format!("{history:?}").contains("private"));
+    }
+
+    #[test]
+    fn moves_keep_withdrawn_prompts_ahead_of_the_tail_and_still_pass_receiver_validation() {
+        let mut entries: Vec<_> = (1..=180)
+            .map(|n| Entry {
+                id: EntryId(n),
+                kind: EntryKind::User {
+                    text: format!("task {n}"),
+                    files: 0,
+                    note: Some("private".into()),
+                    guest: None,
+                },
+            })
+            .collect();
+        // This message cannot fit in the space left by a full tail of
+        // large replies, even when there are fewer than 127 of them.
+        if let EntryKind::User { text, files, .. } = &mut entries[2].kind {
+            *text = "replace the logo".repeat(140) + "\n📎 private.txt";
+            *files = 1;
+        }
+        let mut withdrawals = Withdrawals::default();
+        withdrawals.record(Some(EntryId(3)));
+        withdrawals.pending = false;
+        for size in [10, 2000] {
+            for entry in &mut entries[3..] {
+                entry.kind = EntryKind::Agent {
+                    text: "x".repeat(size),
+                };
+            }
+            let (_, ordinary) = excerpt(&entries);
+            assert!(!ordinary.iter().any(|e| e.id == EntryId(3)));
+            let (_, moved) = excerpt_for_move(&entries, &withdrawals);
+            assert_eq!(moved[0].id, EntryId(1));
+            assert!(moved.iter().any(|e| e.id == EntryId(3)));
+            assert_eq!(moved.last().map(|e| e.id), Some(EntryId(180)));
+            assert_eq!(excerpt(&moved).1, moved);
+            assert!(!format!("{moved:?}").contains("private"));
+        }
     }
 }

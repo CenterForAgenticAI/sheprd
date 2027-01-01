@@ -29,8 +29,9 @@ mod landing;
 pub mod reviewers;
 #[cfg(test)]
 mod tests;
+mod writes;
 
-pub use {error::Error, landing::Landing};
+pub use {error::Error, landing::Landing, writes::Writes};
 
 const API_TIMEOUT: Duration = Duration::from_secs(30);
 /// GitHub accepts far longer bodies; the dialog field is one line, so this is
@@ -92,6 +93,52 @@ impl Target {
     /// through it are refused unless the pull request is open.
     pub fn for_reading(pr: &PullRequest) -> crate::Result<Self> {
         Self::of(pr, pr.state == State::Open)
+    }
+
+    /// Change review readiness once, on a background thread. A push while
+    /// this ran invalidates the merge status for the head we displayed.
+    pub fn set_draft(
+        &self,
+        draft: bool,
+        token: &ServerToken,
+    ) -> crate::Result<pull_request::MergeState> {
+        if !self.writable || token.server != self.server {
+            return Err(Error::Target.into());
+        }
+        let action = if draft {
+            "convertPullRequestToDraft"
+        } else {
+            "markPullRequestReadyForReview"
+        };
+        let query = format!(
+            "mutation($id: ID!) {{
+                {action}(input: {{pullRequestId: $id}}) {{
+                    pullRequest {{ id isDraft mergeStateStatus headRefOid }}
+                }}
+            }}"
+        );
+        let response = crate::mutation(
+            "pr_draft",
+            token,
+            &query,
+            serde_json::json!({"id": self.id}),
+            API_TIMEOUT,
+        )?;
+        self.draft_response(draft, &response["data"][action]["pullRequest"])
+    }
+
+    fn draft_response(&self, draft: bool, pr: &Value) -> crate::Result<pull_request::MergeState> {
+        if pr["id"].as_str() != Some(&self.id) {
+            return Err(pull_request::Error::Identity.into());
+        }
+        if pr["isDraft"].as_bool() != Some(draft) {
+            return Err(crate::Error::Query);
+        }
+        Ok(pr["mergeStateStatus"]
+            .as_str()
+            .filter(|_| pr["headRefOid"].as_str() == Some(&self.head))
+            .map(|state| state.to_owned().into())
+            .unwrap_or_default())
     }
 
     /// The head commit a merge through this target names.
@@ -269,7 +316,7 @@ pub struct Comment {
 
 enum Job {
     Conversation,
-    Run(Action),
+    Run(Action, Option<Arc<writes::Reservation>>),
 }
 
 enum Completion {
@@ -408,6 +455,17 @@ impl Actions {
         allowed: &[MergeMethod],
         token: ServerToken,
     ) -> crate::Result<()> {
+        self.start_with(action, allowed, token, &mut Writes::default())
+    }
+
+    /// Merges and queue changes share the app's reservations with draft changes.
+    pub fn start_with(
+        &mut self,
+        action: Action,
+        allowed: &[MergeMethod],
+        token: ServerToken,
+        writes: &mut Writes,
+    ) -> crate::Result<()> {
         if self.running.is_some() {
             return Err(Error::Busy.into());
         }
@@ -434,6 +492,10 @@ impl Actions {
             | Action::Dequeue
             | Action::RequestReview(_)) => action,
         };
+        let reservation = match action {
+            Action::Merge(_) | Action::Land(_) | Action::Dequeue => Some(writes.merge(&target)?),
+            Action::Comment(_) | Action::RequestReview(_) => None,
+        };
         // A queued read yields to the user's action; it can be reopened.
         if matches!(self.waiting, Some((_, Job::Conversation, _))) {
             self.waiting = None;
@@ -442,7 +504,7 @@ impl Actions {
         self.error = None;
         self.outcome = None;
         self.running = Some(action.clone());
-        self.waiting = Some((target, Job::Run(action), token));
+        self.waiting = Some((target, Job::Run(action, reservation), token));
         Ok(())
     }
 
@@ -542,7 +604,7 @@ fn spawn(current: Arc<AtomicU64>) -> crate::Result<Worker> {
                     Job::Conversation => {
                         Completion::Conversation(conversation(&target, &token, cancelled))
                     }
-                    Job::Run(action) => Completion::Action(perform(
+                    Job::Run(action, _reservation) => Completion::Action(perform(
                         &target,
                         action,
                         |context, query, variables| {

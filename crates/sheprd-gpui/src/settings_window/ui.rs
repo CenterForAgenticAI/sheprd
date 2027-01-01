@@ -43,7 +43,11 @@ pub(in crate::settings_window) fn tag(theme: &Theme, source: Source) -> Div {
         Source::Herdr => fl!("settings-source-herdr"),
         Source::Sheprd => fl!("settings-source-herdr-ui"),
     };
-    let color = source_color(theme, source);
+    mark(theme, label, source_color(theme, source))
+}
+
+/// A short word beside a title, in `color`.
+fn mark(theme: &Theme, label: impl Into<SharedString>, color: u32) -> Div {
     div()
         .text_size(px(9.))
         .line_height(px(13.))
@@ -53,7 +57,7 @@ pub(in crate::settings_window) fn tag(theme: &Theme, source: Source) -> Div {
         .border_color(rgb(theme.active))
         .text_color(rgb(color))
         .font_weight(FontWeight::MEDIUM)
-        .child(label)
+        .child(label.into())
 }
 
 pub(in crate::settings_window) fn section(
@@ -330,12 +334,21 @@ pub(in crate::settings_window) fn nav_row(
     )
 }
 
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A row that is one choice of several.
+struct Pick {
+    on: bool,
+    act: OnClick,
+}
+
 pub(in crate::settings_window) struct Row {
     theme: Theme,
     id: SharedString,
     title: SharedString,
     description: Option<SharedString>,
     tag: Option<Source>,
+    mark: Option<(SharedString, u32)>,
     disabled: Option<SharedString>,
     controls: Vec<AnyElement>,
     /// The color of a status dot before the title.
@@ -345,6 +358,8 @@ pub(in crate::settings_window) struct Row {
     /// Places controls below the full-width title and description so wide
     /// controls (such as multi-option segmented strips) never squeeze text.
     stacked: bool,
+    /// Makes the whole row one choice of several.
+    pick: Option<Pick>,
 }
 
 pub(in crate::settings_window) fn row(
@@ -358,11 +373,13 @@ pub(in crate::settings_window) fn row(
         title: title.into(),
         description: None,
         tag: None,
+        mark: None,
         disabled: None,
         controls: Vec::new(),
         dot: None,
         last: false,
         stacked: false,
+        pick: None,
     }
 }
 
@@ -381,6 +398,15 @@ impl Row {
         self.tag = Some(source);
         self
     }
+    /// A word beside the title that sets the row apart, in `color`.
+    pub(in crate::settings_window) fn mark(
+        mut self,
+        label: impl Into<SharedString>,
+        color: u32,
+    ) -> Self {
+        self.mark = Some((label.into(), color));
+        self
+    }
     /// Dims the row's text and shows `reason` in place of the description.
     /// Its controls dim themselves when the caller builds them disabled.
     pub(in crate::settings_window) fn disabled(mut self, reason: impl Into<SharedString>) -> Self {
@@ -389,6 +415,16 @@ impl Row {
     }
     pub(in crate::settings_window) fn control(mut self, control: impl IntoElement) -> Self {
         self.controls.push(control.into_any_element());
+        self
+    }
+    /// Makes the row a radio button, picked anywhere on it.
+    pub(in crate::settings_window) fn pick(
+        mut self,
+        on: bool,
+        act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let act = Box::new(act);
+        self.pick = Some(Pick { on, act });
         self
     }
     /// Omits the trailing divider for the final row inside a grouped card.
@@ -412,8 +448,9 @@ impl Row {
 /// screen reader reads after it, so its unnamed controls are heard in context.
 impl IntoElement for Row {
     type Element = Stateful<Div>;
-    fn into_element(self) -> Stateful<Div> {
+    fn into_element(mut self) -> Stateful<Div> {
         let id = self.id.clone();
+        let pick = self.pick.take();
         let title = self.title.clone();
         let help = self.disabled.clone().or_else(|| self.description.clone());
         self.into_div()
@@ -421,6 +458,12 @@ impl IntoElement for Row {
             .role(Role::Group)
             .aria_label(title)
             .when_some(help, |row, help| row.aria_description(help))
+            .when_some(pick, |row, Pick { on, act }| {
+                row.role(Role::RadioButton)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .cursor_pointer()
+                    .on_click(act)
+            })
     }
 }
 
@@ -464,6 +507,7 @@ impl Row {
                                 .bg(rgb(color))
                         }))
                         .child(self.title)
+                        .children(self.mark.map(|(label, color)| mark(theme, label, color)))
                         .children(self.tag.map(|source| {
                             tag(theme, source).debug_selector(move || tag_id.clone())
                         })),

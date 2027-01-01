@@ -10,6 +10,7 @@ use crate::{
 };
 use gpui::Context;
 use sheprd_chat_protocol::{EntryKind, Transcript, naming};
+use sheprd_session::NamedBy;
 
 impl SheprdWindow {
     /// Renames any kept linked-worktree workspace that still holds a generated
@@ -22,7 +23,7 @@ impl SheprdWindow {
         let has_generated = store
             .all_kept_workspaces()
             .iter()
-            .any(|ws| !ws.custom && naming::generated_workspace(&ws.label));
+            .any(|ws| !ws.named.custom() && naming::generated_workspace(&ws.label));
         if !has_generated {
             return false;
         }
@@ -40,7 +41,7 @@ impl SheprdWindow {
             let Some(ws) = store.kept_workspace(&tab.scope, &tab.workspace_id) else {
                 continue;
             };
-            if ws.custom || !naming::generated_workspace(&ws.label) {
+            if ws.named.custom() || !naming::generated_workspace(&ws.label) {
                 continue;
             }
             let cwd = self
@@ -72,16 +73,10 @@ impl SheprdWindow {
         }
         let mut changed = false;
         for (scope, id, title) in renames {
-            if Store::update(cx, |store| store.rename_kept(&scope, &id, &title)) {
+            if Store::update(cx, |store| {
+                store.name_kept(&scope, &id, &title, NamedBy::Prompt)
+            }) {
                 changed = true;
-                // As the store keeps it, which may have cleaned it.
-                let label = cx
-                    .try_global::<Store>()
-                    .and_then(|store| store.kept_workspace(&scope, &id))
-                    .map(|workspace| workspace.label.clone());
-                if let Some(label) = label {
-                    Self::note_prompt_name(&scope, &id, &label, cx);
-                }
             }
         }
         if changed {

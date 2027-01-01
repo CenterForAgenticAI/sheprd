@@ -71,8 +71,13 @@ const ATTEMPT: Duration = Duration::from_secs(10);
 /// route the dial and still never complete it: one answering `Busy` for as
 /// long as this computer's dial key holds all the sessions it allows there,
 /// shared by every machine reached through it. Tried alone, it cost the
-/// whole [`ATTEMPT`] on every connection.
-const HEAD_START: Duration = Duration::from_millis(1_500);
+/// whole [`ATTEMPT`] on every connection. A warm nearby tunnel normally
+/// completes within this; a distant one must not get a whole intercontinental
+/// round trip before the alternatives.
+const HEAD_START: Duration = Duration::from_millis(120);
+/// Sample alternatives nearly together on first use and after the cached
+/// preference expires. Stagger even then to bound the number of live dials.
+const SAMPLE_DELAY: Duration = Duration::from_millis(20);
 /// What `ssh` leaves the machine's SSH banner to cross the tunnel.
 const BANNER: Duration = Duration::from_secs(3);
 /// How long opening the tunnel may take in all, through every relay: SSH
@@ -269,7 +274,7 @@ async fn open_through<'r>(
     let mut failure = Error::NoRelays;
     let opened = race(
         relays.len(),
-        HEAD_START,
+        stagger(&record.relays, first),
         DEADLINE,
         |index| attempt(&relays[index].1, route, keys, &identity, pool),
         |index, failed: Failed| failed.record(&mut failure, &relays[index].1),
@@ -289,6 +294,15 @@ fn ordered<'a>(relays: &'a [String], first: Option<&str>) -> impl Iterator<Item 
         .into_iter()
         .chain(relays.iter().filter(move |relay| Some(*relay) != first))
         .map(String::as_str)
+}
+
+/// How long each relay runs before the next joins it: a head start for
+/// `first`, but only when it is one of `relays` and so goes first.
+fn stagger(relays: &[String], first: Option<&str>) -> Duration {
+    match first {
+        Some(first) if relays.iter().any(|relay| relay == first) => HEAD_START,
+        _ => SAMPLE_DELAY,
+    }
 }
 
 /// Why one relay did not carry the tunnel.
@@ -488,8 +502,8 @@ fn retryable(error: &client::Error) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use crate::desktop::connect::{
-        ATTEMPT, BANNER, DEADLINE, Failed, HEAD_START, dial, dial_with, ordered, race,
-        relay_result, retryable, splice, unreached,
+        ATTEMPT, BANNER, DEADLINE, Failed, HEAD_START, SAMPLE_DELAY, dial, dial_with, ordered,
+        race, relay_result, retryable, splice, stagger, unreached,
     };
     use p256::ecdsa::SigningKey;
     use sheprd_relay::{Limits, Options as RelayOptions, RouteId, client, wire::Status};
@@ -571,10 +585,18 @@ mod tests {
         assert_eq!(started, [0, 1, 2]);
         assert!(failed.is_empty());
 
-        let (won, took, started, _) = raced(&[(0, None), (200, Some(true)), (0, Some(true))]).await;
+        let (won, took, started, _) = raced(&[(0, None), (80, Some(true)), (0, Some(true))]).await;
         assert_eq!(won, Some(1));
-        assert_eq!(took, HEAD_START + Duration::from_millis(200));
+        assert_eq!(took, HEAD_START + Duration::from_millis(80));
         assert_eq!(started, [0, 1], "a relay is only started when needed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_cached_relay_loses_to_a_nearby_tunnel() {
+        let (won, took, started, _) = raced(&[(360, Some(true)), (45, Some(true))]).await;
+        assert_eq!(won, Some(1));
+        assert!(took < Duration::from_millis(200));
+        assert_eq!(started, [0, 1]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -617,6 +639,18 @@ mod tests {
         // relay that never answers still leaves the next one time to.
         assert!(DEADLINE > ATTEMPT);
         assert!(HEAD_START * 2 + Duration::from_secs(5) < DEADLINE);
+    }
+
+    #[test]
+    fn only_a_relay_still_listed_gets_a_head_start() {
+        let relays = [
+            "https://a.example".to_owned(),
+            "https://b.example".to_owned(),
+        ];
+        assert_eq!(stagger(&relays, Some("https://b.example")), HEAD_START);
+        assert_eq!(stagger(&relays, Some("https://gone.example")), SAMPLE_DELAY);
+        assert_eq!(stagger(&relays, None), SAMPLE_DELAY);
+        assert!(SAMPLE_DELAY < HEAD_START);
     }
 
     #[test]

@@ -20,7 +20,7 @@ on:
         type: boolean
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     # Only what the flake itself is made of. Three cold flake builds held
     # runners for up to 50 minutes, so a lockfile bump, an asset, or a
     # license waits for main, which builds them after merge, and for every
@@ -62,6 +62,11 @@ jobs:
     # release workflow, event_name is its workflow_dispatch.
     if: >-
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&

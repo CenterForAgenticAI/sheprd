@@ -491,7 +491,12 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.restart_naming_for_test(cx));
     cx.update(|_, cx| {
         Store::update(cx, |store| {
-            store.title_kept(&scope, &space, "Named elsewhere")
+            store.name_kept(
+                &scope,
+                &space,
+                "Named elsewhere",
+                sheprd_session::NamedBy::Agent,
+            )
         })
     });
     let next = giving(cursor(1, 3), "Ship it", Some("Named elsewhere"));

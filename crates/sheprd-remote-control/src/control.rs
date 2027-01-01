@@ -765,6 +765,14 @@ pub enum ErrorCode {
     Other,
 }
 
+/// When a device last connected from a local network.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LocalReach {
+    /// Milliseconds since the Unix epoch.
+    pub at_ms: u64,
+    pub subnet: crate::app::interfaces::Subnet,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     /// The local Herdr session whose workspaces this daemon exposes.
@@ -782,6 +790,10 @@ pub struct Status {
     /// daemon is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_held_by: Option<String>,
+    /// When a device last connected to the port from each local network: the
+    /// firewall lets them in. Empty until one did, or when the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_reached: Vec<LocalReach>,
     /// Every `https://` origin the certificate covers, Tailscale first, then LAN.
     pub addresses: Vec<String>,
     /// SHA-256 of the certificate authority, colon-separated hex.

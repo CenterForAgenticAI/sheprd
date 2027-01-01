@@ -58,11 +58,10 @@ on:
       - 'skills/**'
       - 'website/site/relays.json'
       - 'website/site/relays.json.asc'
-  # `labeled` reruns a pull request when a label asks for every platform
-  # (scripts/ci-scope.py); any other label reruns the same Linux checks.
-  # ready_for_review starts the run a draft skipped.
+  # Recompute scope on label changes, including when skip-ci is removed.
+  # A draft can opt out before ready_for_review starts the first builds.
   pull_request:
-    types: [opened, synchronize, reopened, labeled, ready_for_review]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   workflow_dispatch:
 
 # Deny by default; every job below declares the scopes it actually needs.
@@ -94,11 +93,16 @@ jobs:
   # and protected release environments remain the credential boundary, not
   # the scanner.
   #
-  # Draft pull requests run nothing: every job below waits on this one or on
-  # `commits`, and the run starts when the draft is marked ready for review.
+  # Keep drafts and trusted skip-ci PRs off runners. Guard both roots and
+  # the always() gate together so only an intentional skip satisfies it.
   zizmor:
     if: >-
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
@@ -125,6 +129,11 @@ jobs:
   commits:
     if: >-
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
@@ -733,6 +742,11 @@ jobs:
     if: >-
       always() &&
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&

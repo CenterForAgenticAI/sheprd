@@ -195,11 +195,11 @@ async fn deliver(socket: &Path, delivery: &Delivery, body: &[u8]) -> StatusCode 
             StatusCode::BAD_GATEWAY
         }
         Ok(Err(error)) => {
-            tracing::debug!(%error, "the automation daemon did not take a webhook");
+            tracing::info!(%error, "the automation daemon did not take a webhook");
             StatusCode::SERVICE_UNAVAILABLE
         }
         Err(_) => {
-            tracing::debug!("the automation daemon did not answer a webhook in time");
+            tracing::info!("the automation daemon did not answer a webhook in time");
             StatusCode::SERVICE_UNAVAILABLE
         }
     }

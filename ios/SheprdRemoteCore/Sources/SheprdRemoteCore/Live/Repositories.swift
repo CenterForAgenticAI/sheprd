@@ -1,5 +1,20 @@
 import Foundation
 
+/// Presentation order within one repository. Keep the original order for
+/// equal or missing times and for actions that choose a base checkout.
+public enum WorktreeSort: String, Sendable {
+    case standard, updated
+
+    public static let key = "worktreeSort"
+
+    public func ordered(_ workspaces: [Home.Workspace]) -> [Home.Workspace] {
+        guard self == .updated, workspaces.count > 1 else { return workspaces }
+        return workspaces.map { (workspace: $0, time: $0.lastActivityMs) }
+            .sorted { $0.time > $1.time }
+            .map(\.workspace)
+    }
+}
+
 /// A computer's workspaces by repository, as Sheprd's sidebar lists them:
 /// a repository's own checkouts, then its linked worktrees.
 public struct Repository: Hashable, Sendable, Identifiable {

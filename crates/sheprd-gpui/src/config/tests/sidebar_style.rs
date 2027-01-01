@@ -128,6 +128,26 @@ fn auto_workspace_groups_can_be_turned_off() -> anyhow::Result<()> {
 }
 
 #[test]
+fn older_worktrees_fold_unless_turned_off_and_write_their_key() -> anyhow::Result<()> {
+    use crate::config::preferences::Preference;
+    for config in [Config::default(), Config::parse(DEFAULT_CONFIG)?] {
+        assert!(config.sidebar_style.fold_older_worktrees);
+    }
+    assert!(Config::parse("[sidebar]\nfold_older_worktrees = \"off\"").is_err());
+    let directory = TempDirectory::new()?;
+    let path = directory.0.join("config-gpui.local.toml");
+    fs::write(&path, "[sidebar]\nauto_workspace_groups = false\n")?;
+    for fold in [false, true] {
+        Config::save_preference_path(Preference::SidebarFoldOlderWorktrees(fold), &path)?;
+        let text = fs::read_to_string(&path)?;
+        let style = Config::parse(&text)?.sidebar_style;
+        assert_eq!(style.fold_older_worktrees, fold, "{text}");
+        assert!(!style.workspace_groups.automatic, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
 fn merge_hosts_defaults_off_and_accepts_booleans_and_mode_strings() -> anyhow::Result<()> {
     use crate::config::{MergeHosts, preferences::Preference};
     assert_eq!(

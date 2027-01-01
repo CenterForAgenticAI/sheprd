@@ -18,6 +18,7 @@ private final class TitledSidebarDataSource: UITableViewDiffableDataSource<Strin
 final class IPadSidebarController: UIViewController, UITableViewDelegate {
     struct Actions {
         var select: (Route) -> Void = { _ in }
+        var copyLink: (ScreenLink.ChatSelection) -> Void = { _ in }
         var openWindow: (Route) -> Void = { _ in }
         var refresh: () -> Void = {}
     }
@@ -403,6 +404,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                         self.manageLabels(read.key, model: self.model)
                     })
                 }
+                if let copy = content.copyLinkAction(actions.copyLink) { menuItems.append(copy) }
                 if let fav = content.favorite {
                     menuItems.append(UIAction(
                         title: fav.favorite ? "Remove from Favorites" : "Add to Favorites",

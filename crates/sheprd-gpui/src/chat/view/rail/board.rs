@@ -39,6 +39,7 @@ const GAP: f32 = 6.;
 struct Groups<'a, 'b> {
     needs: Vec<&'b Member<'a>>,
     working: Vec<&'b Member<'a>>,
+    unknown: Vec<&'b Member<'a>>,
     over: Vec<&'b Member<'a>>,
 }
 
@@ -47,13 +48,19 @@ impl<'a, 'b> Groups<'a, 'b> {
         let mut groups = Self {
             needs: Vec::new(),
             working: Vec::new(),
+            unknown: Vec::new(),
             over: Vec::new(),
         };
         for member in team {
             match member.standing {
-                Standing::Asks | Standing::Failed | Standing::Ready | Standing::NotReady => {
+                Standing::Asks
+                | Standing::SignIn
+                | Standing::Failed
+                | Standing::Ready
+                | Standing::NotReady => {
                     groups.needs.push(member);
                 }
+                Standing::Unknown => groups.unknown.push(member),
                 Standing::Working => groups.working.push(member),
                 // As `Standing::is_over` says.
                 Standing::Done | Standing::Merged => groups.over.push(member),
@@ -69,9 +76,9 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_board_chip(
         &self,
         chat: &ChatPane,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let team = self.chat_team(chat, cx);
         if team.is_empty() {
             return None;
         }
@@ -82,7 +89,7 @@ impl SheprdWindow {
             .count();
         let ink = if team
             .first()
-            .is_some_and(|first| first.standing == Standing::Asks)
+            .is_some_and(|first| matches!(first.standing, Standing::Asks | Standing::SignIn))
         {
             color(Standing::Asks, theme, self.chat_indicators(cx))
         } else {
@@ -113,13 +120,13 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_board(
         &self,
         chat: &ChatPane,
+        team: &[Member<'_>],
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let team = self.chat_team(chat, cx);
         if team.is_empty() {
             return None;
         }
-        let groups = Groups::of(&team);
+        let groups = Groups::of(team);
         let detailed = groups.working.len() <= DETAILED;
         let now = motion::now();
         let shown = chat.team.over.shown(now);
@@ -129,7 +136,7 @@ impl SheprdWindow {
             .flex_col()
             .text_size(self.chat_small_text())
             .line_height(self.board_line())
-            .child(self.board_head(chat, &team, groups.over.len(), cx));
+            .child(self.board_head(chat, team, groups.over.len(), cx));
         if !groups.needs.is_empty() {
             board =
                 board.child(self.board_section(fl!("chat-board-needs-you"), groups.needs.len()));
@@ -142,6 +149,13 @@ impl SheprdWindow {
                 .child(self.board_section(fl!("chat-board-section-working"), groups.working.len()));
             for member in &groups.working {
                 board = board.child(self.board_row(member, detailed, cx));
+            }
+        }
+        if !groups.unknown.is_empty() {
+            board = board
+                .child(self.board_section(fl!("chat-board-section-unknown"), groups.unknown.len()));
+            for member in &groups.unknown {
+                board = board.child(self.board_row(member, false, cx));
             }
         }
         if !groups.over.is_empty() {
@@ -186,7 +200,6 @@ impl SheprdWindow {
             div().flex_1().h_full().rounded(px(BAR / 2.)).bg(rgb(ink))
         });
         let counts = team::counts(team)
-            .into_iter()
             .filter(|(standing, _)| *standing != Standing::Merged)
             .map(|(standing, words)| (color(standing, theme, indicators), words))
             .chain((over > 0).then(|| (theme.muted, fl!("chat-board-count-done", count = over))))
@@ -285,6 +298,9 @@ impl SheprdWindow {
         if let Some(live) = self.chat_standing_mark(member, cx) {
             return slot.child(live.debug_selector(move || format!("chat-board-live-{pane}")));
         }
+        if member.standing == Standing::Unknown {
+            return slot;
+        }
         let path = match member.standing {
             Standing::Failed | Standing::NotReady => "icons/error.svg",
             _ => "icons/status-solid-done.svg",
@@ -314,7 +330,7 @@ impl SheprdWindow {
 
     /// One chat, which a press opens. `detailed` rows say what it does or
     /// asks below its title.
-    fn board_row(
+    pub(super) fn board_row(
         &self,
         member: &Member<'_>,
         detailed: bool,
@@ -327,10 +343,11 @@ impl SheprdWindow {
         let asks = member.standing == Standing::Asks;
         let over = member.standing.is_over();
         // The section or the mark says it for the others.
-        let word = matches!(
-            member.standing,
-            Standing::Failed | Standing::Ready | Standing::NotReady
-        );
+        let word = match member.standing {
+            Standing::SignIn | Standing::Unknown => !detailed,
+            Standing::Failed | Standing::Ready | Standing::NotReady => true,
+            Standing::Asks | Standing::Working | Standing::Done | Standing::Merged => false,
+        };
         let pull = member
             .pull
             .as_ref()
@@ -371,6 +388,8 @@ impl SheprdWindow {
             .debug_selector(move || selector.clone())
             .role(Role::Button)
             .aria_label(format!("{}, {}", member.title, member.standing.word()))
+            .text_size(self.chat_small_text())
+            .line_height(self.board_line())
             .mx(px(-4.))
             .px(px(4.))
             .py(px(ROW_PAD))

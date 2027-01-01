@@ -103,6 +103,22 @@ fn the_agents_key_signs_unless_the_person_said() {
         .success();
     assert_eq!(every(None), !answered);
 
+    let file = keys.join(sheprd_client::commit_key::RECORD);
+    let asks = std::fs::read_to_string(&file).unwrap();
+    let asks = asks.replace("at_once", "ask");
+    std::fs::write(&file, &asks).unwrap();
+    assert_eq!(found().unwrap().guide(None), CONFIRM_GUIDE);
+
+    // The phone signs, whatever key the record still names, and is to be
+    // asked for every commit.
+    std::fs::write(&file, asks.replace("\"ask\"", "\"phone\"")).unwrap();
+    let phone = found().unwrap();
+    assert_eq!(phone.guide(None), PHONE_GUIDE);
+    assert_eq!(phone.every_commit(dir.path(), None).every, !answered);
+
+    std::fs::write(&file, "not a record").unwrap();
+    assert_eq!(found().unwrap().by, By::Phone, "it may say so");
+
     record(&keys, true, false);
     let without = found().unwrap();
     assert_eq!(without.guide(None), ELSEWHERE_GUIDE);
@@ -146,10 +162,18 @@ fn an_agent_without_a_key_is_told_how_to_make_one() {
 #[cfg(unix)]
 fn record(keys: &Path, known: bool, kept: bool) {
     use sheprd_client::{commit_key::RECORD, link::ops, private_file};
+    let public = "ssh-ed25519 AAAA agents".to_owned();
     let held = ops::CommitKeyHeld {
         updated_ms: 1,
-        public: known.then(|| "ssh-ed25519 AAAA agents".to_owned()),
-        protection: kept.then_some(ops::Protection::Tpm),
+        key: match (known, kept) {
+            (false, _) => HeldKey::NONE,
+            (true, false) => HeldKey::Known { public },
+            (true, true) => HeldKey::Holds {
+                public,
+                protection: ops::Protection::Tpm,
+            },
+        },
+        mode: Default::default(),
     };
     let file = keys.join(RECORD);
     private_file::prepare(&file).unwrap();
