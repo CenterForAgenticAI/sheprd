@@ -752,6 +752,7 @@ pub(crate) fn run_owned(
             }
             let mut current = process;
             let mut stopping = Vec::new();
+            let mut time_up = process::tree::TimeUp::default();
             let mut retiring = resume_lock::Retirements::default();
             let mut ready = crossbeam_channel::never::<()>();
             let mut deferred = Flow::Continue;
@@ -771,19 +772,15 @@ pub(crate) fn run_owned(
                     recv(receiver) -> input => match input {
                         Ok(input) => {
                             let expected = crate::restore::expected_end(&input);
-                            (expected, session.handle(input))
+                            let flow = session.handle(input);
+                            stopping.extend(time_up.settle(&session));
+                            (expected, flow)
                         }
                         Err(_) => break,
                     },
                     recv(timer) -> _ => {
                         let now = std::time::Instant::now();
-                        session.tick(now);
-                        if session.take_kill() {
-                            match &current {
-                                Some(agent) => stopping.extend(agent.stop_tree()),
-                                None => session.nothing_to_kill(),
-                            }
-                        }
+                        stopping.extend(time_up.tick(&mut session, current.as_ref(), now));
                         if let Some(update) = &mut update
                             && update.replaced(now)
                         {

@@ -4,7 +4,10 @@
 use std::{
     io::{BufReader, BufWriter, Write as _},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -23,6 +26,7 @@ use crate::{
 
 mod downgrade;
 pub(crate) mod retry;
+mod speaker;
 pub(crate) use downgrade::Downgrade;
 
 /// Messages queued for one client before it counts as lagging.
@@ -48,6 +52,11 @@ impl Server {
             path: address.to_owned(),
             source,
         })?;
+        let chat: Arc<str> = address
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .into();
         // The accept loop blocks for the life of the process; it is not joined.
         thread::Builder::new()
             .name("chat-accept".to_owned())
@@ -56,12 +65,12 @@ impl Server {
                     let Ok(connection) = listener.accept() else {
                         continue;
                     };
-                    let inputs = inputs.clone();
+                    let (inputs, chat) = (inputs.clone(), Arc::clone(&chat));
                     let _ =
                         thread::Builder::new()
                             .name("chat-client".to_owned())
                             .spawn(move || {
-                                let _ = serve(connection, &inputs);
+                                let _ = serve(connection, &chat, &inputs);
                             });
                 }
             })?;
@@ -113,7 +122,9 @@ fn sweep_with(dir: &Path, mut connect: impl FnMut(&Path) -> std::io::Result<()>)
     }
 }
 
-fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
+fn serve(connection: Connection, chat: &str, inputs: &Sender<Input>) -> Result<()> {
+    // Now, while the process that connected is most likely still there.
+    let speaker = speaker::of(&connection, chat);
     let (mut reader, writer, closer) = connection.split()?;
     reader.set_timeout(Some(HELLO_TIMEOUT))?;
     let mut reader = BufReader::new(reader);
@@ -159,6 +170,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             let caps = ClientCaps {
                 initial_tail,
                 lazy_media,
+                speaker,
             };
             (since, caps)
         }

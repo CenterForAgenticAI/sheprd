@@ -16,7 +16,7 @@ use crate::{Error, Result};
 
 #[cfg(target_os = "linux")]
 mod idle;
-mod tree;
+pub(crate) mod tree;
 mod vault;
 
 /// Lines of the agent's standard error kept to explain a failure.
@@ -133,6 +133,11 @@ pub(crate) fn spawn(
 impl AgentProcess {
     pub(crate) fn id(&self) -> u32 {
         self.pid
+    }
+
+    /// Whether it ended and its number may be another process's.
+    fn ended(&self) -> bool {
+        matches!(&*self.lock(), Leader::Reaped(_))
     }
 
     pub(crate) fn owned(&self) -> OwnedAgent {

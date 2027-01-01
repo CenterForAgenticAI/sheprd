@@ -16,6 +16,11 @@ fn chat(limit: Option<TimeLimit>) -> ServerMessage {
     transcript.status = Status::Idle;
     transcript.entries = vec![agent(1, "Hi.")];
     transcript.time_limit = limit;
+    transcript.commands = vec![sheprd_chat_protocol::SlashCommand {
+        name: "timer".into(),
+        description: String::new(),
+        hint: None,
+    }];
     ServerMessage::Snapshot {
         cursor: cursor(1, 0),
         transcript: Box::new(transcript),
@@ -120,4 +125,18 @@ fn a_reached_limit_says_so_without_a_countdown(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, chat(Some(limit)), cx);
     assert!(cx.debug_bounds(BAND).is_some());
     assert!(cx.debug_bounds("chat-timer-more").is_none());
+}
+
+/// T3 keeps no time limit: its chats offer no button that only fails.
+#[gpui::test]
+fn a_chat_that_keeps_no_limit_offers_none(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut first = chat(None);
+    if let ServerMessage::Snapshot { transcript, .. } = &mut first {
+        transcript.commands.clear();
+    }
+    let _stream = attach_with(&view, &program, first, cx);
+    assert!(cx.debug_bounds("chat-composer").is_some());
+    assert!(cx.debug_bounds("chat-timer").is_none());
 }

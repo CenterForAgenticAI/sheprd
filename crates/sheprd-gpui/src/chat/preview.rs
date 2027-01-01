@@ -180,6 +180,7 @@ impl Options {
                 | "state-handoff"
                 | "state-stopped"
                 | "state-timer"
+                | "state-timer-last"
                 | "state-timer-pick"
                 | "state-timer-up"
                 | "state-waiting"

@@ -9,6 +9,9 @@ pub const MIN_SECONDS: u32 = 10;
 /// The longest limit, in seconds: a week.
 pub const MAX_SECONDS: u32 = 7 * 24 * 60 * 60;
 
+/// The seconds at the end that countdowns show in red.
+pub const LAST_SECONDS: u64 = 60;
+
 /// When the chat stops, or that it did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TimeLimit {
@@ -24,6 +27,11 @@ impl TimeLimit {
     /// Whole seconds left at `now_ms`, counting a started second as one.
     pub const fn left(&self, now_ms: u64) -> u64 {
         self.ends_ms.saturating_sub(now_ms).div_ceil(1000)
+    }
+
+    /// Whether `left` seconds of a running limit are few enough to warn of.
+    pub const fn ends_soon(&self, left: u64) -> bool {
+        !self.reached && left <= LAST_SECONDS
     }
 }
 
@@ -110,6 +118,13 @@ mod tests {
         assert_eq!(limit.left(9_001), 1);
         assert_eq!(limit.left(10_000), 0);
         assert_eq!(limit.left(20_000), 0);
+        assert!(!limit.ends_soon(61));
+        assert!(limit.ends_soon(60));
+        let reached = TimeLimit {
+            reached: true,
+            ..limit
+        };
+        assert!(!reached.ends_soon(0));
         assert_eq!(clock(3600), "1:00:00");
         assert_eq!(clock(3599), "59:59");
         assert_eq!(clock(7), "0:07");

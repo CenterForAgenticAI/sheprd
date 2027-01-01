@@ -6,12 +6,14 @@
 //! `state-question` ends with a question, which offers Yes; `state-handoff`
 //! is a stopped turn after which another agent took over the conversation;
 //! `state-timer` is a turn with 42 minutes left on the chat's time limit,
+//! `state-timer-last` one in its last minute,
 //! `state-timer-pick` the times to choose from, and `state-timer-up` a chat Sheprd stopped at the end of one.
 
 use sheprd_chat_protocol::time_limit::TimeLimit;
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, HandedOver, NoticeLevel, Permission, PermissionId,
-    PermissionKind, PermissionOption, Status, Tokens, Transcript, Turn, TurnEnd, TurnSummary,
+    PermissionKind, PermissionOption, SlashCommand, Status, Tokens, Transcript, Turn, TurnEnd,
+    TurnSummary,
 };
 
 fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
@@ -32,13 +34,24 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
 }
 
 pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
-    if matches!(case, "state-timer" | "state-timer-up") {
+    if case.starts_with("state-timer") {
+        transcript.commands.push(SlashCommand {
+            name: "timer".into(),
+            description: String::new(),
+            hint: None,
+        });
+    }
+    if matches!(case, "state-timer" | "state-timer-last" | "state-timer-up") {
         let reached = case == "state-timer-up";
         transcript.time_limit = Some(TimeLimit {
             ends_ms: if reached {
                 now_ms.saturating_sub(60_000)
             } else {
-                now_ms.saturating_add(42 * 60_000)
+                now_ms.saturating_add(if case == "state-timer-last" {
+                    48_000
+                } else {
+                    42 * 60_000
+                })
             },
             reached,
         });

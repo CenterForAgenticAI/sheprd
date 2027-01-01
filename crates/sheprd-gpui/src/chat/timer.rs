@@ -29,6 +29,13 @@ impl ChatPane {
         }
     }
 
+    /// Whether the chat's program can stop it on time: one that runs T3, or
+    /// an older one, does not say so.
+    pub(crate) fn takes_timer(&self) -> bool {
+        let transcript = self.session.transcript();
+        !transcript.read_only && transcript.commands.iter().any(|c| c.name == "timer")
+    }
+
     /// Lets go of a change the program answered; whether it did. The
     /// session shows why one was refused.
     pub(super) fn settle_timer(&mut self) -> bool {

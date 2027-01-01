@@ -4,6 +4,7 @@
 //! with every tool it started. Nothing but the person starts it again.
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -14,7 +15,7 @@ use sheprd_chat_protocol::{
     time_limit::{self, MAX_SECONDS, MIN_SECONDS, TimeLimit},
 };
 
-use super::{Session, ThreadStart, Update, now_ms};
+use super::{ConnId, Session, Speaker, ThreadStart, Update, now_ms};
 
 /// How long the agent may take to end its turn before its process is.
 const GRACE: Duration = Duration::from_secs(5);
@@ -38,8 +39,19 @@ enum Stopping {
     Killed,
 }
 
+/// Whose word a command is, which decides what it may do to the limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Word {
+    /// The person's own, who may do anything.
+    Person,
+    /// An agent's, a script's, or unknown: it may only shorten the time.
+    Other,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct State {
+    /// Connections of the chat's own agent, whatever they say they are.
+    agents: HashSet<ConnId>,
     /// Where the limit is kept, for a chat that is a thread.
     file: Option<PathBuf>,
     /// The end by the monotonic clock, which setting the time cannot move.
@@ -108,6 +120,32 @@ impl State {
         self.checked = Some(now);
     }
 
+    /// `conn` attached. It counts as `speaker`'s until it is closed, even
+    /// once the chat no longer tells it anything.
+    pub(super) fn heard(&mut self, conn: ConnId, speaker: Speaker) {
+        if speaker == Speaker::Agent {
+            self.agents.insert(conn);
+        }
+    }
+
+    pub(super) fn left(&mut self, conn: ConnId) {
+        self.agents.remove(&conn);
+    }
+
+    /// Whose word `command` from `conn` is.
+    pub(super) fn word(&self, conn: ConnId, command: &Command) -> Word {
+        let person = match command {
+            _ if self.agents.contains(&conn) => false,
+            Command::SetTimeLimit { loosen, .. } => *loosen,
+            Command::Prompt { origin, .. } => origin.as_ref().is_some_and(Origin::is_person),
+            Command::DeliverPrompt { origin, .. } => origin.is_person(),
+            // Only clients with a button for it send it.
+            Command::SendNow { .. } => true,
+            _ => false,
+        };
+        if person { Word::Person } else { Word::Other }
+    }
+
     /// The agent the limit stopped is no longer the chat's.
     pub(super) fn agent_gone(&mut self) -> bool {
         !matches!(std::mem::take(&mut self.stopping), Stopping::No)
@@ -122,8 +160,19 @@ impl<R: FnMut(Update)> Session<R> {
             .is_some_and(|limit| limit.reached)
     }
 
+    /// Whether [`Self::tick`] at `now` is the one that stops the chat.
+    pub(crate) fn time_ends(&self, now: Instant) -> bool {
+        self.ends_at(now, now_ms()).is_some()
+    }
+
+    /// The limit, when either clock says it ended.
+    fn ends_at(&self, now: Instant, wall: u64) -> Option<TimeLimit> {
+        let (limit, until) = (self.transcript.time_limit?, self.time_limit.until?);
+        (now >= until || wall >= limit.ends_ms).then_some(limit)
+    }
+
     /// Whether the agent is on its way out, so a prompt waits for the next.
-    pub(super) fn stopping_agent(&self) -> bool {
+    pub(crate) fn stopping_agent(&self) -> bool {
         !matches!(self.time_limit.stopping, Stopping::No)
     }
 
@@ -152,11 +201,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.time_limit.stopping = Stopping::Kill;
         }
         self.time_limit.checked = Some(now);
-        // Whichever clock says so first.
-        if let Some(limit) = self.transcript.time_limit
-            && let Some(until) = self.time_limit.until
-            && (now >= until || wall >= limit.ends_ms)
-        {
+        if let Some(limit) = self.ends_at(now, wall) {
             self.stop_for_time(limit, now);
         }
     }
@@ -214,12 +259,12 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Sets, moves, or lifts the limit. Only `loosen`, the person's word,
-    /// gives more time than was left.
+    /// Sets, moves, or lifts the limit. Only the person's word gives more
+    /// time than was left.
     pub(super) fn set_time_limit(
         &mut self,
         seconds: Option<u32>,
-        loosen: bool,
+        word: Word,
     ) -> Result<(), Rejection> {
         if seconds.is_some_and(|seconds| !(MIN_SECONDS..=MAX_SECONDS).contains(&seconds)) {
             return Err(Rejection::Other);
@@ -228,7 +273,7 @@ impl<R: FnMut(Update)> Session<R> {
             ends_ms: now_ms().saturating_add(u64::from(seconds) * 1000),
             reached: false,
         });
-        if !loosen
+        if word == Word::Other
             && let Some(current) = self.transcript.time_limit
             && (current.reached || limit.is_none_or(|limit| limit.ends_ms > current.ends_ms))
         {
@@ -238,32 +283,42 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Lifts a limit that was reached once the person writes, or sends a
-    /// held prompt: they are back. What an automation, an agent, a guest, or
-    /// Auto sends lifts nothing.
-    pub(super) fn person_writes(&mut self, command: &Command) {
-        if !self.time_is_up() {
+    /// Sets a reached limit aside while `command` runs, when the person
+    /// writes or sends a held prompt with it: they are back. What an
+    /// automation, an agent, a guest, or Auto sends lifts nothing.
+    /// [`Self::settle_lift`] must follow with the limit returned.
+    pub(super) fn begin_lift(&mut self, command: &Command, word: Word) -> Option<TimeLimit> {
+        if word == Word::Other || !self.time_is_up() {
+            return None;
+        }
+        let writes = match command {
+            Command::Prompt { text, .. } | Command::DeliverPrompt { text, .. } => {
+                !matches!(text.split_whitespace().next(), Some("/timer" | "/budget"))
+            }
+            Command::SendNow { .. } => true,
+            _ => false,
+        };
+        if writes {
+            self.transcript.time_limit.take()
+        } else {
+            None
+        }
+    }
+
+    /// Lifts the limit [`Self::begin_lift`] set aside if the command was
+    /// accepted, and otherwise puts it back as it was.
+    pub(super) fn settle_lift(&mut self, limit: Option<TimeLimit>, accepted: bool) {
+        if limit.is_none() {
             return;
         }
-        let wrote = |text: &str, origin: Option<&Origin>| {
-            let word = text.split_whitespace().next();
-            origin.is_some_and(Origin::is_person) && !matches!(word, Some("/timer" | "/budget"))
-        };
-        match command {
-            Command::Prompt { text, origin, .. } if wrote(text, origin.as_ref()) => {
-                self.change_time_limit(None);
-            }
-            Command::DeliverPrompt { text, origin, .. } if wrote(text, Some(origin)) => {
-                self.change_time_limit(None);
-            }
-            Command::SendNow { id } if self.transcript.queued.iter().any(|row| row.id == *id) => {
-                self.change_time_limit(None);
-                // A held prompt, unlike a new one, does not start the agent.
-                if matches!(self.transcript.status, Status::Exited { .. }) && self.restarts() {
-                    self.restart();
-                }
-            }
-            _ => {}
+        self.transcript.time_limit = limit;
+        if !accepted {
+            return;
+        }
+        self.change_time_limit(None);
+        // A held prompt, unlike a new one, does not start the agent.
+        if matches!(self.transcript.status, Status::Exited { .. }) && self.restarts() {
+            self.restart();
         }
     }
 
@@ -283,6 +338,7 @@ impl<R: FnMut(Update)> Session<R> {
         &mut self,
         text: String,
         origin: Option<&Origin>,
+        word: Word,
     ) -> Option<String> {
         if origin.is_some_and(|origin| origin.guest.is_some()) {
             return Some(text);
@@ -291,13 +347,13 @@ impl<R: FnMut(Update)> Session<R> {
         if parts.next() != Some("/timer") {
             return Some(text);
         }
-        let (word, rest) = (
+        let (time, rest) = (
             parts.next().unwrap_or(""),
             parts.next().unwrap_or("").trim(),
         );
-        let seconds = match word {
+        let seconds = match time {
             "off" if rest.is_empty() => None,
-            word => match time_limit::parse(word) {
+            time => match time_limit::parse(time) {
                 Some(seconds) => Some(seconds),
                 None => {
                     let left = self.transcript.time_limit.map(|limit| match limit.reached {
@@ -313,8 +369,7 @@ impl<R: FnMut(Update)> Session<R> {
                 }
             },
         };
-        let person = origin.is_some_and(Origin::is_person);
-        let (level, said, send) = match (self.set_time_limit(seconds, person), seconds) {
+        let (level, said, send) = match (self.set_time_limit(seconds, word), seconds) {
             (Err(error), _) => (NoticeLevel::Warning, error.to_string(), false),
             (Ok(()), None) => (NoticeLevel::Info, "Time limit lifted.".into(), false),
             (Ok(()), Some(seconds)) => {

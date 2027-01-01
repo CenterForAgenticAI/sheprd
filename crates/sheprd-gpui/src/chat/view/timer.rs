@@ -54,7 +54,11 @@ impl SheprdWindow {
         }
         let theme = &self.theme;
         let small = self.chat_small_text();
-        let accent = theme.primary();
+        let now = crate::chat::now_ms();
+        let accent = match limit {
+            Some(limit) if limit.ends_soon(limit.left(now)) => theme.ink(theme.palette[1]),
+            _ => theme.primary(),
+        };
         let button = |id: ElementId, selector: String, label: String| {
             div()
                 .id(id)
@@ -118,7 +122,7 @@ impl SheprdWindow {
         if limit.reached {
             return Some(band.child(div().flex_1().min_w_0().child(fl!("chat-timer-reached"))));
         }
-        let left = limit.left(crate::chat::now_ms());
+        let left = limit.left(now);
         let more = u32::try_from(left)
             .unwrap_or(MAX_SECONDS)
             .saturating_add(MORE)
@@ -138,6 +142,7 @@ impl SheprdWindow {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(limit.ends_soon(left), |left| left.text_color(rgb(accent)))
                     .child(fl!("chat-timer-left", time = clock(left))),
             )
             .child(set(add, Some(more), cx))

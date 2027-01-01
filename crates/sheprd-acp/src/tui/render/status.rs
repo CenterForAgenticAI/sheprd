@@ -92,6 +92,11 @@ fn items(transcript: &Transcript) -> Vec<Item> {
         .collect();
     if let Some(limit) = transcript.time_limit {
         let left = limit.left(crate::session::now_ms());
+        let color = if limit.ends_soon(left) {
+            Color::Red
+        } else {
+            Color::Yellow
+        };
         items.push(Item {
             drop: 0,
             spans: vec![Span::styled(
@@ -100,7 +105,7 @@ fn items(transcript: &Transcript) -> Vec<Item> {
                 } else {
                     format!("stops in {}", sheprd_chat_protocol::time_limit::clock(left))
                 },
-                Style::default().fg(Color::Yellow),
+                Style::default().fg(color),
             )],
         });
     }

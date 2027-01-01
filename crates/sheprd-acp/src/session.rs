@@ -77,7 +77,7 @@ use crate::{context::Context, project::Projector, rpc};
 
 pub(crate) use handover::Handover;
 pub(crate) use keep::Start as ThreadStart;
-pub(crate) use media::ClientCaps;
+pub(crate) use media::{ClientCaps, Speaker};
 
 /// Bytes of logged changes kept, so a run of pictures cannot pin the log's
 /// memory; a client older than the log gets a snapshot.
@@ -656,9 +656,15 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // An agent the chat switched away from.
             Input::Agent(..) | Input::AgentExited { .. } => {}
-            Input::Attach(attach) => self.attach(attach),
+            Input::Attach(attach) => {
+                self.time_limit.heard(attach.conn, attach.caps.speaker);
+                self.attach(attach);
+            }
             Input::Command { command, conn, id } => self.submit(conn, id, command),
-            Input::Detach(conn) => self.detach(conn),
+            Input::Detach(conn) => {
+                self.time_limit.left(conn);
+                self.detach(conn);
+            }
             Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
             Input::SteerConfirm {
                 delivered,

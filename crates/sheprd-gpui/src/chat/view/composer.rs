@@ -463,21 +463,23 @@ impl SheprdWindow {
             })
             .map(|field| Self::composer_field(field, chat, cx));
         // First, so it is in view before the row is scrolled.
-        let settings = std::iter::once(
+        let timer = chat.takes_timer().then(|| {
             compact_action(self.render_chat_timer_button(chat, cx))
                 .flex_none()
-                .into_any_element(),
-        )
-        .chain(
-            self.render_chat_settings_buttons(chat, cx)
-                .into_iter()
-                .map(IntoElement::into_any_element),
-        )
-        .chain(
-            (!super::settings::agent_bypasses(transcript))
-                .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
-        )
-        .collect();
+                .into_any_element()
+        });
+        let settings = timer
+            .into_iter()
+            .chain(
+                self.render_chat_settings_buttons(chat, cx)
+                    .into_iter()
+                    .map(IntoElement::into_any_element),
+            )
+            .chain(
+                (!super::settings::agent_bypasses(transcript))
+                    .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
+            )
+            .collect();
         let parts = ComposerParts {
             chips,
             draft,

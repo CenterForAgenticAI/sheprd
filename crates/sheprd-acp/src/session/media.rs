@@ -64,6 +64,20 @@ pub(crate) struct ClientCaps {
     /// Whether this client accepts stripped lazy image refs (`data: ""`,
     /// `id: Some(sha256)`) and fetches bytes via `Command::LoadMedia`.
     pub lazy_media: bool,
+    /// Found by the program, not said in the greeting.
+    pub speaker: Speaker,
+}
+
+/// Whose commands a connection carries. Each client says so itself (an
+/// [`Origin`](sheprd_chat_protocol::Origin)), which is not taken from a
+/// process the chat's own agent started.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Speaker {
+    /// Any other client: taken at its word.
+    #[default]
+    Client,
+    /// The agent of this chat, or a tool of its.
+    Agent,
 }
 
 /// Bounded in-memory index of images referenced by the session, keyed by

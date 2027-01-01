@@ -242,6 +242,7 @@ fn image_copies_made_for_a_client_go_with_the_conversation() {
     let caps = ClientCaps {
         initial_tail: 0,
         lazy_media: true,
+        ..ClientCaps::default()
     };
     let client = chat.subscribe_with(2, false, None, caps);
     let media = chat

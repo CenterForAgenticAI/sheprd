@@ -46,6 +46,15 @@ fn killed(h: &mut Harness) {
     });
 }
 
+/// Attaches `conn` as a tool of the chat's own agent.
+fn agents_own(h: &mut Harness, conn: u64) {
+    let caps = ClientCaps {
+        speaker: Speaker::Agent,
+        ..ClientCaps::default()
+    };
+    drop(h.subscribe_with(conn, false, None, caps));
+}
+
 /// A chat an hour into a turn, stopped with its agent gone.
 fn stopped(dir: &std::path::Path) -> Harness {
     let mut h = kept(dir, ThreadId::random(), None);
@@ -247,4 +256,75 @@ fn news_waits_held_and_sending_it_starts_the_agent_again() {
     assert_eq!(h.transcript().status, Status::Starting);
     let row = h.transcript().queued.iter().find(|row| row.id == news);
     assert!(!row.unwrap().held);
+}
+
+/// The agent knows the chat's address and can say anything there.
+#[test]
+fn the_agent_cannot_pass_for_the_person() {
+    let mut h = ready();
+    agents_own(&mut h, 7);
+    limit(&mut h, Some(3600), true);
+    let lift = |h: &mut Harness, seconds| {
+        let loosen = true;
+        let id = h.command(7, Command::SetTimeLimit { seconds, loosen });
+        answer(h, id)
+    };
+    let say = |h: &mut Harness, text: &str| {
+        let (text, attachments, origin) = (text.into(), vec![], person());
+        let prompt = Command::Prompt {
+            text,
+            attachments,
+            origin,
+        };
+        let id = h.command(7, prompt);
+        answer(h, id)
+    };
+    assert_eq!(lift(&mut h, None), Some(Rejection::TimeLimit));
+    assert_eq!(lift(&mut h, Some(7200)), Some(Rejection::TimeLimit));
+    say(&mut h, "/timer off");
+    assert!(h.transcript().time_limit.is_some());
+    assert_eq!(lift(&mut h, Some(600)), None, "it may shorten it");
+
+    send(&mut h, "work", person());
+    send(&mut h, "then this", person());
+    h.session.tick(Instant::now() + HOUR);
+    let held = h.transcript().queued[0].id;
+    let id = h.command(7, Command::SendNow { id: held });
+    assert_eq!(answer(&h, id), Some(Rejection::TimeLimit));
+    assert_eq!(say(&mut h, "carry on"), Some(Rejection::TimeLimit));
+    assert!(h.transcript().time_limit.unwrap().reached);
+    assert!(h.transcript().queued[0].held);
+}
+
+#[test]
+fn a_message_that_is_refused_lifts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = stopped(dir.path());
+    let refused = |h: &mut Harness, command| {
+        let id = h.command(1, command);
+        assert!(answer(h, id).is_some());
+        assert!(h.transcript().time_limit.unwrap().reached);
+        assert!(matches!(h.transcript().status, Status::Exited { .. }));
+    };
+    let prompt = |text: String| Command::Prompt {
+        text,
+        attachments: vec![],
+        origin: person(),
+    };
+    refused(&mut h, prompt("  ".into()));
+    refused(
+        &mut h,
+        prompt("x".repeat(sheprd_chat_protocol::MAX_PROMPT_SIZE + 1)),
+    );
+    let gone = CommandId::random();
+    refused(&mut h, Command::SendNow { id: gone });
+    let news = CommandId::random();
+    h.session.wake_with(news, "Update", "News.", None).unwrap();
+    let row = h.transcript().queued[0].clone();
+    let rows = (0..super::super::commands::MAX_QUEUED).map(|_| Queued {
+        id: CommandId::random(),
+        ..row.clone()
+    });
+    h.session.transcript.queued = rows.collect();
+    refused(&mut h, prompt("no room for this".into()));
 }

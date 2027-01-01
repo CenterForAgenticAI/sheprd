@@ -1804,16 +1804,21 @@ The limit is a time on the clock: waiting for an answer counts, and so does
 the time the computer sleeps. It survives a restart of the chat's program, and
 one that passed meanwhile stops the chat as it returns. An agent or a script
 can set or shorten it with [`sheprd chat timer`](cli.md), never extend or
-remove it.
+remove it. The agent also knows the address of the chat's program, which
+therefore asks the system who connects: a process it started itself, or on
+Linux one that carries the chat's address in its environment, never counts as
+you, whatever it says.
 
 What it does not cover:
 
 - Chats the agent started go on, with their own limits if they have one.
-- A tool that detached itself completely before the end, as a daemon does, is
+- A tool whose own parent ended before the time was up, as a daemon's does, is
   no longer known as the agent's and keeps running. So do commands you ran
   yourself with `$`.
 - The agent runs as your user, so this is no sandbox against one that
-  deliberately attacks Sheprd's processes or files.
+  deliberately attacks Sheprd's processes or files, or hides which process it
+  is. On Windows the chat's program does not check who connects, and ends the
+  agent's process only, not the tools it leaves.
 - A chat moved to another computer leaves its limit behind.
 - A custom agent command, which Sheprd cannot start again, stays ended.
 
