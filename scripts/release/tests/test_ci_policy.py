@@ -32,7 +32,15 @@ def condition_matches(job, context, jobs=JOBS):
     expression = re.search(r"^    if: >-\n((?:      .+\n)+)", jobs[job], re.M)[1]
     expression = " ".join(expression.split()).replace("&&", "and").replace("||", "or")
 
+    expression = re.sub(r"!(?!=)", "not ", expression).replace("labels.*.name", "labels")
+
     def evaluate(node):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not evaluate(node.operand)
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "contains" and len(node.args) == 2 and not node.keywords):
+            labels, name = (evaluate(argument) for argument in node.args)
+            return name.casefold() in {label.casefold() for label in labels}
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return node.value
         if isinstance(node, ast.Name) and node.id in ("true", "false"):
@@ -75,6 +83,7 @@ class CiPolicy(unittest.TestCase):
             "github.event.pull_request.user.login": "larry0x",
             "github.event.pull_request.head.repo.full_name": "larry0x/herdr-gpui",
             "github.event.pull_request.draft": False,
+            "github.event.pull_request.labels": [],
             "needs.commits.outputs.code": "true",
             "needs.commits.outputs.full": "true",
             "needs.commits.outputs.macos_release": "true",

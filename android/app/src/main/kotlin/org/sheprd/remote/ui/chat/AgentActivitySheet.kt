@@ -87,6 +87,7 @@ import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.SheprdButton
 import org.sheprd.remote.ui.design.settingsPositionFor
+import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.current
@@ -124,7 +125,8 @@ internal enum class ActivitySection(val title: String, val kind: AgentActivityKi
 
     companion object {
         /** The sections `transcript` has something for. */
-        fun shown(transcript: Transcript): List<ActivitySection> = entries.filter { it.count(transcript) > 0 }
+        fun shown(transcript: Transcript, workers: List<Home.ChatRow> = emptyList()): List<ActivitySection> =
+            entries.filter { it.count(transcript) > 0 || (it == SUBAGENTS && workers.isNotEmpty()) }
     }
 }
 
@@ -172,6 +174,7 @@ internal sealed interface ActivityPage {
 /** What the sheet's panels and pull requests lead to; [draft] and [send] are null in a chat that takes no prompts. */
 internal class RailActions(
     val openPullRequest: (GitHubPullSummary) -> Unit,
+    val openWorker: (Home.ChatRow) -> Unit = {},
     val openLink: (String) -> Unit = {},
     val copy: (String) -> Unit = {},
     val draft: ((String) -> Unit)? = null,
@@ -195,6 +198,7 @@ internal fun AgentActivitySheet(
     onDismiss: () -> Unit,
     onWatch: (ChatPullRequest) -> Unit,
     onStopActivity: suspend (String) -> String?,
+    workers: List<Home.ChatRow> = emptyList(),
     picks: Map<String, RailPicks> = emptyMap(),
     onPick: (String, (RailPicks) -> RailPicks) -> Unit = { _, _ -> },
 ) {
@@ -207,7 +211,7 @@ internal fun AgentActivitySheet(
         AgentActivityContent(
             transcript, knownPulls, actions, onStopActivity,
             rail = rail, branch = branch, onWatch = onWatch, page = page, onPage = { page = it },
-            picks = picks, onPick = onPick,
+            workers = workers, picks = picks, onPick = onPick,
         )
     }
 }
@@ -229,6 +233,7 @@ internal fun AgentActivityContent(
     onWatch: ((ChatPullRequest) -> Unit)? = null,
     page: ActivityPage? = null,
     onPage: (ActivityPage?) -> Unit = {},
+    workers: List<Home.ChatRow> = emptyList(),
     picks: Map<String, RailPicks> = emptyMap(),
     onPick: (String, (RailPicks) -> RailPicks) -> Unit = { _, _ -> },
 ) {
@@ -238,8 +243,8 @@ internal fun AgentActivityContent(
     // Why a Stop failed, on the page it was pressed on until that closes.
     var problem by remember(page) { mutableStateOf<String?>(null) }
     val changed = remember(transcript.entries) { transcript.changedFiles }
-    val sections = remember(transcript.activities, transcript.plan, shown.pullRequests, changed) {
-        ActivitySection.shown(shown)
+    val sections = remember(transcript.activities, transcript.plan, shown.pullRequests, changed, workers.isNotEmpty()) {
+        ActivitySection.shown(shown, workers)
     }
     val (own, mentioned) = remember(shown.pullRequests, branch?.url) { shown.pullRequests(branch?.url) }
     val verdict = remember(rail, own, branch?.tone, knownPulls) {
@@ -317,6 +322,7 @@ internal fun AgentActivityContent(
                     }
                 }
                 ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> section.kind?.let { kind ->
+                    if (section == ActivitySection.SUBAGENTS) workerRows(workers, actions.openWorker)
                     activityRows(section, transcript.activityGroup(kind), !transcript.readOnly, stopping, ::stop)
                 }
                 ActivitySection.PLAN -> item(key = "plan") { PlanCard(transcript.plan) }
@@ -354,7 +360,7 @@ internal fun AgentActivityContent(
                             icon = line.icon,
                             tint = line.tint(),
                             title = line.title,
-                            summary = line.summary(shown),
+                            summary = line.summary(shown, workers),
                             position = settingsPositionFor(index, count),
                             onClick = { onPage(ActivityPage.Of(line)) },
                         )
@@ -379,13 +385,20 @@ internal fun AgentActivityContent(
 }
 
 /** The one line the overview gives a section. */
-internal fun ActivitySection.summary(transcript: Transcript): String = when (this) {
+internal fun ActivitySection.summary(transcript: Transcript, workers: List<Home.ChatRow> = emptyList()): String = when (this) {
     ActivitySection.PLAN -> "${transcript.plan.count { it.status == PlanStatus.COMPLETED }} of ${transcript.plan.size}"
     ActivitySection.PULL_REQUESTS -> "${count(transcript)}"
     ActivitySection.CHANGED -> count(transcript).let { if (it == 1) "1 file" else "$it files" }
     ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> {
         val group = kind?.let { transcript.activityGroup(it) }
-        if (group == null || group.running.isEmpty()) "${group?.ended?.size ?: 0} ended" else "${group.running.size} running"
+        val chats = if (this == ActivitySection.SUBAGENTS) workers else emptyList()
+        val running = group?.running.orEmpty().size + chats.count { it.workerRunning }
+        val ended = group?.ended.orEmpty().size
+        when {
+            running > 0 -> "$running running"
+            chats.isNotEmpty() -> "${ended + chats.size}"
+            else -> "$ended ended"
+        }
     }
 }
 
@@ -477,6 +490,29 @@ internal fun Chevron(expanded: Boolean = false) {
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(Tokens.Icon.md),
     )
+}
+
+private fun LazyListScope.workerRows(workers: List<Home.ChatRow>, open: (Home.ChatRow) -> Unit) {
+    workers.forEach { worker ->
+        item(key = "worker-${worker.pane}") {
+            SheetCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable(role = Role.Button) { open(worker) }
+                        .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
+                        .padding(Tokens.Space.l),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                        Text(RowText.title(worker), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        StatusLine(worker)
+                    }
+                    Chevron()
+                }
+            }
+        }
+    }
 }
 
 private fun LazyListScope.activityRows(

@@ -494,6 +494,27 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "sidebar-fold-older-worktrees",
+                    fl!("settings-sidebar-fold-older-worktrees-title"),
+                )
+                .description(fl!("settings-sidebar-fold-older-worktrees-hint"))
+                .switch(
+                    ui::toggle(
+                        theme,
+                        "sidebar-fold-older-worktrees-toggle",
+                        self.config.sidebar_style.fold_older_worktrees,
+                        ready,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut intent = SidebarIntent::of(&this.config);
+                        intent.style.fold_older_worktrees = !intent.style.fold_older_worktrees;
+                        this.commit_sidebar(intent, cx);
+                    })),
+                ),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "sidebar-show-changes-panel",
                     fl!("settings-sidebar-show-changes-panel"),
                 )

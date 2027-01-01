@@ -34,7 +34,7 @@ on:
       - 'Cargo.lock'
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - 'crates/sheprd-vm-menubar/**'
       - 'crates/sheprd-machine-broker/**'
@@ -75,6 +75,11 @@ jobs:
   build:
     if: >-
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui')
     name: Build Sheprd VM.app (arm64)
     # Members' PR builds run on our own Macs when CI_MACOS_RUNNER names them;

@@ -931,6 +931,13 @@ following an existing CLI session can only show what that CLI saves to its log.
 
 ## Sub-agents, background shells, and monitors
 
+**Sub-agents** in the desktop Context rail and in Activity on iOS and
+Android also lists the chats this chat started, across workspaces on the
+same computer. Select a chat to open it and steer its agent. It stays
+listed while open, including after it reports back or you prompt it
+yourself. A worker's own chats appear in that worker's rail. On desktop,
+the Board tab gives more detail about requests and checks.
+
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
 the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 shell`.

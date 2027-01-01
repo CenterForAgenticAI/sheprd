@@ -212,6 +212,14 @@ requested or needed to investigate a specific failure. Report what ran and
 what was deferred to CI.
 
 - For linking, startup, or packaging changes, rely on CI build and CLI smoke checks; use `just test-build` locally when requested or needed to investigate a failure.
+- To skip PR builds, add `skip-ci` while the PR is a draft, then mark it ready.
+  Only same-repository PRs authored by `penso` qualify, and both the original
+  and rerun actors must be `penso`. GitHub reports the required
+  **Format, lint, and test** job as skipped. The label stays in effect on
+  subsequent qualifying pushes. Remove it to start normal checks on a ready
+  PR. Removing any label re-evaluates the workflows. Adding the label after
+  builds start cannot recover runner time already used. Pushes to `main`,
+  scheduled jobs and releases keep their usual checks.
 - The `source-checks` CI job runs what no platform changes once, on Linux:
   formatting, file sizes, sorted regions, translations, design tokens, and the
   release script and update manifest tests. Those last script tests repeat on
