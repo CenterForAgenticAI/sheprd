@@ -16,6 +16,7 @@ struct ComposerField: UIViewRepresentable {
     var composing: Binding<Bool> = .constant(false)
     var cursor: Binding<Int>? = nil
     var insertion: Binding<Int?> = .constant(nil)
+    var sharedDraftGate: SharedDraftGate? = nil
     var maxLines = 6
     let pictures: ([UIImage]) -> Void
 
@@ -64,19 +65,36 @@ struct ComposerField: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    /// Only incoming shared drafts wait for UIKit. Explicit actions like
+    /// clearing after Send still go straight through updateText.
+    @MainActor
+    final class SharedDraftGate {
+        fileprivate weak var view: PicturesTextView?
+        private(set) var waiting = false
+
+        func canObserve() -> Bool {
+            if let view {
+                waiting = view.markedTextRange != nil || view.text != view.lastDraft
+            } else {
+                waiting = false
+            }
+            return !waiting
+        }
+    }
+
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerField
-        private var lastDraft: String?
 
         init(_ parent: ComposerField) { self.parent = parent }
 
-        func updateText(in view: UITextView) {
+        func updateText(in view: PicturesTextView) {
+            parent.sharedDraftGate?.view = view
             // UIKit can be partway through an edit before textViewDidChange.
             // An unrelated SwiftUI refresh must leave that edit and caret alone.
             let text = parent.text
-            guard text != lastDraft else { return }
-            lastDraft = text
+            guard text != view.lastDraft else { return }
+            view.lastDraft = text
             guard view.text != text else { return }
             view.text = text
             // Continue a draft typed elsewhere from its end.
@@ -92,7 +110,7 @@ struct ComposerField: UIViewRepresentable {
 
         func textViewDidChange(_ view: UITextView) {
             let text = view.text ?? ""
-            lastDraft = text
+            (view as? PicturesTextView)?.lastDraft = text
             parent.text = text
             view.invalidateIntrinsicContentSize()
             noteComposing(view)
@@ -127,6 +145,7 @@ struct ComposerField: UIViewRepresentable {
 
 /// A text view whose paste and drop take pictures as well as words.
 final class PicturesTextView: UITextView {
+    fileprivate var lastDraft: String?
     var pictures: (([UIImage]) -> Void)?
     let placeholder = UILabel()
 

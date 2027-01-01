@@ -1,3 +1,4 @@
+import SheprdRemoteCore
 import SwiftUI
 import UIKit
 import XCTest
@@ -38,6 +39,84 @@ final class ComposerTypingTests: XCTestCase {
         coordinator.updateText(in: view)
         XCTAssertEqual(view.text, draft.text)
         XCTAssertEqual(view.selectedRange, NSRange(location: draft.text.utf16.count, length: 0))
+    }
+
+    func testSharedDraftWaitsForLocalEditAndResumesAfterSync() {
+        let draft = TurnReviewDraft()
+        draft.text = "typ"
+        let gate = ComposerField.SharedDraftGate()
+        let field = ComposerField(placeholder: "", text: Binding(get: { draft.text }, set: { draft.text = $0 }),
+                                  focused: .constant(false), sharedDraftGate: gate) { _ in }
+        let coordinator = field.makeCoordinator()
+        let view = PicturesTextView()
+        coordinator.updateText(in: view)
+        var shared = DraftSync()
+        let other = UUID()
+        shared.restored(draft.text)
+        XCTAssertNil(shared.observe(Draft(text: "typ", editor: other), typed: draft.text))
+
+        // Simulate a remote edit between the local mutation and delegate callback.
+        view.text = "type"
+        let remote = Draft(text: "hello", editor: other)
+        XCTAssertFalse(gate.canObserve())
+        XCTAssertTrue(gate.waiting)
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, "type")
+        coordinator.textViewDidChange(view)
+        XCTAssertTrue(gate.canObserve())
+        XCTAssertFalse(gate.waiting)
+        XCTAssertNil(shared.observe(remote, typed: draft.text))
+        XCTAssertEqual(draft.text, "type")
+        XCTAssertNotNil(shared.edited(draft.text))
+        shared.delivered(draft.text, reached: true)
+        XCTAssertEqual(shared.observe(Draft(text: "next", editor: other), typed: draft.text), "next")
+
+        // A deliberate clear still wins over an unpublished edit.
+        view.text = "typed"
+        XCTAssertFalse(gate.canObserve())
+        draft.text = ""
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, "")
+        XCTAssertTrue(gate.canObserve())
+    }
+
+    func testMarkedTextSurvivesRefreshThenExternalInsertionUsesUTF16() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        let view = PicturesTextView()
+        view.frame = controller.view.bounds
+        controller.view.addSubview(view)
+        window.isHidden = false
+        defer { view.resignFirstResponder(); window.isHidden = true }
+
+        let draft = TurnReviewDraft()
+        let gate = ComposerField.SharedDraftGate()
+        let field = ComposerField(placeholder: "", text: Binding(get: { draft.text }, set: { draft.text = $0 }),
+                                  focused: .constant(true), sharedDraftGate: gate) { _ in }
+        let coordinator = field.makeCoordinator()
+        view.delegate = coordinator
+        coordinator.updateText(in: view)
+        XCTAssertTrue(view.becomeFirstResponder())
+        view.insertText("A")
+        XCTAssertEqual(draft.text, "A")
+        view.setMarkedText("かな", selectedRange: NSRange(location: 1, length: 0))
+        let selection = view.selectedRange
+        XCTAssertFalse(gate.canObserve())
+        coordinator.updateText(in: view)
+        let marked = try XCTUnwrap(view.markedTextRange)
+        XCTAssertEqual(view.text(in: marked), "かな")
+        XCTAssertEqual(view.selectedRange, selection)
+        view.unmarkText()
+        XCTAssertNil(view.markedTextRange)
+        XCTAssertTrue(gate.canObserve())
+
+        draft.text = "🎉 next"
+        coordinator.parent.insertion = .constant("🎉".utf16.count)
+        coordinator.updateText(in: view)
+        XCTAssertEqual(view.text, draft.text)
+        XCTAssertEqual(view.selectedRange, NSRange(location: 2, length: 0))
     }
 
     func testOnlyAKeyboardTakingTheBottomOfTheScreenCovers() {
