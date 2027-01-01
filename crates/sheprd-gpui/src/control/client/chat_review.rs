@@ -111,7 +111,13 @@ fn resolve(
     match place {
         Place::Chat(chat) => review_cli::set_status_over_chat(chat, report_id, finding_id, status)?,
         Place::Dir(dir) => {
-            review_cli::set_status_dir(dir, report_id, finding_id, status)?;
+            if !review_cli::set_status_dir(dir, report_id, finding_id, status)? {
+                return Err(Error::NoReviewFinding {
+                    report_id: report_id.to_owned(),
+                    finding_id: finding_id.to_owned(),
+                }
+                .into());
+            }
         }
     }
     let state = match status {
@@ -342,4 +348,29 @@ pub(crate) fn parse_report(json: &[u8]) -> Result<WorktreeReviewReport> {
     report.sanitize();
     report.validate()?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_dir_returns_not_found_for_missing_report_or_finding() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let Err(err) = resolve(
+            &Place::Dir(dir.path().to_path_buf()),
+            "code-review",
+            "missing-id",
+            ReviewStatus::Resolved,
+        ) else {
+            panic!("missing finding must fail");
+        };
+        assert!(matches!(
+            err,
+            crate::Error::ChatPullRequests(Error::NoReviewFinding {
+                ref report_id,
+                ref finding_id,
+            }) if report_id == "code-review" && finding_id == "missing-id"
+        ));
+    }
 }

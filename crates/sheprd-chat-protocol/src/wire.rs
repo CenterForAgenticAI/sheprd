@@ -735,6 +735,8 @@ pub enum Rejection {
     TooManyRailPanels,
     #[error("the review report is malformed or exceeds size and finding limits")]
     InvalidReview,
+    #[error("no review report or finding with that id exists")]
+    UnknownReview,
     #[error(
         "the worktree already keeps {} review reports",
         crate::MAX_WORKTREE_REVIEW_REPORTS

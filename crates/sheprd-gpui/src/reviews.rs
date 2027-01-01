@@ -378,48 +378,68 @@ impl SheprdWindow {
         }
     }
 
-    /// Toggles a local worktree agent review finding (`report_id:finding_id`)
-    /// between open and resolved.
+    /// Toggles every local worktree agent review finding represented by
+    /// `resolve_id` (comma-separated `report_id:finding_id` pairs) between
+    /// open and resolved. If any represented finding is open, all are marked
+    /// resolved; otherwise all are reopened.
     pub(crate) fn toggle_local_review_resolved(
         &mut self,
         pane_id: &str,
         resolve_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some((report_id, finding_id)) = resolve_id.split_once(':') else {
+        let pairs: Vec<(String, String)> = resolve_id
+            .split(',')
+            .filter_map(|part| {
+                let (report_id, finding_id) = part.split_once(':')?;
+                Some((report_id.to_owned(), finding_id.to_owned()))
+            })
+            .collect();
+        if pairs.is_empty() {
             return;
-        };
-        let current = self.chats.pane(pane_id).and_then(|chat| {
-            chat.session
-                .transcript()
-                .worktree_reviews
-                .iter()
-                .find(|r| r.id == report_id)?
-                .findings
-                .iter()
-                .find(|f| f.id == finding_id)
-                .map(|f| f.status)
-        });
-        let Some(current) = current else {
+        }
+        let existing: Vec<(String, String, sheprd_chat_protocol::ReviewStatus)> = self
+            .chats
+            .pane(pane_id)
+            .map(|chat| {
+                let reports = &chat.session.transcript().worktree_reviews;
+                pairs
+                    .into_iter()
+                    .filter_map(|(report_id, finding_id)| {
+                        let status = reports
+                            .iter()
+                            .find(|r| r.id == report_id)?
+                            .findings
+                            .iter()
+                            .find(|f| f.id == finding_id)
+                            .map(|f| f.status)?;
+                        Some((report_id, finding_id, status))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if existing.is_empty() {
             return;
+        }
+        let status = if existing
+            .iter()
+            .any(|(_, _, s)| *s == sheprd_chat_protocol::ReviewStatus::Open)
+        {
+            sheprd_chat_protocol::ReviewStatus::Resolved
+        } else {
+            sheprd_chat_protocol::ReviewStatus::Open
         };
-        let status = match current {
-            sheprd_chat_protocol::ReviewStatus::Open => {
-                sheprd_chat_protocol::ReviewStatus::Resolved
-            }
-            sheprd_chat_protocol::ReviewStatus::Resolved => {
-                sheprd_chat_protocol::ReviewStatus::Open
-            }
-        };
-        self.chat_send(
-            pane_id,
-            sheprd_chat_protocol::Command::SetWorktreeReviewStatus {
-                report_id: report_id.to_owned(),
-                finding_id: finding_id.to_owned(),
-                status,
-            },
-            cx,
-        );
+        for (report_id, finding_id, _) in existing {
+            self.chat_send(
+                pane_id,
+                sheprd_chat_protocol::Command::SetWorktreeReviewStatus {
+                    report_id,
+                    finding_id,
+                    status,
+                },
+                cx,
+            );
+        }
     }
 
     /// Clears all local worktree agent review reports for `pane_id`'s worktree.

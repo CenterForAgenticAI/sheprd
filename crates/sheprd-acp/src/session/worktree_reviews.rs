@@ -119,10 +119,11 @@ impl Watcher {
             status,
             Some(unix_now()),
         ) {
-            Ok(_) => {
+            Ok(true) => {
                 self.fingerprint = worktree_reviews::fingerprint_in(base, &self.root);
                 Ok(worktree_reviews::list_in(base, &self.root).unwrap_or_default())
             }
+            Ok(false) => Err(Rejection::UnknownReview),
             Err(StoreError::Invalid(_)) => Err(Rejection::InvalidReview),
             Err(_) => Err(Rejection::Other),
         }

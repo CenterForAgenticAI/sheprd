@@ -42,9 +42,10 @@ pub(crate) struct MergedFinding<'a> {
     pub(crate) names: Vec<Cow<'a, str>>,
     /// Ids of every source reporting it, which tags and names follow.
     services: Vec<Cow<'a, str>>,
-    /// `(report_id, finding_id)` when backed by a local worktree agent review
-    /// report, enabling manual resolve/reopen from the rail.
-    pub(crate) local_ref: Option<(String, String)>,
+    /// Every `(report_id, finding_id)` pair from local worktree agent review
+    /// reports represented by this row, enabling manual resolve/reopen of all
+    /// deduplicated local findings together.
+    pub(crate) local_refs: Vec<(String, String)>,
 }
 
 impl MergedFinding<'_> {
@@ -53,11 +54,16 @@ impl MergedFinding<'_> {
         qualified_id(&self.service, &self.finding.id)
     }
 
-    /// `report_id:finding_id` when backed by a local worktree agent review.
+    /// Comma-separated `report_id:finding_id` targets for every local worktree
+    /// agent review finding represented by this row.
     pub(crate) fn resolve_id(&self) -> Option<String> {
-        self.local_ref
-            .as_ref()
-            .map(|(report, finding)| format!("{report}:{finding}"))
+        (!self.local_refs.is_empty()).then(|| {
+            self.local_refs
+                .iter()
+                .map(|(report, finding)| format!("{report}:{finding}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
     }
 }
 
@@ -372,8 +378,8 @@ fn merge_local_finding<'a>(
             existing.services.push(Cow::Owned(source_id.to_owned()));
             existing.tags.push(tag.to_owned());
             existing.names.push(Cow::Borrowed(report_name));
-            if existing.local_ref.is_none() {
-                existing.local_ref = Some(local_ref);
+            if !existing.local_refs.contains(&local_ref) {
+                existing.local_refs.push(local_ref);
             }
             if finding.severity < existing.finding.severity {
                 existing.finding = Cow::Owned(finding);
@@ -386,7 +392,7 @@ fn merge_local_finding<'a>(
             tags: vec![tag.to_owned()],
             names: vec![Cow::Borrowed(report_name)],
             services: vec![Cow::Owned(source_id.to_owned())],
-            local_ref: Some(local_ref),
+            local_refs: vec![local_ref],
         }),
     }
 }
@@ -462,7 +468,7 @@ fn merge_remote<'a>(
                     tags: vec![service.tag.clone()],
                     names: vec![Cow::Borrowed(service.name)],
                     services: vec![Cow::Borrowed(service.id)],
-                    local_ref: None,
+                    local_refs: Vec::new(),
                 }),
             }
         }

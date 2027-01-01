@@ -29,6 +29,11 @@ pub enum Error {
     NoPaneChat(String),
     #[error("GitHub does not show that pull request to this account")]
     NoPullRequest,
+    #[error("no review finding `{report_id}:{finding_id}` exists for this worktree")]
+    NoReviewFinding {
+        report_id: String,
+        finding_id: String,
+    },
     #[error(
         "not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH"
     )]

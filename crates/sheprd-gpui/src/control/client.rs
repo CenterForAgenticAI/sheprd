@@ -419,10 +419,13 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::PanelJson(_)
         | Error::Review(_)
         | Error::ReviewJson(_)
-        | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
-            exit::USAGE
-        }
-        Error::NoPaneChat(_) | Error::NoPullRequest => exit::NOT_FOUND,
+        | Error::Rejected(
+            Rejection::InvalidPullRequest | Rejection::InvalidRailPanel | Rejection::InvalidReview,
+        ) => exit::USAGE,
+        Error::NoPaneChat(_)
+        | Error::NoPullRequest
+        | Error::NoReviewFinding { .. }
+        | Error::Rejected(Rejection::UnknownReview) => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout | Error::GitHub(sheprd_client::gh::Error::Timeout) => exit::TIMEOUT,
         Error::Rejected(

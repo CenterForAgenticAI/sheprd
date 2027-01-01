@@ -675,4 +675,60 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
         plain(clean_but_remote_failed.summary_label()),
         "Findings unavailable"
     );
+
+    // When two local reports flag the same location and kind, the deduplicated
+    // row keeps every local report's resolve target even when the second report
+    // has higher severity and replaces the displayed finding.
+    let lower = WorktreeReviewReport {
+        id: "code-review".into(),
+        name: "Review agent".into(),
+        tag: Some("RA".into()),
+        summary: None,
+        findings: vec![WorktreeReviewFinding {
+            id: "low-1".into(),
+            title: "Weak input check".into(),
+            body: String::new(),
+            severity: ReviewSeverity::P2,
+            kind: ReviewKind::Security,
+            status: ReviewStatus::Open,
+            file_path: Some("src/auth.rs".into()),
+            line_start: Some(50),
+            line_end: None,
+            rule: None,
+            suggested_code: None,
+            created_at: None,
+        }],
+        updated_at: None,
+    };
+    let higher = WorktreeReviewReport {
+        id: "security-review".into(),
+        name: "Security review".into(),
+        tag: Some("SR".into()),
+        summary: None,
+        findings: vec![WorktreeReviewFinding {
+            id: "sec-1".into(),
+            title: "Auth bypass".into(),
+            body: String::new(),
+            severity: ReviewSeverity::P0,
+            kind: ReviewKind::Security,
+            status: ReviewStatus::Open,
+            file_path: Some("src/auth.rs".into()),
+            line_start: Some(50),
+            line_end: None,
+            rule: Some("CWE-287".into()),
+            suggested_code: None,
+            created_at: None,
+        }],
+        updated_at: None,
+    };
+    let two_local = [lower, higher];
+    let empty_store = ReviewStore::default();
+    let deduped = empty_store.chat_with_local(None, &two_local);
+    assert_eq!(deduped.findings.len(), 1);
+    assert_eq!(deduped.findings[0].finding.severity, Severity::P0);
+    assert_eq!(deduped.findings[0].tags, ["RA", "SR"]);
+    assert_eq!(
+        deduped.findings[0].resolve_id().as_deref(),
+        Some("code-review:low-1,security-review:sec-1")
+    );
 }

@@ -84,8 +84,8 @@ fn sibling_chats_share_worktree_reviews_and_status_updates() {
         ReviewStatus::Open
     );
 
-    // Tab A marks the finding resolved; Tab B sees the update.
-    let (tx_a, _rx_a) = bounded(16);
+    // Missing report or finding ids must be rejected rather than claiming success.
+    let (tx_a, rx_a) = bounded(16);
     tab_a.session.handle(Input::Attach(Attach {
         caps: ClientCaps::default(),
         conn: ConnId(2),
@@ -94,6 +94,42 @@ fn sibling_chats_share_worktree_reviews_and_status_updates() {
         outbox: tx_a.into(),
         since: None,
     }));
+    let missing_finding = CommandId::random();
+    tab_a.session.handle(Input::Command {
+        command: Command::SetWorktreeReviewStatus {
+            report_id: "code-review".to_owned(),
+            finding_id: "does-not-exist".to_owned(),
+            status: ReviewStatus::Resolved,
+        },
+        conn: ConnId(2),
+        id: missing_finding,
+    });
+    assert!(rx_a.try_iter().any(|msg| matches!(
+        msg,
+        ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::UnknownReview),
+        } if id == missing_finding
+    )));
+    let missing_report = CommandId::random();
+    tab_a.session.handle(Input::Command {
+        command: Command::SetWorktreeReviewStatus {
+            report_id: "missing-report".to_owned(),
+            finding_id: "f-1".to_owned(),
+            status: ReviewStatus::Resolved,
+        },
+        conn: ConnId(2),
+        id: missing_report,
+    });
+    assert!(rx_a.try_iter().any(|msg| matches!(
+        msg,
+        ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::UnknownReview),
+        } if id == missing_report
+    )));
+
+    // Tab A marks the finding resolved; Tab B sees the update.
     tab_a.session.handle(Input::Command {
         command: Command::SetWorktreeReviewStatus {
             report_id: "code-review".to_owned(),

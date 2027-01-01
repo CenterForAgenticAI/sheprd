@@ -118,6 +118,7 @@ error-chat-rejection-too-many-pull-requests = the chat already lists { $count } 
 error-chat-rejection-invalid-rail-panel = the right-sidebar panel is invalid or exceeds size and component limits
 error-chat-rejection-too-many-rail-panels = the chat already keeps { $count } right-sidebar panels
 error-chat-rejection-invalid-review = the review report is malformed or exceeds size and finding limits
+error-chat-rejection-unknown-review = no review report or finding with that id exists
 error-chat-rejection-too-many-reviews = the worktree already keeps { $count } review reports
 # $count is the most files one prompt takes.
 error-chat-rejection-too-many-attachments = a prompt takes at most { $count } files

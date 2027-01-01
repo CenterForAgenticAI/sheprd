@@ -38,6 +38,14 @@ impl Localize for Error {
             ),
             Self::NoPullRequest => fl!("error-chat-pull-requests-no-pull-request"),
             Self::NoRailTarget => fl!("error-chat-pull-requests-no-rail-target"),
+            Self::NoReviewFinding {
+                report_id,
+                finding_id,
+            } => fl!(
+                "error-chat-pull-requests-no-review-finding",
+                report = report_id.as_str(),
+                finding = finding_id.as_str()
+            ),
             Self::Open { path, source } => fl!(
                 "error-chat-pull-requests-open",
                 path = path.as_str(),
