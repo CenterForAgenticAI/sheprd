@@ -88,6 +88,7 @@ error-chat-rejection-unknown-queued = 이 프롬프트는 더 이상 대기열�
 error-chat-rejection-agent-unavailable = 프로그램이 에이전트에게 명령을 전달하지 못했습니다
 error-chat-rejection-agent-fixed = 채팅의 에이전트가 작업하는 동안에는 바꿀 수 없습니다
 error-chat-rejection-agent-missing = 채팅이 실행되는 곳에 그 에이전트가 설치되어 있지 않습니다
+error-chat-rejection-once-unavailable = 이 채팅에서는 다른 에이전트나 모델이 프롬프트 하나에만 답할 수 없습니다
 error-chat-rejection-invalid-pull-request = GitHub 풀 리퀘스트 주소가 아닙니다. 예: https://github.com/OWNER/REPO/pull/7
 error-chat-rejection-too-many-pull-requests = 채팅에 이미 풀 리퀘스트 { $count }개가 있습니다
 error-chat-rejection-invalid-rail-panel = 오른쪽 사이드바 패널이 올바르지 않거나 크기와 컴포넌트 한도를 넘습니다

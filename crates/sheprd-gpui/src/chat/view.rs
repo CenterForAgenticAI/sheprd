@@ -37,6 +37,7 @@ mod long_form;
 mod luau;
 mod machine;
 mod next_steps;
+mod once;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
 #[cfg(test)]

@@ -401,6 +401,7 @@ impl<R: FnMut(Update)> Session<R> {
                 Err(Rejection::QueueFull)
             } else {
                 queued.push(Queued {
+                    once: None,
                     edit_token: Some(CommandId::random()),
                     attachments: Vec::new(),
                     guest: None,
@@ -437,7 +438,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Marks `text` as another agent's words once it shows.
-    pub(super) fn know_report(
+    pub(in crate::session) fn know_report(
         &mut self,
         text: &str,
         from: Option<sheprd_chat_protocol::Agent>,
@@ -453,8 +454,14 @@ impl<R: FnMut(Update)> Session<R> {
         sum
     }
 
+    /// Takes back [`Self::know_report`] for a text that was not sent.
+    pub(in crate::session) fn forget_report(&mut self, sum: u64) {
+        self.briefs.known.retain(|known| known.sum != sum);
+        self.briefs.unsaved.retain(|unsaved| *unsaved != sum);
+    }
+
     /// Whether the person stopped this chat and has not prompted it since.
-    pub(super) fn stopped_by_person(&self) -> bool {
+    pub(in crate::session) fn stopped_by_person(&self) -> bool {
         if self.turn.is_some() {
             return self.inbox.stopping;
         }

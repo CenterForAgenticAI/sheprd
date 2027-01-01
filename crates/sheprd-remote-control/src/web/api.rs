@@ -449,6 +449,19 @@ pub(super) async fn command(
             attachments: state.uploads.resolve(&attachments, now_ms())?,
             origin: Some(TypedFrom::prompt(origin, claimed.as_ref(), &device.0)),
         },
+        Command::PromptOnce {
+            text,
+            attachments,
+            origin: claimed,
+            once,
+            relayed: _,
+        } => Command::PromptOnce {
+            text,
+            attachments: state.uploads.resolve(&attachments, now_ms())?,
+            origin: Some(TypedFrom::prompt(origin, claimed.as_ref(), &device.0)),
+            once,
+            relayed: false,
+        },
         command => command,
     };
     // A queued row or question may outlive a connection. Check the same

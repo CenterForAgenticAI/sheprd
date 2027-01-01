@@ -128,6 +128,9 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        if let Some(refused) = self.refused_while_lent(&command) {
+            return self.ack(conn, id, Some(refused));
+        }
         let word = self.time_limit.word(conn, &command);
         let lifted = self.begin_lift(&command, word);
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
@@ -213,6 +216,19 @@ impl<R: FnMut(Update)> Session<R> {
                     }
                 }
             }
+            Command::PromptOnce {
+                text,
+                attachments,
+                origin,
+                once,
+                relayed: false,
+            } => self.prompt_once(id, text, attachments, origin, once),
+            Command::PromptOnce {
+                text,
+                once,
+                relayed: true,
+                ..
+            } => self.relay_once(id, &text, once),
             Command::Cancel => self.cancel(id),
             Command::SetTimeLimit { seconds, .. } => self.set_time_limit(seconds, word),
             Command::ExtendTimeLimit { seconds } => self.extend_time_limit(seconds, word),
@@ -221,7 +237,7 @@ impl<R: FnMut(Update)> Session<R> {
                 answers,
                 permission,
             } => self.answer_question(permission, answers),
-            Command::SetMode { id } => self.pick_mode(id),
+            Command::SetMode { id } => self.pick_mode(id.clone()).inspect(|()| self.once_mode(id)),
             Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,
@@ -363,6 +379,17 @@ impl<R: FnMut(Update)> Session<R> {
         attachments: Vec<Attachment>,
         origin: Option<Origin>,
     ) -> Result<(), Rejection> {
+        self.submit_prompt(id, text, attachments, origin, None)
+    }
+
+    pub(super) fn submit_prompt(
+        &mut self,
+        id: CommandId,
+        text: String,
+        attachments: Vec<Attachment>,
+        origin: Option<Origin>,
+        once: Option<sheprd_chat_protocol::Once>,
+    ) -> Result<(), Rejection> {
         if self.transcript.read_only {
             return Err(Rejection::NotReady);
         }
@@ -401,6 +428,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.restart();
         }
         let row = Queued {
+            once,
             edit_token: origin
                 .as_ref()
                 .is_none_or(|o| o.guest.is_none())
@@ -412,10 +440,12 @@ impl<R: FnMut(Update)> Session<R> {
             steered: false,
             text,
         };
+        let lends = row.once.is_some() || self.once.is_some();
         if self.turn.is_some()
             || self.stopping_agent()
             || !self.ready
             || self.carrying()
+            || lends
             || self.waits_for_plan()
         {
             self.queue_takes(&row.text)?;
@@ -427,6 +457,8 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.publish_queue(queued, id);
             if result.is_err() {
                 self.queued_origins.remove(&id);
+            } else if lends {
+                self.next_queued();
             }
             return result;
         }
@@ -698,6 +730,7 @@ impl<R: FnMut(Update)> Session<R> {
                 pod.recording = guest.is_none();
             }
             self.turn = Some(self.next_request);
+            self.answering = self.transcript.model_label();
             if recoverable {
                 self.recovery.start(request);
             }
@@ -757,10 +790,10 @@ impl<R: FnMut(Update)> Session<R> {
         {
             return;
         }
-        let mut queued = self.transcript.queued.clone();
-        let Some(index) = queued.iter().position(|queued| !queued.held) else {
+        let Some(index) = self.next_row() else {
             return;
         };
+        let mut queued = self.transcript.queued.clone();
         let next = queued.remove(index);
         let origin = self.queued_origin(&next);
         if !self.steering.contains_key(&next.id)
@@ -784,6 +817,7 @@ impl<R: FnMut(Update)> Session<R> {
         // drops what prompts no longer waiting were prepared with.
         let sent = self.steering.remove(&next.id);
         self.queue_changed(queued);
+        self.once_begins();
         match sent {
             Some(outgoing) => self.send_outgoing(outgoing),
             None => self.send_prompt(&next.text, &next.attachments, origin),
@@ -943,30 +977,5 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(option) = option {
             self.resolve(permission, Some(&option));
         }
-    }
-
-    fn answer_with_file(
-        &mut self,
-        permission: PermissionId,
-        token: CommandId,
-        text: &str,
-        attachment: &Attachment,
-    ) -> Result<(), Rejection> {
-        let question = self
-            .transcript
-            .permissions
-            .iter()
-            .find(|p| p.id == permission)
-            .and_then(|p| p.question.as_ref())
-            .filter(|q| q.file_token == Some(token))
-            .ok_or(Rejection::UnknownPermission)?;
-        if question.options.iter().any(|o| o.label == text.trim()) {
-            return Err(Rejection::InvalidAnswer);
-        }
-        if !crate::files::readable(attachment) {
-            return Err(Rejection::UnknownFile);
-        }
-        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
-        self.answer_question(permission, vec![answer.trim().to_owned()])
     }
 }

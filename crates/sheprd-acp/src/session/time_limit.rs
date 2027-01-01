@@ -138,7 +138,12 @@ impl State {
             _ if self.agents.contains(&conn) => false,
             Command::SetTimeLimit { loosen, .. } => *loosen,
             Command::ExtendTimeLimit { .. } | Command::Restart => true,
-            Command::Prompt { origin, .. } => origin.as_ref().is_some_and(Origin::is_person),
+            Command::Prompt { origin, .. }
+            | Command::PromptOnce {
+                origin,
+                relayed: false,
+                ..
+            } => origin.as_ref().is_some_and(Origin::is_person),
             Command::DeliverPrompt { origin, .. } => origin.is_person(),
             // Only clients with a button for it send it.
             Command::SendNow { .. } => true,
@@ -324,7 +329,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::Prompt { text, .. } | Command::DeliverPrompt { text, .. } => {
                 !matches!(text.split_whitespace().next(), Some("/timer" | "/budget"))
             }
-            Command::SendNow { .. } | Command::Restart => true,
+            Command::PromptOnce { .. } | Command::SendNow { .. } | Command::Restart => true,
             _ => false,
         };
         if writes {

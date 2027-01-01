@@ -41,7 +41,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.interrupt_dispatch() {
             return;
         }
-        if hold || self.idle.waking.is_some() {
+        if hold || self.idle.waking.is_some() || self.once.is_some() {
             self.hold_queue();
             return;
         }

@@ -152,7 +152,7 @@ pub enum Change {
     ReportsTo {
         target: Option<String>,
     },
-    /// The chat's time limit was set, changed, reached, or lifted (revision 23).
+    /// The chat's time limit was set, changed, reached, or lifted (revision 24).
     TimeLimit {
         limit: Option<crate::time_limit::TimeLimit>,
     },

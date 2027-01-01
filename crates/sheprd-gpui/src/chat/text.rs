@@ -4,7 +4,9 @@
 
 use crate::i18n::fl;
 use chrono::{DateTime, Local};
-use sheprd_chat_protocol::{Author, EntryKind, Transcript, TurnEnd, TurnSummary, display};
+use sheprd_chat_protocol::{
+    Author, EntryKind, OnceContext, OnceMark, Transcript, TurnEnd, TurnSummary, display,
+};
 
 /// `950ms`, `12s`, `3m 4s`, or `1h 2m`.
 pub(crate) fn duration(ms: u64) -> String {
@@ -28,6 +30,19 @@ pub(crate) fn duration(ms: u64) -> String {
 /// The divider where another agent took over the conversation.
 pub(crate) fn handoff(handoff: &sheprd_chat_protocol::HandedOver) -> String {
     let agent = handoff.to.display_name();
+    if let Some(once) = &handoff.once {
+        return match once {
+            OnceMark::Began { model, context } => {
+                let given = context_label(*context);
+                let model = model.as_deref().unwrap_or(agent);
+                fl!("chat-handoff-once", model = model, given = given)
+            }
+            OnceMark::Ended { model } => fl!(
+                "chat-handoff-once-back",
+                model = model.as_deref().unwrap_or(agent)
+            ),
+        };
+    }
     let line = if handoff.resumed {
         fl!("chat-handoff-resumed", agent = agent, kept = handoff.kept)
     } else {
@@ -41,6 +56,15 @@ pub(crate) fn handoff(handoff: &sheprd_chat_protocol::HandedOver) -> String {
         line = line,
         omitted = handoff.omitted
     )
+}
+
+/// How much of the conversation an agent answering once is given.
+pub(crate) fn context_label(context: OnceContext) -> String {
+    match context {
+        OnceContext::Prompt => fl!("chat-handoff-once-prompt"),
+        OnceContext::Short => fl!("chat-handoff-once-short"),
+        OnceContext::Full => fl!("chat-handoff-once-full"),
+    }
 }
 
 const MINUTE_MS: u64 = 60_000;
@@ -164,6 +188,10 @@ pub(crate) fn turn(summary: &TurnSummary) -> String {
         TurnEnd::Refused => fl!("chat-text-turn-refused", duration = duration),
         TurnEnd::Failed => fl!("chat-text-turn-failed", duration = duration),
         TurnEnd::Other => fl!("chat-text-turn-other", duration = duration),
+    };
+    let ended = match &summary.model {
+        Some(model) => fl!("chat-text-turn-model", model = model, turn = ended),
+        None => ended,
     };
     let ended = match summary.ended_ms.and_then(clock) {
         Some(time) => fl!("chat-text-turn-time", turn = ended, time = time),

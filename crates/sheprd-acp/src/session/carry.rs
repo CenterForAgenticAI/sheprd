@@ -69,7 +69,9 @@ impl<R: FnMut(Update)> Session<R> {
                 }
             }
             self.config.settings = None;
-            if let Some(expected) = self.idle.waking.take() {
+            let lent = self.lent();
+            let waking = self.idle.waking.take();
+            if let Some(expected) = waking.or_else(|| self.once_expected()) {
                 // A resumed agent may have lost a model or permission mode.
                 // Never run the queued prompt under an unexpected setting.
                 let mode = self.transcript.modes.as_ref().map(|m| &m.current);
@@ -83,8 +85,12 @@ impl<R: FnMut(Update)> Session<R> {
                 });
                 if mode_changed || missing {
                     self.hold_queue();
-                    self.notice(sheprd_chat_protocol::NoticeLevel::Warning,
-                        "Some settings could not be restored. Check the model and permission mode before sending.".into());
+                    let text = if lent {
+                        "The prompt was held: the agent asked to answer it could not be set to the model and permission mode wanted."
+                    } else {
+                        "Some settings could not be restored. Check the model and permission mode before sending."
+                    };
+                    self.notice(sheprd_chat_protocol::NoticeLevel::Warning, text.into());
                 }
             } else {
                 self.remember_carried();

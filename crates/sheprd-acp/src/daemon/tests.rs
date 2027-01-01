@@ -391,6 +391,7 @@ impl ChatLauncher for FakeChatLauncher {
                     transcript.queued = initial_queued
                         .iter()
                         .map(|text| sheprd_chat_protocol::Queued {
+                            once: None,
                             edit_token: None,
                             attachments: Vec::new(),
                             guest: None,

@@ -20,6 +20,7 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
     Entry {
         id: EntryId(3),
         kind: EntryKind::Turn(TurnSummary {
+            model: None,
             patch: None,
             duration_ms: 42_000,
             ended_ms: Some(ended_ms),
@@ -121,6 +122,7 @@ pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
         transcript.entries.push(Entry {
             id: EntryId(5),
             kind: EntryKind::Handoff(HandedOver {
+                once: None,
                 from: Some(Agent::Codex),
                 kept: 2,
                 omitted: 0,

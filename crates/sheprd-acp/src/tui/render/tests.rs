@@ -58,6 +58,7 @@ fn busy() -> View {
         title: "Run cargo test -p parser".to_owned(),
     }];
     transcript.queued = vec![Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),

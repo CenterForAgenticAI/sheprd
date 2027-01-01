@@ -1,4 +1,4 @@
-//! The person's answers to what the agent asked.
+//! Answers to what the agent asked.
 
 use super::*;
 
@@ -56,5 +56,30 @@ impl<R: FnMut(Update)> Session<R> {
                 }),
             });
         }
+    }
+
+    pub(super) fn answer_with_file(
+        &mut self,
+        permission: PermissionId,
+        token: CommandId,
+        text: &str,
+        attachment: &Attachment,
+    ) -> Result<(), Rejection> {
+        let question = self
+            .transcript
+            .permissions
+            .iter()
+            .find(|p| p.id == permission)
+            .and_then(|p| p.question.as_ref())
+            .filter(|q| q.file_token == Some(token))
+            .ok_or(Rejection::UnknownPermission)?;
+        if question.options.iter().any(|o| o.label == text.trim()) {
+            return Err(Rejection::InvalidAnswer);
+        }
+        if !crate::files::readable(attachment) {
+            return Err(Rejection::UnknownFile);
+        }
+        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
+        self.answer_question(permission, vec![answer.trim().to_owned()])
     }
 }
