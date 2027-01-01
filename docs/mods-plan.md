@@ -1,5 +1,8 @@
 # Plan: Luau mods
 
+**Superseded by [plugins](plugins-plan.md).** What is built stays supported; the
+remaining phases will not be built here.
+
 People and their agents extend Sheprd without a Rust change: a mod is a
 small sandboxed Luau script that adds a status bar item, a sidebar section,
 palette commands, a tab, or a whole app with its own icon in the activity

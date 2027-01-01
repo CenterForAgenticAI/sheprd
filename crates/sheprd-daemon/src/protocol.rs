@@ -16,6 +16,7 @@ pub use sheprd_backend::{Process, ResumeCommand, TerminalId};
 pub use sheprd_chat_protocol::{
     Agent, ClientKind, CommandId, EndpointId, PiProgram, thread::ThreadId,
 };
+pub use sheprd_session::NamedBy;
 pub use sheprd_session::spaces::{Edit, Spaces, Workspace};
 
 use crate::{Error, Result, boot::BootId};

@@ -40,6 +40,7 @@ chat-jump-to-end = 최신 메시지로 스크롤
 chat-jump-waiting = 아래에 새 출력이 있습니다
 chat-pinned-prompt = 이 프롬프트로 이동
 chat-first-prompt = 첫 프롬프트
+chat-first-prompt-automated = 자동 실행
 chat-first-prompt-go = 첫 프롬프트로 이동
 chat-first-prompt-copied = 첫 프롬프트를 복사했습니다
 
@@ -373,3 +374,6 @@ chat-settings-unmute-push = 푸시 알림 켜기
 chat-queue-steering-note = 에이전트가 다음 단계에서 읽습니다
 chat-queue-waiting-note = 이 턴이 끝난 후 전송됩니다
 chat-queue-held-note = 보낼 때까지 보류됩니다
+
+chat-copy-link = 채팅 링크 복사
+chat-copy-link-done = 채팅 링크를 복사했습니다

@@ -111,7 +111,8 @@ pub(super) fn desktop() -> Vec<Menu> {
             &[GitMenu, ReviewChanges, OpenOrchestrator, SplitEditor],
             &[ToggleAnnotate, InstallBrowserSkill],
             &[NotificationHistory, ClearAllNotifications],
-            &[RemotePair, ToggleAllHosts, TogglePauseRemoteHosts],
+            &[RemotePair, PairComputer],
+            &[ToggleAllHosts, TogglePauseRemoteHosts],
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             &[OpenMachine, NewMachine],
             &[Sessions, ResumePalette, ReloadConfig],

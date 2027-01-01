@@ -2,6 +2,8 @@
 //! bar.
 
 pub(crate) mod activity_page;
+pub(crate) mod agent_log_page;
+pub(crate) mod agent_log_setup;
 pub(crate) mod agents_page;
 pub(crate) mod alerts;
 pub(crate) mod assets;
@@ -17,6 +19,7 @@ pub(crate) mod sheets;
 pub(crate) mod shell;
 #[cfg(target_os = "macos")]
 pub(crate) mod shortcut;
+pub(crate) mod sidebar;
 pub(crate) mod theme;
 pub(crate) mod toast;
 pub(crate) mod update;

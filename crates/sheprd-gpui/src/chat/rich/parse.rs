@@ -532,7 +532,7 @@ pub(in crate::chat) fn link_target(destination: &str) -> Option<String> {
         .ok()
         .map(|url| url.as_str().to_owned())
         .or_else(|| crate::terminal::file_target(destination).map(|_| destination.to_owned()))
-        .or_else(|| crate::chat::screen_link::target(destination).map(|_| destination.to_owned()))
+        .or_else(|| crate::chat::screen_link::parse(destination).map(|_| destination.to_owned()))
         .or_else(|| {
             sheprd_remote_control::app::shared_files::link_key(destination)
                 .map(|_| destination.to_owned())

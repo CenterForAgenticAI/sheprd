@@ -36,13 +36,7 @@ impl SheprdWindow {
             .p(px(16.))
             .flex()
             .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(theme.subtext()))
-                    .child(fl!("devices-nearby-intro")),
-            );
+            .gap(px(12.));
         let busy_status = |text: String| {
             div()
                 .debug_selector(|| "nearby-setup-status".into())
@@ -59,9 +53,15 @@ impl SheprdWindow {
         };
         body = match &setup.step {
             Step::Looking => body
-                .children(self.nearby_remote_hosts(setup, cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("devices-nearby-intro")),
+                )
                 .child(self.nearby_list(setup, cx))
-                .child(self.nearby_link(setup, cx)),
+                .child(self.nearby_link(setup, cx))
+                .children(self.nearby_remote_hosts(setup, cx)),
             Step::Connecting(found) | Step::Exchanging(found) => body.child(busy_status(fl!(
                 "devices-nearby-connecting",
                 computer = found.name.as_str()
@@ -160,8 +160,8 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .pb(px(8.))
-            .border_b_1()
+            .pt(px(12.))
+            .border_t_1()
             .border_color(rgb(theme.active))
             .child(
                 div()
@@ -226,6 +226,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut list = div()
             .debug_selector(|| "nearby-setup-computers".into())
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(2.));
@@ -267,6 +268,11 @@ impl SheprdWindow {
                 div()
                     .id(("nearby-computer", index))
                     .debug_selector(move || format!("nearby-computer-{index}"))
+                    .role(Role::Button)
+                    .aria_label(fl!(
+                        "devices-nearby-pair-named",
+                        computer = found.name.as_str()
+                    ))
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(px(crate::config::corners::CONTROL))
@@ -285,7 +291,7 @@ impl SheprdWindow {
                     .child(div().flex_1().truncate().child(found.name.clone()))
                     .child(
                         div()
-                            .text_color(rgb(theme.muted))
+                            .text_color(crate::menu::accent(theme))
                             .child(fl!("devices-nearby-pair")),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.pair_nearby(&peripheral, cx))),

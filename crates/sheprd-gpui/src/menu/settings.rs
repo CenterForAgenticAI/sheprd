@@ -401,6 +401,7 @@ impl SheprdWindow {
                 | Command::OpenMachine
                 | Command::NewMachine
                 | Command::RemotePair
+                | Command::PairComputer
                 | Command::ToggleStatusBar
                 | Command::ToggleMenuBar
                 | Command::ToggleModPanel

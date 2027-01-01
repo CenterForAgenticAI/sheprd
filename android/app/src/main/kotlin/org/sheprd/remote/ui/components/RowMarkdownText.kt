@@ -20,8 +20,10 @@ import org.sheprd.model.RowMarkdown
  * in the accent colour, as the chat draws them. Links stay untappable; the whole row opens the chat.
  */
 @Composable
-internal fun rememberRowMarkdown(text: String): AnnotatedString {
-    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+internal fun rememberRowMarkdown(
+    text: String,
+    codeBg: Color = MaterialTheme.colorScheme.surfaceVariant,
+): AnnotatedString {
     val linkColor = MaterialTheme.colorScheme.primary
     return remember(text, codeBg, linkColor) { rowMarkdown(text, codeBg, linkColor) }
 }

@@ -199,6 +199,7 @@ internal fun DetailContent(
 ) {
     when (val route = entry.route) {
         is DetailRoute.Chat -> ChatScreen(
+            expectedThread = route.expectedThread,
             fleet = fleet,
             key = route.key,
             fallbackTitle = route.title,

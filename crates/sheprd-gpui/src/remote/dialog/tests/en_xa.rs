@@ -42,8 +42,12 @@ fn pairing_shows_only_messages_under_en_xa() {
         let (_view, cx) = window(cx, true, daemon);
         wait(cx);
         draw(cx);
-        // The addresses a phone reaches this computer at are data.
-        let data = ["192.168.1.20:7443".to_owned(), "100.64.0.3:7443".to_owned()];
+        // The addresses and the name advertised over Bluetooth are data.
+        let data = [
+            "192.168.1.20:7443".to_owned(),
+            "100.64.0.3:7443".to_owned(),
+            crate::notifications::safe_text(&nearby::host_name(), 64),
+        ];
         assert_translated("pairing code", &uncut(recorder.take()), &data);
         CLAIMED_XA.store(true, Ordering::SeqCst);
         wait(cx);
@@ -66,5 +70,14 @@ fn the_relay_question_shows_only_messages_under_en_xa() {
         let (_view, cx) = window_with(cx, remote, daemon, None);
         draw(cx);
         assert_translated("relay question", &uncut(recorder.take()), &[]);
+    });
+}
+
+#[test]
+fn first_pairing_progress_is_translated() {
+    under_en_xa("desktop pairing startup en-XA leak", |cx, recorder| {
+        let (_view, cx) = pairing_window(cx, RemoteConfig::default(), daemon, Start::Desktop);
+        draw(cx);
+        assert_translated("pairing startup", &uncut(recorder.take()), &[]);
     });
 }

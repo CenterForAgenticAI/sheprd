@@ -131,6 +131,8 @@ pub enum Command {
     NewMachine,
     /// The remote control pairing dialog.
     RemotePair,
+    /// Find another computer over Bluetooth or pair from a link.
+    PairComputer,
     ToggleFullScreen,
     CycleWindows,
     /// Closes the window it runs in, leaving the daemon and its terminals.
@@ -874,6 +876,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::RemotePair,
         name: "remote_pair",
         message: "commands-remote-pair",
+    },
+    CommandInfo {
+        command: Command::PairComputer,
+        name: "pair_computer",
+        message: "commands-pair-computer",
     },
     CommandInfo {
         command: Command::ToggleFullScreen,

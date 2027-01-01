@@ -17,11 +17,41 @@ use std::{
 };
 
 const TOKEN_PREFIX: &str = "shvm_";
+/// Keys that only write to the agent log. Their own prefix makes a broker too
+/// old to know them refuse them, rather than let them use machines.
+const LOG_PREFIX: &str = "shlg_";
 const MAX_TOKENS: usize = 64;
 const MAX_STORE_BYTES: u64 = 256 * 1024;
 /// How stale "last used" may be, so that a busy agent does not rewrite the
 /// store with every request.
 const USED_STEP_SECONDS: u64 = 60;
+
+/// What a key lets an agent do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyScope {
+    #[default]
+    Machines,
+    /// Write to the agent log, and nothing else.
+    Log,
+}
+
+impl KeyScope {
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::Machines => TOKEN_PREFIX,
+            Self::Log => LOG_PREFIX,
+        }
+    }
+
+    /// The scope is part of the key, which the store's digest covers. A store
+    /// rewritten by an older broker loses the field beside it, not this.
+    fn of(raw_token: &str) -> Option<Self> {
+        [Self::Machines, Self::Log]
+            .into_iter()
+            .find(|scope| raw_token.starts_with(scope.prefix()))
+    }
+}
 
 /// Non-secret metadata for one issued MCP bearer token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +64,8 @@ pub struct TokenSummary {
     /// When it last let a client in, to the minute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_unix: Option<u64>,
+    #[serde(default)]
+    pub scope: KeyScope,
 }
 
 impl TokenSummary {
@@ -57,6 +89,8 @@ struct StoredToken {
     revoked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_used_unix: Option<u64>,
+    #[serde(default)]
+    scope: KeyScope,
 }
 
 impl StoredToken {
@@ -68,6 +102,7 @@ impl StoredToken {
             created_at_unix: self.created_at_unix,
             revoked: self.revoked,
             last_used_unix: self.last_used_unix,
+            scope: self.scope,
         }
     }
 }
@@ -151,6 +186,31 @@ impl TokenStore {
         label: impl Into<String>,
         owner_kind: OwnerKind,
     ) -> Result<(TokenSummary, String)> {
+        self.create_scoped(label, owner_kind, KeyScope::Machines)
+    }
+
+    /// Issues a key for the agents on `computer` that only writes to the log.
+    /// One made for it before and never used is taken back.
+    pub fn create_for_log(&self, computer: &str) -> Result<(TokenSummary, String)> {
+        self.revoke_where(|token| {
+            token.scope == KeyScope::Log
+                && token.label == computer
+                && token.last_used_unix.is_none()
+        })?;
+        self.create_scoped(computer, OwnerKind::Agent, KeyScope::Log)
+    }
+
+    /// Takes back every log key of `computer`.
+    pub fn revoke_for_log(&self, computer: &str) -> Result<usize> {
+        self.revoke_where(|token| token.scope == KeyScope::Log && token.label == computer)
+    }
+
+    fn create_scoped(
+        &self,
+        label: impl Into<String>,
+        owner_kind: OwnerKind,
+        scope: KeyScope,
+    ) -> Result<(TokenSummary, String)> {
         if owner_kind == OwnerKind::Human {
             return Err(Error::InvalidRequest(
                 "MCP bearer tokens may only be issued for agent or automation clients".into(),
@@ -182,7 +242,7 @@ impl TokenStore {
 
         let mut secret = [0u8; 32];
         fill_random(&mut secret)?;
-        let raw_token = format!("{TOKEN_PREFIX}{}", hex_encode(&secret));
+        let raw_token = format!("{}{}", scope.prefix(), hex_encode(&secret));
         let digest = sha256_bytes(raw_token.as_bytes());
         let record = StoredToken {
             id,
@@ -192,6 +252,7 @@ impl TokenStore {
             created_at_unix: now_unix(),
             revoked: false,
             last_used_unix: None,
+            scope,
         };
         let summary = record.summary();
         store.tokens.push(record);
@@ -242,9 +303,9 @@ impl TokenStore {
     }
 
     fn find(&self, raw_token: &str) -> Result<Option<TokenSummary>> {
-        if !raw_token.starts_with(TOKEN_PREFIX) || raw_token.len() > 256 {
+        let Some(scope) = KeyScope::of(raw_token).filter(|_| raw_token.len() <= 256) else {
             return Ok(None);
-        }
+        };
         let candidate = sha256_bytes(raw_token.as_bytes());
         let _guard = self.lock_shared()?;
         let store = self.load_locked()?;
@@ -256,7 +317,10 @@ impl TokenStore {
             if let Some(stored) = hex_decode_32(&record.sha256_hex)
                 && ct_eq(&candidate, &stored)
             {
-                matched = Some(record.summary());
+                matched = Some(TokenSummary {
+                    scope,
+                    ..record.summary()
+                });
             }
         }
         Ok(matched)
@@ -303,11 +367,15 @@ impl TokenStore {
 
     /// Revokes all active tokens. Returns how many tokens were revoked.
     pub fn revoke_all(&self) -> Result<usize> {
+        self.revoke_where(|_| true)
+    }
+
+    fn revoke_where(&self, chosen: impl Fn(&StoredToken) -> bool) -> Result<usize> {
         let _guard = self.lock_exclusive()?;
         let mut store = self.load_locked()?;
         let mut count = 0usize;
         for token in &mut store.tokens {
-            if !token.revoked {
+            if !token.revoked && chosen(token) {
                 token.revoked = true;
                 count += 1;
             }

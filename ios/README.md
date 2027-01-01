@@ -249,7 +249,9 @@ and nothing goes through your phone.
    - `-newWorkspace YES` opens the new workspace form.
    - `-signingDemo checked|files|doubtful|merge|tag` shows a commit waiting for a
      signature, which cannot be signed there. `-tab settings -openSigning YES`
-     opens Settings > Commit Signing, and `-signingDemo key` gives it a key.
+     opens Settings > Commit Signing, and `-signingDemo key` or
+     `confirm` gives it a shared key that signs at once or asks. `phone` has this
+     device sign instead, and `setup` opens the steps to switch to that.
    - `-tab settings -openRendererDemo agent|top|flood` opens the Labs terminal
      renderer's demo on that recording, `-rendererDemoSpeed 10` plays it
      faster (0 all at once), and its bar shows the frame timing, which

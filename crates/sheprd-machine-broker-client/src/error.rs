@@ -12,6 +12,8 @@ pub enum Error {
     Agent(#[from] sheprd_machine_protocol::Error),
     #[error("{code}: {message}")]
     Broker { code: ErrorCode, message: String },
+    #[error("{0}")]
+    InvalidLog(String),
     #[error("invalid broker owner: {0}")]
     InvalidOwner(&'static str),
     #[error("broker I/O failed: {0}")]

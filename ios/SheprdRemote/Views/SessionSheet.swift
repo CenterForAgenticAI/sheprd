@@ -15,6 +15,8 @@ struct SessionSheet: View {
     let backend: String?
     /// The chat's plan credit, for each other choice's factor.
     var credit: ChatCreditFeed?
+    var chatReference: (() -> String?)?
+    @State private var linkFeedback: ChatLinkFeedback?
     var history: (() -> Void)?
     /// Opens the roles the agent may act as.
     var pickRole: (() -> Void)?
@@ -48,6 +50,12 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
+                        if let chatReference {
+                            Button("Copy chat link", systemImage: "link") {
+                                linkFeedback = ChatLinkFeedback.copy(chatReference())
+                            }
+                            .accessibilityIdentifier("chat-copy-link")
+                        }
                         if let history, !transcript.readOnly {
                             Button("Agent history and related chats", systemImage: "clock.arrow.circlepath", action: history)
                         }
@@ -84,6 +92,7 @@ struct SessionSheet: View {
                     .padding(16)
                 }
             }
+            .chatLinkFeedback($linkFeedback)
             .navigationTitle("Session")
             .navigationDestination(isPresented: $sharing) {
                 ShareSessionView(key: key).environment(model)

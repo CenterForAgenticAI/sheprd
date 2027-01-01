@@ -3,14 +3,17 @@
 
 use super::shared_spaces::{document, fake_sharing, shared};
 use super::*;
-use crate::hub::layout::Chat;
+use crate::hub::{layout::Chat, space_title::Titles};
 use sheprd_chat_protocol::{
     Agent, Change, ClientMessage, Cursor, ServerMessage, SpaceTitle, Transcript, read_frame,
     thread::{Thread, ThreadId},
     write_frame,
 };
 use sheprd_client::{private_endpoint::Listener, protocol::ClientShellWorktree};
-use sheprd_session::spaces::{Edit, Spaces};
+use sheprd_session::{
+    NamedBy,
+    spaces::{Edit, Spaces},
+};
 use std::io::{BufReader, BufWriter, Write};
 
 const ENDPOINT: &str = "0123456789abcdef0123456789abcdef";
@@ -55,18 +58,31 @@ fn thread(title: &str, over: Option<&str>) -> Thread {
     thread
 }
 
-/// The name of `space-a` in the document, and whether it is an agent's.
-fn name(spaces: &Spaces) -> (String, bool) {
+/// The name of `space-a` in the document, and who gave it.
+fn name(spaces: &Spaces) -> (String, NamedBy) {
     let kept = spaces.workspace("space-a").unwrap();
-    (kept.label.clone(), kept.titled)
+    (kept.label.clone(), kept.named)
 }
 
 async fn becomes(fake: &Fake, label: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while name(&shared(fake)) != (label.to_owned(), true) {
+    while name(&shared(fake)) != (label.to_owned(), NamedBy::Agent) {
         assert!(Instant::now() < deadline, "never called {label}");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+/// Deals with the title `title` once the hub has it from the chat.
+async fn dealt_with(hub: &Arc<Hub>, title: &str) -> Titles {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let has = || Some(hub.chat("core:p1")?.space_title()?.title == title);
+    while has() != Some(true) {
+        assert!(Instant::now() < deadline, "never given {title}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let mut titles = Titles::default();
+    hub.name_spaces(&mut titles).await;
+    titles
 }
 
 /// Runs a hub on `layout` whose chat program first says `first`, then each
@@ -131,13 +147,14 @@ async fn a_worktrees_space_takes_its_agents_titles_with_no_desktop() {
             Ok(spaces.apply(Edit::RenameWorkspace {
                 id: "space-a".into(),
                 label: "Mine".into(),
-                titled: false,
+                by: NamedBy::Person,
+                over: None,
             })?)
         })
         .unwrap();
     titles.send(thread("Taken over", Some("Mine"))).unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(name(&shared(&fake)), ("Mine".into(), false));
+    dealt_with(&hub, "Taken over").await;
+    assert_eq!(name(&shared(&fake)), ("Mine".into(), NamedBy::Person));
 
     follower.abort();
     let _ = follower.await;
@@ -160,12 +177,29 @@ async fn a_title_given_before_the_daemon_started_names_only_a_linked_worktree() 
         if linked {
             becomes(&fake, "Fix login").await;
         } else {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            assert_eq!(name(&shared(&fake)), ("app".into(), false));
+            dealt_with(&hub, "Fix login").await;
+            assert_eq!(name(&shared(&fake)), ("app".into(), NamedBy::Nobody));
         }
         follower.abort();
         let _ = follower.await;
         drop((hub, source));
         fake.server.join().unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_herdr_1_space_is_left_and_not_retried_with_no_core_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, fake) = fake_sharing(dir.path(), None, Vec::new());
+    lock(&source.state).core = None;
+    let mut layout = listed(true);
+    layout.workspaces[0].id = "w1".into();
+    let first = Transcript {
+        thread: Some(thread("Fix login", None)),
+        ..Transcript::new("Claude")
+    };
+    let (hub, _titles) = hub_with_chat(dir.path(), &source, layout, first);
+    assert!(dealt_with(&hub, "Fix login").await.retry_at.is_empty());
+    drop((hub, source));
+    fake.server.join().unwrap();
 }

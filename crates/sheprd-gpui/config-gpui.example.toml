@@ -797,6 +797,8 @@ usage_suggestions = true
 # Forget a paired device that has not connected for this many days (1 to 365),
 # or 0 to keep it until it is revoked.
 # device_idle_days = 30
+# Desktop pairing turns on remote control and adds Sheprd's public relays
+# if relays is unset. Set relays = [] to keep pairing local or on Tailscale.
 # Relays that let paired phones reach this computer from any network. Each is
 # an address, or a table that also names it, so `sheprd remote status` and the
 # phone's computer page tell them apart (name up to 64 characters, description

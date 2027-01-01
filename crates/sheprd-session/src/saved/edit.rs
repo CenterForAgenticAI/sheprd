@@ -191,7 +191,9 @@ pub fn rename_workspace(bytes: &[u8], scope: &str, id: &str, name: &str) -> Resu
         .ok_or(Error::Workspace)?;
     workspace.insert("label".into(), name.into());
     workspace.insert("custom".into(), true.into());
-    workspace.remove("titled");
+    for mark in crate::named::MARKS {
+        workspace.remove(mark);
+    }
     write(&root)
 }
 

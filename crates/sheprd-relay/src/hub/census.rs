@@ -3,7 +3,8 @@
 
 use super::{Hub, INCOMING_QUEUE, WebCounts};
 use crate::ops::metrics::{family, single};
-use std::fmt::Write as _;
+use crate::{RouteId, wire::Key};
+use std::{fmt::Write as _, net::IpAddr};
 
 /// The hub's holdings at one moment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,7 +19,33 @@ pub struct Census {
     pub snapshot_bytes: usize,
 }
 
+/// How full the limits one computer's next session comes under are: what the
+/// log says when there is no room for it. Counts alone, as in [`Census`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Room {
+    pub(crate) address_buffer: usize,
+    pub(crate) address_sessions: usize,
+    pub(crate) buffer: u64,
+    pub(crate) key_sessions: usize,
+    pub(crate) route_sessions: usize,
+    pub(crate) sessions: usize,
+}
+
 impl Hub {
+    /// What the computer listening on `route` from `address` holds now, and
+    /// `key` of it, beside the whole relay.
+    pub(crate) fn room(&self, route: &RouteId, key: &Key, address: IpAddr) -> Room {
+        let state = self.state();
+        Room {
+            address_buffer: state.buffer.held(address),
+            address_sessions: state.dialers.held(address),
+            buffer: state.buffer.total,
+            key_sessions: state.keys.get(key),
+            route_sessions: state.routes.get(route).copied().unwrap_or(0),
+            sessions: state.slots,
+        }
+    }
+
     /// What the hub holds now. It looks at each listener's queue length,
     /// at most `max_listeners` of them, and at nothing they hold.
     #[must_use]

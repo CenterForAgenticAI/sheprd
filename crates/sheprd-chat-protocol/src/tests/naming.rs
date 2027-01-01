@@ -286,3 +286,26 @@ fn saved_forwarded_titles_lose_only_the_leading_sender() {
         assert_eq!(caption(text), Some(text));
     }
 }
+
+#[test]
+fn a_made_up_name_is_told_by_its_worktrees_folder_not_its_shape() {
+    let folder = "/worktrees/app/worktree-green-meadow-54ab";
+    for (label, folder, made_up) in [
+        ("worktree/green-meadow-54ab", folder, true),
+        ("worktree-green-meadow-54ab", folder, true),
+        (
+            "worktree-green-meadow-54ab",
+            "C:\\w\\worktree-green-meadow-54ab\\src",
+            true,
+        ),
+        ("release-notes-2026", folder, false),
+        ("app", folder, false),
+        ("worktree-green-meadow-54ab", "", false),
+    ] {
+        assert_eq!(
+            crate::naming::made_up_for(label, folder),
+            made_up,
+            "{label} {folder}"
+        );
+    }
+}

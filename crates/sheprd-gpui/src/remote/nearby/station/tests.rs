@@ -34,3 +34,15 @@ fn every_window_scanning_sees_what_is_found(cx: &mut TestAppContext) {
         assert!(!cx.global::<Station>().wanted());
     });
 }
+
+impl Station {
+    /// Capture the lines sent to Bluetooth without starting a real helper.
+    pub(crate) fn fixture(cx: &mut App) -> mpsc::Receiver<String> {
+        let (lines, queued) = mpsc::channel();
+        cx.set_global(Self {
+            lines: Some(lines),
+            ..Self::default()
+        });
+        queued
+    }
+}

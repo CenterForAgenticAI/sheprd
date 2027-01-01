@@ -21,35 +21,60 @@ mod remove;
 mod startup;
 mod titles;
 
-/// `tests/support/fake_herdr.rs`, compiled once per test process: a program
-/// rather than a script, so the dispatch tests run on every client platform.
-fn fake_herdr() -> &'static Path {
+/// Let rustc write the executable so a sibling test cannot fork while this
+/// process holds it open for writing (Linux would refuse to run it).
+fn compile_fake_herdr(program: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake_herdr.rs");
+    let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .args(["--edition", "2021", "-o"])
+        .arg(program)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success(), "compiling {}", source.display());
+}
+
+/// Compile once per test process. Statics never drop, so keep the shared
+/// executable inside the private home the test runner removes on exit.
+fn install_fake_herdr(bin: &Path) {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT.get_or_init(|| {
-        let dir =
-            std::env::temp_dir().join(format!("herdr-gpui-fake-herdr-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let program = dir.join(format!("herdr{}", std::env::consts::EXE_SUFFIX));
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake_herdr.rs");
-        // An earlier process with this ID left its program here. Rewriting
-        // it in place keeps that inode's cached code signature on macOS,
-        // which then kills the new program (signal 9); a new file has none.
-        match std::fs::remove_file(&program) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => panic!("removing {}: {error}", program.display()),
+    let name = format!("herdr{}", std::env::consts::EXE_SUFFIX);
+    let destination = bin.join(&name);
+    let Some(home) = std::env::var_os("SHEPRD_TEST_HOME") else {
+        // Running the test executable directly, without Cargo's launcher.
+        return compile_fake_herdr(&destination);
+    };
+    let program = BUILT.get_or_init(|| {
+        let dir = PathBuf::from(home).join("dispatch-fixture");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join(name);
+        compile_fake_herdr(&path);
+        path
+    });
+    match std::fs::hard_link(program, &destination) {
+        Ok(()) => {}
+        // HERDR_TEST_TMPDIR can put the private home on another volume.
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            compile_fake_herdr(&destination)
         }
-        // `rustc` writes the program, so this process never holds it open for
-        // writing while a sibling test forks (Linux would refuse to run it).
-        let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-            .args(["--edition", "2021", "-o"])
-            .arg(&program)
-            .arg(&source)
-            .status()
-            .unwrap();
-        assert!(status.success(), "compiling {}", source.display());
-        program
-    })
+        Err(e) => panic!("linking {}: {e}", program.display()),
+    }
+}
+
+#[test]
+fn fake_herdr_stays_in_the_test_sandbox() {
+    let bin = tempfile::tempdir().unwrap();
+    install_fake_herdr(bin.path());
+    let name = format!("herdr{}", std::env::consts::EXE_SUFFIX);
+    if let Some(home) = std::env::var_os("SHEPRD_TEST_HOME") {
+        assert!(
+            PathBuf::from(home)
+                .join("dispatch-fixture")
+                .join(&name)
+                .is_file()
+        );
+    }
+    assert!(bin.path().join(name).is_file());
 }
 
 /// A home whose `herdr` (see `tests/support/fake_herdr.rs`) logs each call
@@ -67,12 +92,7 @@ fn fake_home(dir: &Path, fail: &str) -> Host {
     )
     .unwrap();
     std::fs::write(home.join("fail"), fail).unwrap();
-    // A link, not a copy, for the same reason `rustc` writes the program.
-    std::fs::hard_link(
-        fake_herdr(),
-        bin.join(format!("herdr{}", std::env::consts::EXE_SUFFIX)),
-    )
-    .unwrap();
+    install_fake_herdr(&bin);
     let mut host = Host::new(&ConnectTarget::Local).unwrap();
     host.env = vec![("HOME".into(), home.to_string_lossy().into_owned())];
     host
