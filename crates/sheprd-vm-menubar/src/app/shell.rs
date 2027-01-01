@@ -54,6 +54,7 @@ pub(crate) enum ScreenLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Overview,
+    Hosts,
     Machine(String),
     Images,
     Agents,
@@ -105,6 +106,7 @@ pub(crate) struct AppView {
     pub(crate) group_by: GroupBy,
     /// The timeline bar whose details show.
     pub(crate) selected_bar: Option<i64>,
+    pub(crate) hosts: crate::app::hosts_page::HostsPage,
     pub(crate) log: LogPage,
     pub(crate) screens: Screens,
     /// The open machine page's screen.
@@ -191,6 +193,7 @@ impl AppView {
             capture_task: None,
             group_by: GroupBy::default(),
             selected_bar: None,
+            hosts: Default::default(),
             log: LogPage::default(),
             screens: Screens::default(),
             live: None,
@@ -226,6 +229,9 @@ impl AppView {
             cx.notify();
         }
         self.follow_update(cx);
+        if self.page == Page::Hosts && window.is_visible() {
+            self.follow_hosts(cx);
+        }
         let history = controller.history();
         let same = match (&history, &self.data.history) {
             (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,
@@ -486,6 +492,7 @@ impl AppView {
         }
         let content = match page {
             Page::Machine(name) => self.machine_page(&name, colors, cx),
+            Page::Hosts => self.hosts_page(colors, cx).into_any_element(),
             Page::Images => self.images_page(colors, cx),
             Page::Agents => self.agents_page(colors, cx).into_any_element(),
             Page::Activity => self.activity(None, 200, colors).into_any_element(),
@@ -527,6 +534,7 @@ impl AppView {
         let title = match &self.page {
             Page::Overview => "Overview".to_owned(),
             Page::Machine(name) => name.clone(),
+            Page::Hosts => "All hosts".to_owned(),
             Page::Images => "Images".to_owned(),
             Page::Agents => "Agents".to_owned(),
             Page::Activity => "Activity".to_owned(),
@@ -539,6 +547,7 @@ impl AppView {
         };
         let buttons = match &self.page {
             Page::Overview => vec![self.new_button(colors, cx), self.kill_button(colors, cx)],
+            Page::Hosts => self.host_buttons(colors, cx),
             Page::Images => vec![self.new_button(colors, cx)],
             Page::Agents => vec![self.kill_button(colors, cx)],
             Page::Machine(_)

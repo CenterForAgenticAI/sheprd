@@ -49,12 +49,22 @@ fn check(
     current: &str,
     manifest: &Manifest,
 ) -> anyhow::Result<(Result<Option<Offer>>, Vec<String>)> {
+    check_release(
+        Some(parse_version(current).context("installed version")?),
+        manifest,
+    )
+}
+
+fn check_release(
+    installed: Option<crate::release::vm::Version>,
+    manifest: &Manifest,
+) -> anyhow::Result<(Result<Option<Offer>>, Vec<String>)> {
     let key = SigningKey::from_bytes(&[42; 32]);
     let bytes = serde_json::to_vec(manifest)?;
     let signature = key.sign(&bytes).to_bytes().to_vec();
     let mut asked = Vec::new();
-    let offer = check_with(
-        current,
+    let offer = find_offer(
+        installed,
         &hex(key.verifying_key().as_bytes()),
         UpdateChannel::Stable,
         Format::Vm,
@@ -96,6 +106,16 @@ fn check(
         },
     );
     Ok((offer, asked))
+}
+
+#[test]
+fn remote_vm_install_has_no_installed_version_or_history() -> anyhow::Result<()> {
+    let (offer, asked) = check_release(None, &vm_manifest())?;
+    let offer = offer?.context("a signed installer")?;
+    assert_eq!(offer.asset.name, NAME);
+    assert!(offer.notes.is_empty());
+    assert!(!asked.iter().any(|url| url.ends_with("20260920.9")));
+    Ok(())
 }
 
 #[test]

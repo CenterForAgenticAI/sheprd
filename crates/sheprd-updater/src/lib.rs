@@ -49,7 +49,7 @@ use windows as install;
 pub use release::{
     AGENT_TARGETS, Change, ChangeKind, HOST_TARGETS, RELEASES_PAGE, ReleaseChanges,
     download_host_agent, download_host_build, download_host_chat, is_newer, is_release,
-    note_changes, release_changes, release_page, release_page_of,
+    note_changes, release_changes, release_page, release_page_of, vm_install,
 };
 
 use std::{

@@ -6,6 +6,7 @@ use sheprd_machine_broker_client::{Client, paths};
 use sheprd_vm_menubar::{
     controller::ControllerConfig,
     model::{BrokerSnapshot, format_cli_summary},
+    remote_install,
 };
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 
@@ -37,12 +38,26 @@ fn main() -> ExitCode {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
+  sheprd-vm-menubar --install-host HOST --yes\n\
+    Install Sheprd VM over SSH for that user. Starts the app on macOS or enables the user broker service on Linux when available.\n\
   sheprd-vm-menubar [--socket PATH] [--tokens PATH] [--mcp-http ADDR] [--no-mcp-http] [--no-embedded-broker] [--broker-bin PATH] [--background] [--status-once]\n\n\
   --background  Start with only the menu bar item, as at login (macOS)"
     );
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|arg| arg == "--install-host") {
+        let [_, host, yes] = args else {
+            return Err("usage: sheprd-vm-menubar --install-host HOST --yes".into());
+        };
+        if yes != "--yes" {
+            return Err("remote installation requires --yes".into());
+        }
+        let outcome = remote_install::run(host, |step| eprintln!("{step}"))
+            .map_err(|error| error.to_string())?;
+        println!("{outcome}");
+        return Ok(());
+    }
     let mut socket: Option<PathBuf> = None;
     let mut tokens: Option<PathBuf> = None;
     let mut broker_bin: Option<String> = None;

@@ -53,6 +53,8 @@ pub(crate) enum Agent {
 
 pub(crate) enum Sheet {
     Resources(resources::Editor),
+    AddHost(Field),
+    InstallHost(String),
     New {
         source: Source,
         name: Field,
@@ -93,9 +95,10 @@ pub(crate) enum Sheet {
 impl Sheet {
     fn field(&self) -> Option<&Field> {
         match self {
-            Self::New { name, .. } | Self::Name { name, .. } => Some(name),
+            Self::AddHost(name) | Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
             Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
+            Self::InstallHost(_) => None,
             Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) | Self::Update(_) => None,
         }
     }
@@ -422,7 +425,7 @@ impl AppView {
             fine.then(|| typed.clone())
         };
         match sheet {
-            Sheet::Resources(_) => None,
+            Sheet::Resources(_) | Sheet::AddHost(_) | Sheet::InstallHost(_) => None,
             Sheet::New { source, keep, .. } => source.action(
                 &self.data.snapshot,
                 named(Taken::Machines)?,
@@ -450,6 +453,17 @@ impl AppView {
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Sheet::InstallHost(host)) = &self.sheet {
+            self.submit_host_install(host.clone(), window, cx);
+            return;
+        }
+        if let Some(Sheet::AddHost(field)) = &self.sheet {
+            if let Some(host) = self.new_host(field, cx) {
+                self.close_sheet(window, cx);
+                self.change_host(sheprd_machine_broker::inventory::Change::Add, host, cx);
+            }
+            return;
+        }
         if matches!(self.sheet, Some(Sheet::Resources(_))) {
             self.submit_resources(window, cx);
             return;
@@ -482,6 +496,8 @@ impl AppView {
         let sheet = self.sheet.as_ref()?;
         let updating = matches!(sheet, Sheet::Update(_));
         let ready = match sheet {
+            Sheet::InstallHost(host) => self.can_install_host(host),
+            Sheet::AddHost(field) => self.new_host(field, cx).is_some(),
             Sheet::Resources(editor) => editor.ready(cx),
             Sheet::Update(_) => true,
             _ => self.sheet_action(cx).is_some(),
@@ -490,6 +506,13 @@ impl AppView {
         let mixed = matches!(sheet, Sheet::Quit { machines } if CAN_SUSPEND && !ends &&
             machines.iter().any(|name| !self.data.snapshot.suspends_on_quit(name)));
         let (title, label, weight, wide) = match sheet {
+            Sheet::InstallHost(host) => self.install_title(host),
+            Sheet::AddHost(_) => (
+                "Add SSH host".to_owned(),
+                "Add host",
+                Weight::Primary,
+                false,
+            ),
             Sheet::Resources(editor) => (
                 format!("Resources for {}", editor.machine),
                 editor.label(),
@@ -534,6 +557,8 @@ impl AppView {
             ),
         };
         let content = match sheet {
+            Sheet::InstallHost(_) => self.install_details(colors),
+            Sheet::AddHost(field) => self.host_form(field, colors, cx),
             Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
             Sheet::New { source, keep, name } => {
                 self.new_machine_form(source, *keep, name, colors, cx)
