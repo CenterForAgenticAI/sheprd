@@ -117,6 +117,8 @@ error-chat-rejection-invalid-pull-request = that is not a GitHub pull request ad
 error-chat-rejection-too-many-pull-requests = the chat already lists { $count } pull requests
 error-chat-rejection-invalid-rail-panel = the right-sidebar panel is invalid or exceeds size and component limits
 error-chat-rejection-too-many-rail-panels = the chat already keeps { $count } right-sidebar panels
+error-chat-rejection-invalid-review = the review report is malformed or exceeds size and finding limits
+error-chat-rejection-too-many-reviews = the worktree already keeps { $count } review reports
 # $count is the most files one prompt takes.
 error-chat-rejection-too-many-attachments = a prompt takes at most { $count } files
 error-chat-rejection-queue-full = too many prompts are waiting; wait for the turn to end

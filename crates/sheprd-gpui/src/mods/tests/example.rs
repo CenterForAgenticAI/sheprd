@@ -288,6 +288,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
         rule: Some("CWE-89".into()),
         url: Some("https://app.greptile.com/security/sec-1".into()),
         is_security: true,
+        resolve_id: None,
     };
     let rev = ChatReviewFinding {
         id: "mine:rev-1".into(),
@@ -300,6 +301,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
         rule: None,
         url: None,
         is_security: false,
+        resolve_id: None,
     };
 
     let state = State {

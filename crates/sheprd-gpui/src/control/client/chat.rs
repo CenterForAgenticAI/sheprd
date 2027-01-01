@@ -130,6 +130,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Watch(command) => return chat_watch(command),
         ChatCommand::Message { pane, text } => return chat_message(&pane, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
+        ChatCommand::Review(command) => return super::chat_review::review(command),
     };
     let failover = match &op {
         ChatOp::Inbox {

@@ -47,6 +47,13 @@ pub enum Error {
     RailTab,
     #[error(transparent)]
     Restore(#[from] crate::restore::Error),
+    #[error(transparent)]
+    Review(#[from] crate::worktree_reviews::ReviewError),
+    #[error(
+        "{} review reports are already kept",
+        crate::MAX_WORKTREE_REVIEW_REPORTS
+    )]
+    ReviewReportLimit,
     #[error("the chat's roles are malformed or too many")]
     Roles,
     #[error("chat settings of {len} bytes exceed the limit")]

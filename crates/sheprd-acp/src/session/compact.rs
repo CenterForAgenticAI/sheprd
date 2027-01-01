@@ -144,6 +144,12 @@ pub(super) fn change_size(change: &Change) -> usize {
         Change::WorktreeRailPanels { panels } => {
             64usize.saturating_add(panels.iter().map(worktree_rail_panel_size).sum::<usize>())
         }
+        Change::WorktreeReviews { reports } => 64usize.saturating_add(
+            reports
+                .iter()
+                .map(worktree_review_report_size)
+                .sum::<usize>(),
+        ),
         _ => 64,
     }
 }
@@ -278,4 +284,24 @@ fn rail_panel_size(panel: &RailPanel) -> usize {
 
 fn worktree_rail_panel_size(entry: &WorktreeRailPanel) -> usize {
     32 + opt_str_len(&entry.owner) + rail_panel_size(&entry.panel)
+}
+
+fn worktree_review_report_size(report: &sheprd_chat_protocol::WorktreeReviewReport) -> usize {
+    let findings: usize = report
+        .findings
+        .iter()
+        .map(|f| {
+            64 + f.id.len()
+                + f.title.len()
+                + f.body.len()
+                + opt_str_len(&f.file_path)
+                + opt_str_len(&f.rule)
+                + opt_str_len(&f.suggested_code)
+        })
+        .sum();
+    64 + report.id.len()
+        + report.name.len()
+        + opt_str_len(&report.tag)
+        + opt_str_len(&report.summary)
+        + findings
 }

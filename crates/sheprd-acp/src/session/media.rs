@@ -431,6 +431,7 @@ pub(crate) fn tail_snapshot(
         turn: transcript.turn,
         usage: transcript.usage.clone(),
         worktree_rail_panels: transcript.worktree_rail_panels.clone(),
+        worktree_reviews: transcript.worktree_reviews.clone(),
         rail_tabs: transcript.rail_tabs.clone(),
         roles: transcript.roles.clone(),
     };

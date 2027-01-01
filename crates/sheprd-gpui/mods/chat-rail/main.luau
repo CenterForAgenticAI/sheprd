@@ -384,12 +384,14 @@ end
 
 -- `prefix` names the row's list; a resolved row is muted and opens its
 -- conversation instead of drafting a fix.
-local function review_issue_row(index, item, prefix: string?, resolved: boolean?)
+local function review_issue_row(index, item, labels, prefix: string?, resolved: boolean?)
 	local has_id = not resolved and type(item.id) == "string" and item.id ~= ""
 	local has_url = type(item.url) == "string" and item.url ~= ""
 	local has_loc = type(item.location) == "string" and item.location ~= ""
 	local has_rule = type(item.rule) == "string" and item.rule ~= ""
-	local row_id = (prefix or "chat-rail-review-issue") .. "-" .. tostring(index - 1)
+	local has_resolve = type(item.resolve_id) == "string" and item.resolve_id ~= ""
+	local row_prefix = prefix or "chat-rail-review-issue"
+	local row_id = row_prefix .. "-" .. tostring(index - 1)
 
 	local top_props: { [any]: any } = {
 		gap = "small",
@@ -420,6 +422,21 @@ local function review_issue_row(index, item, prefix: string?, resolved: boolean?
 		end
 		table.insert(top_props, tags)
 	end
+	if has_resolve then
+		local toggle_label = if resolved
+			then label_or(labels.review_reopen, "Reopen")
+			else label_or(labels.review_resolve, "Mark resolved")
+		table.insert(
+			top_props,
+			ui.button({
+				id = row_prefix .. "-toggle-" .. tostring(index - 1),
+				name = if resolved then "refresh" else "check",
+				tone = "muted",
+				aria_label = toggle_label,
+				toggle_review_resolved = item.resolve_id,
+			})
+		)
+	end
 	local top = ui.row(top_props)
 
 	if has_loc or has_rule then
@@ -448,7 +465,7 @@ local function review_issue_row(index, item, prefix: string?, resolved: boolean?
 end
 
 -- The resolved findings, folded under the open ones.
-local function review_fold(state, body, key, items, label, fallback, prefix, resolved)
+local function review_fold(state, body, key, items, labels, label, fallback, prefix, resolved)
 	if type(items) ~= "table" or #items == 0 then
 		return
 	end
@@ -471,7 +488,7 @@ local function review_fold(state, body, key, items, label, fallback, prefix, res
 		return
 	end
 	for i = 1, math.min(#items, MAX_ROWS) do
-		table.insert(body, review_issue_row(i, items[i], prefix, resolved))
+		table.insert(body, review_issue_row(i, items[i], labels, prefix, resolved))
 	end
 	if #items > MAX_ROWS then
 		table.insert(
@@ -502,7 +519,8 @@ local function review_issues_section(state, chat)
 	end
 	local total = #items
 	local folds = #(g.resolved_findings or {})
-	if total == 0 and folds == 0 and g.confidence_score == nil and g.pr_number == nil then
+	local has_local = g.has_local_reviews == true
+	if total == 0 and folds == 0 and g.confidence_score == nil and g.pr_number == nil and not has_local then
 		return nil
 	end
 	local labels = chat.labels or {}
@@ -517,7 +535,7 @@ local function review_issues_section(state, chat)
 			badge_tone = "warning"
 		end
 	end
-	if total == 0 and g.confidence_score ~= nil and not g.incomplete then
+	if total == 0 and (g.confidence_score ~= nil or has_local) and not g.incomplete then
 		badge_tone = "success"
 	end
 
@@ -532,7 +550,7 @@ local function review_issues_section(state, chat)
 			badge_tone,
 			nil,
 			folded,
-			if total > 0 and not g.incomplete then ui.button({
+			if total > 0 and (not g.incomplete or has_local) then ui.button({
 				id = "chat-rail-review-fix-all",
 				label = label_or(labels.review_fix_all, "Fix all"),
 				tone = "accent",
@@ -544,7 +562,7 @@ local function review_issues_section(state, chat)
 		local body = ui.column({ id = "chat-review-issues", gap = "small" })
 		local shown = math.min(total, MAX_ROWS)
 		for i = 1, shown do
-			table.insert(body, review_issue_row(i, items[i]))
+			table.insert(body, review_issue_row(i, items[i], labels))
 		end
 		if total > MAX_ROWS then
 			table.insert(
@@ -561,6 +579,7 @@ local function review_issues_section(state, chat)
 			body,
 			"review_resolved",
 			g.resolved_findings,
+			labels,
 			labels.review_resolved,
 			"resolved",
 			"chat-rail-review-resolved",
@@ -601,15 +620,28 @@ local function review_issues_section(state, chat)
 				})
 			)
 		end
-		table.insert(
-			footer_row,
-			ui.button({
-				id = "chat-rail-review-refresh",
-				label = label_or(labels.review_refresh, "Refresh"),
-				tone = "accent",
-				refresh_reviews = true,
-			})
-		)
+		if g.has_remote_services ~= false or not has_local then
+			table.insert(
+				footer_row,
+				ui.button({
+					id = "chat-rail-review-refresh",
+					label = label_or(labels.review_refresh, "Refresh"),
+					tone = "accent",
+					refresh_reviews = true,
+				})
+			)
+		end
+		if has_local then
+			table.insert(
+				footer_row,
+				ui.button({
+					id = "chat-rail-review-clear",
+					label = label_or(labels.review_clear, "Clear"),
+					tone = "muted",
+					clear_local_reviews = true,
+				})
+			)
+		end
 		table.insert(body, ui.divider())
 		table.insert(body, ui.row(footer_row))
 		table.insert(section, body)

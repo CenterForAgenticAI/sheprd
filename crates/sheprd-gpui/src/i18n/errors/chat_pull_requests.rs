@@ -54,6 +54,14 @@ impl Localize for Error {
                 "error-chat-pull-requests-rejected",
                 reason = rejection.localize()
             ),
+            Self::Review(error) => fl!(
+                "error-chat-pull-requests-review",
+                reason = error.to_string()
+            ),
+            Self::ReviewJson(error) => fl!(
+                "error-chat-pull-requests-review-json",
+                reason = error.to_string()
+            ),
             Self::Timeout => fl!("error-chat-pull-requests-timeout"),
             // keep-sorted end
         }

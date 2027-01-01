@@ -123,12 +123,14 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
         self.watches
             .follow_nudges(&sheprd_chat_protocol::nudge::dir_beside(&dir));
+        let reviews_dir = sheprd_chat_protocol::worktree_reviews::dir_beside(&dir);
         let panels = self
             .worktree_rail
             .enable(dir, &self.config.cwd, Instant::now());
         if panels != self.transcript.worktree_rail_panels {
             self.emit(Change::WorktreeRailPanels { panels });
         }
+        self.keep_worktree_reviews(reviews_dir);
     }
 
     pub(super) fn upsert_worktree_rail_panel(

@@ -141,6 +141,10 @@ pub struct ChatReviews {
     pub can_review: bool,
     /// Some finding reads failed: an empty list is not a clean review.
     pub incomplete: bool,
+    /// True when one or more local worktree agent review reports exist.
+    pub has_local_reviews: bool,
+    /// True when any remote review service is configured for this chat's PRs.
+    pub has_remote_services: bool,
     /// Unified severity-sorted feed (P0..P2/Info, security prioritized per tier).
     pub findings: Vec<ChatReviewFinding>,
     pub review_findings: Vec<ChatReviewFinding>,
@@ -175,6 +179,9 @@ pub struct ChatReviewFinding {
     pub rule: Option<String>,
     pub url: Option<String>,
     pub is_security: bool,
+    /// `report_id:finding_id` when backed by a local worktree agent review
+    /// report, enabling manual resolve/reopen from the rail.
+    pub resolve_id: Option<String>,
 }
 
 /// Localized labels supplied by the host for chat rail sections and statuses.
@@ -219,6 +226,9 @@ pub struct ChatLabels {
     pub review_more: String,
     /// `N resolved`, the fold over `resolved_findings`.
     pub review_resolved: String,
+    pub review_clear: String,
+    pub review_resolve: String,
+    pub review_reopen: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,6 +491,8 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
         g.raw_set("triggering", reviews.triggering)?;
         g.raw_set("can_review", reviews.can_review)?;
         g.raw_set("incomplete", reviews.incomplete)?;
+        g.raw_set("has_local_reviews", reviews.has_local_reviews)?;
+        g.raw_set("has_remote_services", reviews.has_remote_services)?;
         g.raw_set(
             "services",
             list(lua, &reviews.services, chat_review_service)?,
@@ -557,6 +569,7 @@ fn chat_review_finding(lua: &Lua, item: &ChatReviewFinding) -> mlua::Result<Tabl
     row.raw_set("rule", item.rule.as_deref())?;
     row.raw_set("url", item.url.as_deref())?;
     row.raw_set("is_security", item.is_security)?;
+    row.raw_set("resolve_id", item.resolve_id.as_deref())?;
     Ok(frozen(row))
 }
 
@@ -592,6 +605,9 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     table.raw_set("tasks_more", labels.tasks_more.as_str())?;
     table.raw_set("changed_more", labels.changed_more.as_str())?;
     table.raw_set("review_fix_all", labels.review_fix_all.as_str())?;
+    table.raw_set("review_clear", labels.review_clear.as_str())?;
+    table.raw_set("review_resolve", labels.review_resolve.as_str())?;
+    table.raw_set("review_reopen", labels.review_reopen.as_str())?;
     // Each review label also under its name from before review services.
     for (key, value) in [
         ("issues", &labels.review_issues),

@@ -1,4 +1,4 @@
-use sheprd_chat_protocol::{AGENT_CHAT_ENV, RailError, Rejection};
+use sheprd_chat_protocol::{AGENT_CHAT_ENV, RailError, Rejection, ReviewError};
 use std::io;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
@@ -39,6 +39,10 @@ pub enum Error {
     Panel(#[from] RailError),
     #[error("the panel JSON is not valid: {0}")]
     PanelJson(#[source] serde_json::Error),
+    #[error("the review report is not valid: {0}")]
+    Review(#[from] ReviewError),
+    #[error("the review JSON is not valid: {0}")]
+    ReviewJson(#[source] serde_json::Error),
     #[error("the chat sent a message this version cannot read")]
     Protocol(#[from] sheprd_chat_protocol::Error),
     #[error("the chat refused the connection")]

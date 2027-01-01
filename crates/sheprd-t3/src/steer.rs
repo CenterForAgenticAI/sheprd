@@ -342,7 +342,10 @@ pub fn dispatch(
         | Command::UpsertRailPanel { .. }
         | Command::RemoveRailPanel { .. }
         | Command::UpsertWorktreeRailPanel { .. }
-        | Command::RemoveWorktreeRailPanel { .. } => {
+        | Command::RemoveWorktreeRailPanel { .. }
+        | Command::UpsertWorktreeReview { .. }
+        | Command::SetWorktreeReviewStatus { .. }
+        | Command::RemoveWorktreeReview { .. } => {
             return Err(Rejection::NotReady);
         }
         Command::SyncHandoff { .. }

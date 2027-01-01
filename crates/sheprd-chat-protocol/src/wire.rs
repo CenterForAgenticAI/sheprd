@@ -47,7 +47,11 @@ pub const VERSION: u32 = 1;
 /// may ask for with `reports`.
 /// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
 /// `Command::SetRole` and `Command::UpdateRole`.
-pub const REVISION: u32 = 22;
+/// Revision 23 adds worktree-scoped agent review reports:
+/// `Transcript::worktree_reviews`, `Change::WorktreeReviews`,
+/// `Command::UpsertWorktreeReview`, `Command::SetWorktreeReviewStatus`, and
+/// `Command::RemoveWorktreeReview`.
+pub const REVISION: u32 = 23;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -488,6 +492,22 @@ pub enum Command {
     UpsertWorktreeRailPanel {
         panel: Box<crate::WorktreeRailPanel>,
     },
+    /// Adds or replaces a worktree-scoped agent review report merged into the
+    /// Review issues rail section across every chat in this worktree (revision 23).
+    UpsertWorktreeReview {
+        report: Box<crate::WorktreeReviewReport>,
+    },
+    /// Updates one finding's status (`open` or `resolved`) in a worktree-scoped
+    /// agent review report (revision 23).
+    SetWorktreeReviewStatus {
+        report_id: String,
+        finding_id: String,
+        status: crate::ReviewStatus,
+    },
+    /// Removes a worktree-scoped agent review report by id (revision 23).
+    RemoveWorktreeReview {
+        id: String,
+    },
     /// Removes a worktree-scoped panel by id (revision 11).
     RemoveWorktreeRailPanel {
         id: String,
@@ -705,6 +725,13 @@ pub enum Rejection {
     InvalidRailPanel,
     #[error("the chat already keeps {} rail panels", crate::MAX_RAIL_PANELS)]
     TooManyRailPanels,
+    #[error("the review report is malformed or exceeds size and finding limits")]
+    InvalidReview,
+    #[error(
+        "the worktree already keeps {} review reports",
+        crate::MAX_WORKTREE_REVIEW_REPORTS
+    )]
+    TooManyReviews,
     /// The person declined the guest's prompt.
     #[error("the person declined the guest's prompt")]
     Denied,

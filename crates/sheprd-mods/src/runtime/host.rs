@@ -125,6 +125,7 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
         ("chat_refresh_greptile", "chat_refresh_reviews"),
         ("chat_trigger_review", "chat_trigger_review"),
         ("chat_trigger_greptile", "chat_trigger_review"),
+        ("chat_clear_local_reviews", "chat_clear_local_reviews"),
     ] {
         herdr.raw_set(
             name,
@@ -136,6 +137,16 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
             })?,
         )?;
     }
+    herdr.raw_set(
+        "chat_toggle_review_resolved",
+        lua.create_function(|lua, resolve_id: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "chat_toggle_review_resolved")?;
+            effect.raw_set("resolve_id", resolve_id)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
     // `herdr` is the API's name before the Sheprd rename; mods written for it
     // still load.
     lua.globals().raw_set("sheprd", herdr.clone())?;

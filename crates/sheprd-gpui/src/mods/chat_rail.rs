@@ -50,6 +50,8 @@ pub(crate) enum RailEffect {
     ChatDraftReview(String),
     ChatRefreshReviews,
     ChatTriggerReview,
+    ChatToggleReviewResolved(String),
+    ChatClearLocalReviews,
 }
 
 /// What [`ChatRailHost::poll`] drained from the worker.
@@ -746,6 +748,12 @@ impl RailWorker {
                         Effect::ChatTriggerReview if from_user => {
                             out_effects.push(RailEffect::ChatTriggerReview);
                         }
+                        Effect::ChatToggleReviewResolved(resolve_id) if from_user => {
+                            out_effects.push(RailEffect::ChatToggleReviewResolved(resolve_id));
+                        }
+                        Effect::ChatClearLocalReviews if from_user => {
+                            out_effects.push(RailEffect::ChatClearLocalReviews);
+                        }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
                             text: "sheprd.run ignored: only a click or a palette command may run app commands".to_owned(),
@@ -755,7 +763,9 @@ impl RailWorker {
                         | Effect::OpenUrl(_)
                         | Effect::ChatDraftReview(_)
                         | Effect::ChatRefreshReviews
-                        | Effect::ChatTriggerReview => {
+                        | Effect::ChatTriggerReview
+                        | Effect::ChatToggleReviewResolved(_)
+                        | Effect::ChatClearLocalReviews => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),

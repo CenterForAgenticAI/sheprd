@@ -24,4 +24,4 @@ Focus on real defects rather than formatting bikeshedding:
   - Concrete, minimal recommended fix
 - Note any quick checks (compile/tests) you ran and what remains unverified.
 - End with a short verdict and wait for me to steer which findings to fix.
-- If running in a Sheprd chat, you may also post the key findings in a right-sidebar panel with one-click buttons to fix them.
+- If running in a Sheprd chat, publish your structured findings with the `review_publish` tool (`id: "code-review"`, `name: "Review agent"`, mapping Critical→`P0`, High→`P1`, Medium→`P2`, Low→`Info`, or `findings: []` if clean) so they appear in the **Review issues** section of the right sidebar across every tab in this worktree.

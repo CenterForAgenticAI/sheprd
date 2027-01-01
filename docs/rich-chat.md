@@ -953,11 +953,17 @@ merge leaves the PR open until you confirm. Agents without MCP can offer
 the same action with [the CLI](cli.md#pull-requests-in-a-chats-rail).
 
 **Review issues** shows findings from your connected review services for the
-worktree's pull request, even in a new chat. Click an open finding to draft a
-fix for it. Click **Fix all** beside the open count to append a single
-request covering all open findings to your draft. This includes security
-findings and rows hidden under **+N more**. **Fix all** stays available
-when the section is folded.
+worktree's pull request, merged with any worktree-scoped agent review reports
+published via `sheprd-rail` (`review_publish`) or `sheprd chat review publish`,
+even before a pull request is opened or when a remote service is unavailable.
+Review agents started with the built-in **Review agent** (`review.md`) or
+**Security review** (`security-review.md`) prompts publish here automatically,
+shared across every chat tab in the same worktree. Click an open finding to
+draft a fix for it, or mark an agent finding resolved/reopened directly from
+its row (and **Clear** in the footer removes local agent reports). Click **Fix
+all** beside the open count to append a single request covering all open
+findings to your draft. This includes security findings and rows hidden under
+**+N more**. **Fix all** stays available when the section is folded.
 You can edit the request before sending it. **Review** requests a fresh review
 of that pull request. The rail also includes recent pull requests the agent
 worked on, up to four in total. If the worktree has no known pull request,

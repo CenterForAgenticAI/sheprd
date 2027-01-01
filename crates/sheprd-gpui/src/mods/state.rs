@@ -300,6 +300,9 @@ impl SheprdWindow {
                 review_triggering: fl!("reviews-rail-triggering"),
                 review_more: review_labels.more,
                 review_resolved: review_labels.resolved,
+                review_clear: fl!("reviews-rail-clear"),
+                review_resolve: fl!("reviews-rail-resolve"),
+                review_reopen: fl!("reviews-rail-reopen"),
             },
         }
     }
@@ -334,7 +337,7 @@ impl SheprdWindow {
         }
         let several = reviews.several();
         let map_finding = |merged: &crate::reviews::MergedFinding<'_>| -> ChatReviewFinding {
-            let finding = merged.finding;
+            let finding = &*merged.finding;
             let tone = match finding.severity {
                 sheprd_review::Severity::P0 => "danger",
                 sheprd_review::Severity::P1 => "warning",
@@ -358,6 +361,7 @@ impl SheprdWindow {
                 rule: finding.rule.as_deref().map(|r| safe_text(r, 48)),
                 url: finding.url.clone(),
                 is_security: finding.is_security(),
+                resolve_id: merged.resolve_id(),
             }
         };
         let pick = |security: bool| -> Vec<ChatReviewFinding> {
@@ -382,9 +386,13 @@ impl SheprdWindow {
                 })
                 .collect(),
             pr_number: primary_pr,
-            triggering: self.review_services.is_triggering(&key),
+            triggering: key
+                .as_ref()
+                .is_some_and(|k| self.review_services.is_triggering(k)),
             can_review: reviews.can_review(),
             incomplete: reviews.incomplete(),
+            has_local_reviews: reviews.has_local_reviews(),
+            has_remote_services: reviews.has_remote_services(),
             findings: reviews
                 .findings
                 .iter()

@@ -414,6 +414,10 @@ impl<R: FnMut(Update)> Session<R> {
             .worktree_rail
             .reload()
             .unwrap_or_else(|| std::mem::take(&mut self.transcript.worktree_rail_panels));
+        transcript.worktree_reviews = self
+            .worktree_reviews
+            .reload()
+            .unwrap_or_else(|| std::mem::take(&mut self.transcript.worktree_reviews));
         // Prompts typed while the old agent started go to the new one.
         transcript.queued = std::mem::take(&mut self.transcript.queued);
         for queued in &mut transcript.queued {

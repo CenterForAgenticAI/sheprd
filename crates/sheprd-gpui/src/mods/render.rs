@@ -274,6 +274,30 @@ impl SheprdWindow {
                     }
                 }
             }
+            Action::ChatToggleReviewResolved(resolve_id) => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane_id) = target {
+                        self.toggle_local_review_resolved(&pane_id, resolve_id, cx);
+                    }
+                }
+                #[cfg(not(feature = "reviews"))]
+                let _ = resolve_id;
+            }
+            Action::ChatClearLocalReviews => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane_id) = target {
+                        self.clear_local_reviews(&pane_id, cx);
+                    }
+                }
+            }
         }
     }
 

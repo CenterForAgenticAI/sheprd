@@ -73,6 +73,7 @@ pub(crate) mod remote_route;
 mod restore;
 mod results;
 pub(crate) mod resume;
+pub(crate) mod review_cli;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;

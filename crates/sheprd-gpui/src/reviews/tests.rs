@@ -331,7 +331,12 @@ fn reports_merge_only_within_one_pull_request_and_keep_every_name() {
         .findings
         .iter()
         .find(|m| m.finding.pr_number == Some(17))
-        .map(|m| (m.tags.clone(), m.names.clone()));
+        .map(|m| {
+            (
+                m.tags.clone(),
+                m.names.iter().map(|n| n.as_ref()).collect::<Vec<_>>(),
+            )
+        });
     // Both self-hosted services share the tag SR, and both still count.
     assert_eq!(
         shared,
@@ -542,4 +547,132 @@ fn a_greptile_nudge_reads_its_findings_sooner() {
     assert!(state.finish_fetch(key(), Err(sheprd_review::Error::Status(503))));
     store.nudge(5, &nudge(Kind::Greptile, 17));
     assert!(!seeded_greptile(&mut store).needs_fetch(&key(), Instant::now() + FLOOR));
+}
+
+#[test]
+fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_failure() {
+    use sheprd_chat_protocol::{
+        ReviewKind, ReviewSeverity, ReviewStatus, WorktreeReviewFinding, WorktreeReviewReport,
+    };
+
+    let report = WorktreeReviewReport {
+        id: "code-review".into(),
+        name: "Review agent".into(),
+        tag: None,
+        summary: None,
+        findings: vec![
+            WorktreeReviewFinding {
+                id: "a-1".into(),
+                title: "SQL injection in query".into(),
+                body: "Interpolated SQL string".into(),
+                severity: ReviewSeverity::P0,
+                kind: ReviewKind::Security,
+                status: ReviewStatus::Open,
+                file_path: Some("./src/db/query.rs".into()),
+                line_start: Some(108),
+                line_end: None,
+                rule: Some("CWE-89".into()),
+                suggested_code: None,
+                created_at: None,
+            },
+            WorktreeReviewFinding {
+                id: "a-2".into(),
+                title: "Unchecked lock poison".into(),
+                body: "Handle poisoned mutex".into(),
+                severity: ReviewSeverity::P1,
+                kind: ReviewKind::Review,
+                status: ReviewStatus::Open,
+                file_path: Some("src/state.rs".into()),
+                line_start: Some(25),
+                line_end: None,
+                rule: None,
+                suggested_code: None,
+                created_at: None,
+            },
+            WorktreeReviewFinding {
+                id: "a-3".into(),
+                title: "Already fixed warning".into(),
+                body: String::new(),
+                severity: ReviewSeverity::P2,
+                kind: ReviewKind::Review,
+                status: ReviewStatus::Resolved,
+                file_path: Some("src/old.rs".into()),
+                line_start: Some(5),
+                line_end: None,
+                rule: None,
+                suggested_code: None,
+                created_at: None,
+            },
+        ],
+        updated_at: None,
+    };
+
+    // Works with no PR and no remote review service configured.
+    let store = ReviewStore::default();
+    let local_only = store.chat_with_local(None, std::slice::from_ref(&report));
+    assert!(local_only.has_content());
+    assert!(local_only.has_local_reviews());
+    assert!(!local_only.has_remote_services());
+    assert!(local_only.can_fix_all());
+    assert_eq!(local_only.findings.len(), 2);
+    assert_eq!(local_only.resolved.len(), 1);
+    assert_eq!(plain(local_only.summary_label()), "2 open");
+    assert_eq!(local_only.footer_label(None), "Review agent");
+    assert_eq!(
+        local_only.findings[0].resolve_id().as_deref(),
+        Some("code-review:a-1")
+    );
+    assert_eq!(
+        local_only.resolved[0].resolve_id().as_deref(),
+        Some("code-review:a-3")
+    );
+
+    // Deduplicates with Greptile on normalized path + line + kind, tagging both.
+    let mut store = ReviewStore::default();
+    store.seed(
+        ServiceConfig::default(),
+        key(),
+        insights(
+            vec![finding(
+                "g-sql",
+                Severity::P1,
+                FindingKind::Security,
+                Some(108),
+            )],
+            Some(4),
+        ),
+    );
+    let merged = store.chat_with_local(Some(&key()), std::slice::from_ref(&report));
+    assert!(merged.several());
+    assert_eq!(merged.findings.len(), 2);
+    assert_eq!(merged.findings[0].finding.severity, Severity::P0);
+    assert_eq!(merged.findings[0].tags, ["G", "RA"]);
+    assert_eq!(
+        merged.findings[0].resolve_id().as_deref(),
+        Some("code-review:a-1")
+    );
+
+    // When Greptile failed ("Findings unavailable"), local agent findings still
+    // display their open count and enable Fix all.
+    let mut failed_store = ReviewStore::default();
+    failed_store.seed(ServiceConfig::default(), key(), insights(vec![], None));
+    assert!(
+        seeded_greptile(&mut failed_store)
+            .finish_fetch(key(), Err(sheprd_review::Error::Status(503)))
+    );
+    let with_local = failed_store.chat_with_local(Some(&key()), std::slice::from_ref(&report));
+    assert!(with_local.incomplete());
+    assert!(with_local.can_fix_all());
+    assert_eq!(plain(with_local.summary_label()), "2 open");
+
+    // Clean local report + failed Greptile never falsely passes for clean.
+    let empty_reports = [WorktreeReviewReport {
+        findings: Vec::new(),
+        ..report
+    }];
+    let clean_but_remote_failed = failed_store.chat_with_local(Some(&key()), &empty_reports);
+    assert_eq!(
+        plain(clean_but_remote_failed.summary_label()),
+        "Findings unavailable"
+    );
 }

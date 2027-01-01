@@ -158,13 +158,22 @@ impl SheprdWindow {
         Some((key, targets))
     }
 
-    /// The chat's review across every enabled service, with its pull requests.
-    pub(crate) fn chat_reviews(
-        &self,
-        chat: &ChatPane,
-    ) -> Option<(ChatReviews<'_>, Vec<PullRequestTarget>, InsightsKey)> {
-        let (key, targets) = self.chat_review_scope(chat)?;
-        Some((self.review_services.chat(&key), targets, key))
+    /// The chat's review across every enabled service and any worktree-scoped
+    /// agent review reports, with its pull requests when present.
+    pub(crate) fn chat_reviews<'a>(
+        &'a self,
+        chat: &'a ChatPane,
+    ) -> Option<(ChatReviews<'a>, Vec<PullRequestTarget>, Option<InsightsKey>)> {
+        let local = &chat.session.transcript().worktree_reviews;
+        if let Some((key, targets)) = self.chat_review_scope(chat) {
+            let reviews = self.review_services.chat_with_local(Some(&key), local);
+            return Some((reviews, targets, Some(key)));
+        }
+        if !local.is_empty() {
+            let reviews = self.review_services.chat_with_local(None, local);
+            return Some((reviews, Vec::new(), None));
+        }
+        None
     }
 
     /// How fresh each target's threads have to be: the less can change
@@ -325,12 +334,12 @@ impl SheprdWindow {
                     .findings
                     .iter()
                     .find(|m| m.qualified_id() == qualified || m.finding.id == qualified)?;
-                let source = reviews
-                    .services
-                    .iter()
-                    .find(|s| s.id == merged.service)
-                    .map_or(merged.service, |s| s.name);
-                Some((merged.finding.clone(), source.to_owned()))
+                let source = merged
+                    .names
+                    .first()
+                    .map(|name| name.as_ref())
+                    .unwrap_or(merged.service.as_ref());
+                Some((merged.finding.clone().into_owned(), source.to_owned()))
             });
         if let Some((finding, source)) = found {
             self.draft_review_fix(pane_id, &finding, &source, cx);
@@ -349,7 +358,7 @@ impl SheprdWindow {
         let Some((reviews, _, _)) = self.chat_reviews(chat) else {
             return;
         };
-        if reviews.incomplete() || reviews.findings.is_empty() {
+        if !reviews.can_fix_all() {
             return;
         }
         let Some(composer) = &chat.composer else {
@@ -366,6 +375,73 @@ impl SheprdWindow {
             self.draft_chat_prompt(pane_id, &prompt, window, cx);
         } else {
             self.show_flash(Flash::warning(fl!("chat-prompt-too-long")), cx);
+        }
+    }
+
+    /// Toggles a local worktree agent review finding (`report_id:finding_id`)
+    /// between open and resolved.
+    pub(crate) fn toggle_local_review_resolved(
+        &mut self,
+        pane_id: &str,
+        resolve_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((report_id, finding_id)) = resolve_id.split_once(':') else {
+            return;
+        };
+        let current = self.chats.pane(pane_id).and_then(|chat| {
+            chat.session
+                .transcript()
+                .worktree_reviews
+                .iter()
+                .find(|r| r.id == report_id)?
+                .findings
+                .iter()
+                .find(|f| f.id == finding_id)
+                .map(|f| f.status)
+        });
+        let Some(current) = current else {
+            return;
+        };
+        let status = match current {
+            sheprd_chat_protocol::ReviewStatus::Open => {
+                sheprd_chat_protocol::ReviewStatus::Resolved
+            }
+            sheprd_chat_protocol::ReviewStatus::Resolved => {
+                sheprd_chat_protocol::ReviewStatus::Open
+            }
+        };
+        self.chat_send(
+            pane_id,
+            sheprd_chat_protocol::Command::SetWorktreeReviewStatus {
+                report_id: report_id.to_owned(),
+                finding_id: finding_id.to_owned(),
+                status,
+            },
+            cx,
+        );
+    }
+
+    /// Clears all local worktree agent review reports for `pane_id`'s worktree.
+    pub(crate) fn clear_local_reviews(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .chats
+            .pane(pane_id)
+            .map(|chat| {
+                chat.session
+                    .transcript()
+                    .worktree_reviews
+                    .iter()
+                    .map(|r| r.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.chat_send(
+                pane_id,
+                sheprd_chat_protocol::Command::RemoveWorktreeReview { id },
+                cx,
+            );
         }
     }
 

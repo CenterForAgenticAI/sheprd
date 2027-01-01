@@ -56,6 +56,8 @@ const ASLEEP: u32 = 20;
 const REPORTS_TO: u32 = 21;
 /// The revision that added roles: `Transcript::roles` and `Change::Roles`.
 const ROLES: u32 = 22;
+/// The revision that added worktree-scoped agent review reports.
+const WORKTREE_REVIEWS: u32 = 23;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -157,6 +159,9 @@ impl Downgrade {
                 if self.revision < ROLES && !self.roles {
                     transcript.roles = None;
                 }
+                if self.revision < WORKTREE_REVIEWS {
+                    transcript.worktree_reviews.clear();
+                }
                 if !self.viewed {
                     transcript.pull_requests.retain_mut(without_viewed);
                 }
@@ -240,6 +245,7 @@ fn since(change: &Change) -> u32 {
         Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
         Change::ReportsTo { .. } => REPORTS_TO,
         Change::Roles { .. } => ROLES,
+        Change::WorktreeReviews { .. } => WORKTREE_REVIEWS,
         _ => 0,
     }
 }

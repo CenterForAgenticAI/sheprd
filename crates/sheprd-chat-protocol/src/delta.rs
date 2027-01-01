@@ -80,6 +80,8 @@ pub struct TranscriptMeta {
     pub rail_panels: Vec<crate::RailPanel>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_reviews: Vec<crate::WorktreeReviewReport>,
     #[serde(default, skip_serializing_if = "crate::RailTabs::is_empty")]
     pub rail_tabs: crate::RailTabs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,6 +159,7 @@ impl Transcript {
             pull_requests,
             rail_panels,
             worktree_rail_panels,
+            worktree_reviews,
             rail_tabs,
             roles,
             queued,
@@ -197,6 +200,7 @@ impl Transcript {
             pull_requests: pull_requests.clone(),
             rail_panels: rail_panels.clone(),
             worktree_rail_panels: worktree_rail_panels.clone(),
+            worktree_reviews: worktree_reviews.clone(),
             rail_tabs: rail_tabs.clone(),
             roles: roles.clone(),
             queued: queued.clone(),
@@ -241,6 +245,7 @@ impl Transcript {
             pull_requests,
             rail_panels,
             worktree_rail_panels,
+            worktree_reviews,
             rail_tabs,
             roles,
             queued,
@@ -280,6 +285,7 @@ impl Transcript {
         self.pull_requests = pull_requests;
         self.rail_panels = rail_panels;
         self.worktree_rail_panels = worktree_rail_panels;
+        self.worktree_reviews = worktree_reviews;
         self.rail_tabs = rail_tabs;
         self.roles = roles;
         self.queued = queued;
@@ -326,6 +332,12 @@ impl Transcript {
         }
         for panel in &delta.meta.worktree_rail_panels {
             panel.validate()?;
+        }
+        if delta.meta.worktree_reviews.len() > crate::MAX_WORKTREE_REVIEW_REPORTS {
+            return Err(Error::ReviewReportLimit);
+        }
+        for report in &delta.meta.worktree_reviews {
+            report.validate()?;
         }
         if !delta.meta.rail_tabs.fits() {
             return Err(Error::RailTab);

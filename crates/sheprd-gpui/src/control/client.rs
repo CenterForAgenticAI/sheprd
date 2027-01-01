@@ -4,6 +4,7 @@
 mod app;
 mod browser;
 mod chat;
+mod chat_review;
 mod display;
 mod events;
 mod fleet;
@@ -416,6 +417,8 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::NoRailTarget
         | Error::Panel(_)
         | Error::PanelJson(_)
+        | Error::Review(_)
+        | Error::ReviewJson(_)
         | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
             exit::USAGE
         }

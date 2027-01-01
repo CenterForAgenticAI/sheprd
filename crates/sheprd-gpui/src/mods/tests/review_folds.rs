@@ -15,6 +15,7 @@ fn finding(id: &str, url: Option<&str>) -> ChatReviewFinding {
         rule: None,
         url: url.map(str::to_owned),
         is_security: false,
+        resolve_id: None,
     }
 }
 
@@ -136,4 +137,76 @@ fn resolved_findings_fold_under_the_open_ones() {
     reviews.incomplete = false;
     reviews.findings.clear();
     assert!(!has_fix_all(&section(&mut module, &state, now)));
+}
+
+#[test]
+fn local_agent_reviews_render_without_pr_with_resolve_and_clear_controls() {
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+
+    let mut local_finding = finding("f-1", None);
+    local_finding.id = "local:code-review:f-1".into();
+    local_finding.resolve_id = Some("code-review:f-1".into());
+    local_finding.source_names = "Review agent".into();
+
+    let state = State {
+        chat: Some(Chat {
+            pane: "w1:p2".into(),
+            reviews: Some(ChatReviews {
+                pr_number: None,
+                incomplete: true,
+                has_local_reviews: true,
+                has_remote_services: false,
+                findings: vec![local_finding],
+                ..ChatReviews::default()
+            }),
+            labels: ChatLabels {
+                review_open_count: "1 open".into(),
+                review_footer: "Review agent".into(),
+                review_clear: "Clear".into(),
+                ..ChatLabels::default()
+            },
+            ..Chat::default()
+        }),
+        ..State::default()
+    };
+
+    let nodes = section(&mut module, &state, now);
+    let Node::Row(header) = &nodes[0] else {
+        panic!("expected header row");
+    };
+    assert!(
+        header
+            .children
+            .iter()
+            .any(|node| matches!(node, Node::Button(b) if b.action == Action::ChatDraftAllReviews)),
+        "Fix all stays enabled when local agent findings exist"
+    );
+
+    fn has_action(node: &Node, check: &impl Fn(&Action) -> bool) -> bool {
+        match node {
+            Node::Button(b) => check(&b.action),
+            Node::Row(c) | Node::Column(c) => {
+                c.action.as_ref().is_some_and(check)
+                    || c.children.iter().any(|child| has_action(child, check))
+            }
+            _ => false,
+        }
+    }
+    let body_nodes = body(&mut module, &state, now);
+    assert!(body_nodes.iter().any(|n| has_action(n, &|a| {
+        *a == Action::ChatToggleReviewResolved("code-review:f-1".into())
+    })));
+    assert!(
+        body_nodes
+            .iter()
+            .any(|n| has_action(n, &|a| *a == Action::ChatClearLocalReviews))
+    );
+    assert!(
+        !body_nodes
+            .iter()
+            .any(|n| has_action(n, &|a| *a == Action::ChatRefreshReviews)),
+        "Refresh hides when no remote review service is active"
+    );
 }

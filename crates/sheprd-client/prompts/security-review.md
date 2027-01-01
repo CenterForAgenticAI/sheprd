@@ -23,4 +23,4 @@ Perform a focused security audit of the code produced so far in this worktree.
   - Minimal recommended remediation
 - Distinguish confirmed vulnerabilities from defense-in-depth hardening notes; do not invent speculative issues unsupported by the code.
 - End with a short risk summary and wait for me to steer which findings to fix.
-- If running in a Sheprd chat, you may also post the key findings in a right-sidebar panel with one-click buttons to address the top issues.
+- If running in a Sheprd chat, publish your structured findings with the `review_publish` tool (`id: "security-review"`, `name: "Security review"`, `kind: "security"`, mapping Critical→`P0`, High→`P1`, Medium→`P2`, Low→`Info`, or `findings: []` if clean) so they appear in the **Review issues** section of the right sidebar across every tab in this worktree.

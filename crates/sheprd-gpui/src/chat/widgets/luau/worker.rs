@@ -256,6 +256,8 @@ impl Worker {
                 | Effect::ChatDraftReview(_)
                 | Effect::ChatRefreshReviews
                 | Effect::ChatTriggerReview
+                | Effect::ChatToggleReviewResolved(_)
+                | Effect::ChatClearLocalReviews
                 | Effect::Timer { .. }
                 | Effect::Send { .. } => {}
             }

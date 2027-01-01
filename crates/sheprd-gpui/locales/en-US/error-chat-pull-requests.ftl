@@ -24,6 +24,8 @@ error-chat-pull-requests-open = Could not open { $path }: { $reason }
 error-chat-pull-requests-panel = The panel is not valid: { $reason }
 # $reason is the JSON error, with its line and column, in English.
 error-chat-pull-requests-panel-json = The panel JSON is not valid: { $reason }
+error-chat-pull-requests-review = The review report is not valid: { $reason }
+error-chat-pull-requests-review-json = The review JSON is not valid: { $reason }
 error-chat-pull-requests-protocol = The chat sent a message this version cannot read
 error-chat-pull-requests-refused = The chat refused the connection
 # $reason is the chat's own reason, already in the reader's language.

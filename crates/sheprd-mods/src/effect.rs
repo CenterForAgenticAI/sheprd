@@ -38,6 +38,10 @@ pub enum Effect {
     /// Queues a new review of the active chat's pull request on every
     /// review service that offers reviews.
     ChatTriggerReview,
+    /// Toggles resolved/open on a local worktree review finding (`report_id:finding_id`).
+    ChatToggleReviewResolved(String),
+    /// Clears all local worktree agent review reports for the active chat.
+    ChatClearLocalReviews,
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -167,6 +171,18 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             if kind == "chat_trigger_review" || kind == "chat_trigger_greptile" =>
         {
             Effect::ChatTriggerReview
+        }
+        Some(Data::String(kind)) if kind == "chat_toggle_review_resolved" => {
+            let Some(Data::String(resolve_id)) = map.remove("resolve_id") else {
+                return Err((format!("{at}.resolve_id"), Problem::Missing));
+            };
+            if resolve_id.trim().is_empty() {
+                return Err((format!("{at}.resolve_id"), Problem::Empty));
+            }
+            Effect::ChatToggleReviewResolved(resolve_id)
+        }
+        Some(Data::String(kind)) if kind == "chat_clear_local_reviews" => {
+            Effect::ChatClearLocalReviews
         }
         _ => return Err(expected(at, KINDS)),
     };
