@@ -655,7 +655,8 @@ impl<R: FnMut(Update)> Session<R> {
                 stderr,
             } if harness == self.harness => {
                 self.exited(code, &stderr);
-                if self.config.exit_with_agent && self.once.is_none() {
+                // One that answers a single prompt is not the chat's own.
+                if self.config.exit_with_agent && !self.lent() {
                     self.keep_entries();
                     self.bye(ByeReason::Exiting);
                     return Flow::Exit;

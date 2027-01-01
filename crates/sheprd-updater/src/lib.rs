@@ -49,7 +49,7 @@ use windows as install;
 pub use release::{
     AGENT_TARGETS, Change, ChangeKind, HOST_TARGETS, RELEASES_PAGE, ReleaseChanges, SuiteArchive,
     download_host_agent, download_host_build, download_host_chat, download_host_suite, is_newer,
-    is_release, note_changes, release_changes, release_page, release_page_of,
+    is_release, note_changes, release_changes, release_page, release_page_of, vm_install,
 };
 
 use std::{
@@ -67,10 +67,17 @@ use std::{
 /// relaunch reopens the bundle by it.
 pub const APP_ID: &str = "so.pen.herdr-gpui";
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_version.rs"]
+mod release_version;
+#[cfg(sheprd_linked_release)]
+pub use release_version::VERSION as APP_VERSION;
+
 /// Release builds embed the same calendar version (YYYYMMDD.COUNTER) used for
 /// the tag, the bundle, and the downloadable artifacts. Local builds are not
 /// releases, so they carry no version the updater or an issue report could
 /// act on.
+#[cfg(not(sheprd_linked_release))]
 pub const APP_VERSION: &str = match option_env!("HERDR_RELEASE_VERSION") {
     Some(version) => version,
     None => "dev",

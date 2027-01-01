@@ -51,6 +51,12 @@ impl AppView {
                             .child(icon("icons/computer.svg", colors.sub))
                             .child("Overview"),
                     )
+                    .child(
+                        self.nav_row("nav-hosts", Page::Hosts, colors, cx)
+                            .debug_selector(|| "nav-hosts".into())
+                            .child(icon("icons/fan-out.svg", colors.sub))
+                            .child("All hosts"),
+                    )
                     .child(heading("Machines"))
                     .children(
                         machines

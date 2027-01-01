@@ -15,6 +15,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.lints.rust]
+unexpected_cfgs       = { level = "warn", check-cfg = ['cfg(sheprd_linked_release)'] }
 unsafe_code           = "deny"
 unused_qualifications = "deny"
 
