@@ -107,6 +107,12 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// Read the time limit of a pane's chat, or set or shorten it.
+    Timer {
+        seconds: Option<u32>,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
     /// Mark a pane's agent unread (`On`) or read (`Off`).
     Unread {
         switch: Switch,
@@ -394,6 +400,17 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("auto") => {
             let (switch, pane) = pane_switch(args, "chat auto")?;
             return Ok(ChatCommand::Auto { switch, pane });
+        }
+        Some("timer") => {
+            // The pane first, as it may come before the time.
+            let pane = args.text_option("--pane")?;
+            let time = |word: OsString| {
+                word.to_str()
+                    .and_then(sheprd_chat_protocol::time_limit::parse)
+                    .ok_or(CliError::InvalidValue("TIME"))
+            };
+            let seconds = args.verb().map(time).transpose()?;
+            return Ok(ChatCommand::Timer { seconds, pane });
         }
         Some("unread") => {
             let (switch, pane) = pane_switch(args, "chat unread")?;

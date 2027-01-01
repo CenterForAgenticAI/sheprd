@@ -1894,6 +1894,64 @@ chat. A script that turns Auto on keeps its step count and any stop; only
 your Resume or your own prompt starts it over. A guest's prompt never does. Phones show the
 prompts Auto sent but have no switch yet.
 
+#### Time limit
+
+To let a chat work for an hour and no longer, with or without Auto, click the
+clock beside the composer and pick a time. You can also send `/timer 1h`, or
+`/timer 1h PROMPT` to set the time and send the prompt together. The slash
+command works from a phone too. A band over the composer counts down to when
+Sheprd stops the chat, with **+15 min** and **Turn off**.
+
+The chat's own program (`sheprd-acp`) keeps the limit and does the stopping. It
+needs no open window and no cooperation from the agent. When the time is up:
+
+1. The running turn is cancelled, open questions are declined, and waiting
+   prompts are held.
+2. The agent's process ends as soon as the turn does, or after 5 seconds if it
+   ignores the cancel. The tools it started end with it, also those in a
+   process group of their own.
+3. The chat stays stopped. Auto, automations, pull request news, other agents'
+   messages, and scripts cannot start it. News that would wake it waits as a
+   held prompt. A message you send, **Send Now** on a held prompt, or restarting
+   the agent lifts the limit and continues the same agent session.
+
+The limit is a time on the clock: waiting for an answer counts, and so does
+the time the computer sleeps. It survives a restart of the chat's program, and
+one that passed meanwhile stops the chat as it returns. An agent started while
+the time is up, as when the program starts again, only opens its session and is
+then ended. Where the chat cannot start its agent again, as one run with
+`--headless` or without `--choose`, the agent gets no prompt and waits for your
+message instead. Setting the computer's clock back
+while the program runs gives no extra time. An agent or a script
+can set or shorten it with [`sheprd chat timer`](cli.md), never extend or
+remove it. The agent also knows the address of the chat's program, which
+therefore asks the system who connects: a process it started itself, or on
+Linux one that carries the chat's address in its environment, never counts as
+you, whatever it says.
+
+What it does not cover:
+
+- Chats the agent started go on, with their own limits if they have one.
+- A tool whose own parent ended before the time was up, as a daemon's does, is
+  no longer known as the agent's and keeps running. So do commands you ran
+  yourself with `$`.
+- The agent runs as your user, so this is no sandbox against one that
+  deliberately attacks Sheprd's processes or files, or hides which process it
+  is. On Windows the chat's program does not check who connects, and ends the
+  agent's process only, not the tools it leaves.
+- A chat moved to another computer leaves its limit behind.
+- A custom agent command, which Sheprd cannot start again, stays ended.
+
+On a phone, tap **+**, then **Timer**, and pick a length. The time left then
+counts down in the line above the message field. Tap it to add 15 minutes,
+change the time or turn the limit off. The phone follows the clock of the
+chat's computer, so a phone whose own clock is off shows the time off by as
+much; the chat still stops when the computer says so, and added time counts
+from the end the computer keeps.
+
+Unlike [`/budget seconds=`](acp-budgets.md), which counts working time and lets
+the running turn finish, this stops the turn itself.
+
 #### Suggesting a text shortcut
 
 A suggestion may name one of the person's [text shortcuts](#messages-and-controls)

@@ -132,6 +132,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Auto { switch, pane } => ChatOp::Auto { switch, pane },
+        ChatCommand::Timer { seconds, pane } => ChatOp::Timer { seconds, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
@@ -282,6 +283,29 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             },
             &serde_json::json!({ "pane_id": pane_id, "on": on, "status": status }),
         ),
+        Response::Chat {
+            reply: Reply::Timer { pane_id, limit },
+        } => {
+            use sheprd_chat_protocol::time_limit::clock;
+            let left = limit.map(|limit| limit.left(crate::chat::now_ms()));
+            Output::data(
+                match (limit, left) {
+                    (Some(limit), _) if limit.reached => {
+                        format!("{pane_id}: time is up; Sheprd stopped this chat")
+                    }
+                    (_, Some(left)) => {
+                        format!("{pane_id}: Sheprd stops this chat in {}", clock(left))
+                    }
+                    _ => format!("{pane_id} has no time limit"),
+                },
+                &serde_json::json!({
+                    "pane_id": pane_id,
+                    "ends_ms": limit.map(|limit| limit.ends_ms),
+                    "seconds_left": left,
+                    "reached": limit.is_some_and(|limit| limit.reached),
+                }),
+            )
+        }
         Response::Chat {
             reply: Reply::Favorite { pane_id, favorite },
         } => Output::data(

@@ -614,6 +614,7 @@ fn serve(
         viewed: false,
         reports: false,
         roles: false,
+        time_limits: false,
     };
     let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()

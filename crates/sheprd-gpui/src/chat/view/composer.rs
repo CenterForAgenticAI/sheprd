@@ -462,10 +462,19 @@ impl SheprdWindow {
                     ))
             })
             .map(|field| Self::composer_field(field, chat, cx));
-        let settings = self
-            .render_chat_settings_buttons(chat, cx)
+        // First, so it is in view before the row is scrolled.
+        let timer = chat.takes_timer().then(|| {
+            compact_action(self.render_chat_timer_button(chat, cx))
+                .flex_none()
+                .into_any_element()
+        });
+        let settings = timer
             .into_iter()
-            .map(IntoElement::into_any_element)
+            .chain(
+                self.render_chat_settings_buttons(chat, cx)
+                    .into_iter()
+                    .map(IntoElement::into_any_element),
+            )
             .chain(
                 (!super::settings::agent_bypasses(transcript))
                     .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
@@ -545,6 +554,7 @@ impl SheprdWindow {
             .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
             .children(self.render_chat_space_offer(chat, cx))
+            .children(self.render_chat_timer(chat, cx))
             .children(self.render_chat_autopilot(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .children(self.render_chat_dictation_status(chat, cx))

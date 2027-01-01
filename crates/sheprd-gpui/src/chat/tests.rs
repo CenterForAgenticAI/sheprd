@@ -135,6 +135,7 @@ mod team;
 mod team_cost;
 mod terminal_input;
 mod timeline;
+mod timer;
 mod titlebar_remote;
 mod tool_glance;
 mod tool_indent;
@@ -165,6 +166,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// The chat shows the agent's `::next` suggestions as chips, so it says so.
 const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     automated: false,
+    auto: false,
     device: sheprd_chat_protocol::Device::Desktop,
     via: sheprd_chat_protocol::Via::Local,
     phone: None,
@@ -358,6 +360,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         viewed: false,
         reports: false,
         roles: false,
+        time_limits: false,
     }
 }
 
