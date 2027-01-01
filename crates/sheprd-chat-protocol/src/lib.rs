@@ -121,8 +121,8 @@ pub use worker::{
     WorkerState,
 };
 pub use worktree_reviews::{
-    MAX_REVIEW_FINDINGS, MAX_WORKTREE_REVIEW_REPORTS, ReviewError, ReviewKind, ReviewSeverity,
-    ReviewStatus, WorktreeReviewFinding, WorktreeReviewReport,
+    MAX_REVIEW_FINDINGS, MAX_WORKTREE_REVIEW_REPORTS, ReviewError, ReviewKind, ReviewReportInput,
+    ReviewSeverity, ReviewStatus, WorktreeReviewFinding, WorktreeReviewReport,
 };
 
 #[cfg(test)]

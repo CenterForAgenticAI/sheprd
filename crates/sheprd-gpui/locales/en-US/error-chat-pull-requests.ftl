@@ -19,6 +19,7 @@ error-chat-pull-requests-no-pull-request = GitHub does not show that pull reques
 # --pane and --cwd are command-line flags; do not translate them.
 error-chat-pull-requests-no-rail-target = Not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH
 error-chat-pull-requests-no-review-finding = No review finding { $report }:{ $finding } exists for this worktree
+error-chat-pull-requests-no-review-report = No review report { $report } exists for this worktree
 # $path is a file or folder, $reason the system's error.
 error-chat-pull-requests-open = Could not open { $path }: { $reason }
 # $reason says which part of the panel is wrong, in English.

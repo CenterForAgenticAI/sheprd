@@ -5,16 +5,14 @@
 use crate::rail_mcp::{RailHandler, send_command, unix_now};
 use serde_json::{Map, Value, json};
 use sheprd_chat_protocol::{
-    Command, MAX_REVIEW_FINDINGS, MAX_WORKTREE_REVIEW_REPORTS, ReviewKind, ReviewSeverity,
-    ReviewStatus, WorktreeReviewFinding, WorktreeReviewReport, rail::valid_id,
+    Command, MAX_REVIEW_FINDINGS, MAX_WORKTREE_REVIEW_REPORTS, ReviewReportInput, ReviewStatus,
+    WorktreeReviewReport, rail::valid_id, worktree_reviews::DEFAULT_REPORT_ID,
 };
 use sheprd_mcp::{Annotations, Tool, ToolResult};
 
 pub(super) const PUBLISH: &str = "review_publish";
 pub(super) const RESOLVE: &str = "review_resolve";
 pub(super) const CLEAR: &str = "review_clear";
-
-const DEFAULT_REPORT_ID: &str = "code-review";
 
 pub(super) fn tools() -> Vec<Tool> {
     let write = Some(Annotations {
@@ -34,10 +32,11 @@ pub(super) fn tools() -> Vec<Tool> {
                  to {MAX_WORKTREE_REVIEW_REPORTS} reports and {MAX_REVIEW_FINDINGS} findings per \
                  report). Use `id: \"code-review\"` for general code review or \
                  `id: \"security-review\"` for security audits so they coexist. Pass an empty \
-                 `findings` array when the review is clean."
+                 `findings` array when the review is clean. The reply lists each finding's id for \
+                 `review_resolve`."
             ),
             input_schema: publish_schema(),
-            annotations: write.clone(),
+            annotations: write,
         },
         Tool {
             name: RESOLVE.to_owned(),
@@ -70,7 +69,7 @@ pub(super) fn tools() -> Vec<Tool> {
                 },
                 "required": ["finding_id"]
             }),
-            annotations: write.clone(),
+            annotations: write,
         },
         Tool {
             name: CLEAR.to_owned(),
@@ -128,7 +127,11 @@ fn publish_schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+                        "id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                            "description": "Letters, digits, `-`, and `_`; `f-N` when left out."
+                        },
                         "title": { "type": "string", "minLength": 1, "maxLength": 240 },
                         "severity": {
                             "type": "string",
@@ -153,6 +156,7 @@ fn publish_schema() -> Value {
                         "body": { "type": "string", "maxLength": 2048 },
                         "suggested_code": { "type": "string", "maxLength": 2048 }
                     },
+                    "additionalProperties": false,
                     "required": ["title"]
                 }
             }
@@ -167,22 +171,12 @@ impl RailHandler {
             Ok(report) => report,
             Err(error) => return ToolResult::error(error),
         };
-        let id = report.id.clone();
-        let name = report.name.clone();
-        let open_count = report
-            .findings
-            .iter()
-            .filter(|f| f.status == ReviewStatus::Open)
-            .count();
-        let total = report.findings.len();
+        let reply = published(&report);
         let command = Command::UpsertWorktreeReview {
             report: Box::new(report),
         };
         match send_command(&self.address, command) {
-            Ok(()) => ToolResult::text(format!(
-                "Published worktree review `{id}` ({name}): {open_count} open, {total} total \
-                 finding(s) in Review issues."
-            )),
+            Ok(()) => ToolResult::text(reply),
             Err(error) => ToolResult::error(error),
         }
     }
@@ -246,140 +240,31 @@ impl RailHandler {
 }
 
 pub(crate) fn parse_report(args: &Map<String, Value>) -> Result<WorktreeReviewReport, String> {
-    let id = args
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_REPORT_ID)
-        .to_owned();
-    if !valid_id(&id) {
-        return Err(format!("Invalid review report `id`: `{id}`."));
-    }
-    let default_security = id.to_ascii_lowercase().contains("security");
-    let default_name = if default_security {
-        "Security review"
-    } else {
-        "Review agent"
-    };
-    let name = args
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(default_name)
-        .to_owned();
-    let tag = args
-        .get("tag")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let summary = args
-        .get("summary")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let items = args
-        .get("findings")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "Missing `findings` array.".to_owned())?;
-    let now = unix_now();
-    let mut findings = Vec::with_capacity(items.len());
-    for (idx, item) in items.iter().enumerate() {
-        let obj = item
-            .as_object()
-            .ok_or_else(|| format!("Finding at index {idx} must be a JSON object."))?;
-        findings.push(parse_finding(obj, idx, default_security, now)?);
-    }
-    let mut report = WorktreeReviewReport {
-        id,
-        name,
-        tag,
-        summary,
-        findings,
-        updated_at: Some(now),
-    };
-    report.sanitize();
-    report
-        .validate()
-        .map_err(|error| format!("Invalid review report: {error}"))?;
-    Ok(report)
+    serde_json::from_value::<ReviewReportInput>(Value::Object(args.clone()))
+        .map_err(|error| format!("Invalid review report: {error}"))?
+        .into_report(unix_now())
+        .map_err(|error| format!("Invalid review report: {error}"))
 }
 
-fn parse_finding(
-    obj: &Map<String, Value>,
-    idx: usize,
-    default_security: bool,
-    now: i64,
-) -> Result<WorktreeReviewFinding, String> {
-    let id = obj
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|s| valid_id(s))
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| format!("f-{}", idx + 1));
-    let title = obj
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("Finding `{id}` is missing a non-empty `title`."))?
-        .to_owned();
-    let kind = match obj.get("kind").and_then(Value::as_str) {
-        Some(raw) if raw.eq_ignore_ascii_case("security") => ReviewKind::Security,
-        Some(raw) if raw.eq_ignore_ascii_case("review") => ReviewKind::Review,
-        None if default_security => ReviewKind::Security,
-        _ => ReviewKind::Review,
-    };
-    let severity = obj
-        .get("severity")
-        .and_then(Value::as_str)
-        .map(ReviewSeverity::parse)
-        .unwrap_or(if matches!(kind, ReviewKind::Security) {
-            ReviewSeverity::P1
-        } else {
-            ReviewSeverity::Info
-        });
-    let status = match obj.get("status").and_then(Value::as_str) {
-        Some(raw) if raw.eq_ignore_ascii_case("resolved") => ReviewStatus::Resolved,
-        _ => ReviewStatus::Open,
-    };
-    let file_path = ["file_path", "file", "path"]
+/// What the agent is told of `report` once published: its findings' ids are
+/// the only way to resolve them later, and it may not have chosen them.
+pub(super) fn published(report: &WorktreeReviewReport) -> String {
+    let open = report
+        .findings
         .iter()
-        .find_map(|k| obj.get(*k).and_then(Value::as_str))
-        .map(ToOwned::to_owned);
-    let line_start = ["line_start", "line"]
-        .iter()
-        .find_map(|k| obj.get(*k).and_then(Value::as_u64))
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|&n| n > 0);
-    let line_end = obj
-        .get("line_end")
-        .and_then(Value::as_u64)
-        .and_then(|n| u32::try_from(n).ok())
-        .filter(|&n| n > 0);
-    let rule = obj
-        .get("rule")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    let body = obj
-        .get("body")
-        .or_else(|| obj.get("description"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let suggested_code = obj
-        .get("suggested_code")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
-    Ok(WorktreeReviewFinding {
-        id,
-        title,
-        body,
-        severity,
-        kind,
-        status,
-        file_path,
-        line_start,
-        line_end,
-        rule,
-        suggested_code,
-        created_at: Some(now),
-    })
+        .filter(|finding| finding.status == ReviewStatus::Open)
+        .count();
+    let mut text = format!(
+        "Published worktree review `{}` ({}): {open} open, {} total finding(s) in Review issues.",
+        report.id,
+        report.name,
+        report.findings.len()
+    );
+    if !report.findings.is_empty() {
+        text.push_str(" Pass these ids to `review_resolve`:");
+        for finding in &report.findings {
+            text.push_str(&format!("\n- `{}`: {}", finding.id, finding.title));
+        }
+    }
+    text
 }

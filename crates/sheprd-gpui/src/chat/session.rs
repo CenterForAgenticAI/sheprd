@@ -6,6 +6,7 @@
 pub(super) mod first_prompt;
 mod idle;
 pub(crate) mod notifications;
+mod reviews;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -882,8 +883,8 @@ impl Session {
                     if rejected.is_none() && is_prompt(&pending.command) {
                         self.conversation_started = true;
                     }
-                    mode_changed =
-                        super::modes::chosen(&self.transcript, &pending.command).is_some();
+                    mode_changed = reviews::is_change(&pending.command)
+                        || super::modes::chosen(&self.transcript, &pending.command).is_some();
                     false
                 });
                 self.record_ack(id, rejected);

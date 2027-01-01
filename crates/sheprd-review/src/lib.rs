@@ -38,7 +38,7 @@ pub use error::{Error, Result};
 pub use model::{
     AccountInfo, AnalyticsFindings, ChatInsights, CodeReviewRun, Finding, FindingKind,
     FindingStatus, FindingsFilter, FindingsSummary, IndexStatus, Organization, PullRequestReview,
-    QueryAnswer, Repository, SearchHit, Severity, TriggeredReview,
+    QueryAnswer, Repository, SearchHit, Severity, TriggeredReview, location,
 };
 pub use store::{
     ENV_API_KEY, ResolvedCredential, SavedCredential, Source, read_saved, resolve, resolve_fresh,

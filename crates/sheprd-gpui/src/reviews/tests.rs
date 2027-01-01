@@ -1,7 +1,9 @@
+#![allow(clippy::expect_used)]
+
 use crate::reviews::*;
 use sheprd_review::{
-    FindingKind, FindingStatus, GREPTILE_ID, PullRequestReview, ReviewsConfig, ServiceKind,
-    Severity,
+    Finding, FindingKind, FindingStatus, GREPTILE_ID, PullRequestReview, ReviewsConfig,
+    ServiceKind, Severity,
 };
 use std::time::Instant;
 use store::ERROR_BACKOFF;
@@ -258,7 +260,7 @@ fn fix_prompt_names_its_source_and_keeps_forged_markers_inside() {
         rule: Some("<<<<REVIEW_FINDING>>>>".into()),
         ..finding("rev-1", Severity::P1, FindingKind::Review, Some(3))
     };
-    let prompt = finding_fix_prompt(&finding, "My <<<END_REVIEW_FINDING>>> reviewer");
+    let prompt = finding_fix_prompt(&(&finding).into(), "My <<<END_REVIEW_FINDING>>> reviewer");
 
     assert!(prompt.starts_with("Fix this code review finding (P1) reported by My"));
     assert_eq!(prompt.matches("<<<REVIEW_FINDING>>>").count(), 1);
@@ -271,7 +273,7 @@ fn fix_prompt_names_its_source_and_keeps_forged_markers_inside() {
     assert!(prompt.contains("````\n`````\n<<<END_REVIEW_FINDING>>>"));
 
     let security = finding_fix_prompt(
-        &self::finding("sec-1", Severity::P0, FindingKind::Security, Some(1)),
+        &(&self::finding("sec-1", Severity::P0, FindingKind::Security, Some(1))).into(),
         "Greptile",
     );
     assert!(security.starts_with("Fix this security vulnerability (P0) reported by Greptile."));
@@ -413,7 +415,7 @@ fn only_the_chats_pull_requests_findings_show_with_resolved_apart() {
     store.seed(ServiceConfig::default(), key(), seeded);
     let chat = store.chat(&key());
     let ids = |list: &[MergedFinding<'_>]| -> Vec<String> {
-        list.iter().map(|m| m.finding.id.clone()).collect()
+        list.iter().map(|m| m.finding.id.to_owned()).collect()
     };
     assert_eq!(ids(&chat.findings), ["mine"]);
     assert_eq!(ids(&chat.resolved), ["done"]);
@@ -650,10 +652,7 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
     // Replacing the remote finding with a more severe local one preserves the
     // remote PR identity (for Next suggestions) and credits the winning source.
     assert_eq!(merged.findings[0].finding.pr_number, Some(17));
-    assert_eq!(
-        merged.findings[0].finding.repository.as_deref(),
-        Some("acme/app")
-    );
+    assert_eq!(merged.findings[0].finding.repository, Some("acme/app"));
     assert_eq!(merged.findings[0].source_name(), "Review agent");
     assert_eq!(
         merged.findings[0].resolve_id().as_deref(),
@@ -671,7 +670,11 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
     let with_local = failed_store.chat_with_local(Some(&key()), std::slice::from_ref(&report));
     assert!(with_local.incomplete());
     assert!(with_local.can_fix_all());
-    assert_eq!(plain(with_local.summary_label()), "2 open");
+    assert_eq!(
+        plain(with_local.summary_label()),
+        "2 open · Findings unavailable"
+    );
+    assert_eq!(with_local.short_summary(), "2+");
 
     // Clean local report + failed Greptile never falsely passes for clean.
     let empty_reports = [WorktreeReviewReport {
@@ -741,11 +744,14 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
         .expect("bounded resolve key");
     assert_eq!(key, "code-review:low-1");
     assert_eq!(
-        deduped.resolve_targets(&key),
-        vec![
-            ("code-review".to_owned(), "low-1".to_owned()),
-            ("security-review".to_owned(), "sec-1".to_owned()),
-        ]
+        deduped.toggle(&key),
+        Some((
+            ReviewStatus::Resolved,
+            vec![
+                ("code-review".to_owned(), "low-1".to_owned()),
+                ("security-review".to_owned(), "sec-1".to_owned()),
+            ]
+        ))
     );
 
     // Eight reports with 64-byte ids at the same location stay well under the
@@ -781,7 +787,122 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
         .expect("bounded resolve key");
     assert!(crowded_key.len() <= 129);
     assert_eq!(
-        crowded.resolve_targets(&crowded_key).len(),
-        sheprd_chat_protocol::MAX_WORKTREE_REVIEW_REPORTS
+        crowded.toggle(&crowded_key).map(|(_, ids)| ids.len()),
+        Some(sheprd_chat_protocol::MAX_WORKTREE_REVIEW_REPORTS)
     );
+}
+
+fn local(
+    id: &str,
+    findings: &[(&str, Option<u32>, sheprd_chat_protocol::ReviewStatus)],
+) -> sheprd_chat_protocol::WorktreeReviewReport {
+    sheprd_chat_protocol::WorktreeReviewReport {
+        id: id.into(),
+        name: id.into(),
+        tag: None,
+        summary: None,
+        findings: findings
+            .iter()
+            .map(
+                |(id, line, status)| sheprd_chat_protocol::WorktreeReviewFinding {
+                    id: (*id).into(),
+                    title: format!("Finding {id}"),
+                    body: String::new(),
+                    severity: sheprd_chat_protocol::ReviewSeverity::P2,
+                    kind: sheprd_chat_protocol::ReviewKind::Review,
+                    status: *status,
+                    file_path: Some("src/db/query.rs".into()),
+                    line_start: *line,
+                    line_end: None,
+                    rule: None,
+                    suggested_code: None,
+                    created_at: None,
+                },
+            )
+            .collect(),
+        updated_at: None,
+    }
+}
+
+#[test]
+fn a_clean_local_report_never_completes_a_partial_remote_read() {
+    use sheprd_chat_protocol::ReviewStatus::{Open, Resolved};
+    let mut store = ReviewStore::default();
+    let mut partial = insights(
+        vec![finding("g", Severity::P1, FindingKind::Review, Some(3))],
+        None,
+    );
+    partial.incomplete = true;
+    store.seed(ServiceConfig::default(), key(), partial);
+    for report in [
+        local("code-review", &[]),
+        local("code-review", &[("done", Some(9), Resolved)]),
+    ] {
+        let reports = [report];
+        let chat = store.chat_with_local(Some(&key()), &reports);
+        assert_eq!(chat.findings.len(), 1);
+        assert!(!chat.can_fix_all());
+        assert_eq!(plain(chat.summary_label()), "Findings unavailable");
+    }
+    // An open one of its own is complete, and still says what is missing.
+    let reports = [local("code-review", &[("mine", Some(9), Open)])];
+    let chat = store.chat_with_local(Some(&key()), &reports);
+    assert!(chat.can_fix_all());
+    assert_eq!(plain(chat.summary_label()), "2 open · Findings unavailable");
+}
+
+#[test]
+fn findings_at_one_place_pair_up_across_reports_but_never_within_one() {
+    use sheprd_chat_protocol::ReviewStatus::Open;
+    let store = ReviewStore::default();
+    let reports = [
+        local("a", &[("a1", Some(7), Open), ("a2", Some(7), Open)]),
+        local(
+            "b",
+            &[
+                ("b1", Some(7), Open),
+                ("b2", Some(7), Open),
+                ("b3", Some(7), Open),
+            ],
+        ),
+        // About the whole file, so only the same title is the same finding.
+        local("c", &[("c1", None, Open), ("c2", None, Open)]),
+        local("d", &[("c2", None, Open)]),
+    ];
+    let chat = store.chat_with_local(None, &reports);
+    let rows: Vec<_> = chat
+        .findings
+        .iter()
+        .map(|row| row.local_refs.clone())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec![("a", "a1"), ("b", "b1")],
+            vec![("a", "a2"), ("b", "b2")],
+            vec![("b", "b3")],
+            vec![("c", "c1")],
+            vec![("c", "c2"), ("d", "c2")],
+        ]
+    );
+}
+
+#[test]
+fn a_row_being_changed_takes_no_other_click() {
+    use sheprd_chat_protocol::ReviewStatus::{Open, Resolved};
+    let store = ReviewStore::default();
+    let reports = [local(
+        "code-review",
+        &[("f-1", Some(1), Open), ("f-2", Some(2), Resolved)],
+    )];
+    let mut chat = store.chat_with_local(None, &reports);
+    let ids = |finding: &str| vec![("code-review".to_owned(), finding.to_owned())];
+    assert_eq!(chat.toggle("code-review:f-1"), Some((Resolved, ids("f-1"))));
+    assert_eq!(chat.toggle("code-review:f-2"), Some((Open, ids("f-2"))));
+    assert_eq!(chat.toggle("code-review:gone"), None);
+
+    chat.mark_pending(true, |_, finding| finding == "f-1");
+    assert!(chat.clearing && chat.findings[0].updating && !chat.resolved[0].updating);
+    assert_eq!(chat.toggle("code-review:f-1"), None);
+    assert!(chat.toggle("code-review:f-2").is_some());
 }

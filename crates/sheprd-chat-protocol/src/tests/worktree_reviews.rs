@@ -109,3 +109,93 @@ fn transcript_applies_worktree_reviews_change_and_rejects_overflow() {
             .is_err()
     );
 }
+
+fn publish(json: serde_json::Value) -> Result<WorktreeReviewReport, ReviewError> {
+    serde_json::from_value::<ReviewReportInput>(json)
+        .unwrap()
+        .into_report(1_700_000_000)
+}
+
+#[test]
+fn a_published_report_fills_in_what_its_author_left_out() {
+    let report = publish(serde_json::json!({
+        "id": "security-review",
+        "findings": [
+            { "title": "No id" },
+            { "id": "f-1", "title": "Takes f-1", "severity": "critical", "kind": "Review",
+              "status": "resolved", "file": "src/db.rs", "line": 42, "description": "Why",
+              "created_at": 5 },
+        ],
+    }))
+    .unwrap();
+    assert_eq!(report.name, "Security review");
+    assert_eq!(report.updated_at, Some(1_700_000_000));
+    let [first, second] = report.findings.as_slice() else {
+        panic!("expected two findings");
+    };
+    // The given `f-1` keeps its id, so the generated one moves on.
+    assert_eq!((first.id.as_str(), second.id.as_str()), ("f-2", "f-1"));
+    assert_eq!(first.severity, ReviewSeverity::P1);
+    assert_eq!(first.kind, ReviewKind::Security);
+    assert_eq!(first.created_at, Some(1_700_000_000));
+    assert_eq!(second.severity, ReviewSeverity::P0);
+    assert_eq!(second.kind, ReviewKind::Review);
+    assert_eq!(second.status, ReviewStatus::Resolved);
+    assert_eq!(second.file_path.as_deref(), Some("src/db.rs"));
+    assert_eq!(second.line_start, Some(42));
+    assert_eq!(second.body, "Why");
+    assert_eq!(second.created_at, Some(5));
+
+    // What `chat review list --json` prints can be published again unchanged.
+    let again = publish(serde_json::to_value(&report).unwrap()).unwrap();
+    assert_eq!(again, report);
+}
+
+#[test]
+fn a_mistake_in_a_published_report_is_named() {
+    for (finding, message) in [
+        (
+            serde_json::json!({ "title": "A", "severity": "blocker" }),
+            "finding 1: unknown severity `blocker`",
+        ),
+        (
+            serde_json::json!({ "title": "A", "status": "done" }),
+            "finding 1: unknown status `done`",
+        ),
+        (
+            serde_json::json!({ "title": "A", "kind": "style" }),
+            "finding 1: unknown kind `style`",
+        ),
+        (
+            serde_json::json!({ "title": "A", "id": "src/db.rs:42" }),
+            "finding 1: review id `src/db.rs:42` must be 1..=64 ASCII letters, digits, `-`, or `_`",
+        ),
+    ] {
+        let error = publish(serde_json::json!({ "findings": [finding] })).unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+    for lines in [
+        serde_json::json!({ "title": "A", "line_start": 0 }),
+        serde_json::json!({ "title": "A", "line_end": 4 }),
+        serde_json::json!({ "title": "A", "line_start": 9, "line_end": 4 }),
+    ] {
+        let error = publish(serde_json::json!({ "findings": [lines] })).unwrap_err();
+        assert!(matches!(
+            error,
+            ReviewError::Finding { number: 1, source } if *source == ReviewError::InvalidLines
+        ));
+    }
+    let misspelled = serde_json::json!({ "findings": [{ "title": "A", "sevrity": "high" }] });
+    assert!(serde_json::from_value::<ReviewReportInput>(misspelled).is_err());
+}
+
+#[test]
+fn cleaned_text_is_cut_by_characters_without_a_trailing_space() {
+    let mut report = sample_report("code-review");
+    report.name = format!("  {} b", "é".repeat(63));
+    report.findings[0].body = "é".repeat(3000);
+    report.sanitize();
+    assert_eq!(report.name, "é".repeat(63));
+    assert_eq!(report.findings[0].body.chars().count(), 2048);
+    assert!(report.validate().is_ok());
+}

@@ -9,19 +9,23 @@
 // i18n: migrated
 
 mod merge;
+mod merger;
 mod prompt;
 mod store;
 mod threads;
+mod view;
 
-pub(crate) use merge::{ChatReviews, MergedFinding};
-pub(crate) use prompt::finding_fix_prompt;
+pub(crate) use merge::ChatReviews;
+pub(crate) use merger::MergedFinding;
+use prompt::finding_fix_prompt;
 pub(crate) use store::ReviewStore;
 
 use crate::{SheprdWindow, chat::chats::ChatPane, i18n::fl, window::Flash};
 use gpui::{App, Context};
+use sheprd_chat_protocol::Command;
 use sheprd_review::{
-    Capabilities, ChatInsights, Client, Finding, PullRequestTarget, ServiceConfig, resolve,
-    resolve_fresh, select_store,
+    Capabilities, ChatInsights, Client, PullRequestTarget, ServiceConfig, resolve, resolve_fresh,
+    select_store,
 };
 use std::{path::PathBuf, time::Duration, time::Instant};
 
@@ -164,16 +168,19 @@ impl SheprdWindow {
         &'a self,
         chat: &'a ChatPane,
     ) -> Option<(ChatReviews<'a>, Vec<PullRequestTarget>, Option<InsightsKey>)> {
-        let local = &chat.session.transcript().worktree_reviews;
-        if let Some((key, targets)) = self.chat_review_scope(chat) {
-            let reviews = self.review_services.chat_with_local(Some(&key), local);
-            return Some((reviews, targets, Some(key)));
+        let session = &chat.session;
+        let local = &session.transcript().worktree_reviews;
+        let (key, targets) = self.chat_review_scope(chat).unzip();
+        if key.is_none() && local.is_empty() {
+            return None;
         }
-        if !local.is_empty() {
-            let reviews = self.review_services.chat_with_local(None, local);
-            return Some((reviews, Vec::new(), None));
+        let mut reviews = self.review_services.chat_with_local(key.as_ref(), local);
+        if session.pending_reviews() > 0 {
+            reviews.mark_pending(session.clearing_reviews(), |report, finding| {
+                session.updating_review(report, finding)
+            });
         }
-        None
+        Some((reviews, targets.unwrap_or_default(), key))
     }
 
     /// How fresh each target's threads have to be: the less can change
@@ -299,47 +306,27 @@ impl SheprdWindow {
         }
     }
 
-    /// Inserts a safe fix prompt for `finding`, which `source` reported,
-    /// into the chat's composer.
-    pub(crate) fn draft_review_fix(
-        &mut self,
-        pane_id: &str,
-        finding: &Finding,
-        source: &str,
-        cx: &mut App,
-    ) {
+    /// Drafts a safe fix prompt in `pane_id`'s composer for the finding with
+    /// the `service:finding` id `qualified`. A bare finding id, as mods
+    /// written before review services send, matches the first service that
+    /// has it.
+    pub(crate) fn draft_review_fix_by_id(&mut self, pane_id: &str, qualified: &str, cx: &mut App) {
         let Some(chat) = self.chats.pane(pane_id) else {
             return;
         };
-        let Some(composer) = chat.composer.clone() else {
+        let prompt = self.chat_reviews(chat).and_then(|(reviews, _, _)| {
+            reviews
+                .findings
+                .iter()
+                .find(|m| m.qualified_id() == qualified || m.finding.id == qualified)
+                .map(|m| finding_fix_prompt(&m.finding, m.source_name()))
+        });
+        let (Some(prompt), Some(composer)) = (prompt, chat.composer.clone()) else {
             return;
         };
-        let prompt = finding_fix_prompt(finding, source);
         composer.update(cx, |input, cx| {
             input.set_text_at(&prompt, prompt.len(), cx);
         });
-    }
-
-    /// Resolves a cached finding by its `service:finding` id for `pane_id`
-    /// and drafts a safe fix prompt in the chat's composer (used by the
-    /// sandboxed Luau chat rail). A bare finding id, as mods written before
-    /// review services send, matches the first service that has it.
-    pub(crate) fn draft_review_fix_by_id(&mut self, pane_id: &str, qualified: &str, cx: &mut App) {
-        let found = self
-            .chats
-            .pane(pane_id)
-            .and_then(|chat| self.chat_reviews(chat))
-            .and_then(|(reviews, _, _)| {
-                let merged = reviews
-                    .findings
-                    .iter()
-                    .find(|m| m.qualified_id() == qualified || m.finding.id == qualified)?;
-                let source = merged.source_name().to_owned();
-                Some((merged.finding.clone().into_owned(), source))
-            });
-        if let Some((finding, source)) = found {
-            self.draft_review_fix(pane_id, &finding, &source, cx);
-        }
     }
 
     pub(crate) fn draft_all_review_fixes(
@@ -374,60 +361,27 @@ impl SheprdWindow {
         }
     }
 
-    /// Toggles every local worktree agent review finding represented by the
-    /// merged row identified by `resolve_id` between open and resolved. If any
-    /// represented finding is open, all are marked resolved; otherwise all are
-    /// reopened.
+    /// Resolves, or reopens, every local worktree agent review finding the
+    /// row `resolve_id` names stands for. The row shows as updating at once,
+    /// and takes no other click until the chat's program answers.
     pub(crate) fn toggle_local_review_resolved(
         &mut self,
         pane_id: &str,
         resolve_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let pairs = self
+        let toggle = self
             .chats
             .pane(pane_id)
             .and_then(|chat| self.chat_reviews(chat))
-            .map(|(reviews, _, _)| reviews.resolve_targets(resolve_id))
-            .unwrap_or_default();
-        if pairs.is_empty() {
+            .and_then(|(reviews, _, _)| reviews.toggle(resolve_id));
+        let Some((status, findings)) = toggle else {
             return;
-        }
-        let existing: Vec<(String, String, sheprd_chat_protocol::ReviewStatus)> = self
-            .chats
-            .pane(pane_id)
-            .map(|chat| {
-                let reports = &chat.session.transcript().worktree_reviews;
-                pairs
-                    .into_iter()
-                    .filter_map(|(report_id, finding_id)| {
-                        let status = reports
-                            .iter()
-                            .find(|r| r.id == report_id)?
-                            .findings
-                            .iter()
-                            .find(|f| f.id == finding_id)
-                            .map(|f| f.status)?;
-                        Some((report_id, finding_id, status))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if existing.is_empty() {
-            return;
-        }
-        let status = if existing
-            .iter()
-            .any(|(_, _, s)| *s == sheprd_chat_protocol::ReviewStatus::Open)
-        {
-            sheprd_chat_protocol::ReviewStatus::Resolved
-        } else {
-            sheprd_chat_protocol::ReviewStatus::Open
         };
-        for (report_id, finding_id, _) in existing {
+        for (report_id, finding_id) in findings {
             self.chat_send(
                 pane_id,
-                sheprd_chat_protocol::Command::SetWorktreeReviewStatus {
+                Command::SetWorktreeReviewStatus {
                     report_id,
                     finding_id,
                     status,
@@ -442,6 +396,7 @@ impl SheprdWindow {
         let ids: Vec<String> = self
             .chats
             .pane(pane_id)
+            .filter(|chat| !chat.session.clearing_reviews())
             .map(|chat| {
                 chat.session
                     .transcript()
@@ -452,11 +407,7 @@ impl SheprdWindow {
             })
             .unwrap_or_default();
         for id in ids {
-            self.chat_send(
-                pane_id,
-                sheprd_chat_protocol::Command::RemoveWorktreeReview { id },
-                cx,
-            );
+            self.chat_send(pane_id, Command::RemoveWorktreeReview { id }, cx);
         }
     }
 

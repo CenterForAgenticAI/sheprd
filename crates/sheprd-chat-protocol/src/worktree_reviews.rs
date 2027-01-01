@@ -21,6 +21,12 @@ use crate::{
     worktree_rail::{resolve_worktree_root, worktree_dir},
 };
 
+mod input;
+
+pub use input::ReviewReportInput;
+
+/// The report a reviewer publishes, resolves, or clears without naming one.
+pub const DEFAULT_REPORT_ID: &str = "code-review";
 /// Maximum distinct review reports kept per worktree (e.g. code review, security review).
 pub const MAX_WORKTREE_REVIEW_REPORTS: usize = 8;
 /// Maximum findings in a single agent review report.
@@ -54,18 +60,6 @@ pub enum ReviewSeverity {
     /// Low-severity or informational review note.
     #[default]
     Info,
-}
-
-impl ReviewSeverity {
-    /// Parses a severity token (`P0`, `critical`, `high`, `medium`, `low`, `info`, etc.).
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_uppercase().as_str() {
-            "P0" | "CRITICAL" | "SEV0" | "0" => Self::P0,
-            "P1" | "HIGH" | "SEV1" | "1" => Self::P1,
-            "P2" | "MEDIUM" | "MODERATE" | "SEV2" | "2" => Self::P2,
-            _ => Self::Info,
-        }
-    }
 }
 
 /// Whether an agent finding is a security vulnerability or general code review issue.
@@ -137,6 +131,16 @@ pub enum ReviewError {
     InvalidId(String),
     #[error("review field `{0}` is empty, too long, or holds unsafe control characters")]
     InvalidText(&'static str),
+    #[error("finding {number}: {source}")]
+    Finding {
+        /// Its place in the report, from 1.
+        number: usize,
+        source: Box<ReviewError>,
+    },
+    #[error("line numbers start at 1, and `line_end` needs a `line_start` at or before it")]
+    InvalidLines,
+    #[error("unknown {field} `{value}`")]
+    UnknownValue { field: &'static str, value: String },
     #[error("duplicate finding id `{0}` in review report")]
     DuplicateFindingId(String),
     #[error("review report has more than {MAX_REVIEW_FINDINGS} findings")]
@@ -321,42 +325,37 @@ fn check_multiline(text: &str, max_chars: usize, field: &'static str) -> Result<
 
 fn clean_line(raw: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(raw.len().min(max_chars));
-    let mut last_space = true;
+    let mut kept = 0;
+    let mut space = false;
     for ch in raw.chars() {
         if ch.is_whitespace() {
-            if !last_space && out.chars().count() < max_chars {
-                out.push(' ');
-                last_space = true;
-            }
+            space = kept > 0;
             continue;
         }
         if is_forbidden_char(ch) {
             continue;
         }
-        if out.chars().count() >= max_chars {
+        // A space counts only once something follows it.
+        let added = 1 + usize::from(space);
+        if kept + added > max_chars {
             break;
         }
+        if std::mem::take(&mut space) {
+            out.push(' ');
+        }
         out.push(ch);
-        last_space = false;
-    }
-    while out.ends_with(' ') {
-        out.pop();
+        kept += added;
     }
     out
 }
 
 fn clean_multiline(raw: &str, max_chars: usize) -> String {
-    let mut out = String::with_capacity(raw.len().min(max_chars));
-    for ch in raw.chars() {
-        if ch != '\n' && ch != '\t' && is_forbidden_char(ch) {
-            continue;
-        }
-        if out.chars().count() >= max_chars {
-            break;
-        }
-        out.push(ch);
-    }
-    out.trim().to_owned()
+    let kept: String = raw
+        .chars()
+        .filter(|ch| matches!(ch, '\n' | '\t') || !is_forbidden_char(*ch))
+        .take(max_chars)
+        .collect();
+    kept.trim().to_owned()
 }
 
 /// Change-detection snapshot of one worktree's reviews directory.

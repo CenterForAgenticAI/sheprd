@@ -453,6 +453,7 @@ impl SheprdWindow {
                         tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
                         locale: locale.clone(),
                         reviews_rev,
+                        reviews_pending: chat.session.pending_reviews(),
                         own_pull,
                     };
                     Some((pane_id, stamp))

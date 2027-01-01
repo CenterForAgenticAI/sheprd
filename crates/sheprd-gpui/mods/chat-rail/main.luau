@@ -423,7 +423,10 @@ local function review_issue_row(index, item, labels, prefix: string?, resolved: 
 		table.insert(top_props, tags)
 	end
 	if has_resolve then
-		local toggle_label = if resolved
+		local updating = item.updating == true
+		local toggle_label = if updating
+			then label_or(labels.review_updating, "Updating…")
+			elseif resolved
 			then label_or(labels.review_reopen, "Reopen")
 			else label_or(labels.review_resolve, "Mark resolved")
 		table.insert(
@@ -433,6 +436,7 @@ local function review_issue_row(index, item, labels, prefix: string?, resolved: 
 				name = if resolved then "refresh" else "check",
 				tone = "muted",
 				aria_label = toggle_label,
+				disabled = updating,
 				toggle_review_resolved = item.resolve_id,
 			})
 		)
@@ -550,7 +554,7 @@ local function review_issues_section(state, chat)
 			badge_tone,
 			nil,
 			folded,
-			if total > 0 and (not g.incomplete or has_local) then ui.button({
+			if g.can_fix_all then ui.button({
 				id = "chat-rail-review-fix-all",
 				label = label_or(labels.review_fix_all, "Fix all"),
 				tone = "accent",
@@ -636,8 +640,11 @@ local function review_issues_section(state, chat)
 				footer_row,
 				ui.button({
 					id = "chat-rail-review-clear",
-					label = label_or(labels.review_clear, "Clear"),
+					label = if g.clearing
+						then label_or(labels.review_clearing, "Clearing…")
+						else label_or(labels.review_clear, "Clear"),
 					tone = "muted",
+					disabled = g.clearing == true,
 					clear_local_reviews = true,
 				})
 			)

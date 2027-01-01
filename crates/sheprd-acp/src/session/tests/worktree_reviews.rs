@@ -165,9 +165,11 @@ fn sibling_chats_share_worktree_reviews_and_status_updates() {
 
 #[test]
 fn downgrade_strips_worktree_reviews_for_older_clients() {
-    let mut transcript = Transcript::default();
-    transcript.clients = 2;
-    transcript.worktree_reviews = vec![sample_report()];
+    let transcript = Transcript {
+        clients: 2,
+        worktree_reviews: vec![sample_report()],
+        ..Transcript::default()
+    };
 
     let mut old = Downgrade::new(23, false, false, false);
     let snap = old

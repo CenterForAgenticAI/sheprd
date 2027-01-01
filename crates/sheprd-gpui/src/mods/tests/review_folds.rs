@@ -16,6 +16,7 @@ fn finding(id: &str, url: Option<&str>) -> ChatReviewFinding {
         url: url.map(str::to_owned),
         is_security: false,
         resolve_id: None,
+        updating: false,
     }
 }
 
@@ -69,6 +70,7 @@ fn resolved_findings_fold_under_the_open_ones() {
             pane: "w1:p2".into(),
             reviews: Some(ChatReviews {
                 pr_number: Some(17),
+                can_fix_all: true,
                 findings: vec![finding("open", None)],
                 resolved_findings: vec![finding("done", Some("https://github.com/a/b/pull/17"))],
                 ..ChatReviews::default()
@@ -131,11 +133,7 @@ fn resolved_findings_fold_under_the_open_ones() {
     assert!(has_fix_all(&collapsed));
 
     let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
-    reviews.incomplete = true;
-    assert!(!has_fix_all(&section(&mut module, &state, now)));
-    let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
-    reviews.incomplete = false;
-    reviews.findings.clear();
+    reviews.can_fix_all = false;
     assert!(!has_fix_all(&section(&mut module, &state, now)));
 }
 
@@ -150,11 +148,12 @@ fn local_agent_reviews_render_without_pr_with_resolve_and_clear_controls() {
     local_finding.resolve_id = Some("code-review:f-1".into());
     local_finding.source_names = "Review agent".into();
 
-    let state = State {
+    let mut state = State {
         chat: Some(Chat {
             pane: "w1:p2".into(),
             reviews: Some(ChatReviews {
                 pr_number: None,
+                can_fix_all: true,
                 incomplete: true,
                 has_local_reviews: true,
                 has_remote_services: false,
@@ -209,4 +208,24 @@ fn local_agent_reviews_render_without_pr_with_resolve_and_clear_controls() {
             .any(|n| has_action(n, &|a| *a == Action::ChatRefreshReviews)),
         "Refresh hides when no remote review service is active"
     );
+
+    // From the click until the answer, neither takes another one.
+    fn disabled(node: &Node, wanted: &str) -> Option<bool> {
+        match node {
+            Node::Button(b) if b.id.as_deref() == Some(wanted) => Some(b.disabled),
+            Node::Row(c) | Node::Column(c) => {
+                c.children.iter().find_map(|child| disabled(child, wanted))
+            }
+            _ => None,
+        }
+    }
+    let states = |nodes: &[Node]| {
+        ["chat-rail-review-issue-toggle-0", "chat-rail-review-clear"]
+            .map(|id| nodes.iter().find_map(|node| disabled(node, id)))
+    };
+    assert_eq!(states(&body_nodes), [Some(false); 2]);
+    let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
+    reviews.clearing = true;
+    reviews.findings[0].updating = true;
+    assert_eq!(states(&body(&mut module, &state, now)), [Some(true); 2]);
 }

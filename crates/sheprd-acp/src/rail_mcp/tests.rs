@@ -220,6 +220,7 @@ fn merge_request_offers_only_a_native_confirmation_for_the_exact_pr() {
 }
 
 #[test]
+#[allow(clippy::unwrap_used)]
 fn review_publish_tools_document_schema_and_parse_flexible_inputs() {
     use sheprd_chat_protocol::{ReviewKind, ReviewSeverity, ReviewStatus};
 
@@ -266,6 +267,17 @@ fn review_publish_tools_document_schema_and_parse_flexible_inputs() {
     assert_eq!(report.findings[1].id, "sec-2");
     assert_eq!(report.findings[1].severity, ReviewSeverity::P2);
     assert_eq!(report.findings[1].status, ReviewStatus::Resolved);
+
+    // The agent learns the ids it left out, which `review_resolve` needs.
+    let reply = review::published(&report);
+    assert!(reply.contains("1 open, 2 total"), "{reply}");
+    assert!(reply.contains("- `f-1`: SQL injection"), "{reply}");
+    assert!(reply.contains("- `sec-2`: Missing rate limit"), "{reply}");
+
+    // An unknown severity is refused, not published as Info.
+    let blocker = json!({ "findings": [{ "title": "A", "severity": "blocker" }] });
+    let error = review::parse_report(blocker.as_object().unwrap()).unwrap_err();
+    assert!(error.contains("severity `blocker`"), "{error}");
 
     // Clean report (empty findings) is valid.
     let clean = json!({ "findings": [] });

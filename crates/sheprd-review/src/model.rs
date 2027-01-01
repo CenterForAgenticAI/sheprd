@@ -150,18 +150,23 @@ pub struct Finding {
 impl Finding {
     /// Short `file:line` location string for compact display.
     pub fn location(&self) -> Option<String> {
-        let path = self.file_path.as_deref().filter(|s| !s.is_empty())?;
-        match (self.line_start, self.line_end) {
-            (Some(start), Some(end)) if end > start => Some(format!("{path}:{start}-{end}")),
-            (Some(start), _) => Some(format!("{path}:{start}")),
-            _ => Some(path.to_owned()),
-        }
+        location(self.file_path.as_deref(), self.line_start, self.line_end)
     }
 
     /// True if this finding is a Greptile Security finding.
     pub const fn is_security(&self) -> bool {
         matches!(self.kind, FindingKind::Security)
     }
+}
+
+/// `file:line` or `file:start-end`, or the file alone without a line.
+pub fn location(path: Option<&str>, start: Option<u32>, end: Option<u32>) -> Option<String> {
+    let path = path.filter(|path| !path.is_empty())?;
+    Some(match (start, end) {
+        (Some(start), Some(end)) if end > start => format!("{path}:{start}-{end}"),
+        (Some(start), _) => format!("{path}:{start}"),
+        _ => path.to_owned(),
+    })
 }
 
 /// Summary totals for Greptile findings (both review and security).

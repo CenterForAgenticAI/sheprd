@@ -34,6 +34,8 @@ pub enum Error {
         report_id: String,
         finding_id: String,
     },
+    #[error("no review report `{0}` exists for this worktree")]
+    NoReviewReport(String),
     #[error(
         "not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH"
     )]

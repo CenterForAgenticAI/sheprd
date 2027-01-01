@@ -181,6 +181,8 @@ pub(crate) struct PaneStamp {
     pub(crate) tick_sec: u64,
     pub(crate) locale: Option<sheprd_i18n::Locale>,
     pub(crate) reviews_rev: u64,
+    /// Review findings being changed, which show as pending.
+    pub(crate) reviews_pending: usize,
     /// The checkout's own pull request, which changes with its branch.
     pub(crate) own_pull: Option<String>,
 }

@@ -425,6 +425,7 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         Error::NoPaneChat(_)
         | Error::NoPullRequest
         | Error::NoReviewFinding { .. }
+        | Error::NoReviewReport(_)
         | Error::Rejected(Rejection::UnknownReview) => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout | Error::GitHub(sheprd_client::gh::Error::Timeout) => exit::TIMEOUT,

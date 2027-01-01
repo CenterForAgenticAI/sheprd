@@ -46,6 +46,10 @@ impl Localize for Error {
                 report = report_id.as_str(),
                 finding = finding_id.as_str()
             ),
+            Self::NoReviewReport(report) => fl!(
+                "error-chat-pull-requests-no-review-report",
+                report = report.as_str()
+            ),
             Self::Open { path, source } => fl!(
                 "error-chat-pull-requests-open",
                 path = path.as_str(),

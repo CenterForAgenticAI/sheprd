@@ -289,6 +289,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
         url: Some("https://app.greptile.com/security/sec-1".into()),
         is_security: true,
         resolve_id: None,
+        updating: false,
     };
     let rev = ChatReviewFinding {
         id: "mine:rev-1".into(),
@@ -302,6 +303,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
         url: None,
         is_security: false,
         resolve_id: None,
+        updating: false,
     };
 
     let state = State {
@@ -314,6 +316,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
                 pr_number: Some(17),
                 triggering: false,
                 can_review: true,
+                can_fix_all: true,
                 incomplete: false,
                 findings: vec![sec.clone(), rev.clone()],
                 security_findings: vec![sec],

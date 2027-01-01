@@ -16,7 +16,7 @@ use std::{
 const WAIT: Duration = Duration::from_secs(5);
 const MAX_MESSAGES: usize = 4096;
 
-fn unix_now() -> i64 {
+pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {

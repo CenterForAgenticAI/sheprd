@@ -1054,6 +1054,8 @@ its row (and **Clear** in the footer removes local agent reports). Click **Fix
 all** beside the open count to append a single request covering all open
 findings to your draft. This includes security findings and rows hidden under
 **+N more**. **Fix all** stays available when the section is folded.
+While a remote read has failed or is partial, **Fix all** is offered only if an
+agent finding is open, and the count says that remote findings may be missing.
 You can edit the request before sending it. **Review** requests a fresh review
 of that pull request. The rail also includes recent pull requests the agent
 worked on, up to four in total. If the worktree has no known pull request,

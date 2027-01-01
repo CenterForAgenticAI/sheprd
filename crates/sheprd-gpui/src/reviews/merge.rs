@@ -6,13 +6,14 @@
 //! resolved findings fold under them.
 
 use crate::i18n::fl;
-use crate::reviews::{InsightsKey, store::ReviewStore};
-use chrono::DateTime;
-use sheprd_chat_protocol::{
-    ReviewKind, ReviewSeverity, ReviewStatus, WorktreeReviewFinding, WorktreeReviewReport,
+use crate::reviews::{
+    InsightsKey,
+    merger::{MergedFinding, Merger, Pulls, Source},
+    store::ReviewStore,
+    view::FindingView,
 };
-use sheprd_review::{ChatInsights, Finding, FindingKind, FindingStatus, Severity};
-use std::borrow::Cow;
+use sheprd_chat_protocol::{ReviewStatus, WorktreeReviewReport};
+use sheprd_review::{ChatInsights, Finding};
 
 /// One reviewer source's part of a chat's review (either a remote review
 /// service or a local worktree agent review report).
@@ -31,55 +32,6 @@ pub(crate) struct ServiceView<'a> {
     pub(crate) local: bool,
 }
 
-/// A finding with every reviewer source that reported it.
-pub(crate) struct MergedFinding<'a> {
-    pub(crate) finding: Cow<'a, Finding>,
-    /// Id of the first source reporting it, which drafts its fix.
-    pub(crate) service: Cow<'a, str>,
-    /// Tags of every source reporting it, first one first.
-    pub(crate) tags: Vec<String>,
-    /// Names of every source reporting it, for the hover text.
-    pub(crate) names: Vec<Cow<'a, str>>,
-    /// Ids of every source reporting it, which tags and names follow.
-    services: Vec<Cow<'a, str>>,
-    /// Every `(report_id, finding_id)` pair from local worktree agent review
-    /// reports represented by this row, enabling manual resolve/reopen of all
-    /// deduplicated local findings together.
-    pub(crate) local_refs: Vec<(String, String)>,
-}
-
-impl MergedFinding<'_> {
-    /// Id unique across sources: `service:finding` (or `local:report:finding`).
-    pub(crate) fn qualified_id(&self) -> String {
-        qualified_id(&self.service, &self.finding.id)
-    }
-
-    /// Stable, bounded `report_id:finding_id` key (at most 129 bytes) when
-    /// backed by one or more local worktree agent review findings; the host
-    /// expands it via [`ChatReviews::resolve_targets`] into every represented
-    /// `(report_id, finding_id)` pair.
-    pub(crate) fn resolve_id(&self) -> Option<String> {
-        self.local_refs
-            .first()
-            .map(|(report, finding)| format!("{report}:{finding}"))
-    }
-
-    /// Display name of the source that owns [`Self::finding`] (`self.service`).
-    pub(crate) fn source_name(&self) -> &str {
-        self.services
-            .iter()
-            .position(|id| id == &self.service)
-            .and_then(|idx| self.names.get(idx))
-            .map(Cow::as_ref)
-            .unwrap_or(self.service.as_ref())
-    }
-}
-
-/// `service:finding`, the id a mod or row names a finding by.
-fn qualified_id(service: &str, finding: &str) -> String {
-    format!("{service}:{finding}")
-}
-
 /// A chat's review across remote services and local worktree agent reviews.
 pub(crate) struct ChatReviews<'a> {
     pub(crate) services: Vec<ServiceView<'a>>,
@@ -89,12 +41,19 @@ pub(crate) struct ChatReviews<'a> {
     pub(crate) resolved: Vec<MergedFinding<'a>>,
     /// Local worktree agent review reports (`(id, name)`).
     pub(crate) local_reports: Vec<(&'a str, &'a str)>,
+    /// A clear of the local reports was sent and not answered yet.
+    pub(crate) clearing: bool,
 }
 
 impl ChatReviews<'_> {
     /// Whether any local worktree agent review report is present.
     pub(crate) fn has_local_reviews(&self) -> bool {
         !self.local_reports.is_empty()
+    }
+
+    /// Whether a local agent's finding is open.
+    fn has_open_local(&self) -> bool {
+        self.findings.iter().any(|m| !m.local_refs.is_empty())
     }
 
     /// Whether any remote review service is active for this chat's PRs.
@@ -121,10 +80,11 @@ impl ChatReviews<'_> {
         })
     }
 
-    /// Whether the header's `Fix all` button is offered: whenever open findings
-    /// exist and either reads are complete or local agent findings are present.
+    /// Whether the header's `Fix all` button is offered: open findings exist,
+    /// and either reads are complete or some of them are a local agent's,
+    /// which are all here. The summary then still says remote ones may miss.
     pub(crate) fn can_fix_all(&self) -> bool {
-        !self.findings.is_empty() && (!self.incomplete() || self.has_local_reviews())
+        !self.findings.is_empty() && (!self.incomplete() || self.has_open_local())
     }
 
     /// Whether the Review button has a remote service to ask.
@@ -173,32 +133,36 @@ impl ChatReviews<'_> {
         }
     }
 
+    /// Why the remote findings may be missing, when they may.
+    fn remote_problem(&self) -> Option<String> {
+        let mut remote = self.services.iter().filter(|s| !s.local);
+        if remote.clone().any(|s| s.needs_sign_in) {
+            return Some(fl!("reviews-rail-sign-in-again"));
+        }
+        if remote.any(|s| s.signed_in && !s.failed && s.insights.is_none()) {
+            return Some(fl!("reviews-rail-loading"));
+        }
+        self.incomplete().then(|| fl!("reviews-rail-incomplete"))
+    }
+
     /// The section's summary: the open count, why it may be wrong, or the
-    /// confidence when nothing is open.
+    /// confidence when nothing is open. An open local finding is counted
+    /// whatever the remote reads did, beside what went wrong with them.
     pub(crate) fn summary_label(&self) -> String {
         let total = self.findings.len();
-        if total > 0 && self.has_local_reviews() {
-            return fl!("reviews-rail-open-count", count = total);
+        let count = || fl!("reviews-rail-open-count", count = total);
+        match self.remote_problem() {
+            Some(problem) if self.has_open_local() => format!("{} · {problem}", count()),
+            Some(problem) => problem,
+            None if total == 0 => self.confidence_label().unwrap_or_else(count),
+            None => count(),
         }
-        if self.services.iter().any(|s| !s.local && s.needs_sign_in) {
-            return fl!("reviews-rail-sign-in-again");
-        }
-        if self
-            .services
-            .iter()
-            .any(|s| !s.local && s.signed_in && !s.failed && s.insights.is_none())
-        {
-            return fl!("reviews-rail-loading");
-        }
-        if self.incomplete() {
-            return fl!("reviews-rail-incomplete");
-        }
-        if total == 0
-            && let Some(confidence) = self.confidence_label()
-        {
-            return confidence;
-        }
-        fl!("reviews-rail-open-count", count = total)
+    }
+
+    /// The open count alone, `2+` when remote findings may be missing.
+    pub(crate) fn short_summary(&self) -> String {
+        let more = if self.incomplete() { "+" } else { "" };
+        format!("{}{more}", self.findings.len())
     }
 
     /// The footer: confidence, PR number, or the local review source names.
@@ -232,18 +196,36 @@ impl ChatReviews<'_> {
         }
     }
 
-    /// Expands a row's bounded `resolve_id` (`report_id:finding_id`) into every
-    /// local worktree `(report_id, finding_id)` represented by that merged row.
-    pub(crate) fn resolve_targets(&self, resolve_id: &str) -> Vec<(String, String)> {
-        let pair = resolve_id.split_once(':');
-        if let Some(merged) = self.findings.iter().chain(&self.resolved).find(|m| {
-            m.resolve_id().as_deref() == Some(resolve_id)
-                || pair.is_some_and(|(r, f)| m.local_refs.iter().any(|(mr, mf)| mr == r && mf == f))
-        }) {
-            return merged.local_refs.clone();
+    /// What the toggle of the row `resolve_id` names does: the status to set,
+    /// and the `(report, finding)` ids to set it on. None for a row that is
+    /// gone or whose last toggle is not answered yet.
+    pub(crate) fn toggle(&self, resolve_id: &str) -> Option<(ReviewStatus, Vec<(String, String)>)> {
+        let (report, finding) = resolve_id.split_once(':')?;
+        let row = |rows: &[MergedFinding<'_>]| {
+            rows.iter()
+                .find(|row| row.local_refs.contains(&(report, finding)))
+                .filter(|row| !row.updating)
+                .map(|row| {
+                    row.local_refs
+                        .iter()
+                        .map(|(report, finding)| ((*report).to_owned(), (*finding).to_owned()))
+                        .collect()
+                })
+        };
+        row(&self.findings)
+            .map(|ids| (ReviewStatus::Resolved, ids))
+            .or_else(|| row(&self.resolved).map(|ids| (ReviewStatus::Open, ids)))
+    }
+
+    /// Marks the rows with a local finding `updating` says is being changed.
+    pub(super) fn mark_pending(&mut self, clearing: bool, updating: impl Fn(&str, &str) -> bool) {
+        self.clearing = clearing;
+        for row in self.findings.iter_mut().chain(&mut self.resolved) {
+            row.updating = row
+                .local_refs
+                .iter()
+                .any(|(report, finding)| updating(report, finding));
         }
-        pair.map(|(r, f)| vec![(r.to_owned(), f.to_owned())])
-            .unwrap_or_default()
     }
 }
 
@@ -280,23 +262,29 @@ impl ReviewStore {
             None => Vec::new(),
         };
 
-        let mut findings = match key {
-            Some(key) => mine(merge_remote(&services, open), key),
+        let remote = |pick| match key {
+            Some(key) => mine(merge_remote(&services, pick), key),
             None => Vec::new(),
         };
-        let mut resolved = match key {
-            Some(key) => mine(merge_remote(&services, resolved), key),
-            None => Vec::new(),
-        };
+        let mut findings = Merger::new(remote(open), Pulls::Together);
+        let mut resolved = Merger::new(remote(resolved), Pulls::Together);
 
         let mut local_reports = Vec::with_capacity(local.len());
         for report in local {
-            local_reports.push((report.id.as_str(), report.name.as_str()));
+            let (id, name) = (report.id.as_str(), report.name.as_str());
+            local_reports.push((id, name));
             let tag = report.short_tag();
+            for finding in &report.findings {
+                let list = match finding.status {
+                    ReviewStatus::Open => &mut findings,
+                    ReviewStatus::Resolved => &mut resolved,
+                };
+                list.add(finding.into(), Source::Report(id), &tag, name);
+            }
             services.push(ServiceView {
-                id: report.id.as_str(),
-                name: report.name.as_str(),
-                tag: tag.clone(),
+                id,
+                name,
+                tag,
                 insights: None,
                 signed_in: true,
                 can_review: false,
@@ -304,130 +292,15 @@ impl ReviewStore {
                 needs_sign_in: false,
                 local: true,
             });
-            let source_id = format!("local:{}", report.id);
-            for raw in &report.findings {
-                let target = match raw.status {
-                    ReviewStatus::Open => &mut findings,
-                    ReviewStatus::Resolved => &mut resolved,
-                };
-                merge_local_finding(
-                    target,
-                    local_to_finding(raw),
-                    &source_id,
-                    &report.id,
-                    &report.name,
-                    &tag,
-                );
-            }
         }
-        sort_merged(&mut findings);
-        sort_merged(&mut resolved);
 
         ChatReviews {
             services,
-            findings,
-            resolved,
+            findings: findings.finish(),
+            resolved: resolved.finish(),
             local_reports,
+            clearing: false,
         }
-    }
-}
-
-fn local_to_finding(raw: &WorktreeReviewFinding) -> Finding {
-    Finding {
-        id: raw.id.clone(),
-        title: raw.title.clone(),
-        body: raw.body.clone(),
-        severity: match raw.severity {
-            ReviewSeverity::P0 => Severity::P0,
-            ReviewSeverity::P1 => Severity::P1,
-            ReviewSeverity::P2 => Severity::P2,
-            ReviewSeverity::Info => Severity::Info,
-        },
-        kind: match raw.kind {
-            ReviewKind::Security => FindingKind::Security,
-            ReviewKind::Review => FindingKind::Review,
-        },
-        status: match raw.status {
-            ReviewStatus::Open => FindingStatus::Open,
-            ReviewStatus::Resolved => FindingStatus::Addressed,
-        },
-        file_path: raw.file_path.clone(),
-        line_start: raw.line_start,
-        line_end: raw.line_end,
-        repository: None,
-        pr_number: None,
-        url: None,
-        suggested_code: raw.suggested_code.clone(),
-        rule: raw.rule.clone(),
-        created_at: raw
-            .created_at
-            .and_then(|secs| DateTime::from_timestamp(secs, 0)),
-    }
-}
-
-fn normalize_path(path: Option<&str>) -> Option<&str> {
-    let raw = path?.trim();
-    let trimmed = raw.strip_prefix("./").unwrap_or(raw);
-    (!trimmed.is_empty()).then_some(trimmed)
-}
-
-fn same_location_and_kind(a: &Finding, b: &Finding, require_same_pr: bool) -> bool {
-    let path_a = normalize_path(a.file_path.as_deref());
-    let path_b = normalize_path(b.file_path.as_deref());
-    path_a.is_some()
-        && path_a == path_b
-        && (b.line_start.is_some() || b.title == a.title)
-        && a.line_start == b.line_start
-        && (!require_same_pr || (a.repository == b.repository && a.pr_number == b.pr_number))
-        && a.is_security() == b.is_security()
-}
-
-fn merge_local_finding<'a>(
-    merged: &mut Vec<MergedFinding<'a>>,
-    finding: Finding,
-    source_id: &str,
-    report_id: &'a str,
-    report_name: &'a str,
-    tag: &str,
-) {
-    let local_ref = (report_id.to_owned(), finding.id.clone());
-    let same = merged.iter_mut().find(|m| {
-        !m.services.iter().any(|s| s == source_id)
-            && same_location_and_kind(&m.finding, &finding, false)
-    });
-    match same {
-        Some(existing) => {
-            existing.services.push(Cow::Owned(source_id.to_owned()));
-            existing.tags.push(tag.to_owned());
-            existing.names.push(Cow::Borrowed(report_name));
-            if !existing.local_refs.contains(&local_ref) {
-                existing.local_refs.push(local_ref);
-            }
-            if finding.severity < existing.finding.severity {
-                // Keep any remote PR identity/conversation link on the merged
-                // row so Next recommendations and PR links still track it.
-                let mut replacement = finding;
-                if replacement.repository.is_none() {
-                    replacement.repository = existing.finding.repository.clone();
-                }
-                if replacement.pr_number.is_none() {
-                    replacement.pr_number = existing.finding.pr_number;
-                }
-                if replacement.url.is_none() {
-                    replacement.url = existing.finding.url.clone();
-                }
-                existing.finding = Cow::Owned(replacement);
-                existing.service = Cow::Owned(source_id.to_owned());
-            }
-        }
-        None => merged.push(MergedFinding {
-            finding: Cow::Owned(finding),
-            service: Cow::Owned(source_id.to_owned()),
-            tags: vec![tag.to_owned()],
-            names: vec![Cow::Borrowed(report_name)],
-            services: vec![Cow::Owned(source_id.to_owned())],
-            local_refs: vec![local_ref],
-        }),
     }
 }
 
@@ -456,7 +329,7 @@ fn mine<'a>(merged: Vec<MergedFinding<'a>>, key: &InsightsKey) -> Vec<MergedFind
 }
 
 /// Whether `finding` is on one of `key`'s pull requests.
-fn belongs_to(finding: &Finding, key: &InsightsKey) -> bool {
+fn belongs_to(finding: &FindingView<'_>, key: &InsightsKey) -> bool {
     let Some(number) = finding.pr_number else {
         return false;
     };
@@ -464,7 +337,6 @@ fn belongs_to(finding: &Finding, key: &InsightsKey) -> bool {
         *pull == number
             && finding
                 .repository
-                .as_deref()
                 .is_none_or(|r| r.eq_ignore_ascii_case(repo))
     })
 }
@@ -475,49 +347,16 @@ fn merge_remote<'a>(
     services: &[ServiceView<'a>],
     pick: fn(&'a ChatInsights) -> Vec<&'a Finding>,
 ) -> Vec<MergedFinding<'a>> {
-    let mut merged: Vec<MergedFinding<'a>> = Vec::new();
+    let mut merged = Merger::new(Vec::new(), Pulls::Apart);
     for service in services {
-        let Some(insights) = service.insights else {
-            continue;
-        };
-        for finding in pick(insights) {
-            let same = merged.iter_mut().find(|m| {
-                !m.services.iter().any(|s| s == service.id)
-                    && same_location_and_kind(&m.finding, finding, true)
-            });
-            match same {
-                Some(existing) => {
-                    existing.services.push(Cow::Borrowed(service.id));
-                    existing.tags.push(service.tag.clone());
-                    existing.names.push(Cow::Borrowed(service.name));
-                    // The more severe report speaks for both.
-                    if finding.severity < existing.finding.severity {
-                        existing.finding = Cow::Borrowed(finding);
-                        existing.service = Cow::Borrowed(service.id);
-                    }
-                }
-                None => merged.push(MergedFinding {
-                    finding: Cow::Borrowed(finding),
-                    service: Cow::Borrowed(service.id),
-                    tags: vec![service.tag.clone()],
-                    names: vec![Cow::Borrowed(service.name)],
-                    services: vec![Cow::Borrowed(service.id)],
-                    local_refs: Vec::new(),
-                }),
-            }
+        for finding in service.insights.into_iter().flat_map(pick) {
+            merged.add(
+                finding.into(),
+                Source::Service(service.id),
+                &service.tag,
+                service.name,
+            );
         }
     }
-    sort_merged(&mut merged);
-    merged
-}
-
-fn sort_merged(merged: &mut [MergedFinding<'_>]) {
-    merged.sort_by(|a, b| {
-        let (a, b) = (&*a.finding, &*b.finding);
-        a.severity
-            .cmp(&b.severity)
-            .then_with(|| b.is_security().cmp(&a.is_security()))
-            .then_with(|| b.created_at.cmp(&a.created_at))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    merged.finish()
 }

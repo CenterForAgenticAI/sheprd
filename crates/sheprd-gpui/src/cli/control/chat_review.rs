@@ -3,9 +3,7 @@
 
 use super::unknown;
 use crate::cli::{CliError, args::Args};
-use sheprd_chat_protocol::ReviewStatus;
-
-const DEFAULT_REPORT_ID: &str = "code-review";
+use sheprd_chat_protocol::{ReviewStatus, worktree_reviews::DEFAULT_REPORT_ID};
 
 /// Which worktree's agent review reports a `chat review` command addresses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

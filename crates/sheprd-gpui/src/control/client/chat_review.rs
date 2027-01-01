@@ -11,13 +11,10 @@ use crate::{
     cli::control::{ChatReviewCommand, ReviewTarget},
 };
 use sheprd_chat_protocol::{
-    ReviewError, ReviewKind, ReviewSeverity, ReviewStatus, WorktreeReviewFinding,
-    WorktreeReviewReport, rail::valid_id, worktree_reviews::MAX_REVIEW_REPORT_BYTES,
+    ReviewError, ReviewReportInput, ReviewStatus, WorktreeReviewReport,
+    worktree_reviews::MAX_REVIEW_REPORT_BYTES,
 };
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::{io::Read, path::PathBuf};
 
 enum Place {
     Chat(PathBuf),
@@ -28,7 +25,7 @@ impl Place {
     fn of(target: ReviewTarget) -> Result<Self> {
         let ReviewTarget { pane, cwd } = target;
         if let Some(cwd) = cwd {
-            return Ok(Self::Dir(cwd.into()));
+            return Ok(Self::Dir(folder(cwd.into())?));
         }
         match rail_target::resolve(pane.as_deref()) {
             Ok(chat) => Ok(Self::Chat(chat)),
@@ -55,11 +52,15 @@ pub(super) fn review(command: ChatReviewCommand) -> crate::Result<Output> {
     }
 }
 
+fn reports(place: &Place) -> Result<Vec<WorktreeReviewReport>> {
+    match place {
+        Place::Chat(chat) => review_cli::list_over_chat(chat),
+        Place::Dir(dir) => review_cli::list_dir(dir),
+    }
+}
+
 fn list(place: &Place) -> crate::Result<Output> {
-    let reports = match place {
-        Place::Chat(chat) => review_cli::list_over_chat(chat)?,
-        Place::Dir(dir) => review_cli::list_dir(dir)?,
-    };
+    let reports = reports(place)?;
     let json = serde_json::json!({ "reports": reports });
     if reports.is_empty() {
         return Ok(Output::data("No agent review reports for this worktree", &json)?.nothing());
@@ -85,7 +86,7 @@ fn list(place: &Place) -> crate::Result<Output> {
 fn publish(place: &Place, report: WorktreeReviewReport) -> crate::Result<Output> {
     let stored = match place {
         Place::Chat(chat) => review_cli::publish_over_chat(chat, report)?,
-        Place::Dir(dir) => review_cli::publish_dir(folder(dir)?, report)?,
+        Place::Dir(dir) => review_cli::publish_dir(dir, report)?,
     };
     let open = stored
         .findings
@@ -136,53 +137,44 @@ fn resolve(
 }
 
 fn clear(place: &Place, id: Option<&str>) -> crate::Result<Output> {
-    let cleared: Vec<String> = match id {
+    let kept = reports(place)?.into_iter().map(|report| report.id);
+    let ids: Vec<String> = match id {
         Some(id) => {
-            match place {
-                Place::Chat(chat) => review_cli::clear_over_chat(chat, id)?,
-                Place::Dir(dir) => {
-                    review_cli::clear_dir(dir, id)?;
-                }
+            let found: Vec<_> = kept.filter(|kept| kept == id).collect();
+            if found.is_empty() {
+                return Err(Error::NoReviewReport(id.to_owned()).into());
             }
-            vec![id.to_owned()]
+            found
         }
-        None => {
-            let reports = match place {
-                Place::Chat(chat) => review_cli::list_over_chat(chat)?,
-                Place::Dir(dir) => review_cli::list_dir(dir)?,
-            };
-            let mut removed = Vec::with_capacity(reports.len());
-            for report in reports {
-                match place {
-                    Place::Chat(chat) => review_cli::clear_over_chat(chat, &report.id)?,
-                    Place::Dir(dir) => {
-                        review_cli::clear_dir(dir, &report.id)?;
-                    }
-                }
-                removed.push(report.id);
-            }
-            removed
-        }
+        None => kept.collect(),
     };
-    if cleared.is_empty() {
-        return Ok(Output::data(
-            "No agent review reports to clear",
-            &serde_json::json!({ "cleared": [] }),
-        )?
-        .nothing());
+    for id in &ids {
+        match place {
+            Place::Chat(chat) => review_cli::clear_over_chat(chat, id)?,
+            // One another chat cleared meanwhile is gone all the same.
+            Place::Dir(dir) => {
+                review_cli::clear_dir(dir, id)?;
+            }
+        }
+    }
+    let json = serde_json::json!({ "cleared": ids });
+    if ids.is_empty() {
+        return Ok(Output::data("No agent review reports to clear", &json)?.nothing());
     }
     Output::data(
-        format!("Cleared worktree review report(s): {}", cleared.join(", ")),
-        &serde_json::json!({ "cleared": cleared }),
+        format!("Cleared worktree review report(s): {}", ids.join(", ")),
+        &json,
     )
 }
 
-fn folder(dir: &Path) -> Result<&Path> {
+/// `dir`, which must exist: a mistyped one would pass for a worktree without
+/// reports.
+fn folder(dir: PathBuf) -> Result<PathBuf> {
     let open = |source| Error::Open {
         path: dir.display().to_string(),
         source,
     };
-    if std::fs::metadata(dir).map_err(open)?.is_dir() {
+    if std::fs::metadata(&dir).map_err(open)?.is_dir() {
         Ok(dir)
     } else {
         Err(open(std::io::ErrorKind::NotADirectory.into()))
@@ -216,141 +208,17 @@ fn read(source: String) -> Result<Vec<u8>> {
     }
 }
 
-/// Parses either a full [`WorktreeReviewReport`] JSON document or the shorthand
-/// MCP format (`{"findings":[...]}` with optional `id`, `name`, `tag`, `summary`,
-/// and flexible `severity` strings like `"critical"`/`"high"`).
-pub(crate) fn parse_report(json: &[u8]) -> Result<WorktreeReviewReport> {
+/// Parses a report as its author writes it, or as `list --json` prints it.
+fn parse_report(json: &[u8]) -> Result<WorktreeReviewReport> {
     if json.len() > MAX_REVIEW_REPORT_BYTES {
         return Err(Error::Review(ReviewError::TooLarge));
     }
-    let value: serde_json::Value = serde_json::from_slice(json).map_err(Error::ReviewJson)?;
-    let obj = value
-        .as_object()
-        .ok_or_else(|| Error::Review(ReviewError::InvalidText("report")))?;
-    let id = obj
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("code-review")
-        .to_owned();
-    if !valid_id(&id) {
-        return Err(Error::Review(ReviewError::InvalidId(id)));
-    }
-    let default_security = id.to_ascii_lowercase().contains("security");
-    let name = obj
-        .get("name")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(if default_security {
-            "Security review"
-        } else {
-            "Review agent"
-        })
-        .to_owned();
-    let tag = obj
-        .get("tag")
-        .and_then(serde_json::Value::as_str)
-        .map(ToOwned::to_owned);
-    let summary = obj
-        .get("summary")
-        .and_then(serde_json::Value::as_str)
-        .map(ToOwned::to_owned);
-    let items = obj
-        .get("findings")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| Error::Review(ReviewError::InvalidText("findings")))?;
-    let mut findings = Vec::with_capacity(items.len());
-    for (idx, item) in items.iter().enumerate() {
-        let map = item
-            .as_object()
-            .ok_or_else(|| Error::Review(ReviewError::InvalidText("finding")))?;
-        let fid = map
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| valid_id(s))
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| format!("f-{}", idx + 1));
-        let title = map
-            .get("title")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let kind = match map.get("kind").and_then(serde_json::Value::as_str) {
-            Some(raw) if raw.eq_ignore_ascii_case("security") => ReviewKind::Security,
-            Some(raw) if raw.eq_ignore_ascii_case("review") => ReviewKind::Review,
-            None if default_security => ReviewKind::Security,
-            _ => ReviewKind::Review,
-        };
-        let severity = map
-            .get("severity")
-            .and_then(serde_json::Value::as_str)
-            .map(ReviewSeverity::parse)
-            .unwrap_or(if matches!(kind, ReviewKind::Security) {
-                ReviewSeverity::P1
-            } else {
-                ReviewSeverity::Info
-            });
-        let status = match map.get("status").and_then(serde_json::Value::as_str) {
-            Some(raw) if raw.eq_ignore_ascii_case("resolved") => ReviewStatus::Resolved,
-            _ => ReviewStatus::Open,
-        };
-        let file_path = ["file_path", "file", "path"]
-            .iter()
-            .find_map(|k| map.get(*k).and_then(serde_json::Value::as_str))
-            .map(ToOwned::to_owned);
-        let line_start = ["line_start", "line"]
-            .iter()
-            .find_map(|k| map.get(*k).and_then(serde_json::Value::as_u64))
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0);
-        let line_end = map
-            .get("line_end")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .filter(|&n| n > 0);
-        let rule = map
-            .get("rule")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned);
-        let body = map
-            .get("body")
-            .or_else(|| map.get("description"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let suggested_code = map
-            .get("suggested_code")
-            .and_then(serde_json::Value::as_str)
-            .map(ToOwned::to_owned);
-        findings.push(WorktreeReviewFinding {
-            id: fid,
-            title,
-            body,
-            severity,
-            kind,
-            status,
-            file_path,
-            line_start,
-            line_end,
-            rule,
-            suggested_code,
-            created_at: None,
-        });
-    }
-    let mut report = WorktreeReviewReport {
-        id,
-        name,
-        tag,
-        summary,
-        findings,
-        updated_at: obj.get("updated_at").and_then(serde_json::Value::as_i64),
-    };
-    report.sanitize();
-    report.validate()?;
-    Ok(report)
+    let input: ReviewReportInput = serde_json::from_slice(json).map_err(Error::ReviewJson)?;
+    Ok(input.into_report(review_cli::unix_now())?)
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -371,6 +239,38 @@ mod tests {
                 ref report_id,
                 ref finding_id,
             }) if report_id == "code-review" && finding_id == "missing-id"
+        ));
+    }
+
+    #[test]
+    fn clearing_a_report_that_is_not_there_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let place = Place::Dir(dir.path().to_path_buf());
+        let Err(error) = clear(&place, Some("code-reveiw")) else {
+            panic!("a mistyped report id must fail");
+        };
+        assert!(matches!(
+            error,
+            crate::Error::ChatPullRequests(Error::NoReviewReport(ref id)) if id == "code-reveiw"
+        ));
+        assert!(
+            clear(&place, None).is_ok(),
+            "--all clears whatever there is"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_named() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("typo").display().to_string();
+        let target = ReviewTarget {
+            pane: None,
+            cwd: Some(missing.clone()),
+        };
+        let error = review(ChatReviewCommand::List { target }).err();
+        assert!(matches!(
+            error,
+            Some(crate::Error::ChatPullRequests(Error::Open { path, .. })) if path == missing
         ));
     }
 }
