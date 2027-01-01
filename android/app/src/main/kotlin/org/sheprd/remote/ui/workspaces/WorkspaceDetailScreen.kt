@@ -113,6 +113,8 @@ import org.sheprd.remote.ui.chat.ReviewFilter
 import org.sheprd.remote.ui.chat.ReviewSession
 import org.sheprd.remote.ui.chat.ReviewTurnPicker
 import org.sheprd.remote.ui.design.UncommittedMark
+import org.sheprd.remote.ui.settings.ComputerSettingsStack
+import org.sheprd.remote.ui.settings.RemoteSettingsEntry
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** How long a pull shows while it redials a computer, as Home's does. */
@@ -797,13 +799,26 @@ internal fun ChangesScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComputerDetailScreen(
     onOpenChat: (PaneKey, String) -> Unit,
     fleet: FleetController,
     device: String,
     onBack: () -> Unit,
+) {
+    ComputerSettingsStack(fleet, device) { openSettings ->
+        ComputerDetails(onOpenChat, fleet, device, onBack, openSettings)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ComputerDetails(
+    onOpenChat: (PaneKey, String) -> Unit,
+    fleet: FleetController,
+    device: String,
+    onBack: () -> Unit,
+    openSettings: () -> Unit,
 ) {
     val state by fleet.state.collectAsState()
     val machine = state.machines.firstOrNull { it.computer.device == device }
@@ -840,6 +855,9 @@ fun ComputerDetailScreen(
                         }
                     }
                 }
+            }
+            if (!state.demoMode) {
+                item { RemoteSettingsEntry(pc.name, openSettings) }
             }
             item { ComputerAddressesCard(fleet, machine) }
             item { BotsEntry(fleet, device, onOpenChat) }

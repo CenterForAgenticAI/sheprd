@@ -730,6 +730,10 @@ class RemoteClient(
     suspend fun computerUpdate(bearer: String): ComputerUpdate = send("GET", "/api/v2/update", bearer = bearer)
     suspend fun askToUpdate(bearer: String): ComputerUpdate = send("POST", "/api/v2/update", bodyJson = "{}", bearer = bearer)
 
+    internal suspend fun hostSettings(bearer: String, edit: HostSettings.Edit?): HostSettings =
+        if (edit == null) send("GET", "/api/v2/host-settings", bearer = bearer)
+        else send("POST", "/api/v2/host-settings", SheprdJson.encodeToString(HostSettings.Edit.serializer(), edit), bearer)
+
     suspend fun computerAgents(bearer: String): org.sheprd.model.ManagedAgentsStatus =
         send("GET", "/api/v2/agents", bearer = bearer, timeoutSec = 15)
 

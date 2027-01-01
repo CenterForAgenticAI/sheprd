@@ -122,6 +122,18 @@ The phone then reaches each machine's own daemon directly, so it keeps them whil
 
 A machine is reachable from the phone only at a local network, Tailscale, or `.local` address. A machine reached only through a provider's proxy is paired but cannot be reached from the phone.
 
+## Edit computer settings from mobile
+
+On iPhone, iPad or Android, open **Settings → Computers**, choose a paired computer and tap **Remote Settings**. Search for a setting or open a category. Tap the computer name at the top to switch computers while staying in the same category.
+
+Each change saves to the named computer. Wait for **All changes saved** before switching. If another window or device saved first, tap **Reload**, review the current value and make your change again. Offline computers are read-only. The phone never queues changes for later.
+
+You can change chat layout and agent behavior, desktop alerts and sounds, fonts, themes, sidebar, tabs, status indicators and selected Labs features. The app offers presets for numeric settings. If you use a custom theme, the picker shows **Custom** and lets you replace it with a built-in theme. Credentials, environment variables, remote access controls and raw configuration files stay on the computer.
+
+The computer checks one setting and its value per save. Mobile editing requires regular settings files. On macOS and Linux they must belong to your account and have no extra hard links. If you manage your overrides through a symbolic link, use the desktop editor.
+
+If Remote Settings asks for an update, update Sheprd on the selected computer. Scripts on the computer can use the existing [configuration commands](configuration.md), such as `sheprd config get chat.sleep_after`.
+
 ## iPhone and iPad app
 
 The native app requires iOS or iPadOS 26 or later.

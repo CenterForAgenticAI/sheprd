@@ -4,7 +4,7 @@
 //! user's overrides, and the lock that keeps their writers apart.
 use std::{
     fs,
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -72,12 +72,9 @@ pub fn lock_path(path: &Path) -> PathBuf {
 /// Opens the lock file at `path`, unlocked, creating it when missing. On
 /// Windows a denial a below-medium integrity level explains says so (#357).
 pub fn open_lock(path: &Path) -> io::Result<fs::File> {
-    let opened = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path);
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    let opened = open_regular(path, &mut options);
     #[cfg(windows)]
     {
         opened.map_err(crate::integrity::explain_denial)
@@ -86,6 +83,65 @@ pub fn open_lock(path: &Path) -> io::Result<fs::File> {
     {
         opened
     }
+}
+
+/// Open the named file itself. A substituted pipe must never stall a
+/// blocking worker and a lock must never create a symlink's missing target.
+fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+/// A paired device may edit only a regular settings file. Check the
+/// descriptor as well as the path so a link swap does not redirect a read.
+pub fn open_for_remote_read(path: &Path) -> io::Result<fs::File> {
+    check_remote_file(&path.symlink_metadata()?)?;
+    let file = open_regular(path, fs::OpenOptions::new().read(true))?;
+    check_remote_file(&file.metadata()?)?;
+    Ok(file)
+}
+
+fn check_remote_file(meta: &fs::Metadata) -> io::Result<()> {
+    if !meta.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if meta.nlink() != 1 || meta.uid() != rustix::process::geteuid().as_raw() {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(())
+}
+
+/// As [`replace`], but never resolve a new link after the remote editor
+/// checked the contents. Rename over the original directory entry only.
+/// Call under the settings lock. Returns false for a competing edit.
+pub fn replace_for_remote(path: &Path, expected: &str, text: &str) -> io::Result<bool> {
+    let file = temporary(parent(path), text)?;
+    let mut current = Vec::new();
+    open_for_remote_read(path)?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut current)?;
+    if current != expected.as_bytes() {
+        return Ok(false);
+    }
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(true)
 }
 
 /// A settings file's text, `None` when there is none. A link to nothing
