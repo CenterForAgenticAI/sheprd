@@ -20,9 +20,8 @@ impl SheprdWindow {
         &self,
         id: &'static str,
         scroll: &ScrollHandle,
+        end: Pixels,
     ) -> impl IntoElement + use<> {
-        // Moonframe puts the resize grip outside the lists.
-        let end = if self.hosted { 0. } else { edges::RESIZE_WIDTH };
         crate::scrollbar::overlay(id, scroll, &self.theme, &self.config, end)
     }
 
@@ -66,12 +65,14 @@ impl SheprdWindow {
         &self,
         indicators: Indicators,
         width: f32,
+        resize_inset: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let font = &self.config.sidebar;
         let theme = &self.theme;
         let mut look = layout::for_config(&self.config, self.fill()).fit(width);
+        look.resize_inset = resize_inset;
         let content_x = look.content_x();
         if self.endpoints.len() > 1 && self.device_tags.any() {
             look.group_indent =
@@ -187,7 +188,11 @@ impl SheprdWindow {
                     .flex()
                     .flex_col()
                     .child(agents)
-                    .child(self.sidebar_scrollbar("agents-thumb", &self.sidebar_scroll[1])),
+                    .child(self.sidebar_scrollbar(
+                        "agents-thumb",
+                        &self.sidebar_scroll[1],
+                        resize_inset,
+                    )),
             )
     }
 }

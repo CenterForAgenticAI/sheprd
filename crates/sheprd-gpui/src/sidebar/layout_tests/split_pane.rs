@@ -188,3 +188,108 @@ fn dragging_each_sidebar_thumb_scrolls_only_its_list(cx: &mut gpui::TestAppConte
         });
     }
 }
+
+#[gpui::test]
+fn a_fresh_press_releases_a_stale_sidebar_grab(cx: &mut gpui::TestAppContext) {
+    use gpui::{MouseButton, MouseDownEvent};
+
+    let (view, cx) = overflowing_lists(cx);
+    let resize = cx.debug_bounds("sidebar-resize").unwrap();
+    for selector in ["spaces-scroll", "agents-scroll"] {
+        let list = cx.debug_bounds(selector).unwrap();
+        // No button-up or unpressed move between these two presses.
+        cx.simulate_event(MouseDownEvent {
+            position: point(resize.left() - px(5.), list.top() + px(5.)),
+            button: MouseButton::Left,
+            ..Default::default()
+        });
+    }
+    let end = cx.debug_bounds("agents-scroll").unwrap().bottom_right();
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    view.read_with(cx, |view, _| {
+        let [spaces, agents] = &view.sidebar_scroll;
+        assert_eq!(spaces.offset().y, px(0.));
+        assert_eq!(agents.offset().y, -agents.max_offset().y);
+    });
+}
+
+#[gpui::test]
+fn agent_actions_clear_the_scrollbar_in_both_directions(cx: &mut gpui::TestAppContext) {
+    use sheprd_i18n::{Locale, Pseudo};
+
+    let (view, cx) = overflowing_lists(cx);
+    view.update(cx, |view, _| {
+        let pane = [(crate::endpoint::LOCAL, &["p0"][..])];
+        view.agent_favorites = Arc::new(crate::agent_favorites::Sets::starred(&pane));
+        view.agent_read = Arc::new(crate::agent_read::Sets::unread(&pane));
+    });
+    for locale in [Locale::FALLBACK, Pseudo::Bidi.locale()] {
+        crate::i18n::show(&locale);
+        for grab in [16, 48] {
+            view.update(cx, |view, _| {
+                view.config.scrollbar_grab_width = toml::Value::Integer(grab).try_into().unwrap();
+            });
+            cx.update(|window, cx| full_draw(window, cx).clear(cx));
+            let resize = cx.debug_bounds("sidebar-resize").unwrap();
+            let row = cx.debug_bounds("row-agent-p0").unwrap();
+            for selector in ["agent-star-local-p0", "agent-unread-local-p0"] {
+                let button = cx.debug_bounds(selector).unwrap();
+                assert!(row.contains(&button.center()));
+                let clearance = if crate::direction::is_rtl() {
+                    button.left() - resize.right()
+                } else {
+                    resize.left() - button.right()
+                };
+                assert!(clearance >= px(grab as f32), "{selector}: {clearance:?}");
+            }
+        }
+    }
+    crate::i18n::show(&Locale::FALLBACK);
+}
+
+#[gpui::test]
+fn hosted_complete_sidebar_keeps_the_native_resize_strip(cx: &mut gpui::TestAppContext) {
+    use crate::window::host_regions::Region;
+    use gpui::MouseButton;
+
+    struct Hosted(Entity<SheprdWindow>);
+    impl Render for Hosted {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |view, cx| {
+                view.render_region(Region::Sidebar, window, cx)
+            })
+        }
+    }
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        Hosted(cx.new(|cx| {
+            let mut view = fixture_window(window, cx);
+            view.hosted = true;
+            view.config.agents_placement = crate::config::AgentsPlacement::Nested;
+            view.live.snapshot = Some(Arc::new(snapshot(60)));
+            view
+        }))
+    });
+    let view = cx.update(|_, cx| host.read(cx).0.clone());
+    cx.simulate_resize(size(px(800.), px(400.)));
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let resize = cx.debug_bounds("sidebar-resize").unwrap();
+    let list = cx.debug_bounds("spaces-scroll").unwrap();
+    // Inside the minimum grab area only if it clears the resize strip.
+    let from = point(resize.left() - px(13.), list.top() + px(5.));
+    let to = point(from.x, list.bottom());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    let scroll = view.read_with(cx, |view, _| view.sidebar_scroll[0].clone());
+    assert!(scroll.max_offset().y > px(0.));
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+    assert_eq!(view.read_with(cx, |view, _| view.sidebar_width), None);
+    let from = point(resize.center().x, list.bottom() - px(5.));
+    let to = from + point(px(30.), px(0.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    assert!(view.read_with(cx, |view, _| view.sidebar_width.is_some()));
+    assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+}

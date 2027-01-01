@@ -59,6 +59,17 @@ fn drawn_thumb(
 
 #[gpui::test]
 fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) {
+    check_long_notes(cx);
+}
+
+#[gpui::test]
+fn rtl_notes_keep_text_clear_of_the_left_thumb(cx: &mut gpui::TestAppContext) {
+    crate::i18n::show(&sheprd_i18n::Pseudo::Bidi.locale());
+    check_long_notes(cx);
+    crate::i18n::show(&sheprd_i18n::Locale::FALLBACK);
+}
+
+fn check_long_notes(cx: &mut gpui::TestAppContext) {
     let (view, cx) = crate::update_panel::update_fixture(cx);
     cx.simulate_resize(size(px(800.), px(600.)));
     let offered = |notes: String| crate::updater::State::Available {
@@ -89,7 +100,11 @@ fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) 
     );
     // The text keeps clear of the bar.
     let line = cx.debug_bounds("app-update-notes-line-0").unwrap();
-    assert!(line.right() <= top.left(), "{line:?} under {top:?}");
+    if crate::direction::is_rtl() {
+        assert!(line.left() >= top.right(), "{line:?} under {top:?}");
+    } else {
+        assert!(line.right() <= top.left(), "{line:?} under {top:?}");
+    }
 
     // Grabbing near the bottom keeps that point under the pointer.
     let from = point(top.center().x, top.bottom() - px(2.));

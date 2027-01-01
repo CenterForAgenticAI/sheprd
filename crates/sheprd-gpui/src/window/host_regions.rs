@@ -226,15 +226,16 @@ impl SheprdWindow {
                 let width = self.expanded_sidebar_width(window);
                 let root = self.sidebar_list_root().relative();
                 if region == Region::Agents {
-                    root.child(self.render_agent_section(indicators, width, window, cx))
+                    root.child(self.render_agent_section(indicators, width, px(0.), window, cx))
                         .into_any_element()
                 } else {
                     let hosted_header =
                         region == Region::WorktreesHostedHeader && self.activity_bar_leads();
-                    let (list, drag) = self.sidebar_worktrees_with_header(
+                    let (list, drag) = self.sidebar_worktrees(
                         indicators,
                         width,
                         hosted_header,
+                        px(0.),
                         window,
                         cx,
                     );

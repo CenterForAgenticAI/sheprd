@@ -167,6 +167,7 @@ impl SheprdWindow {
                                 Some(results) => list.child(results).child(self.sidebar_scrollbar(
                                     "sidebar-search-thumb",
                                     &self.sidebar_search.scroll,
+                                    frame.look.resize_inset,
                                 )),
                                 None => list
                                     .child(spaces)
@@ -174,6 +175,7 @@ impl SheprdWindow {
                                     .child(self.sidebar_scrollbar(
                                         "spaces-thumb",
                                         &self.sidebar_scroll[0],
+                                        frame.look.resize_inset,
                                     )),
                             }
                         }

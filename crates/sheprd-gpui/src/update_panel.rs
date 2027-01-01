@@ -28,7 +28,7 @@ fn release_notes_section(
     config: &crate::config::Config,
 ) -> Div {
     let font = &config.ui;
-    let width = config.scrollbar_width.rest();
+    let width = config.scrollbar_width.hover();
     // Parsed once per body: scrolling redraws without rebuilding lines.
     let lines = prepared.lines(notes);
     // Short notes keep their own height rather than a blank minimum.
@@ -77,7 +77,7 @@ fn release_notes_section(
                     scroll,
                     theme,
                     config,
-                    0.,
+                    px(0.),
                 )),
         )
 }

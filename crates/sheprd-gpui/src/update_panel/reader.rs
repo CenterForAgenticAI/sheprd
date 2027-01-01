@@ -353,7 +353,7 @@ impl SheprdWindow {
 
     fn render_versions(&self, store: &Changelog, cx: &Context<Self>) -> Div {
         let theme = &self.theme;
-        let width = self.config.scrollbar_width.rest();
+        let width = self.config.scrollbar_width.hover();
         let font = &self.config.ui;
         let shown = self
             .shown_release(store)
@@ -471,7 +471,7 @@ impl SheprdWindow {
                         &self.update_window.reader.versions,
                         theme,
                         &self.config,
-                        0.,
+                        px(0.),
                     )),
             )
             .child(
@@ -492,7 +492,7 @@ impl SheprdWindow {
 
     fn render_changes(&self, release: &ReleaseChanges) -> Div {
         let theme = &self.theme;
-        let width = self.config.scrollbar_width.rest();
+        let width = self.config.scrollbar_width.hover();
         let font = &self.config.ui;
         let when = published(release);
         let rows = release.changes.iter().enumerate().map(|(index, change)| {
@@ -589,7 +589,7 @@ impl SheprdWindow {
                         &self.update_window.reader.changes,
                         theme,
                         &self.config,
-                        0.,
+                        px(0.),
                     )),
             )
             .child(div().flex().flex_none().px(px(16.)).py(px(10.)).child(link(
