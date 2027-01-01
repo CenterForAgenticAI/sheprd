@@ -368,7 +368,12 @@ local function row_entry(item, pos: string, grouped: boolean, width: number)
 	local preview_lines = line_count(row.preview, 13, text - symbol, 3)
 	local height = 19 + title_lines * 18.2 + 3 + 15.6
 	if preview_lines > 0 then height += 3 + preview_lines * 16.9 end
-	if (row.place and not grouped) or row.pr or row.unopened then height += 3 + 15.6 end
+	-- Reserve the selected space's full line even when another row has focus.
+	if row.place and not grouped then
+		height += 3 + 19
+	elseif row.pr or row.unopened then
+		height += 3 + 15.6
+	end
 	if #(row.labels or {}) > 0 then height += 3 + 15.6 end
 	if pos == "single" or pos == "last" then height += 6 end
 	return { kind = "row", item = item, pos = pos, grouped = grouped, title_lines = title_lines, preview_lines = preview_lines, height = math.ceil(height) }
@@ -938,34 +943,39 @@ return mod {
 		for _, entry in ipairs(entries) do
 			if entry.kind == "row" and entry.item.agent.focused then focused_project = entry.item.proj_id end
 		end
-		local function cycler(text: string, msg, to: string?, tip: string)
-			return ui.row {
-				class = "mf-chip", shrink = false, cursor = "pointer", msg = msg, to = to, tooltip = tip,
-				style = { padding = { x = 5, y = 4 }, radius = 6 },
-				ui.text { text, size = "small", weight = "medium", tone = "muted" },
-			}
-		end
+		local search = ui.input {
+			id = "settled-search",
+			grow = true,
+			value = state.query,
+			placeholder = if is_3p then "Filter agents…" else "Filter agents, branches…",
+			change = { query = true },
+			keys = { escape = { clear_query = true } },
+		}
 
 		return ui.column {
 			class = "mf-settled-rail",
 			grow = true,
 			gap = "none",
 			style = { background = theme.sidebar },
-			-- Top Search + Unread toggle + New Agent
+			if not is_3p then ui.row {
+				shrink = false,
+				style = { padding = { x = 8, top = 6 } },
+				search,
+			} else false,
 			ui.row {
 				align = "center",
+				justify = if is_3p then "start" else "between",
 				gap = "small",
-				padding = "small",
-				style = if is_3p then nil else { border = "bottom", border_color = theme.active },
-				ui.row {
-					grow = true,
-					ui.input {
-						id = "settled-search",
-						value = state.query,
-						placeholder = if is_3p then "Filter agents…" else "Filter agents, branches…",
-						change = { query = true },
-						keys = { escape = { clear_query = true } },
-					},
+				padding = if is_3p then "small" else nil,
+				style = if is_3p then nil else { padding = { x = 8, y = 4 }, border = "bottom", border_color = theme.active },
+				if is_3p then search else ui.row {
+					class = "mf-chip", shrink = false, cursor = "pointer",
+					msg = { cycle_sort = true },
+					tooltip = "Sort: click for the next order",
+					align = "center",
+					style = { gap = 5, padding = { x = 5, y = 4 }, radius = 6 },
+					ui.icon { "arrow-up-down", size = "small", tone = "muted" },
+					ui.text { STREAM_SORT_LABELS[stream_sort], size = "small", weight = "medium", tone = "muted" },
 				},
 				if is_3p then ui.row {
 					class = "mf-chip",
@@ -998,10 +1008,9 @@ return mod {
 					tooltip = "New worktree + agent",
 					style = { padding = { x = 7, y = 5 }, radius = 7, border = "all", border_color = theme.active, background = theme.surface },
 					ui.text { "+", size = "small", weight = "bold" },
-				} else cycler(STREAM_SORT_LABELS[stream_sort], { cycle_sort = true }, nil, "Sort: click for the next order"),
+				} else false,
 			},
 			-- 3-Pane: iOS-style sort bar (Recent / Priority / Workspace) + optional scope pill
-			-- Agent View: filtered from the menu beside the search field
 			if is_3p then scope_bar { sort = sort_mode, scope = scope, clear_seq = pick_seq, theme = theme } else false,
 			-- Told how wide the list is, which rows wrap by.
 			if is_3p then false else ui.row { height = 1, shrink = false, scroll = "x", scrollbar = false, measure = { measured = "width" } },

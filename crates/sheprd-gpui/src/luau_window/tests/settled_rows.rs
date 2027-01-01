@@ -338,6 +338,83 @@ fn parts<'a>(workspace: &'a Workspace, class: &str) -> Vec<&'a Stack> {
 }
 
 #[test]
+fn search_fills_its_own_row_above_sort_and_filter() {
+    let mut workspace = settled_stream(false);
+    for width in [220., 460.] {
+        tell(
+            &mut workspace,
+            Data::map([("measured", "width".into()), ("width", width.into())]),
+        );
+        let rails = parts(&workspace, "mf-settled-rail");
+        let [rail] = rails.as_slice() else {
+            panic!("expected one agent list");
+        };
+        let [Node::Stack(search), Node::Stack(controls), ..] = rail.children.as_slice() else {
+            panic!("missing search and controls");
+        };
+        let [Node::Input(input)] = search.children.as_slice() else {
+            panic!("search should have the full row");
+        };
+        assert_eq!(input.id.as_deref(), Some("settled-search"));
+        assert!(input.grow && input.width.is_none());
+        assert!(matches!(
+            controls.children.as_slice(),
+            [Node::Stack(_), Node::Popover(_)]
+        ));
+    }
+}
+
+#[test]
+fn selected_row_leads_with_the_space_and_keeps_the_pr_beside_it() {
+    use moonframe::moonframe_core::{Text, Weight};
+
+    fn labels<'a>(stack: &'a Stack, found: &mut Vec<&'a Text>) {
+        for node in &stack.children {
+            match node {
+                Node::Stack(child) => labels(child, found),
+                Node::Text(text) => found.push(text),
+                _ => {}
+            }
+        }
+    }
+
+    let mut agents = agents();
+    let Data::Map(agent) = &mut agents[0] else {
+        panic!("an agent is a map");
+    };
+    agent.insert("focused".into(), true.into());
+    agent.insert("unread".into(), false.into());
+    agents.truncate(1);
+    let mut workspace = settled_stream_of(agents, false);
+    workspace.set_host(
+        "sheprd_theme",
+        Data::map([
+            ("accent", "#a32c9e".into()),
+            ("foreground", "#212121".into()),
+            ("subtext", "#555555".into()),
+        ]),
+    );
+    workspace.flush();
+    let rows = parts(&workspace, "mf-stream-selected");
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].look.style.background.is_some());
+    let mut texts = Vec::new();
+    labels(rows[0], &mut texts);
+    let [space, pr, title, preview, ..] = texts.as_slice() else {
+        panic!("missing row labels: {texts:?}");
+    };
+    assert_eq!(space.text, "v2 moonframe");
+    assert!(space.truncate);
+    assert_eq!(space.weight, Some(Weight::Bold));
+    assert_eq!(pr.text, "#440");
+    assert_eq!(title.text, "Continue all three tracks");
+    assert_eq!(title.weight, Some(Weight::Medium));
+    assert_eq!(preview.text, "All three tracks completed.");
+    assert!(preview.tone.is_none());
+    assert!(preview.look.style.color.is_some());
+}
+
+#[test]
 fn the_status_ends_the_row_with_the_phone_s_mark() {
     let workspace = settled_stream(false);
     let marks = parts(&workspace, "mf-stream-status")
