@@ -12,7 +12,7 @@ use crate::{
     SheprdWindow,
     chat::chats::ChatPane,
     github::{Server, ServerToken},
-    i18n::{Localize, fl},
+    i18n::Localize,
     nudges::Pending,
     pr_actions::{self, Target},
     pull_request::{MergeState, PullRequest, State},
