@@ -22,6 +22,29 @@ class RecentFoldersTests {
     ).recentFolders(NewOptions(recent = workspaces.map { it.cwd }, roots = listOf(NewOptions.Root("/code", roots))), own)
 
     @Test
+    fun lastUpdatedOrdersCheckoutsByActivityAndKeepsTiesStable() {
+        val main = workspace("/code/api", 20, "api")
+        val active = workspace("/wt/active", 10, "api", linked = true).copy(
+            chats = listOf(Home.ChatRow(pane = "p", tab = "t", title = "", summary = Home.Summary(turnStartedMs = 40, lastTurnEndedMs = 10))),
+        )
+        fun terminal(name: String, primary: Long, split: Long) = workspace(name, null, "api", linked = true).copy(
+            terminals = listOf(Home.TerminalRow(
+                tab = name, label = name, agent = Home.TerminalRow.DetectedAgent(changedMs = primary),
+                panes = listOf(Home.TerminalRow.Pane(pane = "p", agent = Home.TerminalRow.DetectedAgent(changedMs = split))),
+            )),
+        )
+        val rows = listOf(
+            main, workspace("z", null), terminal("split", 1, 50), workspace("tie", 20),
+            active, workspace("a", null), terminal("primary", 30, 2),
+        )
+        assertEquals(rows, WorktreeSort.STANDARD.ordered(rows))
+        assertEquals(
+            listOf("split", "/wt/active", "primary", "/code/api", "tie", "z", "a"),
+            WorktreeSort.UPDATED.ordered(rows).map { it.id },
+        )
+    }
+
+    @Test
     fun theLastWorkedInComesFirstAndTheUnknownIsLeftOut() {
         val open = listOf(workspace("/code/a", 1), workspace("/code/b", 3), workspace("/code/c", null))
         assertEquals(listOf("/code/b", "/code/a"), recent(open))

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -232,12 +234,11 @@ internal fun WorkspacesScreen(
         scope.launch {
             try {
                 // Finish the save even if the person leaves the tab right after tapping.
-                withContext(NonCancellable) {
-                    fleet.repository.updateSettings {
-                        val saved = it.collapsedComputers
-                        it.copy(collapsedComputers = if (fold) saved + devices else saved - devices)
-                    }
-                }
+                withContext(NonCancellable) { fleet.repository.setComputersCollapsed(devices, fold) }
+            } catch (_: IOException) {
+                // A fast failure can return the pending count to zero before Compose observes it.
+                if (pendingFoldWrites == 1) collapsed = fleet.settings.value.collapsedComputers
+                fleet.notify("Couldn’t save the collapsed computers. Try again.")
             } finally {
                 pendingFoldWrites--
             }
@@ -278,7 +279,7 @@ internal fun WorkspacesScreen(
 
     // Flatten computer -> session -> repo -> workspace (+ vouched hosts) hierarchy so LazyColumn
     // virtualizes every single row instead of composing all 50+ workspaces in one giant Card.
-    val flatItems = remember(machines, collapsed, query, state.hostLinksByDevice, state.postingHosts) {
+    val flatItems = remember(machines, collapsed, query, settings.worktreeSort, state.hostLinksByDevice, state.postingHosts) {
         val q = query.trim().lowercase()
         buildList {
             for (machine in machines) {
@@ -317,7 +318,7 @@ internal fun WorkspacesScreen(
                                 ownCwd = repo.ownCheckout?.cwd,
                             ),
                         )
-                        for (ws in matchingWs) {
+                        for (ws in settings.worktreeSort.ordered(matchingWs)) {
                             body.add(
                                 WorkspaceListItem.WorkspaceRow(
                                     device = device,
@@ -381,38 +382,54 @@ internal fun WorkspacesScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Search pill (with Collapse/Expand All), then the account (or New Workspace, beside the rail)
-        TabHeader {
-            if (query.isEmpty() && machines.isNotEmpty()) {
-                IconButton(onClick = { attentionDevice = null; attention = true }) {
-                    Icon(Icons.Rounded.FilterList, contentDescription = "Needs you")
-                }
-            }
-            SearchPill(
-                query = query,
-                onQueryChange = { query = it },
-                placeholder = "Search workspaces",
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            ) {
-                if (query.isEmpty() && machines.isNotEmpty()) {
-                    SearchPillButton(
-                        onClick = {
-                            setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed)
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
-                            contentDescription = if (allCollapsed) "Expand all computers" else "Collapse all computers",
-                        )
+        BoxWithConstraints {
+            // Use the tab's actual width, including when it shares the window with a detail pane.
+            val compact = maxWidth < 360.dp
+            val showActions = query.isEmpty() && machines.isNotEmpty()
+            val foldLabel = if (allCollapsed) "Expand all computers" else "Collapse all computers"
+            val foldIcon = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess
+            val toggleAll = { setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed) }
+            val showAttention = { attentionDevice = null; attention = true }
+            TabHeader {
+                if (showActions) {
+                    WorktreeSortMenu(fleet, settings.worktreeSort) { dismiss ->
+                        if (compact) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Needs you") },
+                                leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null) },
+                                onClick = { dismiss(); showAttention() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(foldLabel) },
+                                leadingIcon = { Icon(foldIcon, contentDescription = null) },
+                                onClick = { dismiss(); toggleAll() },
+                            )
+                        }
+                    }
+                    if (!compact) {
+                        IconButton(onClick = showAttention) {
+                            Icon(Icons.Rounded.FilterList, contentDescription = "Needs you")
+                        }
                     }
                 }
-            }
-            if (!LocalTabChrome.current.floats) {
-                IconButton(onClick = { onNewWorkspace(null, null) }, enabled = state.machines.isNotEmpty()) {
-                    Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                SearchPill(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = if (compact) "Search" else "Search workspaces",
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                ) {
+                    if (showActions && !compact) {
+                        SearchPillButton(onClick = toggleAll) { Icon(foldIcon, contentDescription = foldLabel) }
+                    }
                 }
+                if (!LocalTabChrome.current.floats) {
+                    IconButton(onClick = { onNewWorkspace(null, null) }, enabled = state.machines.isNotEmpty()) {
+                        Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                    }
+                }
+                TabAccountButton()
             }
-            TabAccountButton()
         }
 
         val cardBg = MaterialTheme.colorScheme.surfaceContainer
@@ -734,6 +751,7 @@ internal fun WorkspacesScreen(
                             val shape = if (row.isLastInCard) CardBottomShape else RectangleShape
                             Box(
                                 modifier = Modifier
+                                    .animateItem()
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(cardBg)
