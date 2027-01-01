@@ -269,10 +269,15 @@ fn another_project_is_picked_beside_the_computer(cx: &mut TestAppContext) {
     let program = Program::new();
     let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
     view.update(cx, |view, _| {
-        view.chats.home.folders = Some(vec![Folder {
-            path: "/elsewhere/api".into(),
+        // The chat's own project is listed, but past those shown.
+        let own = view.pane_folder("w1:p1").unwrap();
+        let others = (1..8).map(|index| format!("/elsewhere/other-{index}").into());
+        let paths = std::iter::once("/elsewhere/api".into()).chain(others);
+        let listed = paths.chain([own]).map(|path| Folder {
+            path,
             branch: Some("main".into()),
-        }]);
+        });
+        view.chats.home.folders = Some(listed.collect());
         let place = &mut view.chats.pane_mut("w1:p1").unwrap().place;
         *place = Some(Default::default());
         place.as_mut().unwrap().worktree = true;

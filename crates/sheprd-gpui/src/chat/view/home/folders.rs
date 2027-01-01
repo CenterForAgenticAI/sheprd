@@ -13,6 +13,9 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+/// Projects shown at most.
+const SHOWN: usize = 8;
+
 impl SheprdWindow {
     pub(super) fn home_folder_button(
         &self,
@@ -112,6 +115,7 @@ impl SheprdWindow {
             .as_ref()
             .is_some_and(|place| place.folder.is_some());
         let listed = folders.unwrap_or_default();
+        let listed = &listed[..listed.len().min(SHOWN)];
         let own = self
             .pane_folder(&chat.target.pane_id)
             .filter(|_| {
@@ -121,7 +125,7 @@ impl SheprdWindow {
                         .any(|folder| self.works_in(chat, &folder.path))
             })
             .map(|path| Folder { path, branch: None });
-        let rows = own.iter().chain(listed).take(8).enumerate();
+        let rows = own.iter().chain(listed).take(SHOWN).enumerate();
         let rows = rows.map(|(index, folder)| {
             let key = chat.target.pane_id.clone();
             let folder = folder.clone();
