@@ -47,11 +47,14 @@ pub const VERSION: u32 = 1;
 /// may ask for with `reports`.
 /// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
 /// `Command::SetRole` and `Command::UpdateRole`.
-/// Revision 23 adds worktree-scoped agent review reports:
+/// Revision 23 adds prompts another agent answers once:
+/// `Command::PromptOnce`, `Queued::once`, `HandedOver::once`, and
+/// `TurnSummary::model`.
+/// Revision 24 adds worktree-scoped agent review reports:
 /// `Transcript::worktree_reviews`, `Change::WorktreeReviews`,
 /// `Command::UpsertWorktreeReview`, `Command::SetWorktreeReviewStatus`, and
 /// `Command::RemoveWorktreeReview`.
-pub const REVISION: u32 = 23;
+pub const REVISION: u32 = 24;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -198,6 +201,24 @@ pub enum Command {
         /// Where it was typed; none from clients that predate origins.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<Origin>,
+    },
+    /// Sends a prompt another agent or model answers, after which the chat
+    /// continues its own agent's session. It waits its turn like any other,
+    /// and is held rather than answered by an agent or model it did not ask
+    /// for. A distinct command, so an older program refuses it instead of
+    /// giving it to the chat's agent (revision 23).
+    PromptOnce {
+        text: String,
+        #[serde(default)]
+        attachments: Vec<Attachment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
+        once: crate::Once,
+        /// The chat's agent, or a command it ran, wrote it
+        /// (`sheprd chat once`): it shows as an agent's words, and the agent
+        /// that answers is told the person did not write it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        relayed: bool,
     },
     /// Relays a guest's prompt: someone other than the person, named by
     /// the tool that relays it. It waits as a permission request until the
@@ -501,18 +522,18 @@ pub enum Command {
         panel: Box<crate::WorktreeRailPanel>,
     },
     /// Adds or replaces a worktree-scoped agent review report merged into the
-    /// Review issues rail section across every chat in this worktree (revision 23).
+    /// Review issues rail section across every chat in this worktree (revision 24).
     UpsertWorktreeReview {
         report: Box<crate::WorktreeReviewReport>,
     },
     /// Updates one finding's status (`open` or `resolved`) in a worktree-scoped
-    /// agent review report (revision 23).
+    /// agent review report (revision 24).
     SetWorktreeReviewStatus {
         report_id: String,
         finding_id: String,
         status: crate::ReviewStatus,
     },
-    /// Removes a worktree-scoped agent review report by id (revision 23).
+    /// Removes a worktree-scoped agent review report by id (revision 24).
     RemoveWorktreeReview {
         id: String,
     },
@@ -723,6 +744,10 @@ pub enum Rejection {
     AgentFixed,
     #[error("that agent is not installed where the chat runs")]
     AgentMissing,
+    /// The chat's agent was set when it started, or no agent or model was
+    /// named.
+    #[error("this chat cannot have another agent or model answer one prompt")]
+    OnceUnavailable,
     #[error(
         "that is not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7"
     )]

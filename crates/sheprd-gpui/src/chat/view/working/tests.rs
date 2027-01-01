@@ -206,6 +206,7 @@ fn an_earlier_turns_unfinished_step_does_not_count() {
     let stale = step("stale", ToolStatus::InProgress);
     assert_eq!(doing(&working(vec![stale.clone(), prompt()])), "Thinking");
     let ended = EntryKind::Turn(TurnSummary {
+        model: None,
         patch: None,
         duration_ms: 1,
         ended_ms: None,

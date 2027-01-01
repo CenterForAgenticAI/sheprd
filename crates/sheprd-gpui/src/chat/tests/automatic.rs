@@ -96,6 +96,7 @@ fn passing(count: u64) -> ServerMessage {
     let ended = |id| Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            model: None,
             duration_ms: 1_000,
             ended_ms: Some(id * 60_000),
             end: sheprd_chat_protocol::TurnEnd::Done,
@@ -220,6 +221,7 @@ fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
     transcript.queued = [long.as_str(), "short"]
         .into_iter()
         .map(|text| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),
@@ -260,6 +262,7 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
         answered: false,
     });
     transcript.queued = vec![sheprd_chat_protocol::Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),

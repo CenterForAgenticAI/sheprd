@@ -119,7 +119,7 @@ pub enum Change {
     WorktreeRailPanels {
         panels: Vec<crate::WorktreeRailPanel>,
     },
-    /// The worktree's shared agent review reports changed (revision 23).
+    /// The worktree's shared agent review reports changed (revision 24).
     WorktreeReviews {
         reports: Vec<crate::WorktreeReviewReport>,
     },

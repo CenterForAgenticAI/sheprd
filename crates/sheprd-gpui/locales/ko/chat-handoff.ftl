@@ -1,3 +1,9 @@
 chat-handoff-fresh = { $agent }에서 대화 계속 · 항목 { $kept }개 전달
 chat-handoff-resumed = { $agent }로 돌아옴 · 새 항목 { $kept }개 전달
 chat-handoff-omitted = { $line } · 길이 제한으로 { $omitted }개 생략
+chat-handoff-once = 이 프롬프트만 { $model } · { $given }
+chat-handoff-once-prompt = 프롬프트만
+chat-handoff-once-short = 짧은 인계
+chat-handoff-once-full = 전체 대화
+chat-handoff-once-back = 다시 { $model }
+chat-handoff-once-queued = { $model }, 한 번만

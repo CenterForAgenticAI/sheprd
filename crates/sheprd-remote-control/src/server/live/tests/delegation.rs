@@ -92,6 +92,7 @@ fn completion() -> Change {
         entry: Entry {
             id: EntryId(2),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 patch: None,
                 ended_ms: Some(2000),
                 duration_ms: 1000,

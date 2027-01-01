@@ -169,7 +169,7 @@ fn downgrade_strips_worktree_reviews_for_older_clients() {
     transcript.clients = 2;
     transcript.worktree_reviews = vec![sample_report()];
 
-    let mut old = Downgrade::new(22, false, false, false);
+    let mut old = Downgrade::new(23, false, false, false);
     let snap = old
         .message(ServerMessage::Snapshot {
             cursor: Cursor::new_epoch(),

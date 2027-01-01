@@ -40,7 +40,13 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", tag = "line")]
 enum Line {
-    Entry { entry: Entry },
+    Entry {
+        entry: Entry,
+        // A user message reconstructed from a provider log without a
+        // matching saved prompt may contain embedded files and hidden text.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replayed: bool,
+    },
     Trimmed(Trimmed),
 }
 
@@ -90,9 +96,14 @@ pub struct Contents {
 impl Contents {
     /// Reads the file at `path`; a file that does not exist holds nothing.
     pub fn read(path: &Path) -> Result<Self, Error> {
+        Self::read_with_replay(path).map(|(contents, _)| contents)
+    }
+
+    /// Read the saved entries and IDs reconstructed without a verified original.
+    pub fn read_with_replay(path: &Path) -> Result<(Self, BTreeSet<EntryId>), Error> {
         let bytes = match crate::private::read_up_to(path, MAX_FILE) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
             Err(error) => return Err(error.into()),
         };
         if bytes.len() as u64 > MAX_FILE {
@@ -101,7 +112,8 @@ impl Contents {
         Ok(Self::parse(&bytes, MAX_LINE))
     }
 
-    fn parse(bytes: &[u8], max_line: usize) -> Self {
+    fn parse(bytes: &[u8], max_line: usize) -> (Self, BTreeSet<EntryId>) {
+        let mut replayed = BTreeSet::new();
         let mut entries = BTreeMap::new();
         let mut trimmed = Vec::new();
         for line in bytes.split(|byte| *byte == b'\n') {
@@ -109,7 +121,13 @@ impl Contents {
                 continue;
             }
             match serde_json::from_slice::<Line>(line) {
-                Ok(Line::Entry { entry }) => {
+                Ok(Line::Entry {
+                    entry,
+                    replayed: unverified,
+                }) => {
+                    if unverified {
+                        replayed.insert(entry.id);
+                    }
                     entries.insert(entry.id, entry);
                 }
                 Ok(Line::Trimmed(range)) if range.from <= range.to => trimmed.push(range),
@@ -121,7 +139,7 @@ impl Contents {
         entries.retain(|id, _| !trimmed.iter().any(|range| range.contains(*id)));
         let entries: Vec<Entry> = entries.into_values().collect();
         let trimmed = merge(trimmed, &entries);
-        Self { entries, trimmed }
+        (Self { entries, trimmed }, replayed)
     }
 
     /// The newest id the file knows of, kept or trimmed.
@@ -159,11 +177,14 @@ impl Contents {
 
     /// Drops the oldest entries but the pinned one until the lines left
     /// weigh at most `budget`, recording what went.
-    fn trim(&mut self, budget: u64) -> Result<(), Error> {
+    fn trim(&mut self, budget: u64, replayed: &BTreeSet<EntryId>) -> Result<(), Error> {
         let pinned = self.pinned();
         let mut lines: Vec<(&Entry, u64)> = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
-            lines.push((entry, entry_line(entry)?.0.len() as u64));
+            lines.push((
+                entry,
+                entry_line(entry, replayed.contains(&entry.id))?.0.len() as u64,
+            ));
         }
         let mut total: u64 = lines.iter().map(|(_, size)| size).sum();
         let mut gone: Vec<Trimmed> = Vec::new();
@@ -194,7 +215,7 @@ impl Contents {
         Ok(())
     }
 
-    fn encode_with_index(&self) -> Result<(Vec<u8>, Index), Error> {
+    fn encode_with_index(&self, replayed: &BTreeSet<EntryId>) -> Result<(Vec<u8>, Index), Error> {
         let mut bytes = Vec::new();
         let mut index = Index::default();
         for range in &self.trimmed {
@@ -204,7 +225,7 @@ impl Contents {
         }
         for entry in &self.entries {
             let offset = bytes.len() as u64;
-            let (line, trimmed) = entry_line(entry)?;
+            let (line, trimmed) = entry_line(entry, replayed.contains(&entry.id))?;
             let len = u32::try_from(line.len().saturating_sub(1)).unwrap_or(u32::MAX);
             bytes.extend_from_slice(&line);
             if trimmed {
@@ -241,11 +262,11 @@ pub(super) fn fit(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
     {
         return Ok(bytes);
     }
-    let mut contents = Contents::parse(&bytes, usize::MAX);
+    let (mut contents, replayed) = Contents::parse(&bytes, usize::MAX);
     if over {
-        contents.trim(TRIM_TO)?;
+        contents.trim(TRIM_TO, &replayed)?;
     }
-    Ok(contents.encode_with_index()?.0)
+    Ok(contents.encode_with_index(&replayed)?.0)
 }
 
 /// `ranges` sorted, with any two that no kept entry separates made one.
@@ -269,9 +290,10 @@ fn merge(mut ranges: Vec<Trimmed>, entries: &[Entry]) -> Vec<Trimmed> {
 
 /// `entry` as one line with its line break, plus whether it exceeded
 /// [`MAX_LINE`] and was written as a trimmed marker instead.
-fn entry_line(entry: &Entry) -> Result<(Vec<u8>, bool), Error> {
+fn entry_line(entry: &Entry, replayed: bool) -> Result<(Vec<u8>, bool), Error> {
     let mut bytes = serde_json::to_vec(&Line::Entry {
         entry: entry.clone(),
+        replayed,
     })?;
     let mut trimmed = false;
     if bytes.len() >= MAX_LINE {
@@ -390,6 +412,16 @@ impl Writer {
     /// Writes `entries` at their latest, trimming the file first when they
     /// would take it past [`MAX_FILE`].
     pub fn append(&mut self, entries: &[&Entry]) -> Result<(), Error> {
+        self.append_with_replay(entries, &BTreeSet::new())
+    }
+
+    /// Keep unmatched provider history readable without treating it as
+    /// newly authored text in a future continuation.
+    pub fn append_with_replay(
+        &mut self,
+        entries: &[&Entry],
+        replayed: &BTreeSet<EntryId>,
+    ) -> Result<(), Error> {
         if entries.is_empty() {
             return Ok(());
         }
@@ -404,7 +436,7 @@ impl Writer {
         };
         for entry in entries {
             let offset = self.size.saturating_add(bytes.len() as u64);
-            let (line, trimmed) = entry_line(entry)?;
+            let (line, trimmed) = entry_line(entry, replayed.contains(&entry.id))?;
             let len = u32::try_from(line.len().saturating_sub(1)).unwrap_or(u32::MAX);
             bytes.extend_from_slice(&line);
             if self.index.is_some() {
@@ -426,7 +458,7 @@ impl Writer {
             }
         }
         if self.size + bytes.len() as u64 > MAX_FILE {
-            return self.rewrite(entries);
+            return self.rewrite(entries, replayed);
         }
         crate::private::create_dir(&self.dir)?;
         let written =
@@ -452,12 +484,13 @@ impl Writer {
 
     /// Rewrites the file with `entries` taken in and its oldest entries
     /// trimmed to [`TRIM_TO`], in one rename.
-    fn rewrite(&mut self, entries: &[&Entry]) -> Result<(), Error> {
+    fn rewrite(&mut self, entries: &[&Entry], new_replay: &BTreeSet<EntryId>) -> Result<(), Error> {
         // A file that does not read is never replaced by less.
-        let mut contents = Contents::read(&self.path)?;
+        let (mut contents, mut replayed) = Contents::read_with_replay(&self.path)?;
+        replayed.extend(new_replay);
         contents.update(entries);
-        contents.trim(TRIM_TO)?;
-        let (bytes, index) = contents.encode_with_index()?;
+        contents.trim(TRIM_TO, &replayed)?;
+        let (bytes, index) = contents.encode_with_index(&replayed)?;
         crate::private::write(&self.dir, &self.path, &bytes)?;
         self.index = Some(index);
         self.size = bytes.len() as u64;
@@ -469,9 +502,9 @@ impl Writer {
     /// without writing [`MAX_FILE`] bytes.
     #[cfg(test)]
     pub(crate) fn trim_to(&mut self, budget: u64) -> Result<(), Error> {
-        let mut contents = Contents::read(&self.path)?;
-        contents.trim(budget)?;
-        let (bytes, index) = contents.encode_with_index()?;
+        let (mut contents, replayed) = Contents::read_with_replay(&self.path)?;
+        contents.trim(budget, &replayed)?;
+        let (bytes, index) = contents.encode_with_index(&replayed)?;
         crate::private::write(&self.dir, &self.path, &bytes)?;
         self.index = Some(index);
         self.size = bytes.len() as u64;

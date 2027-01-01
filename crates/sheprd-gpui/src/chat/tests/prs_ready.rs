@@ -365,6 +365,7 @@ fn withdrawing_a_queued_start_still_stops_an_agent_told_before(cx: &mut TestAppC
         &PullRequest::parse(OWN).unwrap(),
     );
     let queued = Queued {
+        once: None,
         edit_token: None,
         attachments: Vec::new(),
         guest: None,
@@ -388,6 +389,7 @@ fn withdrawing_a_queued_start_still_stops_an_agent_told_before(cx: &mut TestAppC
 #[gpui::test]
 fn a_start_that_never_reached_the_agent_is_only_withdrawn(cx: &mut TestAppContext) {
     let queued = Queued {
+        once: None,
         edit_token: None,
         attachments: Vec::new(),
         guest: None,

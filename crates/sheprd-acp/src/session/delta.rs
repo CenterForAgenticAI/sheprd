@@ -188,6 +188,7 @@ impl<R: FnMut(Update)> Session<R> {
             caps,
             conn,
             floor,
+            history_reads: Vec::new(),
             local,
             media_budget: MediaBudget::default(),
             shares: super::sharing::Shares::default(),

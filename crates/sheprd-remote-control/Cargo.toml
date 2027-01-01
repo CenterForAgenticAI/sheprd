@@ -15,8 +15,11 @@ workspace = true
 # control protocol and `app` alone, so Tokio never reaches the GUI.
 default = ["server", "tmux"]
 disk = ["dep:objc2", "dep:objc2-foundation", "dep:sysinfo"]
+# Pure chat and PR notification triggers, shared with desktop without Tokio.
+notifications = ["dep:pulldown-cmark"]
 tmux = ["dep:sheprd-tmux"]
 server = [
+    "notifications",
     "dep:sheprd-mcp",
     "dep:aes-gcm",
     "dep:axum",
@@ -36,7 +39,6 @@ server = [
     "dep:sheprd-daemon",
     "dep:sheprd-session",
     "dep:percent-encoding",
-    "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
     "dep:resvg",
