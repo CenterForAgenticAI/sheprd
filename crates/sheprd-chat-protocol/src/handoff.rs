@@ -112,20 +112,20 @@ pub fn build_with(
     reading: Reading<'_>,
 ) -> Option<Handoff> {
     let limits = limits.into();
-    let cap = |line: &str| cap(line, limits.entry);
+    let cap = |line: String| cap(line, limits.entry);
     let mut ids: Vec<Option<EntryId>> = Vec::new();
     let mut kinds = Vec::new();
     let mut lines: Vec<String> = entries
         .iter()
         .filter_map(|entry| {
-            let mut line = cap(&full_line(&entry.kind)?);
+            let mut line = cap(full_line(&entry.kind)?);
             kinds.push(match entry.kind {
                 EntryKind::User { .. }
                     if reading
                         .withdrawals
                         .is_some_and(|state| state.contains(entry.id)) =>
                 {
-                    line = cap(&format!("[withdrawn by Stop] {line}"));
+                    line = cap(format!("[withdrawn by Stop] {line}"));
                     Kind::Withdrawn
                 }
                 EntryKind::User { .. } => Kind::Prompt,
@@ -143,14 +143,14 @@ pub fn build_with(
     {
         // The transcript dropped its oldest entries, the first prompt with
         // them: the chat's own copy stands in.
-        let pinned = prompt_line(first, first_guest);
+        let pinned = cap(prompt_line(first, first_guest));
         let held = entries
             .iter()
             .find(|entry| matches!(entry.kind, EntryKind::User { .. }))
             .and_then(|entry| full_line(&entry.kind))
-            .is_some_and(|line| cap(&line) == cap(&pinned));
+            .is_some_and(|line| cap(line) == pinned);
         if !held {
-            lines.insert(0, cap(&pinned));
+            lines.insert(0, pinned);
             ids.insert(0, None);
             kinds.insert(0, Kind::Prompt);
         }
@@ -458,16 +458,20 @@ fn tool_line(tool: &Tool) -> String {
 }
 
 /// `line` cut to `most` bytes on a character boundary, marked when cut.
-fn cap(line: &str, most: usize) -> String {
+fn cap(mut line: String, most: usize) -> String {
     const CUT: &str = " [cut]";
     if line.len() <= most {
-        return line.to_owned();
+        return line;
     }
     let mut end = most.saturating_sub(CUT.len());
     while !line.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{CUT}", &line[..end])
+    line.truncate(end);
+    line.push_str(CUT);
+    // Selection holds every candidate at once, including lines it will omit.
+    line.shrink_to_fit();
+    line
 }
 
 #[cfg(test)]

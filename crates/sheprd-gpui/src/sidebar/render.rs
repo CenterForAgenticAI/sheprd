@@ -61,7 +61,9 @@ impl SheprdWindow {
         let font = &self.config.sidebar;
         let theme = &self.theme;
         let agents_panel = self.agents_panel_shown() && self.config.layout.mode.lists_workspaces();
-        let (mut spaces, drag) = self.sidebar_worktrees(indicators, width, window, cx);
+        let resize_inset = px(edges::RESIZE_WIDTH);
+        let (mut spaces, drag) =
+            self.sidebar_worktrees(indicators, width, false, resize_inset, window, cx);
         spaces.style().flex_grow = Some(if agents_panel { split } else { 1. });
         div()
             .id("sidebar")
@@ -85,7 +87,8 @@ impl SheprdWindow {
             .border_color(rgb(theme.active))
             .child(spaces)
             .when(agents_panel, |sidebar| {
-                let mut agents = self.render_agent_section(indicators, width, window, cx);
+                let mut agents =
+                    self.render_agent_section(indicators, width, resize_inset, window, cx);
                 agents.style().flex_grow = Some(1. - split);
                 sidebar
                     .child(self.sidebar_split_edge(theme, cx))
@@ -108,21 +111,13 @@ impl SheprdWindow {
         &self,
         indicators: Indicators,
         width: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (Div, AnyElement) {
-        self.sidebar_worktrees_with_header(indicators, width, false, window, cx)
-    }
-
-    pub(crate) fn sidebar_worktrees_with_header(
-        &self,
-        indicators: Indicators,
-        width: f32,
         hosted_header: bool,
+        resize_inset: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, AnyElement) {
-        let look = layout::for_config(&self.config, self.fill()).fit(width);
+        let mut look = layout::for_config(&self.config, self.fill()).fit(width);
+        look.resize_inset = resize_inset;
         let rows = layout_for(self.config.layout.mode);
         // The row a workspace menu was opened for keeps looking hovered while
         // the pointer is over the menu.

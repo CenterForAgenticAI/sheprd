@@ -16,6 +16,15 @@ impl SheprdWindow {
             .bg(self.fill().panel(self.theme.sidebar_background()))
     }
 
+    pub(super) fn sidebar_scrollbar(
+        &self,
+        id: &'static str,
+        scroll: &ScrollHandle,
+        end: Pixels,
+    ) -> impl IntoElement + use<> {
+        crate::scrollbar::overlay(id, scroll, &self.theme, &self.config, end)
+    }
+
     /// Reveals the selected row once, after its viewport has been measured.
     pub(super) fn reveal_sidebar_row(
         &self,
@@ -56,12 +65,14 @@ impl SheprdWindow {
         &self,
         indicators: Indicators,
         width: f32,
+        resize_inset: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let font = &self.config.sidebar;
         let theme = &self.theme;
         let mut look = layout::for_config(&self.config, self.fill()).fit(width);
+        look.resize_inset = resize_inset;
         let content_x = look.content_x();
         if self.endpoints.len() > 1 && self.device_tags.any() {
             look.group_indent =
@@ -169,6 +180,19 @@ impl SheprdWindow {
                         ),
                 )
             })
-            .child(agents)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(agents)
+                    .child(self.sidebar_scrollbar(
+                        "agents-thumb",
+                        &self.sidebar_scroll[1],
+                        resize_inset,
+                    )),
+            )
     }
 }

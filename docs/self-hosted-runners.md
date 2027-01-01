@@ -48,8 +48,8 @@ listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
 simulator build run here only when `CI_IOS_RUNNER` names the labels of Macs
 with Xcode 27, as not every Mac `CI_MACOS_RUNNER` names has it; without it
 they run on GitHub's `xcode-27` image. Its TestFlight upload stays hosted,
-since it imports signing keys. Windows, Nix, and the release workflow, its
-x86_64 Linux builds included, stay hosted.
+since it imports signing keys. Windows and Linux release builds stay hosted. [Desktop release builds](#desktop-release-macs)
+and the macOS Nix check use the same Macs as trusted pull requests.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
@@ -93,6 +93,27 @@ macOS runners.
 
 With a variable unset or empty, the jobs it moves use hosted runners, so
 deleting it is the way back.
+
+## Desktop release Macs
+
+The two desktop release builds and the macOS Nix check use
+`CI_MACOS_RUNNER` for pushes to main and manual releases. They can use
+three slots at once. Standalone Nix checks follow the same member rule as
+`ci.yml`. Unset the variable to return to hosted `macos-15`.
+
+- Release builds start with a clean checkout, which also clears the previous
+  job's Cargo target tree. They use a job-local sccache server and disk cache,
+  bypassing the PR bucket. The release cache key includes macOS, Xcode and
+  SDK build versions. See [release caching](../scripts/release/README.md#packaging-commands).
+- Nix uses the guest's existing store. The first run on a guest without Nix
+  verifies and installs the same pinned Nix daemon as the hosted installer.
+  Update the Mac installer version and checksum together when updating
+  `cachix/install-nix-action`. The job supplies its GitHub token only to the
+  Nix commands, keeping it out of the persistent daemon configuration.
+- Signing and notarization still run on a fresh GitHub-hosted Mac under the
+  protected release environment. The shared build jobs receive no signing
+  keys. Their outputs are signed, so the trust assumptions below also apply
+  to the release binaries.
 
 ## Trust
 
@@ -276,13 +297,16 @@ A runner with a job is not stopped: one stops only without a job, when its VM
 drains or is suspended. GitHub shows the runners of a sleeping VM as offline:
 that alone is no fault.
 
-GitHub can still assign a job to a runner in the moment it goes offline, or
-to one whose host crashed. It cancels the job after a few minutes with "The
-job was not acquired by Runner of type self-hosted" and does not try again.
-`.github/workflows/rerun-lost-jobs.yml` looks for those when a run ends and
-reruns the run's failed jobs, up to three attempts in all, unless a newer run
-replaced it or its pull request closed. It also looks through the last hours'
-runs on a schedule, which GitHub may start hours late.
+GitHub can cancel a job when a self-hosted runner never picks it up or fail
+it when the runner loses communication with the server. With no steps
+recorded, either outcome qualifies for recovery only when GitHub reports
+the corresponding runner error in the job annotations.
+`.github/workflows/rerun-lost-jobs.yml` checks for these when a run ends and
+reruns failed pull request jobs, up to three attempts in all, unless a newer
+run replaced it or the pull request closed. For other events it posts a
+warning linking to the affected run. The owner must rerun the failed jobs
+there so the workflow's actor checks pass. The scheduled scan applies the
+same rules to the last six hours of runs.
 
 The scaler asks GitHub for queued jobs every 20 seconds or so, and an account's
 API limit (5,000 requests an hour) is shared by every tool that uses its

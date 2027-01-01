@@ -1667,8 +1667,13 @@ other non-web link in agent text stays plain text. `phone-app.md` and
 `remote.md` places do not open them. On the desktop
 (`chat/screen_link.rs`), a click focuses the pane or workspace in the Herdr
 the window shows the chat from, as an agents-list row does, and a changes
-link goes to its workspace; links in an SSH chat stay inert, as its ids are
-its host's.
+link goes to its workspace. In desktop replies, screen links appear as
+inline buttons. Use a descriptive label and keep the ID in the destination.
+Standalone pane IDs like `core:t6kxx` and generated space IDs like
+`space-0123456789abcdef` also become buttons, even inside inline backticks.
+Commands and fenced code stay literal. In SSH chats, links without an
+explicit host stay inert because those IDs belong to the remote computer.
+Standalone IDs and URLs then stay visible and selectable as written.
 
 The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the

@@ -370,17 +370,18 @@ fn terminal_title_uses_latest_prompt_without_agent_prefix() {
 
 #[test]
 fn news_and_another_agents_message_do_not_rename_the_terminal() {
-    use sheprd_chat_protocol::{Automatic, WorkerMessage};
+    use sheprd_chat_protocol::{Automatic, Relayed};
     let mut transcript = Transcript::new("Claude");
     let news = format!(
         "{}\n\nWorker \"Relay\" finished. Its last reply:\n\n> Done.",
         Automatic::Workers.header()
     );
-    let message = format!("{}\n\nAdd a test.", WorkerMessage::HEADER);
+    let [creator, own] = Relayed::ALL.map(|from| format!("{}\n\nAdd a test.", from.header()));
     for (id, text) in [
         (1, "fix the relay".to_owned()),
         (2, news.clone()),
-        (3, message),
+        (3, creator),
+        (4, own),
     ] {
         transcript.entries.push(Entry {
             id: EntryId(id),

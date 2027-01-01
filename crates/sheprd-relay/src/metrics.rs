@@ -10,8 +10,8 @@ mod webhooks;
 
 pub use crate::ops::metrics::Login;
 pub use signals::{
-    Arrival, AuthFailure, Dropped, Fault, Handshake, HandshakeFailure, RateLimited, Refusal,
-    Signals, Stage,
+    Arrival, AuthFailure, BufferLimit, Dropped, Fault, Handshake, HandshakeFailure, RateLimited,
+    Refusal, Signals, Stage,
 };
 pub use webhooks::{WebhookEnd, Webhooks};
 
@@ -261,7 +261,6 @@ impl Metrics {
     /// as the total limit's in the older family.
     pub fn refuse_buffer(&self) {
         self.refused[Refused::Total.index()].fetch_add(1, Relaxed);
-        self.signals.refused(Refusal::BufferFull);
     }
 
     /// An offense counted against an address.
