@@ -193,6 +193,10 @@ pub struct Thread {
     pub withdrawals: Option<Withdrawals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<continuation::Parent>,
+    /// Last entry whose original provider has been folded away. Legacy
+    /// records at the segment cap lack this and have an uncertain first segment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributed_after: Option<EntryId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub codex_points: Vec<continuation::CodexPoint>,
     pub id: ThreadId,
@@ -201,6 +205,10 @@ pub struct Thread {
     /// The title its agent last gave the chat's space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_title: Option<crate::SpaceTitle>,
+    /// The last entry the current segment's session knows, 0 for none, while
+    /// it has yet to be told what followed. Lets a chat started again tell it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unheard_after: Option<EntryId>,
 }
 
 impl Thread {
@@ -210,9 +218,11 @@ impl Thread {
             id,
             withdrawals: None,
             parent: None,
+            attributed_after: None,
             codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
             space_title: None,
+            unheard_after: None,
         }
     }
 
@@ -229,13 +239,25 @@ impl Thread {
     /// oldest two segments fold into one: the second, from where the first
     /// began.
     pub fn switch(&mut self, agent: Agent, after: Option<EntryId>) {
+        self.unheard_after = None;
         self.segments.push(Segment::new(agent, after));
+        if self.segments.len() == MAX_SEGMENTS {
+            self.attributed_after = Some(EntryId(0));
+        }
         while self.segments.len() > MAX_SEGMENTS {
             let oldest = self.segments.remove(0);
             if let Some(next) = self.segments.first_mut() {
+                self.attributed_after = next.after.or(self.attributed_after);
                 next.after = oldest.after;
             }
         }
+    }
+
+    /// The agent and session a later start of the chat continues. While
+    /// another agent answers one prompt, these stay the chat's own.
+    pub fn continues(&self) -> Option<(Agent, &str)> {
+        let current = self.current()?;
+        Some((current.agent, current.session.as_deref()?))
     }
 
     /// Records the session the current segment opened.

@@ -122,6 +122,7 @@ fn switching_to_antigravity_mid_session_hands_it_the_conversation_without_sheprd
     assert_eq!(
         harness.handoffs(),
         [HandedOver {
+            once: None,
             from: Some(Agent::Claude),
             kept: 2,
             omitted: 0,

@@ -95,6 +95,7 @@ fn handed_over(id: u64, kept: usize) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from: Some(sheprd_chat_protocol::Agent::Codex),
             kept,
             omitted: 0,
@@ -151,6 +152,7 @@ fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            model: None,
             patch: None,
             duration_ms: 2_000,
             ended_ms: None,
@@ -187,6 +189,7 @@ fn only_held_followups_can_coexist_with_the_stopped_turn() {
         guest: None,
         held: true,
         id: sheprd_chat_protocol::CommandId::random(),
+        once: None,
         steered: false,
         text: "Later".into(),
     });
@@ -258,7 +261,7 @@ fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
 
 mod window {
     use crate::chat::tests::{
-        next_steps::{TextShortcut, handed_over, ship},
+        next_steps::{TextShortcut, handed_over, idle, ship},
         overlay::{attach_with, open, poll},
         *,
     };
@@ -404,7 +407,10 @@ mod window {
 
     #[gpui::test]
     fn reactions_send_agreement_once_and_show_the_agents_badge(cx: &mut TestAppContext) {
-        use sheprd_chat_protocol::{TurnEnd, TurnSummary};
+        use sheprd_chat_protocol::{
+            Agent, SessionInfo, TurnEnd, TurnSummary,
+            thread::{Thread, ThreadId},
+        };
 
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();
@@ -426,15 +432,37 @@ mod window {
                     duration_ms: 10,
                     ended_ms: None,
                     end: TurnEnd::Done,
+                    model: None,
                     patch: None,
                     tokens: None,
                 }),
             },
         ];
-        let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
+        let mut transcript = idle(entries);
+        transcript.thread = Some(Thread::new(ThreadId::random(), Agent::Claude));
+        transcript.session = Some(SessionInfo {
+            restored_entries: Default::default(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            id: "source".into(),
+            title: None,
+        });
+        let mut stream = attach_with(
+            &view,
+            &program,
+            ServerMessage::Snapshot {
+                cursor: cursor(1, 0),
+                transcript: Box::new(transcript),
+            },
+            cx,
+        );
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-reaction-1").is_some());
         assert!(cx.debug_bounds("chat-agree-2").is_none());
+        assert!(cx.debug_bounds("chat-fork-1").is_some());
+        assert!(cx.debug_bounds("chat-agree-1").is_none());
+        assert!(cx.debug_bounds("chat-fork-3").is_none());
         let button = cx.debug_bounds("chat-agree-3").unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
         match read(&mut stream) {

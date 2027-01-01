@@ -34,6 +34,7 @@ impl SheprdWindow {
         };
         let key = chat.target.pane_id.clone();
         let open = chat.menu == Some(Menu::HomeHosts);
+        let folder = self.home_folder_button(chat, place, cx);
         let button = div()
             .id("chat-home-host")
             .debug_selector(|| "chat-home-host".into())
@@ -75,7 +76,7 @@ impl SheprdWindow {
         .map(|(worktree, id, label)| {
             let key = chat.target.pane_id.clone();
             let selected = place.worktree == worktree;
-            let enabled = !worktree || ready;
+            let enabled = !worktree || ready && place.takes_worktree();
             div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -109,6 +110,8 @@ impl SheprdWindow {
             .gap(px(6.))
             .min_w_0()
             .child(button)
+            .child(icon("icons/chevron-right.svg", theme.muted).size(px(10.)))
+            .child(folder)
             .child(
                 div()
                     .flex_none()
@@ -198,6 +201,7 @@ impl SheprdWindow {
                                 && let Some(place) = &mut pane.place
                             {
                                 place.host = host.clone();
+                                place.folder = None;
                                 pane.error = None;
                             }
                             this.toggle_chat_menu(&key, Menu::HomeHosts, window, cx);

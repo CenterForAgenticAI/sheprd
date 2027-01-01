@@ -26,6 +26,7 @@ fn the_newest_prompt_and_whether_its_turn_was_stopped() {
     let turn = |id, end| Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(TurnSummary {
+            model: None,
             duration_ms: 0,
             ended_ms: None,
             end,

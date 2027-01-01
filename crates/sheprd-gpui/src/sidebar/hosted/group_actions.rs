@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(feature = "moonframe")]
 use {
     super::project_groups::prepare_session,
-    crate::window::{Flash, SheprdWindow},
+    crate::window::{Flash, SheprdWindow, update_here::UpdateHere as _},
     gpui::{Context, Window},
     uuid::Uuid,
 };
@@ -132,7 +132,7 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = prepared.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if cx.global::<Groups>().get(id).is_none() {
                     return;
                 }

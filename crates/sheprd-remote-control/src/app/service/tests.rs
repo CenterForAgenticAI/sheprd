@@ -365,6 +365,7 @@ fn status(version: &str) -> Response {
         version: version.into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: Vec::new(),
         fingerprint: String::new(),
         computer: String::new(),

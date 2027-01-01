@@ -392,6 +392,7 @@ fn a_row_tells_the_time_only_while_its_chat_is_live(cx: &mut TestAppContext) {
         ended.entries.push(Entry {
             id: EntryId(2),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 1_000,
                 end: TurnEnd::Done,
                 ended_ms: Some(ago(7)),

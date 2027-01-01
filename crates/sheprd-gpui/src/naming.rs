@@ -16,6 +16,7 @@ pub(crate) use error::Error;
 pub(crate) use known::KnownNames;
 pub(crate) use pending::{HerdrSpace, PendingNames};
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     i18n::errors::Localize,
@@ -146,7 +147,7 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = work.await;
-            this.update_in(cx, |this, window, cx| {
+            this.update_here(cx, |this, window, cx| {
                 this.finish_naming(request, answer, window, cx)
             })
             .ok();

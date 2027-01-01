@@ -112,7 +112,7 @@ impl RenderOnce for Vertical {
         let (width, grab) = widths(cx);
         // Keep the full thumb clickable, even when the requested band is
         // narrower. Use the same width at rest so hover cannot move the target.
-        let edge = grab.pixels().max(width.hover() + INSET);
+        let edge = grip_width(width, grab);
         let (thickness, opacity) = look(width, expansion.shown(now), pressed);
         let grip = hold
             .listen(0, grip)
@@ -144,6 +144,188 @@ fn look(width: ScrollbarWidth, expansion: f32, pressed: bool) -> (f32, f32) {
         ALPHA as f32 + (HOVER_ALPHA - ALPHA) as f32 * expansion
     };
     (thickness, alpha / 255.)
+}
+
+fn grip_width(width: ScrollbarWidth, grab: ScrollbarGrabWidth) -> f32 {
+    grab.pixels().max(width.hover() + INSET)
+}
+
+pub(crate) fn grab_width(config: &crate::config::Config) -> Pixels {
+    px(grip_width(
+        config.scrollbar_width,
+        config.scrollbar_grab_width,
+    ))
+}
+
+#[derive(Default)]
+struct OverlayState {
+    grab: Option<Pixels>,
+    expansion: motion::Toggle,
+}
+
+impl OverlayState {
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if self.grab.take().is_some() {
+            cx.notify();
+        }
+    }
+}
+
+const MIN_THUMB: f32 = 16.;
+
+/// The thumb of a scroll handle: where `max` pixels of overflow, scrolled
+/// by `offset` (GPUI's negative scroll offset), sit within `viewport`. `None`
+/// when everything fits or the track has no room for thumb travel.
+pub(crate) fn scroll_thumb(
+    viewport: Bounds<Pixels>,
+    offset: Pixels,
+    max: Pixels,
+    width: f32,
+) -> Option<Bounds<Pixels>> {
+    let (height, max) = (f32::from(viewport.size.height), f32::from(max));
+    if max < 1. || height <= MIN_THUMB {
+        return None;
+    }
+    let thumb = (height * height / (height + max)).max(MIN_THUMB);
+    let scrolled = (-f32::from(offset)).clamp(0., max);
+    let top = (height - thumb) * scrolled / max;
+    Some(Bounds::new(
+        point(
+            if crate::direction::is_rtl() {
+                viewport.left() + px(INSET)
+            } else {
+                viewport.right() - px(width + INSET)
+            },
+            viewport.top() + px(top),
+        ),
+        size(px(width), px(thumb)),
+    ))
+}
+
+/// Lay out the hit area after the list, so the first frame and every wheel
+/// event use the very same thumb for painting and dragging.
+pub(crate) fn overlay(
+    id: &'static str,
+    scroll: &ScrollHandle,
+    theme: &crate::config::Theme,
+    config: &crate::config::Config,
+    end: Pixels,
+) -> impl IntoElement + use<> {
+    let muted = theme.muted;
+    let width = config.scrollbar_width;
+    let grab_width = grab_width(config);
+    let handle = scroll.clone();
+    canvas(
+        move |_, window, cx| {
+            let mut view = handle.bounds();
+            // Leave the resize grip outside both the paint and hit area.
+            view.size.width -= end;
+            if crate::direction::is_rtl() {
+                view.origin.x += end;
+            }
+            let thumb = scroll_thumb(view, handle.offset().y, handle.max_offset().y, width.rest())?;
+            let left = if crate::direction::is_rtl() {
+                view.left()
+            } else {
+                view.right() - grab_width
+            };
+            let grip = Bounds::new(
+                point(left, thumb.top()),
+                size(grab_width, thumb.size.height),
+            );
+            let hitbox = window.insert_hitbox(grip, HitboxBehavior::BlockMouseExceptScroll);
+            // Insert last so the band also sees hover over the blocking grip.
+            let track = window.insert_hitbox(
+                Bounds::new(point(left, view.top()), size(grab_width, view.size.height)),
+                HitboxBehavior::Normal,
+            );
+            let state = window.use_keyed_state(id, cx, |_, _| OverlayState::default());
+            Some((thumb, hitbox, track, state, handle))
+        },
+        move |_, bar, window, cx| {
+            let Some((mut thumb, hitbox, track, state, handle)) = bar else {
+                return;
+            };
+            let hovered = track.is_hovered(window);
+            let now = motion::now();
+            let (expansion, pressed) = state.update(cx, |state, cx| {
+                let pressed = state.grab.is_some();
+                state
+                    .expansion
+                    .set(pressed || hovered, now, cx.reduce_motion());
+                (state.expansion, pressed)
+            });
+            if expansion.moving(now) {
+                window.request_animation_frame();
+            }
+            let (thickness, opacity) = look(width, expansion.shown(now), pressed);
+            if !crate::direction::is_rtl() {
+                thumb.origin.x -= px(thickness) - thumb.size.width;
+            }
+            thumb.size.width = px(thickness);
+            window.paint_quad(
+                fill(thumb, rgb(muted).opacity(opacity)).corner_radii(px(thickness / 2.)),
+            );
+
+            let down = state.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                match phase {
+                    // A new press ends a previous drag even if its release
+                    // happened outside the window with no intervening move.
+                    DispatchPhase::Capture => down.update(cx, OverlayState::release),
+                    DispatchPhase::Bubble if hitbox.is_hovered(window) => {
+                        down.update(cx, |state, cx| {
+                            state.grab = Some(event.position.y - thumb.top());
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                    }
+                    DispatchPhase::Bubble => {}
+                }
+            });
+            // Keep following the pointer outside the narrow grip, even over
+            // the other column. A missed release must not start a later drag.
+            let moving = state.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let Some(offset) = moving.read(cx).grab else {
+                    if track.is_hovered(window) != hovered {
+                        window.refresh();
+                    }
+                    return;
+                };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    moving.update(cx, OverlayState::release);
+                    return;
+                }
+                let view = handle.bounds();
+                let travel = view.size.height - thumb.size.height;
+                if travel > px(0.) {
+                    let top = event.position.y - offset - view.top();
+                    let fraction = (top / travel).clamp(0., 1.);
+                    handle.set_offset(point(handle.offset().x, -handle.max_offset().y * fraction));
+                    window.refresh();
+                }
+                cx.stop_propagation();
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture
+                    && event.button == MouseButton::Left
+                    && state.read(cx).grab.is_some()
+                {
+                    state.update(cx, OverlayState::release);
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 #[cfg(test)]

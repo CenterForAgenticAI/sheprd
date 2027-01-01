@@ -149,12 +149,14 @@ fn a_client_before_pull_requests_gets_the_count_in_their_place() {
 mod briefs;
 mod delta;
 mod live_buttons;
+mod once;
 mod roles;
 
 fn handoff_entry() -> Entry {
     Entry {
         id: sheprd_chat_protocol::EntryId(4),
         kind: EntryKind::Handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from: Some(sheprd_chat_protocol::Agent::Claude),
             kept: 3,
             omitted: 0,

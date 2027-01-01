@@ -128,9 +128,10 @@ impl SheprdWindow {
     }
 
     /// Whether the window is laid out for zen mode: from when the chrome has
-    /// slid off on the way in until zen mode ends.
+    /// slid off on the way in until zen mode ends. The first screen of a new
+    /// install has the same bare window.
     pub(crate) fn zen_layout(&self) -> bool {
-        self.zen_active() && !self.zen.arriving
+        self.first_screen_open() || self.zen_active() && !self.zen.arriving
     }
 
     /// How much of the chrome shows while it slides, `None` once settled.

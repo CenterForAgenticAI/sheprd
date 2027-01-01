@@ -197,7 +197,8 @@ impl<R: FnMut(Update)> Session<R> {
     /// The agent took a setting: what it runs with now is the agent's
     /// picks for the next chat, kept when they changed.
     pub(super) fn remember_picks(&mut self) {
-        if self.transcript.runs_named_model().is_some() {
+        // What answers one prompt, or is put back after it, is no pick.
+        if self.once.is_some() || self.transcript.runs_named_model().is_some() {
             return;
         }
         let (Some(dir), Some(agent)) = (&self.picks.dir, self.config.harness) else {

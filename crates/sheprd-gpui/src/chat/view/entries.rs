@@ -14,7 +14,7 @@ use super::{
         visual::Visuals,
     },
     Hues,
-    copy::CopyPlacement,
+    copy::{CopyPlacement, MessageAction},
     disclosure::{HeaderText, chevron},
     layout::{Row, Side, ToolFold, Voice, layout_for, sender_of, side, summary_row},
     visuals::Frame,
@@ -122,7 +122,6 @@ impl SheprdWindow {
             EntryKind::User { text, .. } | EntryKind::Agent { text } => {
                 let agent = matches!(entry.kind, EntryKind::Agent { .. });
                 let offered = chat.next.agreement == Some(entry.id);
-                let agree = (offered && chat.can_agree(entry.id)).then_some(pane_id);
                 let text = if agent {
                     let (reaction, rest) = sheprd_chat_protocol::reaction::split(text);
                     if reaction.is_some() && rest.trim().is_empty() {
@@ -139,6 +138,19 @@ impl SheprdWindow {
                         layout_for(self.config.chat.layout).prompt_text(&self.chat_look()),
                     ),
                     _ => Voice::message(Side::Agent, self.chat_text_size()),
+                };
+                let action = if offered && chat.can_agree(entry.id) {
+                    Some(MessageAction::Agree(pane_id))
+                } else if matches!(entry.kind, EntryKind::User { guest: None, .. })
+                    && chat.target.is_local()
+                    && chat.attached()
+                    && !chat.session.transcript().read_only
+                    && chat.session.transcript().session.is_some()
+                    && chat.session.transcript().thread.is_some()
+                {
+                    Some(MessageAction::Fork(pane_id))
+                } else {
+                    None
                 };
                 let message = match body.as_deref() {
                     Some(Body::Message(parts)) => self.render_chat_message(
@@ -171,7 +183,7 @@ impl SheprdWindow {
                                 entry.id.0,
                                 text,
                                 CopyPlacement::Footer,
-                                agree,
+                                action,
                                 cx,
                             ));
                         return self.render_chat_entry_row(chat, index, card, cx);
@@ -196,7 +208,7 @@ impl SheprdWindow {
                         } else {
                             copy_placement(body.as_deref())
                         },
-                        agree,
+                        action,
                         cx,
                     ))
                     .when_some(chat.reactions.badge(entry.id), |message, emoji| {
@@ -265,6 +277,10 @@ impl SheprdWindow {
                     crate::chat::text::handoff(handoff),
                     cx,
                 );
+                if handoff.once.is_some() {
+                    let line = self.chat_once_line(entry.id.0, handoff, text);
+                    return self.render_chat_entry_row(chat, index, line, cx);
+                }
                 layout_for(self.config.chat.layout).turn(text.into_any_element(), &self.chat_look())
             }
             EntryKind::Thought { text } => self.render_chat_thought(

@@ -124,6 +124,7 @@ mod tests {
                 duration_ms: 0,
                 ended_ms: None,
                 end,
+                model: None,
                 patch: None,
                 tokens: None,
             }),

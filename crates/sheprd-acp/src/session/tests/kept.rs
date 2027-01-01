@@ -12,6 +12,8 @@ use crate::session::tests::*;
 mod budget;
 mod continuation;
 mod durable;
+mod forks;
+mod once;
 mod shelf;
 mod space_title;
 
@@ -101,6 +103,15 @@ fn a_thread_is_kept_once_a_prompt_reaches_its_agent() {
     );
 
     let turn = prompt(&mut harness, 1, "Fix the build\nplease");
+    // A fork can select the prompt while the first answer is still pending.
+    assert!(
+        contents(dir.path(), &id)
+            .entries
+            .iter()
+            .any(|entry| matches!(
+                &entry.kind, EntryKind::User { text, .. } if text.starts_with("Fix the build")
+            ))
+    );
     let kept = record(dir.path(), &id).expect("kept from the first prompt");
     assert_eq!(kept.title, "Fix the build");
     assert_eq!(kept.cwd, work());
@@ -400,9 +411,13 @@ fn a_crashed_turn_is_recovered_from_history_without_overwriting_saved_ids() {
     let mut first = kept(dir.path(), id, None);
     let turn = prompt(&mut first, 1, "saved");
     first.respond(turn, json!({"stopReason": "end_turn"}));
-    prompt(&mut first, 2, "not flushed");
     let before = contents(dir.path(), &id);
-    drop(first); // No Shutdown: model a killed chat.
+    let path = thread::transcript_path(dir.path(), &id);
+    let saved = std::fs::read(&path).unwrap();
+    prompt(&mut first, 2, "not flushed");
+    drop(first);
+    // Simulate a crash before the second prompt's append reached disk.
+    std::fs::write(path, saved).unwrap();
 
     let mut history = Transcript::new("Claude");
     // IDs in the agent log are unrelated to IDs allocated by the chat.
@@ -459,8 +474,9 @@ fn a_record_without_flushed_entries_recovers_the_load_replay() {
     let id = ThreadId::random();
     let mut first = kept(dir.path(), id, None);
     prompt(&mut first, 1, "interrupted");
-    assert!(contents(dir.path(), &id).entries.is_empty());
     drop(first);
+    // A legacy chat could die between writing its record and its first entry.
+    std::fs::write(thread::transcript_path(dir.path(), &id), []).unwrap();
     let mut resumed = kept(dir.path(), id, Some("s1"));
     resumed.input(Input::Shutdown);
     assert!(

@@ -4,6 +4,7 @@ mod approve;
 mod quick;
 pub(super) mod run;
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     chat::{
@@ -482,7 +483,7 @@ impl SheprdWindow {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(150))
                         .await;
-                    let _ = this.update_in(cx, |this, window, cx| {
+                    let _ = this.update_here(cx, |this, window, cx| {
                         this.apply_chat_palette_hover(&pane_id, item, window, cx);
                     });
                 }));
