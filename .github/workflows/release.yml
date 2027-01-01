@@ -389,7 +389,6 @@ jobs:
     uses: ./.github/workflows/nix.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
-      fail_fast: ${{ github.event_name == 'push' }}
 
   # Both macOS targets build on Apple Silicon: Intel runners are scarce and
   # slow, and x86_64 cross-compiles there and runs under Rosetta. Formatting,
@@ -404,8 +403,9 @@ jobs:
             target: aarch64-apple-darwin
           - arch: x86_64
             target: x86_64-apple-darwin
-    runs-on: macos-15
-    timeout-minutes: 60
+    # The same Macs as trusted PR builds, after validate checks the release SHA.
+    runs-on: ${{ fromJSON(vars.CI_MACOS_RUNNER || '"macos-15"') }}
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
@@ -423,6 +423,27 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.sha }}
           persist-credentials: false
+          clean: true
+      - name: Isolate the release compiler cache from the shared CI server
+        if: runner.environment == 'self-hosted'
+        run: |
+          [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          # The runner service normally points sccache at the PR bucket.
+          # A private socket also avoids connecting to its running daemon.
+          cache=$(mktemp -d "$RUNNER_TEMP/cache.XXXXXXXX")
+          touch "$cache/config.toml"
+          os=$(sw_vers -buildVersion)
+          xcode=$(xcodebuild -version | tr '\n' ' ')
+          sdk=$(xcrun --sdk macosx --show-sdk-build-version)
+          {
+            echo "SCCACHE_SERVER_UDS=$cache/server.sock"
+            echo "SCCACHE_CONF=$cache/config.toml"
+            echo "SCCACHE_BUCKET="
+            echo "ImageOS=shared-macos-$os"
+            echo "ImageVersion=$xcode-$sdk"
+          } >> "$GITHUB_ENV"
       - run: rustup show
       - run: rustup target add "$TARGET"
       - name: Require Rosetta for the x86_64 executable
@@ -803,7 +824,7 @@ jobs:
       github.actor == 'penso' && github.triggering_actor == 'penso' &&
       needs.validate.outputs.windows_signed == 'true'
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'push' }}
       matrix:
         target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
     # Signing and ISCC run the same on x64 for both targets.
@@ -898,7 +919,7 @@ jobs:
     name: Windows signed installer (${{ matrix.target }})
     needs: [validate, windows-sign]
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'push' }}
       matrix:
         include:
           - runner: windows-2025
@@ -1029,6 +1050,7 @@ jobs:
       needs.windows.result == 'success' &&
       (needs.windows-sign.result == 'success' ||
        (needs.validate.outputs.windows_signed == 'false' && needs.windows-sign.result == 'skipped'))
+    # This job imports Apple and updater private keys.
     runs-on: macos-15
     timeout-minutes: 60
     environment: release

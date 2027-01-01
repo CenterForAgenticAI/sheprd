@@ -94,6 +94,17 @@ class ReleaseCache(unittest.TestCase):
                     self.assertLess(job.index("mode: restore"), first)
                     self.assertLess(first, job.index("mode: save"))
 
+    def test_shared_mac_bypasses_the_pr_daemon_and_bucket(self):
+        job = JOBS["macos-build"]
+        setup = job.split("mode: restore", 1)[0]
+        self.assertIn("clean: true", setup)
+        self.assertIn('mktemp -d "$RUNNER_TEMP/cache.XXXXXXXX"', setup)
+        self.assertIn('echo "SCCACHE_SERVER_UDS=$cache/server.sock"', setup)
+        self.assertIn('echo "SCCACHE_CONF=$cache/config.toml"', setup)
+        self.assertIn('echo "SCCACHE_BUCKET="', setup)
+        self.assertIn('echo "ImageOS=shared-macos-$os"', setup)
+        self.assertIn('echo "ImageVersion=$xcode-$sdk"', setup)
+
     def test_download_is_pinned_and_never_uses_a_branch_cache(self):
         self.assertIn("run-id: ${{ steps.source.outputs.run }}", ACTION)
         self.assertIn("artifact-ids: ${{ steps.source.outputs.artifact }}", ACTION)

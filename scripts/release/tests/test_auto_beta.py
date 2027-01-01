@@ -183,12 +183,10 @@ class FailedGate(unittest.TestCase):
         )
         # Matrix build jobs fail fast on main betas so a sibling leg does not
         # delay cancellation, while dispatched releases keep all legs running.
-        for name in ("macos-build", "linux", "linux-host", "windows"):
+        for name in ("macos-build", "linux", "linux-host", "windows", "windows-sign", "windows-smoke"):
             with self.subTest(matrix_job=name):
                 self.assertIn("      fail-fast: ${{ github.event_name == 'push' }}\n", jobs[name])
-        self.assertIn("      fail_fast: ${{ github.event_name == 'push' }}\n", jobs["nix"])
-        nix = (ROOT / ".github/workflows/nix.yml").read_text()
-        self.assertIn("      fail-fast: ${{ inputs.fail_fast == true }}\n", nix)
+        self.assertIn("      ref: ${{ needs.validate.outputs.sha }}\n", jobs["nix"])
 
 
 class Notes(unittest.TestCase):

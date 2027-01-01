@@ -86,11 +86,16 @@ them: on `main` they would hold the account-wide macOS runners this workflow's
 own macOS builds wait for. `just release` dispatches without waiting, so the
 release builds overlap CI; `sign`, `windows-sign`, and everything after them
 wait behind `ci-gate`, so nothing is signed or published before CI passes.
+While CI runs, the gate checks required jobs every 30 seconds. A completed
+failure, timeout or cancellation on the first attempt rules out that run
+immediately. Another eligible run for the same SHA can still qualify. Reruns
+wait for completion because GitHub may still list the previous failure.
 When the gate or any pre-signing build/metadata job fails or times out for a
 merge's beta, its `stop-failed-beta*` job cancels the run immediately so
-remaining builds do not hold up the next beta (and matrix builds fail fast on
-pushes). A dispatched release keeps its builds, so only the failed job can be
-rerun.
+remaining builds do not hold up the next beta. Each automatic beta matrix,
+including Windows signing and installer checks, stops its siblings on failure.
+Standalone Nix checks do the same. A manually dispatched release keeps its
+other builds so the failed job can be rerun on its own.
 
 On a push to main, the standalone Nix workflow uses `scripts/ci-changes.sh`
 to check whether the release already builds the same commit. A flake-only
@@ -162,7 +167,10 @@ introduced in 14.2, through rodio's cpal backend, so dyld refuses to launch it
 on 14.0 and 14.1. GPUI checks for macOS 15 at runtime before using its newer
 window behavior. The `macos-14` CI job that ran the workspace tests on that
 floor is commented out in `ci.yml` to save macOS runners; re-enable it if a
-macOS 14 regression appears. Release builds run on `macos-15` runners. Build release inputs with
+macOS 14 regression appears. Both release architectures and the macOS Nix
+check use [the same Macs as trusted PRs](../../docs/self-hosted-runners.md#desktop-release-macs)
+when `CI_MACOS_RUNNER` is set. Signing and notarization stay on a fresh
+hosted Mac. Build release inputs with
 `MACOSX_DEPLOYMENT_TARGET=14.2` to match the plist; do not supply binaries
 targeting a newer OS.
 
@@ -288,8 +296,9 @@ validated `HERDR_RELEASE_VERSION` before packaging.
 
 The Windows targets are `x86_64-pc-windows-msvc` and
 `aarch64-pc-windows-msvc`, built natively on `windows-2025` and
-`windows-11-arm`. CI runs clippy and the tests on `windows-2025` only; the ARM64
-build is smoke-tested and its installer installed here. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
+`windows-11-arm`. On `windows-2025`, CI runs Clippy in parallel with the tests
+and requires both jobs for each feature set. The ARM64 build is smoke-tested
+and its installer installed here. `scripts/release/package-windows.py VERSION TARGET BINARY LAUNCHER
 OUTPUT_DIR THIRD_PARTY_NOTICES` (standard-library Python, since the runner has no
 zip tool) writes one `Sheprd-VERSION-TARGET.zip` per target with a same-named root
 containing `sheprd.exe`, the windowed `sheprd-launcher.exe` that the

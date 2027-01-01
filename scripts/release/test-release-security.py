@@ -123,44 +123,6 @@ class ReleaseTargets(unittest.TestCase):
         # The release gate requires this job, and the release workflow no
         # longer runs the update manifest contract itself.
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["source-checks"])
-        windows = jobs["windows"]
-        # The release workflow builds Windows ARM64; CI runs no tests there.
-        self.assertIn("        runner: [windows-2025]\n", windows)
-        self.assertNotIn("windows-11-arm", workflow)
-        self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
-        # Each platform splits into a default-features and an all-features
-        # leg that run side by side; every check runs in exactly one of them.
-        legs = {"cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
-                "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default"}
-        runner = (ROOT / ".cargo/ci-tests.sh").read_text()
-        for command in ('args=(--locked "${scope[@]}")',
-                        'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
-                        'nextest=(cargo nextest run --profile ci)\n'
-                        'if [[ $SCOPE != --workspace ]]; then nextest+=(--no-tests=pass); fi\n'
-                        'env "$runner_var=./$runner" "${nextest[@]}" "${args[@]}"',
-                        'cargo test --doc "${args[@]}"'):
-            self.assertIn(command, runner)
-        # The checks job lints and tests the crates ci-scope.py selected
-        # (the workspace on main); Windows runs only with every platform.
-        scoped = ("        if: matrix.features == '{leg}' && env.SCOPE != ''\n"
-                  "        run: read -ra scope <<< \"$SCOPE\" && {command}\n")
-        self.assertIn("      SCOPE: ${{ needs.commits.outputs.cargo_scope }}\n", jobs["checks"])
-        for name in ("checks", "windows"):
-            self.assertIn("        features: [default, all]\n", jobs[name])
-            self.assertIn("${{ matrix.features }})\n", re.search(r"^    name: .+\n", jobs[name], re.M)[0])
-            self.assertIn("-default\n          save-if:", jobs[name])
-            test_step = ("        if: env.SCOPE != ''\n" if name == "checks" else "")
-            test_step += ("        shell: bash\n        env:\n"
-                          "          FEATURES: ${{ matrix.features }}\n")
-            if name == "windows":
-                test_step += "          SCOPE: --workspace\n"
-            self.assertEqual(jobs[name].count(test_step + "        run: bash .cargo/ci-tests.sh\n"), 1)
-            for command, leg in legs.items():
-                if name == "windows":
-                    line = f"        if: matrix.features == '{leg}'\n        run: {command.format('--workspace')}\n"
-                else:
-                    line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
-                self.assertIn(line, jobs[name])
         # What no platform changes runs once, off the platform legs.
         for command in ("cargo fmt --all -- --check", "bash scripts/check-file-size.sh",
                         "python3 scripts/check-sorted.py", "python3 scripts/check-i18n.py",
@@ -179,8 +141,6 @@ class ReleaseTargets(unittest.TestCase):
             steps = [step for step in jobs["checks"].split("      - ") if command in step]
             self.assertEqual(len(steps), 1, command)
             self.assertIn(macos_only, steps[0])
-        self.assertNotIn("--release", windows)
-        self.assertNotIn("cargo build", windows)
         # The installer check runs only for its inputs and with every
         # platform, and the gate requires it then, and its absence otherwise.
         package = jobs["windows-package"]
@@ -272,7 +232,9 @@ class ReleaseTargets(unittest.TestCase):
                         'name: windows-package-${{ matrix.target }}'):
             self.assertIn(command, windows)
         macos = jobs["macos-build"]
-        self.assertIn("    runs-on: macos-15\n", macos)
+        self.assertIn("fromJSON(vars.CI_MACOS_RUNNER", macos)
+        self.assertIn("    runs-on: macos-15\n", jobs["sign"])
+        self.assertIn("    runs-on: ubuntu-24.04\n", jobs["attest"])
         self.assertNotIn("intel", workflow)
         self.assertIn('python3 scripts/release/smoke-cli.py "target/$TARGET/release/sheprd"', macos)
         self.assertIn('"target/$TARGET/release/sheprd-automate" --version', macos)

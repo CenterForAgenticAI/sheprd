@@ -13,11 +13,6 @@ on:
         description: Full commit SHA to build
         required: true
         type: string
-      fail_fast:
-        description: Cancel remaining matrix builds as soon as one fails (used by main auto-betas)
-        required: false
-        default: false
-        type: boolean
   pull_request:
     # ready_for_review starts the run a draft skipped.
     types: [opened, synchronize, reopened, unlabeled, ready_for_review]
@@ -60,6 +55,20 @@ jobs:
   # A reusable workflow sees its caller's event, so distinguish the
   # release by its required ref input, even on a push to main.
   scope:
+    # Fork PRs use GitHub's approval boundary, as in ci.yml. A release
+    # inherits its caller's push or workflow_dispatch event.
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      (github.event_name == 'pull_request' ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -88,27 +97,16 @@ jobs:
 
   build:
     needs: scope
-    # Fork PRs use GitHub's approval boundary, as in ci.yml. Called from the
-    # release workflow, event_name is its workflow_dispatch.
     if: >-
-      (inputs.ref != '' || needs.scope.outputs.covered != 'true') &&
-      github.event.pull_request.draft != true &&
-      !(github.event_name == 'pull_request' &&
-        github.actor == 'penso' && github.triggering_actor == 'penso' &&
-        github.event.pull_request.user.login == 'penso' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
-      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      (github.event_name == 'pull_request' ||
-       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-        github.actor == 'penso' && github.triggering_actor == 'penso' &&
-        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
+      inputs.ref != '' || needs.scope.outputs.covered != 'true'
     name: Nix flake (${{ matrix.runner }})
     strategy:
-      fail-fast: ${{ inputs.fail_fast == true }}
+      # Only a manually dispatched release keeps sibling builds for a retry.
+      fail-fast: ${{ inputs.ref == '' || github.event_name == 'push' }}
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.runner }}
+    # Match ci.yml's member boundary for the shared Macs.
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -117,8 +115,33 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but keep CI's target directory
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: runner.environment == 'github-hosted'
+      # The hosted action writes a job token into nix.conf. Keep credentials
+      # out of the persistent daemon config. Use its pinned installer here.
+      - name: Reuse the Mac's Nix store or install Nix once
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]
+          if ! command -v nix >/dev/null; then
+            if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]]; then
+              cd "$RUNNER_TEMP"
+              curl --fail --silent --show-error --location --retry 3 -o install-nix https://releases.nixos.org/nix/nix-2.36.0/install
+              echo '8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353  install-nix' | shasum -a 256 -c -
+              sh install-nix --daemon --no-channel-add </dev/null
+            fi
+            echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+          fi
       - name: Check the flake and build the package in the Nix sandbox
+        env:
+          NIX_CONFIG: |
+            extra-experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
         run: |
           nix flake check --no-build
           nix build -L --print-out-paths

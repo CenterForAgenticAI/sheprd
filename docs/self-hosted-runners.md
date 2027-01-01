@@ -48,8 +48,8 @@ listed otherwise, and then runs hosted. The iOS workflow's Swift tests and
 simulator build run here only when `CI_IOS_RUNNER` names the labels of Macs
 with Xcode 27, as not every Mac `CI_MACOS_RUNNER` names has it; without it
 they run on GitHub's `xcode-27` image. Its TestFlight upload stays hosted,
-since it imports signing keys. Windows, Nix, and the release workflow, its
-x86_64 Linux builds included, stay hosted.
+since it imports signing keys. Windows and Linux release builds stay hosted. [Desktop release builds](#desktop-release-macs)
+and the macOS Nix check use the same Macs as trusted pull requests.
 
 Android's JVM tests and debug APK builds share one macOS slot under the
 same `CI_MACOS_RUNNER` rule. The first build on each guest installs the
@@ -93,6 +93,27 @@ macOS runners.
 
 With a variable unset or empty, the jobs it moves use hosted runners, so
 deleting it is the way back.
+
+## Desktop release Macs
+
+The two desktop release builds and the macOS Nix check use
+`CI_MACOS_RUNNER` for pushes to main and manual releases. They can use
+three slots at once. Standalone Nix checks follow the same member rule as
+`ci.yml`. Unset the variable to return to hosted `macos-15`.
+
+- Release builds start with a clean checkout, which also clears the previous
+  job's Cargo target tree. They use a job-local sccache server and disk cache,
+  bypassing the PR bucket. The release cache key includes macOS, Xcode and
+  SDK build versions. See [release caching](../scripts/release/README.md#packaging-commands).
+- Nix uses the guest's existing store. The first run on a guest without Nix
+  verifies and installs the same pinned Nix daemon as the hosted installer.
+  Update the Mac installer version and checksum together when updating
+  `cachix/install-nix-action`. The job supplies its GitHub token only to the
+  Nix commands, keeping it out of the persistent daemon configuration.
+- Signing and notarization still run on a fresh GitHub-hosted Mac under the
+  protected release environment. The shared build jobs receive no signing
+  keys. Their outputs are signed, so the trust assumptions below also apply
+  to the release binaries.
 
 ## Trust
 

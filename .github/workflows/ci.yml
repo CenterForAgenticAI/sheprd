@@ -320,7 +320,7 @@ jobs:
     name: Format, lint, and test (${{ matrix.runner }}, ${{ matrix.features }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # macOS 14, the oldest supported release, is off: every macOS job
         # shares one account-wide runner limit with the release. Add it back
@@ -519,13 +519,14 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
-    name: Windows check (${{ matrix.runner }}, ${{ matrix.features }})
+    name: Windows ${{ matrix.task }} (${{ matrix.runner }}, ${{ matrix.features }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [windows-2025]
-        # Split as in the checks job: each test pass with one of the lints.
+        # Clippy's metadata build used to delay each test build by 6–12 minutes.
+        task: [check, lint]
         features: [default, all]
     runs-on: ${{ matrix.runner }}
     # One process per test: a green run on main took 58 minutes.
@@ -541,22 +542,24 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          # Restore common dependencies in both legs. Only the faster
-          # default leg spends time pruning and saving the multi-GB cache.
-          key: ${{ matrix.runner }}-default
+          # Keep the existing test cache. Clippy writes different artifacts.
+          # Each task shares its default cache across both feature sets.
+          key: ${{ matrix.runner }}${{ matrix.task == 'lint' && '-lint' || '' }}-default
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.features == 'default' }}
       - name: Lint every target and feature
-        if: matrix.features == 'all'
+        if: matrix.task == 'lint' && matrix.features == 'all'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Lint without default features
-        if: matrix.features == 'default'
+        if: matrix.task == 'lint' && matrix.features == 'default'
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - name: Install cargo-nextest
+        if: matrix.task == 'check'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.152
           fallback: none
       - name: Run isolated tests and doctests
+        if: matrix.task == 'check'
         shell: bash
         env:
           FEATURES: ${{ matrix.features }}
@@ -564,6 +567,7 @@ jobs:
         run: bash .cargo/ci-tests.sh
       # The CLI integration tests already build sheprd.exe with this matrix's features.
       - name: Check the Moonframe layout
+        if: matrix.task == 'check'
         shell: bash
         run: ./target/debug/sheprd.exe --check
 
@@ -585,7 +589,7 @@ jobs:
     name: Windows native GUI (${{ matrix.runner }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [windows-2025]
     runs-on: ${{ matrix.runner }}
@@ -852,7 +856,7 @@ jobs:
     name: Release (${{ matrix.target }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -902,7 +906,7 @@ jobs:
     name: Relay agent (${{ matrix.runner }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
         exclude: ${{ fromJSON(needs.commits.outputs.full != 'true' && '[{"runner":"macos-15"},{"runner":"ubuntu-24.04-arm"}]' || '[]') }}
@@ -949,7 +953,7 @@ jobs:
     name: Release (${{ matrix.target }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # x86_64 macOS cross-compiles on Apple Silicon and runs under Rosetta,
         # as the release workflow builds it; Intel runners are scarce.

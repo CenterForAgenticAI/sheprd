@@ -51,7 +51,7 @@ jobs:
         contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     name: Rust Updater (${{ matrix.os }})
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         os: [ubuntu-latest, macos-15]
     # Run members' macOS checks on our own Macs when CI_MACOS_RUNNER names them,

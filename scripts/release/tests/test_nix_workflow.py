@@ -13,16 +13,18 @@ import test_ci_policy as policy
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/nix.yml").read_text()
-JOBS = {"build": WORKFLOW.split("\n  build:\n", 1)[1]}
+SCOPE, BUILD = WORKFLOW.split("\n  scope:\n", 1)[1].split("\n  build:\n", 1)
+JOBS = {"scope": SCOPE, "build": BUILD}
 
 
 def eligible(**fields):
     context = policy.CiPolicy().context(**{"inputs.ref": "", "needs.scope.outputs.covered": "", **fields})
-    return policy.condition_matches("build", context, JOBS)
+    return all(policy.condition_matches(job, context, JOBS) for job in JOBS)
 
 
 class NixPush(changes.GitFixture):
     def test_only_one_matrix_for_a_lockfile_and_flake_update(self):
+        self.assertIn("    needs: scope\n", JOBS["build"])
         self.assertIn("bash scripts/ci-changes.sh >> \"$GITHUB_OUTPUT\"", WORKFLOW)
         self.assertIn("covered: ${{ steps.changes.outputs.code }}", WORKFLOW)
         push = {"github.event_name": "push", "github.ref": "refs/heads/main",
@@ -36,6 +38,19 @@ class NixPush(changes.GitFixture):
 
 
 class NixWorkflowTests(unittest.TestCase):
+    def test_only_manual_releases_keep_sibling_builds_after_a_failure(self):
+        expression = re.search(r"^      fail-fast: \$\{\{ (.+) \}\}$", BUILD, re.M)[1]
+        for event, ref, expected in (
+            ("pull_request", "", True),
+            ("push", "", True),
+            ("workflow_dispatch", "", True),
+            ("push", "a" * 40, True),
+            ("workflow_dispatch", "a" * 40, False),
+        ):
+            with self.subTest(event=event, ref=ref):
+                context = {"github.event_name": event, "inputs.ref": ref}
+                self.assertEqual(policy.evaluate_condition(expression, context), expected)
+
     def test_cli_suite_targets_the_built_executable_without_rebuilding_it(self):
         flake = (ROOT / "flake.nix").read_text()
         phase = flake.split("checkPhase = ''", 1)[1].split("'';", 1)[0]
