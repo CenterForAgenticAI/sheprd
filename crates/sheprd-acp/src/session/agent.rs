@@ -77,16 +77,25 @@ impl<R: FnMut(Update)> Session<R> {
             Pending::Steer(prompt) => self.steer_answered(prompt, &result),
             Pending::SetOption => {
                 self.option_set(result);
-                self.carry_next();
+                self.setting_answered();
             }
             Pending::SetMode(mode) => {
                 self.mode_set(mode, result);
-                self.carry_next();
+                self.setting_answered();
             }
             Pending::SetModel(model) => {
                 self.model_set(model, result);
-                self.carry_next();
+                self.setting_answered();
             }
+        }
+    }
+
+    /// The agent answered a change of a setting: the next one goes, or the
+    /// prompt that waited for it ([`Self::next_row`]).
+    fn setting_answered(&mut self) {
+        self.carry_next();
+        if !self.setting_pending() {
+            self.next_queued();
         }
     }
 

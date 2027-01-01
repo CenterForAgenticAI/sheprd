@@ -227,6 +227,24 @@ impl Downgrade {
             }
             ServerMessage::DeltaSnapshot(_) if self.revision < DELTA_SNAPSHOT => None,
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::DeltaSnapshot(mut delta) if self.revision < ONCE => {
+                delta.entries.iter_mut().for_each(before_once);
+                Some(ServerMessage::DeltaSnapshot(delta))
+            }
+            ServerMessage::History {
+                id,
+                mut entries,
+                has_more,
+                trimmed,
+            } if self.revision < ONCE => {
+                entries.iter_mut().for_each(before_once);
+                Some(ServerMessage::History {
+                    id,
+                    entries,
+                    has_more,
+                    trimmed,
+                })
+            }
             ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }

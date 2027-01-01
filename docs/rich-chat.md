@@ -1313,7 +1313,8 @@ for the first time:
 - **Prompt only**: the prompt alone, for tasks that need no background.
 - **Short handoff** (default): the shortened conversation any agent that takes
   over a chat gets.
-- **Full conversation**: as much as one prompt carries, about 128,000 tokens.
+- **Full conversation**: the newest 128,000 tokens or so, and always the first
+  prompt. Messages go whole; only one longer than about 32,000 tokens is cut.
   In a long chat this often costs more than not switching.
 
 A line above the prompt names who answers it, and another marks where the chat

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
     Agent, Entry, EntryId, EntryKind, Guest, TurnEnd,
-    handoff::{self, Handoff, Scope},
+    handoff::{self, Handoff, Limits, Scope},
     thread::{Withdrawals, file::Trimmed},
 };
 
@@ -49,9 +49,9 @@ pub(super) struct Thread {
     arrival: Option<uuid::Uuid>,
     /// The agent that held the conversation before the current one.
     before: Option<Agent>,
-    /// The most the next handoff of the whole conversation takes, in bytes,
-    /// when not [`handoff::BUDGET`].
-    budget: Option<usize>,
+    /// The most the next handoff of the whole conversation takes, when not
+    /// [`handoff::BUDGET`].
+    budget: Option<Limits>,
     /// The same for one of what a returning agent missed.
     budget_since: Option<usize>,
     /// The conversation's first prompt, kept for handoffs once the
@@ -356,7 +356,7 @@ impl Thread {
         // Its earlier session is continued or replaced now.
         self.left.remove(&agent);
         self.undelivered = Some(joining);
-        let budget = self.budget.take().unwrap_or(handoff::BUDGET);
+        let budget = self.budget.take().unwrap_or(handoff::BUDGET.into());
         let budget_since = self.budget_since.take().unwrap_or(handoff::BUDGET);
         let others: Vec<Agent> = self
             .held
@@ -468,8 +468,8 @@ impl Thread {
     }
 
     /// The conversation as an agent that answers one prompt takes it over
-    /// from `owner`: handed at most `budget` bytes of it, or nothing.
-    pub(super) fn lend(&self, owner: Agent, budget: Option<usize>) -> Self {
+    /// from `owner`: handed what `budget` allows of it, or nothing.
+    pub(super) fn lend(&self, owner: Agent, budget: Option<Limits>) -> Self {
         let joining = budget.filter(|_| self.started()).map(|_| Joining::Fresh);
         Self {
             before: Some(owner),

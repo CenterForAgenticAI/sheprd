@@ -16,14 +16,19 @@
 use sheprd_chat_protocol::{
     Activity, Agent, Attachment, Change, Command, CommandId, EntryId, HandedOver, NoticeLevel,
     Once, OnceContext, OnceMark, OptionCategory, OptionValue, Origin, PlanEntry, Queued, Rejection,
-    Setting, Settings, Status, Transcript, Usage, handoff,
+    Setting, Settings, Status, Transcript, Usage,
+    handoff::{self, Limits},
 };
 
 use super::{Session, Update, harness::Handover, thread::Thread};
 
 /// What a prompt takes at most of the conversation when it asks for all of
-/// it: about 128,000 tokens at four bytes a token.
-const FULL_BUDGET: usize = 512 * 1024;
+/// it: about 128,000 tokens at four bytes a token. Messages go whole, unless
+/// one alone would take a quarter of that.
+pub(super) const FULL: Limits = Limits {
+    total: 512 * 1024,
+    entry: 128 * 1024,
+};
 /// What the chat's agent is told at most of a prompt it did not answer:
 /// about 4,000 tokens, sent with the person's next prompt.
 const RETURN_BUDGET: usize = 16 * 1024;
@@ -185,6 +190,11 @@ impl<R: FnMut(Update)> Session<R> {
                 let Some(once) = queued[index].once.clone() else {
                     return Some(index);
                 };
+                // The chat goes back to the settings its agent confirmed: a
+                // mode still being set would be lost with the agent.
+                if self.setting_pending() {
+                    return None;
+                }
                 let row = queued[index].clone();
                 self.lend(&row, once);
                 None
@@ -299,8 +309,8 @@ impl<R: FnMut(Update)> Session<R> {
         if how == Handover::Lend {
             let budget = match lent.context {
                 OnceContext::Prompt => None,
-                OnceContext::Short => Some(handoff::BUDGET),
-                OnceContext::Full => Some(FULL_BUDGET),
+                OnceContext::Short => Some(handoff::BUDGET.into()),
+                OnceContext::Full => Some(FULL),
             };
             let theirs = self.thread.lend(lent.agent, budget);
             lent.thread = std::mem::replace(&mut self.thread, theirs);

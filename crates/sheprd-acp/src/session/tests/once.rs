@@ -272,8 +272,8 @@ fn a_full_conversation_carries_what_a_short_handoff_leaves_out() {
         let mut thread = harness.session.thread.lend(
             Agent::Claude,
             match context {
-                OnceContext::Full => Some(512 * 1024),
-                _ => Some(sheprd_chat_protocol::handoff::BUDGET),
+                OnceContext::Full => Some(super::super::once::FULL),
+                _ => Some(sheprd_chat_protocol::handoff::BUDGET.into()),
             },
         );
         thread
@@ -619,6 +619,42 @@ fn a_mode_picked_meanwhile_outlasts_the_other_model() {
     ends_turn(&mut harness, 1, &sent[0]);
     let lent = harness.session.once.as_ref().unwrap();
     assert_eq!(lent.mode(), Some("default"));
+}
+
+/// Picking a mode and sending a one-off prompt right after: the chat is lent
+/// only once the mode is set, and goes back to it.
+#[test]
+fn a_mode_still_being_set_is_waited_for() {
+    for confirmed in [true, false] {
+        let mut harness = talked();
+        harness.command(
+            1,
+            Command::SetMode {
+                id: "default".to_owned(),
+            },
+        );
+        let set = harness.last_request("session/set_mode")["id"]
+            .as_i64()
+            .unwrap();
+        let (flow, _) = ask_once(&mut harness, "small thing", sonnet(OnceContext::Short));
+        assert_eq!(flow, Flow::Continue);
+        assert!(harness.session.once.is_none(), "the mode is not set yet");
+        let flow = harness.input(Input::Agent(
+            HarnessId(0),
+            Inbound::Response {
+                id: wire::RequestId::Number(set),
+                result: if confirmed {
+                    Ok(json!({}))
+                } else {
+                    Err(wire::Error::internal_error())
+                },
+            },
+        ));
+        assert_eq!(flow, launches(1, None));
+        let lent = harness.session.once.as_ref().unwrap();
+        let kept = if confirmed { "default" } else { "plan" };
+        assert_eq!(lent.mode(), Some(kept));
+    }
 }
 
 #[test]
