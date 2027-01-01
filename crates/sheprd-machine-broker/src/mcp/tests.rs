@@ -4,6 +4,8 @@ mod context;
 mod parity;
 #[cfg(unix)]
 mod paused;
+#[cfg(unix)]
+mod reconnect;
 
 use super::{
     BrokerMcpHandler, InProcessTransport,

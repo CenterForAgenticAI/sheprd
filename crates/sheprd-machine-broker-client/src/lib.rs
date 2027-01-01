@@ -12,5 +12,5 @@ pub mod protocol;
 pub mod workspace;
 
 pub use client::{Client, LeaseGuard};
-pub use error::{Error, Result};
+pub use error::{Error, OUTDATED_BROKER, Result};
 pub use sheprd_machine_protocol as agent;

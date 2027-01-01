@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// What to tell someone whose broker does not know a request.
+pub const OUTDATED_BROKER: &str = "the machine broker that is running is older than this program and cannot do this. Update the app that runs it, Sheprd or Sheprd VM, then restart the broker";
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
@@ -55,9 +58,39 @@ impl Error {
         self.broker_code() == Some(ErrorCode::Preempted)
     }
 
+    /// Whether the broker is from before the request existed. It hangs up after
+    /// such a request, so the connection is of no more use.
+    pub fn is_unknown_request(&self) -> bool {
+        // Brokers have no code of their own for this, and those that need
+        // telling apart are out already.
+        matches!(
+            self,
+            Self::Broker { code: ErrorCode::InvalidRequest, message }
+                if message.contains("unknown variant")
+        )
+    }
+
     /// Whether a person is using the machine for now, and the lease still
     /// stands.
     pub fn is_paused(&self) -> bool {
         self.broker_code() == Some(ErrorCode::Paused)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_request_the_broker_does_not_know_makes_it_older() {
+        let broker = |code, message: &str| Error::Broker {
+            code,
+            message: message.into(),
+        };
+        let unknown = "invalid broker JSON: unknown variant `log_write`, expected `hello`";
+        assert!(broker(ErrorCode::InvalidRequest, unknown).is_unknown_request());
+        assert!(!broker(ErrorCode::InvalidRequest, "host is required").is_unknown_request());
+        assert!(!broker(ErrorCode::NotFound, unknown).is_unknown_request());
+        assert!(!Error::Unsupported.is_unknown_request());
     }
 }

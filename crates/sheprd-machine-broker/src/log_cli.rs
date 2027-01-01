@@ -4,7 +4,7 @@
 use crate::{Options, mcp_context, next_value, parse_options, resolve_socket};
 use sheprd_machine_broker::agent_log::prompt::{Server, setup};
 use sheprd_machine_broker_client::{
-    Client, paths,
+    Client, OUTDATED_BROKER, paths,
     protocol::{
         LogComputer, LogEntry, LogLevel, LogLink, LogNote, LogQuery, LogResult, Owner, OwnerKind,
     },
@@ -270,6 +270,19 @@ fn prompt(log: &LogOptions, common: &Options) -> Result<(), String> {
     }
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let socket = resolve_socket(common)?;
+    // One that is not running may be a newer one once it is.
+    if let Ok(mut client) = Client::connect(&socket) {
+        let query = LogQuery {
+            limit: Some(1),
+            ..LogQuery::default()
+        };
+        if client
+            .log_read(query)
+            .is_err_and(|error| error.is_unknown_request())
+        {
+            return Err(format!("agents cannot log yet: {OUTDATED_BROKER}"));
+        }
+    }
     let usual = paths::default_socket_path().is_ok_and(|path| path == socket);
     print!(
         "{}",

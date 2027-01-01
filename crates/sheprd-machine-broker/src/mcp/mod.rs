@@ -36,7 +36,7 @@ pub use log::{LogHandler, serve_log_stdio};
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::{
-    Client, Error as ClientError,
+    Client, Error as ClientError, OUTDATED_BROKER,
     protocol::{
         ErrorCode, LeaseId, MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_REASON_BYTES,
         MIN_LEASE_TTL_SECONDS, NetworkPolicy, Owner, OwnerContext, OwnerKind, Reply, Request,
@@ -121,6 +121,10 @@ impl SocketTransport {
     }
 
     fn ensure_connected(&mut self) -> Result<&mut Client, TransportError> {
+        // An agent's session outlives a restart of the broker.
+        if self.client.as_ref().is_some_and(Client::has_hung_up) {
+            self.client = None;
+        }
         if self.client.is_none() {
             // Saying hello tells the broker which refusals this client can read.
             let client = Client::connect(&self.socket_path)
@@ -149,17 +153,21 @@ impl BrokerTransport for SocketTransport {
         };
         match result {
             Ok(reply) => Ok(reply),
-            Err(ClientError::Broker { code, message }) => Err(TransportError {
-                code: Some(code),
-                message,
-            }),
             Err(error) => {
-                // Drop broken socket so the next call reconnects cleanly.
-                self.client = None;
-                Err(TransportError {
-                    code: None,
-                    message: error.to_string(),
-                })
+                let code = error.broker_code();
+                // Drop broken socket so the next call reconnects cleanly. The
+                // broker also hangs up after a request it cannot read.
+                if code.is_none_or(|code| code == ErrorCode::InvalidRequest) {
+                    self.client = None;
+                }
+                let message = if error.is_unknown_request() {
+                    OUTDATED_BROKER.to_owned()
+                } else if let ClientError::Broker { message, .. } = error {
+                    message
+                } else {
+                    error.to_string()
+                };
+                Err(TransportError { code, message })
             }
         }
     }
