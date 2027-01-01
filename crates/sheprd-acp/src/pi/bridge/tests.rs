@@ -241,6 +241,23 @@ fn a_run_too_long_to_buffer_ends_the_turn_as_the_whole_line_would() {
 }
 
 #[test]
+fn completion_already_in_transit_wins_over_a_late_stop() {
+    let mut bridge = opened();
+    prompt(&mut bridge, 2);
+    bridge.on_session(Inbound::Notification {
+        method: "session/cancel".to_owned(),
+        params: json!({}),
+    });
+    let outs = bridge.on_harness(
+        &json!({"type":"agent_end","messages":[{"role":"assistant","stopReason":"stop"}]}),
+    );
+    assert_eq!(
+        response(&outs[0], 2).as_ref().unwrap()["stopReason"],
+        "end_turn"
+    );
+}
+
+#[test]
 fn cancelling_aborts_and_the_turn_ends_cancelled() {
     let mut bridge = opened();
     let idle = bridge.on_session(Inbound::Notification {

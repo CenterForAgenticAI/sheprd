@@ -17,6 +17,7 @@ import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.TerminalItem
+import org.sheprd.model.Transcript
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
@@ -39,7 +40,12 @@ internal data class ChatScreenMeta(
     val hostName: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
     val devices: List<org.sheprd.model.Simulator> = emptyList(),
-)
+    val workers: List<Home.ChatRow> = emptyList(),
+) {
+    /** The header counts all running activities, including chats outside the transcript. */
+    fun runningActivities(transcript: Transcript?): Int =
+        if (transcript == null) 0 else transcript.runningActivities + workers.count { it.workerRunning }
+}
 
 internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
     val foundItem = st.chatItems.firstOrNull { it.key == key }
@@ -58,6 +64,7 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
         pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
         computerName = computer?.computer?.name.orEmpty(),
         hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
+        workers = foundItem?.let { computer?.home?.workersOf(it.chat) }.orEmpty(),
         devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
         secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
     )

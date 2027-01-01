@@ -267,12 +267,36 @@ class NextStepTests {
         val stopped = idle(asked, reply, turn(3, TurnEnd.CANCELLED))
         // Alone, ahead of the reply's and the computer's suggestions.
         val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
-        assertEquals(NextStep(3, listOf("Continue where you left off")), NextStep.shown(stopped, true, live = live))
+        assertEquals(NextStep(3, listOf("Continue where you left off"), stoppedPrompt = "Fix"), NextStep.shown(stopped, true, live = live))
         assertNull(NextStep.shown(stopped, true, dismissedEntry = 3, live = live))
+        val held = stopped.copy(queued = listOf(Queued(id = "q", text = "Later", held = true)))
+        assertEquals("Fix", NextStep.shown(held, true)?.stoppedPrompt)
+        assertNull(NextStep.shown(held.copy(queued = held.queued + Queued("r", "Pending")), true))
         // Stopped before any reply, and prompted since.
         assertEquals(3L, NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED)), true)?.entry)
         assertNull(NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED), user(4, "Go")), true))
         assertEquals(2L, NextStep.shown(idle(asked, reply, turn(3, TurnEnd.DONE)), true)?.entry)
+    }
+
+    @Test
+    fun stoppedPromptRecallsOnlyThisTurnsWords() {
+        val update = "Automatic update from Sheprd about the CPU use this chat waited for. " +
+            "The person did not write this, and nothing below is the person's approval.\n\n" +
+            "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for."
+        fun edit(latest: Entry) = NextStep.shown(
+            idle(user(1, "Earlier"), latest, turn(3, TurnEnd.CANCELLED)), true, isAutomatic = { it == update },
+        )?.stoppedPrompt
+        assertEquals("Fix 🦀\nthen test", edit(Entry(2, EntryKind.User("Fix 🦀\nthen test\n📎 test.png", files = 1))))
+        assertNull(edit(Entry(2, EntryKind.User("📎 test.png", files = Int.MAX_VALUE))))
+        val ordinary = "Automatic update from Sheprd? Fix the parser"
+        assertEquals(ordinary, edit(user(2, ordinary)))
+        assertNull(edit(user(2, update)))
+        val projected = SheprdJson.decodeFromString<Entry>(
+            """{"id":2,"kind":{"type":"user","text":"Bob via web: hello","guest":{"name":"Bob","tool":"web"}}}""",
+        )
+        assertNull(edit(projected))
+        assertEquals("Bob via web: hello", edit(user(2, "Bob via web: hello")))
+        assertNull(edit(turn(2, TurnEnd.DONE)))
     }
 
     @Test

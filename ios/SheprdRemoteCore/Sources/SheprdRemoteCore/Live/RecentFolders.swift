@@ -49,7 +49,16 @@ extension Home.Workspace {
     /// When a chat or terminal agent in it last did something, in
     /// milliseconds since the Unix epoch; 0 when unknown.
     var lastActivityMs: UInt64 {
-        let chats = chats.flatMap { [$0.summary?.turnStartedMs, $0.summary?.lastTurnEndedMs] }
-        return (chats + terminals.map { $0.agent?.changedMs }).compactMap(\.self).max() ?? 0
+        var latest: UInt64 = 0
+        for chat in chats {
+            latest = max(latest, chat.summary?.turnStartedMs ?? 0, chat.summary?.lastTurnEndedMs ?? 0)
+        }
+        for terminal in terminals {
+            latest = max(latest, terminal.agent?.changedMs ?? 0)
+            for pane in terminal.panes {
+                latest = max(latest, pane.agent?.changedMs ?? 0)
+            }
+        }
+        return latest
     }
 }

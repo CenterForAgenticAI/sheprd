@@ -101,6 +101,44 @@ final class ChatRefreshTests: XCTestCase {
         }
     }
 
+    func testActivityTracksCrossWorkspaceWorkersAcrossTranscriptAndHomeChanges() throws {
+        let computer = try XCTUnwrap(DemoData.computers.first)
+        var home = try XCTUnwrap(DemoData.home(of: computer.device))
+        var first = try XCTUnwrap(home.workspaces.first)
+        var second = first
+        second.id = "other"
+        var parent = try XCTUnwrap(home.workspaces.flatMap(\.chats).first)
+        parent.labelTarget = "lead"
+        var child = parent
+        child.pane = "child"
+        child.labelTarget = "worker"
+        child.creator = parent.labelTarget
+        child.summary = nil
+        child.status = .working
+        first.chats = [parent]
+        second.chats = [child]
+        home.workspaces = [first, second]
+        var machine = Fleet.Machine(computer: computer, home: home)
+        let observer = ChatScreenObserver(key: PaneKey(device: computer.device, pane: parent.pane), fallbackTitle: parent.title)
+        observer.updateActivities(native: 0, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 1)
+        let worker = try XCTUnwrap(observer.workers.first)
+        let model = AppModel()
+        let route = Route.chat(PaneKey(device: computer.device, pane: worker.pane), title: worker.title)
+        LibraryNavigation.open(route, window: nil, opener: nil, stack: nil, model: model)
+        XCTAssertEqual(model.pendingRoute, .chat(PaneKey(device: computer.device, pane: child.pane), title: child.title))
+
+        observer.updateActivities(native: 2, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 3)
+        machine.home?.workspaces[1].chats[0].status = .done
+        observer.updateActivities(native: 2, machine: machine)
+        XCTAssertEqual(observer.runningActivities, 2)
+        XCTAssertEqual(observer.workers.first?.status, .done)
+        observer.updateActivities(native: 0, machine: nil)
+        XCTAssertTrue(observer.workers.isEmpty)
+        XCTAssertEqual(observer.runningActivities, 0)
+    }
+
     func testCachedDetailsAreReadyBeforeLiveSubscription() {
         let model = AppModel()
         let transcript = Transcript.sample

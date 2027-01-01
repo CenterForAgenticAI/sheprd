@@ -25,35 +25,53 @@ fn a_chat_stands_by_its_agent_first_then_its_merge_and_checks() {
 }
 
 #[test]
-fn a_chat_signed_out_asks_whatever_its_agent_does() {
-    let mut transcript = Transcript {
-        auth: Some(sheprd_chat_protocol::AuthPrompt {
-            agent: "claude".into(),
-            agent_name: "Claude".into(),
-            methods: Vec::new(),
-            state: sheprd_chat_protocol::AuthState::Failed {
+fn a_sign_in_prompt_takes_priority_except_during_a_working_turn() {
+    use sheprd_chat_protocol::{AuthPrompt, AuthState};
+    for state in [
+        AuthState::Required {
+            message: String::new(),
+        },
+        AuthState::Failed {
+            message: String::new(),
+        },
+    ] {
+        let mut transcript = Transcript {
+            auth: Some(AuthPrompt {
+                agent: "claude".into(),
+                agent_name: "Claude".into(),
+                methods: Vec::new(),
+                state,
+            }),
+            ..Transcript::default()
+        };
+        for status in [
+            Status::Starting,
+            Status::Idle,
+            Status::Failed {
                 message: String::new(),
+                restarts: false,
             },
-        }),
-        ..Transcript::default()
-    };
-    let exited = Status::Exited {
-        message: String::new(),
-        restarts: false,
-    };
-    for status in [Status::Starting, Status::Idle, exited] {
-        transcript.status = status;
+            Status::Exited {
+                message: String::new(),
+                restarts: false,
+            },
+            Status::Exited {
+                message: String::new(),
+                restarts: true,
+            },
+        ] {
+            transcript.status = status;
+            assert_eq!(
+                Standing::unchecked(&transcript, false),
+                Some(Standing::SignIn)
+            );
+        }
+        transcript.status = Status::Working;
         assert_eq!(
             Standing::unchecked(&transcript, false),
-            Some(Standing::Asks)
+            Some(Standing::Working)
         );
     }
-    // It answers, so it has an account.
-    transcript.status = Status::Working;
-    assert_eq!(
-        Standing::unchecked(&transcript, false),
-        Some(Standing::Working)
-    );
 }
 
 #[test]
@@ -73,13 +91,13 @@ fn the_daemon_outweighs_a_transcript_that_stopped() {
         restarts: false,
     });
     let reported = Standing::reported;
-    assert_eq!(reported(AgentStatus::Done, &working, false), None);
-    assert_eq!(reported(AgentStatus::Done, &failed, false), None);
-    assert_eq!(reported(AgentStatus::Idle, &failed, false), None);
-    assert_eq!(reported(AgentStatus::Done, &exited, false), None);
+    assert_eq!(reported(AgentStatus::Done, &working, false), Standing::Done);
+    assert_eq!(reported(AgentStatus::Done, &failed, false), Standing::Done);
+    assert_eq!(reported(AgentStatus::Idle, &failed, false), Standing::Done);
+    assert_eq!(reported(AgentStatus::Done, &exited, false), Standing::Done);
     assert_eq!(
         reported(AgentStatus::Idle, &working, true),
-        Some(Standing::Merged)
+        Standing::Merged
     );
     for (status, transcript, standing) in [
         (AgentStatus::Working, &idle, Standing::Working),
@@ -87,8 +105,8 @@ fn the_daemon_outweighs_a_transcript_that_stopped() {
         (AgentStatus::Blocked, &failed, Standing::Failed),
         (AgentStatus::Blocked, &exited, Standing::Asks),
         (AgentStatus::Idle, &exited, Standing::Failed),
-        (AgentStatus::Unknown, &working, Standing::Working),
+        (AgentStatus::Unknown, &working, Standing::Unknown),
     ] {
-        assert_eq!(reported(status, transcript, false), Some(standing));
+        assert_eq!(reported(status, transcript, false), standing);
     }
 }

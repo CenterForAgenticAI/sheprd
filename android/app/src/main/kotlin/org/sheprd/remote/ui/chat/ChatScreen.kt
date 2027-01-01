@@ -82,6 +82,7 @@ import org.sheprd.model.ComposerChoice
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
 import org.sheprd.model.PaneKey
+import org.sheprd.model.RowText
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
@@ -369,6 +370,7 @@ fun ChatScreen(
         NextStep.shown(
             transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext?.entry,
             live = liveSteps, hidden = dismissedNext?.hints.orEmpty(), shortcuts = settings.shortcuts,
+            isAutomatic = { AutomaticUpdates.of(it) != null },
         )
     }
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
@@ -485,7 +487,7 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            val hasActivityPanel = transcript?.hasActivityPanel == true || (transcript != null && !chatState.rail.isEmpty)
+            val hasActivityPanel = transcript != null && (transcript.hasActivityPanel || !chatState.rail.isEmpty || meta.workers.isNotEmpty())
             ChatTopBar(
                 title = promptRibbon?.title ?: title,
                 promptOpen = showPromptPanel.takeIf { promptRibbon != null },
@@ -494,7 +496,7 @@ fun ChatScreen(
                     showPromptPanel = !showPromptPanel
                 },
                 answering = transcript?.answering == true,
-                running = transcript?.runningActivities ?: 0,
+                running = meta.runningActivities(transcript),
                 workspace = workspace,
                 onOpenWorkspace = {
                     showPromptPanel = false
@@ -841,9 +843,10 @@ fun ChatScreen(
                         }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
-                    // Typing hides them, except the ones left to add to a draft made of them.
-                    val nextCard = nextStep?.takeIf { !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null) }
-                        ?.let { NextCard(it, nextSuggestions, adding != null) }
+                    // A stop can leave the keyboard open. Keep Edit prompt reachable.
+                    val nextCard = nextStep?.takeIf {
+                        !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null || it.stoppedPrompt != null)
+                    }?.let { NextCard(it, nextSuggestions, adding != null) }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
                         NextStepSuggestions(
@@ -862,6 +865,17 @@ fun ChatScreen(
                                 draft = combined.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
+                            },
+                            onEditPrompt = shownNext.stoppedPrompt?.takeIf { draft.isEmpty() }?.let { text ->
+                                {
+                                    if (!sending && draft.isEmpty() && shownNext == nextStep && textOnly && !dictation.active) {
+                                        dismissNext(shownNext.entry)
+                                        nextDraft = null
+                                        draft = text
+                                        composerFocus.requestFocus()
+                                        keyboard?.show()
+                                    }
+                                }
                             },
                             onDismiss = { dismissNext(shownNext.entry) },
                             modifier = Modifier.padding(bottom = 8.dp),
@@ -1044,6 +1058,8 @@ fun ChatScreen(
             branch = workspace?.pullRequest,
             scope = scope,
             onDismiss = { showActivityPanel = false },
+            workers = meta.workers,
+            onOpenWorker = { onOpenRoute(AgentRoute.Chat(PaneKey(key.device, it.pane), RowText.title(it))) },
             onWatch = onWatch,
             onOpenPullRequest = onOpenPullRequest,
             onOpenLink = { openWebLink(context, it, settings.linkOpening) },
