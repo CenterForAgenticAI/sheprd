@@ -50,14 +50,23 @@ class RerunLostJobsTest(unittest.TestCase):
 
         with mock.patch("subprocess.check_output", gh), \
                 mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "ENDED": ended}), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+                contextlib.redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit) as end:
             exec(compile(SCRIPT, str(WORKFLOW), "exec"), {})
         self.assertFalse(end.exception.code)
+        self.output = output.getvalue()
         return done
 
     def test_a_job_no_runner_took_is_rerun(self):
         self.assertEqual(self.reruns([run()], [job()]), [1])
-        self.assertEqual(self.reruns([run(event="push", conclusion="cancelled")], [job()]), [1])
+        self.assertEqual(self.reruns([run(conclusion="cancelled")], [job()], ended="1"), [1])
+
+    def test_owner_only_runs_require_a_manual_retry_in_both_scans(self):
+        for event in ("push", "workflow_dispatch"):
+            for ended in ("", "1"):
+                with self.subTest(event=event, ended=ended):
+                    candidate = run(event=event, conclusion="cancelled")
+                    self.assertEqual(self.reruns([candidate], [job()], ended=ended), [])
+                    self.assertIn("::warning::Owner must rerun lost jobs in run/1", self.output)
 
     def test_other_failures_are_left_alone(self):
         self.assertEqual(self.reruns([run()], [job(conclusion="failure")]), [])

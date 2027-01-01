@@ -100,6 +100,11 @@ jobs:
               names = [job["name"] for job in jobs if lost(job)]
               if not names or not current(run, runs):
                   continue
+              # Push and dispatch gates require the owner as triggering_actor.
+              # A token-initiated retry could finish green with those jobs skipped.
+              if run["event"] != "pull_request":
+                  print(f"::warning::Owner must rerun lost jobs in {run['html_url']}")
+                  continue
               print(f"Rerun {run['html_url']}: no runner took {', '.join(names)}")
               try:
                   api(f"actions/runs/{run['id']}/rerun-failed-jobs", "--method", "POST")

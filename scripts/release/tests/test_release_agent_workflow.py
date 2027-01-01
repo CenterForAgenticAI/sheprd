@@ -20,6 +20,12 @@ class ReleaseAgentWorkflow(unittest.TestCase):
         # Kept out of the Linux packages the attest job publishes as they are.
         self.assertNotIn("sheprd-relay-agent", JOBS["linux"].split("name: linux-package-")[1])
 
+    def test_mac_agent_isolates_both_compiler_and_cargo_outputs(self):
+        script = (ROOT / "scripts/release/build-agent.sh").read_text()
+        mac = script.split("x86_64-apple-darwin|aarch64-apple-darwin)", 1)[1]
+        self.assertIn("RUSTC_WRAPPER='' MACOSX_DEPLOYMENT_TARGET=11.0 cargo build", mac)
+        self.assertIn('--target "$target" --target-dir target/relay-agent', mac)
+
     def test_the_mac_builds_are_signed_before_their_manifest(self):
         sign = JOBS["sign"]
         for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):

@@ -126,7 +126,9 @@ runs the GUI and updater tests in parallel with the optimized performance
 build on main and in manual CI. They use separate Cargo caches. Pull requests
 keep the GUI and updater checks when selected and omit the performance build.
 The two Linux host jobs build the static remote helpers alongside the desktop builds.
-Signing requires both host jobs and all desktop jobs to pass for the same commit.
+Apple and updater signing wait for both host builds, all desktop builds, Nix,
+CI and, when enabled, Windows signing. Authenticode signing can start as soon
+as validation, both Windows builds and CI pass for the same commit.
 
 The release builds have a separate compiler cache. The six desktop targets
 and two static Linux targets each get an isolated sccache directory of up to
@@ -139,7 +141,9 @@ being built in its ancestry. The pinned download action verifies the digest.
 Missing or unverifiable metadata gives a cold build. A download integrity
 failure stops the job. Cache uploads are optional. Check the per-job sccache
 statistics before changing the size or retention period. No signing job
-restores compiler outputs. Native release jobs never import a PR cache or a
+restores compiler outputs. The macOS relay agent bypasses sccache and uses
+its own Cargo target directory to keep its macOS 11 minimum separate from
+the desktop's 14.2 minimum. Native release jobs never import a PR cache or a
 Cargo target tree.
 
 These jobs set `--cfg sheprd_linked_release` for their Cargo target. The
