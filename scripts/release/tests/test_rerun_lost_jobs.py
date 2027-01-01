@@ -14,6 +14,7 @@ WORKFLOW = Path(__file__).resolve().parents[3] / ".github/workflows/rerun-lost-j
 SCRIPT = textwrap.dedent(
     WORKFLOW.read_text(encoding="utf-8").split("python3 - <<'PY'\n", 1)[1].rsplit("          PY", 1)[0])
 LOST = "The job was not acquired by Runner of type self-hosted even after multiple attempts"
+DISCONNECTED = "The self-hosted runner lost communication with the server. Verify the machine is running."
 
 
 def run(number=1, **changes):
@@ -59,6 +60,18 @@ class RerunLostJobsTest(unittest.TestCase):
     def test_a_job_no_runner_took_is_rerun(self):
         self.assertEqual(self.reruns([run()], [job()]), [1])
         self.assertEqual(self.reruns([run(conclusion="cancelled")], [job()], ended="1"), [1])
+
+    def test_disconnected_runner_requires_a_failed_job_with_no_steps(self):
+        failed = job(conclusion="failure")
+        for ended in ("", "1"):
+            with self.subTest(ended=ended):
+                self.assertEqual(self.reruns([run()], [failed], DISCONNECTED, ended=ended), [1])
+                self.assertEqual(self.reruns([run(event="push")], [failed], DISCONNECTED, ended=ended), [])
+        for changes in ({"conclusion": "cancelled"}, {"steps": [{"name": "Set up job"}]},
+                        {"steps": None}, {"labels": ["ubuntu-24.04"]}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.reruns([run()], [{**failed, **changes}], DISCONNECTED), [])
+        self.assertEqual(self.reruns([run()], [failed], "Process completed with exit code 1."), [])
 
     def test_owner_only_runs_require_a_manual_retry_in_both_scans(self):
         for event in ("push", "workflow_dispatch"):

@@ -1,8 +1,8 @@
 name: Rerun lost jobs
 
 on:
-  # A self-hosted runner that goes offline as GitHub assigns it a job loses
-  # the job: GitHub cancels it before its first step and does not try again.
+  # GitHub can cancel an unclaimed job or fail a disconnected runner's job
+  # without recording any steps. Neither case gets an automatic retry.
   # A run can only be rerun once it has ended, so this follows the end of
   # each workflow that uses those runners. Trusted code from main, with no
   # checkout, which reads nothing of the run but what GitHub's API says.
@@ -31,10 +31,10 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write # rerun
-      checks: read # why a job was cancelled
+      checks: read # why a job failed or was cancelled
       pull-requests: read # whether a run's pull request is still open
     steps:
-      - name: Rerun jobs no runner took
+      - name: Rerun pull request jobs lost to runner outages
         env:
           GH_TOKEN: ${{ github.token }}
           # The run that ended. Empty, every one of the last hours.
@@ -48,7 +48,10 @@ jobs:
           import sys
           from urllib.parse import quote
 
-          LOST = "was not acquired by Runner of type self-hosted"
+          LOST = {
+              "cancelled": "The job was not acquired by Runner of type self-hosted",
+              "failure": "The self-hosted runner lost communication with the server.",
+          }
           ATTEMPTS = 3
           repository = f"repos/{os.environ['GITHUB_REPOSITORY']}"
 
@@ -59,11 +62,11 @@ jobs:
               return json.loads(api(path, "--paginate", "--slurp"))
 
           def lost(job):
-              # A job that ran has steps; one cancelled for a newer commit has no such annotation.
-              if job["conclusion"] != "cancelled" or job["steps"] or "self-hosted" not in job["labels"]:
+              reason = LOST.get(job["conclusion"])
+              if not reason or job["steps"] != [] or "self-hosted" not in job["labels"]:
                   return False
               notes = json.loads(api(f"check-runs/{job['id']}/annotations"))
-              return any(LOST in (note["message"] or "") for note in notes)
+              return any((note["message"] or "").startswith(reason) for note in notes)
 
           def source(run):
               # A fork may use the same branch name. Its repository may be gone.
@@ -105,7 +108,7 @@ jobs:
               if run["event"] != "pull_request":
                   print(f"::warning::Owner must rerun lost jobs in {run['html_url']}")
                   continue
-              print(f"Rerun {run['html_url']}: no runner took {', '.join(names)}")
+              print(f"Rerun {run['html_url']}: runner lost for {', '.join(names)}")
               try:
                   api(f"actions/runs/{run['id']}/rerun-failed-jobs", "--method", "POST")
               except subprocess.CalledProcessError:  # gh printed why; others may still work

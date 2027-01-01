@@ -297,10 +297,11 @@ A runner with a job is not stopped: one stops only without a job, when its VM
 drains or is suspended. GitHub shows the runners of a sleeping VM as offline:
 that alone is no fault.
 
-GitHub can still assign a job to a runner in the moment it goes offline, or
-to one whose host crashed. It cancels the job after a few minutes with "The
-job was not acquired by Runner of type self-hosted" and does not try again.
-`.github/workflows/rerun-lost-jobs.yml` looks for those when a run ends and
+GitHub can cancel a job when a self-hosted runner never picks it up or fail
+it when the runner loses communication with the server. With no steps
+recorded, either outcome qualifies for recovery only when GitHub reports
+the corresponding runner error in the job annotations.
+`.github/workflows/rerun-lost-jobs.yml` checks for these when a run ends and
 reruns failed pull request jobs, up to three attempts in all, unless a newer
 run replaced it or the pull request closed. For other events it posts a
 warning linking to the affected run. The owner must rerun the failed jobs
