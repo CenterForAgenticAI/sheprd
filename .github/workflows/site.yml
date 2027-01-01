@@ -201,6 +201,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Install Netlify CLI
+        continue-on-error: true # Only the spare copy needs it.
         run: npm install --global netlify-cli@27.16.3 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       - name: Generate static docs
         run: |
