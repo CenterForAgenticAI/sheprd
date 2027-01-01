@@ -2,6 +2,7 @@
 //! A desktop label need not be a valid destination for this user's SSH.
 
 use crate::app::{
+    Running,
     hosts_page::{HostsPage, Key, Listing, Target},
     sheets::{Sheet, words},
     shell::AppView,
@@ -120,6 +121,12 @@ impl AppView {
         if !self.can_install_host(&host) {
             return;
         }
+        let Some(restart_hold) = cx
+            .try_global::<Running>()
+            .and_then(|running| running.updates.hold_for_remote_install())
+        else {
+            return;
+        };
         self.close_sheet(window, cx);
         self.hosts.install = Some(State {
             host: host.clone(),
@@ -133,7 +140,8 @@ impl AppView {
             let result = sheprd_vm_menubar::remote_install::run(&host, |line| {
                 let _ = tx.try_send(line);
             });
-            (host, result)
+            // Keep the hold with the work, then through delivery of its result.
+            (host, result, restart_hold)
         });
         cx.spawn(async move |view, cx| {
             while let Ok(text) = rx.recv().await {
@@ -144,7 +152,7 @@ impl AppView {
                     }
                 });
             }
-            let (host, result) = job.await;
+            let (host, result, _restart_hold) = job.await;
             let _ = view.update(cx, |view, cx| {
                 let failed = result.is_err();
                 let text = match result {
