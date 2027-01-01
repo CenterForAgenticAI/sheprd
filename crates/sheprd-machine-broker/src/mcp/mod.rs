@@ -36,7 +36,7 @@ pub use log::{LogHandler, serve_log_stdio};
 use crate::{backend::Backend, engine::BrokerEngine};
 use serde_json::{Map, Value, json};
 use sheprd_machine_broker_client::{
-    Client, Error as ClientError, OUTDATED_BROKER,
+    Client, Error as ClientError,
     protocol::{
         ErrorCode, LeaseId, MAX_AUDIT_LIMIT, MAX_LEASE_TTL_SECONDS, MAX_REASON_BYTES,
         MIN_LEASE_TTL_SECONDS, NetworkPolicy, Owner, OwnerContext, OwnerKind, Reply, Request,
@@ -122,26 +122,23 @@ impl SocketTransport {
 
     fn ensure_connected(&mut self) -> Result<&mut Client, TransportError> {
         // An agent's session outlives a restart of the broker.
-        if self.client.as_ref().is_some_and(Client::has_hung_up) {
-            self.client = None;
+        self.client.take_if(|client| client.has_hung_up());
+        match &mut self.client {
+            Some(client) => Ok(client),
+            none => {
+                // Saying hello tells the broker which refusals this client can read.
+                let client = Client::connect(&self.socket_path)
+                    .and_then(|mut client| client.hello(self.owner.clone()).map(|_| client))
+                    .map_err(|error| TransportError {
+                        code: None,
+                        message: format!(
+                            "cannot reach machine broker at {}: {error}",
+                            self.socket_path.display()
+                        ),
+                    })?;
+                Ok(none.insert(client))
+            }
         }
-        if self.client.is_none() {
-            // Saying hello tells the broker which refusals this client can read.
-            let client = Client::connect(&self.socket_path)
-                .and_then(|mut client| client.hello(self.owner.clone()).map(|_| client))
-                .map_err(|error| TransportError {
-                    code: None,
-                    message: format!(
-                        "cannot reach machine broker at {}: {error}",
-                        self.socket_path.display()
-                    ),
-                })?;
-            self.client = Some(client);
-        }
-        self.client.as_mut().ok_or_else(|| TransportError {
-            code: None,
-            message: "broker client missing".into(),
-        })
     }
 }
 
@@ -160,12 +157,9 @@ impl BrokerTransport for SocketTransport {
                 if code.is_none_or(|code| code == ErrorCode::InvalidRequest) {
                     self.client = None;
                 }
-                let message = if error.is_unknown_request() {
-                    OUTDATED_BROKER.to_owned()
-                } else if let ClientError::Broker { message, .. } = error {
-                    message
-                } else {
-                    error.to_string()
+                let message = match error {
+                    ClientError::Broker { message, .. } => message,
+                    error => error.to_string(),
                 };
                 Err(TransportError { code, message })
             }

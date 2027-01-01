@@ -4,9 +4,10 @@
 use crate::{Options, mcp_context, next_value, parse_options, resolve_socket};
 use sheprd_machine_broker::agent_log::prompt::{Server, setup};
 use sheprd_machine_broker_client::{
-    Client, OUTDATED_BROKER, paths,
+    Client, Error, paths,
     protocol::{
-        LogComputer, LogEntry, LogLevel, LogLink, LogNote, LogQuery, LogResult, Owner, OwnerKind,
+        AgentLog, LogComputer, LogEntry, LogLevel, LogLink, LogNote, LogQuery, LogResult, Owner,
+        OwnerKind,
     },
 };
 
@@ -276,11 +277,8 @@ fn prompt(log: &LogOptions, common: &Options) -> Result<(), String> {
             limit: Some(1),
             ..LogQuery::default()
         };
-        if client
-            .log_read(query)
-            .is_err_and(|error| error.is_unknown_request())
-        {
-            return Err(format!("agents cannot log yet: {OUTDATED_BROKER}"));
+        if let Some(problem) = log_problem(client.log_read(query)) {
+            return Err(format!("agents cannot log yet: {problem}"));
         }
     }
     let usual = paths::default_socket_path().is_ok_and(|path| path == socket);
@@ -292,6 +290,14 @@ fn prompt(log: &LogOptions, common: &Options) -> Result<(), String> {
         })
     );
     Ok(())
+}
+
+/// What keeps agents from logging, if `read` tells.
+fn log_problem(read: Result<AgentLog, Error>) -> Option<String> {
+    match read {
+        Ok(log) => log.problem,
+        Err(error) => error.is_unknown_request().then(|| error.to_string()),
+    }
 }
 
 fn computers(common: &Options) -> Result<(), String> {
@@ -349,6 +355,24 @@ mod tests {
         assert_eq!(common.socket.unwrap(), std::path::Path::new("--ok"));
         assert!(parse(&args(&["--level", "huge"])).is_err());
         assert!(parse(&args(&["--message"])).is_err());
+    }
+
+    #[test]
+    fn no_prompt_while_the_log_is_off_or_the_broker_too_old_for_it() {
+        let off = AgentLog {
+            problem: Some("unable to open database file".into()),
+            ..AgentLog::default()
+        };
+        assert_eq!(
+            log_problem(Ok(off)).as_deref(),
+            Some("unable to open database file")
+        );
+        let message = "unknown variant `log_read`".into();
+        let old = log_problem(Err(Error::UnknownRequest { message })).unwrap();
+        assert!(old.contains("older than this program"));
+        // Neither says that an entry would fail.
+        assert_eq!(log_problem(Ok(AgentLog::default())), None);
+        assert_eq!(log_problem(Err(Error::Protocol("busy"))), None);
     }
 
     #[test]

@@ -911,7 +911,7 @@ sheprd-machine-broker log prompt --computer me@server # agents on another one
 | `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
 | `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
 | `log finish ID` | Adds how it went. A result is final. |
-| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while a broker too old to keep the log is running. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while the running broker is too old to keep the log or cannot open it. |
 | `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
 
 `sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:

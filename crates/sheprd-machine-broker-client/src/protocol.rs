@@ -873,7 +873,7 @@ impl WireResponse {
     pub fn into_result(self) -> Result<Reply> {
         match self {
             Self::Ok { reply } => Ok(*reply),
-            Self::Error { code, message } => Err(Error::Broker { code, message }),
+            Self::Error { code, message } => Err(Error::refused(code, message)),
         }
     }
 }

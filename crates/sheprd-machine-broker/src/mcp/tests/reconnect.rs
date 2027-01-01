@@ -2,12 +2,9 @@
 
 use crate::mcp::{BrokerTransport, SocketTransport};
 use serde_json::Value;
-use sheprd_machine_broker_client::{
-    OUTDATED_BROKER,
-    protocol::{
-        ErrorCode, LogQuery, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Owner, OwnerKind,
-        PROTOCOL_VERSION, Reply, Request, WireResponse, read_frame, write_frame,
-    },
+use sheprd_machine_broker_client::protocol::{
+    ErrorCode, LogQuery, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Owner, OwnerKind, PROTOCOL_VERSION,
+    Reply, Request, WireResponse, read_frame, write_frame,
 };
 use std::{os::unix::net::UnixListener, sync::mpsc};
 
@@ -58,7 +55,8 @@ fn an_older_broker_is_called_one_every_time() {
     for _ in 0..2 {
         let query = LogQuery::default();
         let error = transport.call(Request::LogRead { query }).unwrap_err();
-        assert_eq!(error.message, OUTDATED_BROKER);
+        assert_eq!(error.code, Some(ErrorCode::InvalidRequest));
+        assert!(error.message.contains("older than this program"));
     }
     assert_eq!(broker.join().unwrap(), 2);
 }
