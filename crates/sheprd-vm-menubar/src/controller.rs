@@ -133,6 +133,7 @@ pub struct MenuController {
     worker_done: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     leases: HumanLeases,
+    recordings: PathBuf,
     socket_path: PathBuf,
 }
 
@@ -161,6 +162,9 @@ impl MenuController {
         let leases = HumanLeases::default();
         let worker_leases = leases.clone();
         let socket_path = config.socket_path.clone();
+        let recordings = config
+            .tokens_path
+            .with_file_name(sheprd_machine_broker::recordings::FILE_NAME);
         let worker_done = Arc::new(AtomicBool::new(false));
         let watching_history = Arc::new(AtomicBool::new(false));
         let worker_watching = Arc::clone(&watching_history);
@@ -199,8 +203,13 @@ impl MenuController {
             worker_done,
             worker,
             leases,
+            recordings,
             socket_path,
         }
+    }
+
+    pub fn recordings_path(&self) -> &std::path::Path {
+        &self.recordings
     }
 
     /// The human leases this menu bar holds, for viewer windows' input.

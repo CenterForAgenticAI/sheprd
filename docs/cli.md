@@ -963,6 +963,53 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+#### Agent screen recordings
+
+In Sheprd VM, turn on **Settings → General → Record agent sessions**.
+Recording is off by default. While an agent or automation drives a machine,
+the broker saves its desktop as silent MP4 video, even with the viewer closed.
+Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
+the guest with permission to capture its screen. Headless sandboxes have no
+screen to record. Commands without visible output won't appear.
+
+The recorder uses Motion JPEG at up to 1920 × 1080 and 15 frames per second.
+It holds unchanged frames for their original duration. Capture speed depends
+on the host and guest. Some players only support H.264 in an MP4 file.
+Sheprd VM can play these recordings without any extra software.
+
+Choose **Take over** as usual. Recording stops when the agent asks for a
+person, you take over, the lease ends or you turn recording off. **Hand back**
+starts a new recording. A clip also ends after ten minutes, at about 64 MiB
+of video or when the recorded dimensions change. The broker continues with
+a new clip while the agent drives.
+
+Open **Recordings** and choose **Replay** on a finished clip. Pause, step
+one frame at a time, click the progress bar to seek or choose a speed from
+1× to 8×. Playback never sends input to the machine. Choose **Show MP4** to
+find the file and copy it elsewhere. Use the trash button and confirm to
+delete a clip.
+
+**Anything visible in the VM, including secrets, can appear in recordings.**
+The broker keeps the videos and a private index in `machine-recordings`
+beside its token file. Turning recording off leaves finished videos available.
+**Recording storage** limits finished videos to 256 MiB, 1 GiB (default)
+or 4 GiB. The broker removes the oldest clips first when you reduce the limit,
+exceed it or exceed 100 clips. An interrupted clip may be lost if the broker
+exits unexpectedly.
+
+```sh
+sheprd-machine-broker recordings on
+sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings limit 1024
+sheprd-machine-broker recordings off
+sheprd-machine-broker recordings list --json  # includes the path to each MP4
+```
+
+All four accept `--json`. Use `--socket PATH` for the running broker with
+`on`, `off` or `status`. The local `list` command reads session metadata
+even when the broker is stopped. For a custom token file, pass the same
+`--tokens PATH` to `list` and Sheprd VM as to the broker.
+
 #### Agent log
 
 Agents can write down what they run, on any computer, for you to read under
