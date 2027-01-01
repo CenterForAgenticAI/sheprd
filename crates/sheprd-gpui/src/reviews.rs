@@ -334,12 +334,8 @@ impl SheprdWindow {
                     .findings
                     .iter()
                     .find(|m| m.qualified_id() == qualified || m.finding.id == qualified)?;
-                let source = merged
-                    .names
-                    .first()
-                    .map(|name| name.as_ref())
-                    .unwrap_or(merged.service.as_ref());
-                Some((merged.finding.clone().into_owned(), source.to_owned()))
+                let source = merged.source_name().to_owned();
+                Some((merged.finding.clone().into_owned(), source))
             });
         if let Some((finding, source)) = found {
             self.draft_review_fix(pane_id, &finding, &source, cx);
@@ -378,23 +374,22 @@ impl SheprdWindow {
         }
     }
 
-    /// Toggles every local worktree agent review finding represented by
-    /// `resolve_id` (comma-separated `report_id:finding_id` pairs) between
-    /// open and resolved. If any represented finding is open, all are marked
-    /// resolved; otherwise all are reopened.
+    /// Toggles every local worktree agent review finding represented by the
+    /// merged row identified by `resolve_id` between open and resolved. If any
+    /// represented finding is open, all are marked resolved; otherwise all are
+    /// reopened.
     pub(crate) fn toggle_local_review_resolved(
         &mut self,
         pane_id: &str,
         resolve_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let pairs: Vec<(String, String)> = resolve_id
-            .split(',')
-            .filter_map(|part| {
-                let (report_id, finding_id) = part.split_once(':')?;
-                Some((report_id.to_owned(), finding_id.to_owned()))
-            })
-            .collect();
+        let pairs = self
+            .chats
+            .pane(pane_id)
+            .and_then(|chat| self.chat_reviews(chat))
+            .map(|(reviews, _, _)| reviews.resolve_targets(resolve_id))
+            .unwrap_or_default();
         if pairs.is_empty() {
             return;
         }

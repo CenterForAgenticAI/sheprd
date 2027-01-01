@@ -647,6 +647,14 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
     assert_eq!(merged.findings.len(), 2);
     assert_eq!(merged.findings[0].finding.severity, Severity::P0);
     assert_eq!(merged.findings[0].tags, ["G", "RA"]);
+    // Replacing the remote finding with a more severe local one preserves the
+    // remote PR identity (for Next suggestions) and credits the winning source.
+    assert_eq!(merged.findings[0].finding.pr_number, Some(17));
+    assert_eq!(
+        merged.findings[0].finding.repository.as_deref(),
+        Some("acme/app")
+    );
+    assert_eq!(merged.findings[0].source_name(), "Review agent");
     assert_eq!(
         merged.findings[0].resolve_id().as_deref(),
         Some("code-review:a-1")
@@ -727,8 +735,53 @@ fn local_agent_reviews_show_without_pr_merge_with_greptile_and_survive_remote_fa
     assert_eq!(deduped.findings.len(), 1);
     assert_eq!(deduped.findings[0].finding.severity, Severity::P0);
     assert_eq!(deduped.findings[0].tags, ["RA", "SR"]);
+    assert_eq!(deduped.findings[0].source_name(), "Security review");
+    let key = deduped.findings[0]
+        .resolve_id()
+        .expect("bounded resolve key");
+    assert_eq!(key, "code-review:low-1");
     assert_eq!(
-        deduped.findings[0].resolve_id().as_deref(),
-        Some("code-review:low-1,security-review:sec-1")
+        deduped.resolve_targets(&key),
+        vec![
+            ("code-review".to_owned(), "low-1".to_owned()),
+            ("security-review".to_owned(), "sec-1".to_owned()),
+        ]
+    );
+
+    // Eight reports with 64-byte ids at the same location stay well under the
+    // Luau action 1,024-byte limit while still expanding to all eight targets.
+    let max_reports: Vec<WorktreeReviewReport> = (0
+        ..sheprd_chat_protocol::MAX_WORKTREE_REVIEW_REPORTS)
+        .map(|i| WorktreeReviewReport {
+            id: format!("r{i}-{}", "a".repeat(61)),
+            name: format!("Reviewer {i}"),
+            tag: None,
+            summary: None,
+            findings: vec![WorktreeReviewFinding {
+                id: format!("f{i}-{}", "b".repeat(61)),
+                title: "Shared finding".into(),
+                body: String::new(),
+                severity: ReviewSeverity::P1,
+                kind: ReviewKind::Review,
+                status: ReviewStatus::Open,
+                file_path: Some("src/main.rs".into()),
+                line_start: Some(12),
+                line_end: None,
+                rule: None,
+                suggested_code: None,
+                created_at: None,
+            }],
+            updated_at: None,
+        })
+        .collect();
+    let crowded = empty_store.chat_with_local(None, &max_reports);
+    assert_eq!(crowded.findings.len(), 1);
+    let crowded_key = crowded.findings[0]
+        .resolve_id()
+        .expect("bounded resolve key");
+    assert!(crowded_key.len() <= 129);
+    assert_eq!(
+        crowded.resolve_targets(&crowded_key).len(),
+        sheprd_chat_protocol::MAX_WORKTREE_REVIEW_REPORTS
     );
 }

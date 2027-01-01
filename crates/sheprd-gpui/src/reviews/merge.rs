@@ -54,16 +54,24 @@ impl MergedFinding<'_> {
         qualified_id(&self.service, &self.finding.id)
     }
 
-    /// Comma-separated `report_id:finding_id` targets for every local worktree
-    /// agent review finding represented by this row.
+    /// Stable, bounded `report_id:finding_id` key (at most 129 bytes) when
+    /// backed by one or more local worktree agent review findings; the host
+    /// expands it via [`ChatReviews::resolve_targets`] into every represented
+    /// `(report_id, finding_id)` pair.
     pub(crate) fn resolve_id(&self) -> Option<String> {
-        (!self.local_refs.is_empty()).then(|| {
-            self.local_refs
-                .iter()
-                .map(|(report, finding)| format!("{report}:{finding}"))
-                .collect::<Vec<_>>()
-                .join(",")
-        })
+        self.local_refs
+            .first()
+            .map(|(report, finding)| format!("{report}:{finding}"))
+    }
+
+    /// Display name of the source that owns [`Self::finding`] (`self.service`).
+    pub(crate) fn source_name(&self) -> &str {
+        self.services
+            .iter()
+            .position(|id| id == &self.service)
+            .and_then(|idx| self.names.get(idx))
+            .map(Cow::as_ref)
+            .unwrap_or(self.service.as_ref())
     }
 }
 
@@ -222,6 +230,20 @@ impl ChatReviews<'_> {
         } else {
             String::new()
         }
+    }
+
+    /// Expands a row's bounded `resolve_id` (`report_id:finding_id`) into every
+    /// local worktree `(report_id, finding_id)` represented by that merged row.
+    pub(crate) fn resolve_targets(&self, resolve_id: &str) -> Vec<(String, String)> {
+        let pair = resolve_id.split_once(':');
+        if let Some(merged) = self.findings.iter().chain(&self.resolved).find(|m| {
+            m.resolve_id().as_deref() == Some(resolve_id)
+                || pair.is_some_and(|(r, f)| m.local_refs.iter().any(|(mr, mf)| mr == r && mf == f))
+        }) {
+            return merged.local_refs.clone();
+        }
+        pair.map(|(r, f)| vec![(r.to_owned(), f.to_owned())])
+            .unwrap_or_default()
     }
 }
 
@@ -382,7 +404,19 @@ fn merge_local_finding<'a>(
                 existing.local_refs.push(local_ref);
             }
             if finding.severity < existing.finding.severity {
-                existing.finding = Cow::Owned(finding);
+                // Keep any remote PR identity/conversation link on the merged
+                // row so Next recommendations and PR links still track it.
+                let mut replacement = finding;
+                if replacement.repository.is_none() {
+                    replacement.repository = existing.finding.repository.clone();
+                }
+                if replacement.pr_number.is_none() {
+                    replacement.pr_number = existing.finding.pr_number;
+                }
+                if replacement.url.is_none() {
+                    replacement.url = existing.finding.url.clone();
+                }
+                existing.finding = Cow::Owned(replacement);
                 existing.service = Cow::Owned(source_id.to_owned());
             }
         }
