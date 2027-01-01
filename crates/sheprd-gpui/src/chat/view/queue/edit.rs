@@ -3,7 +3,7 @@
 use crate::{
     SheprdWindow,
     chat::{chats::ChatPane, view::queue::QueueView},
-    config::corners,
+    config::{FontConfig, Theme, corners},
     i18n::{Localize, fl},
     multiline_input::{Changed, MultilineInput},
 };
@@ -15,8 +15,32 @@ pub(super) struct Edit {
     token: CommandId,
     input: Entity<MultilineInput>,
     _typed: Subscription,
-    saving: Option<CommandId>,
-    error: Option<String>,
+    state: State,
+}
+
+enum State {
+    Editing,
+    Failed(String),
+    Saving {
+        command: CommandId,
+        text: SharedString,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Save,
+    Cancel,
+}
+
+#[derive(PartialEq, Eq)]
+enum Validation {
+    Ready,
+    Unchanged,
+    Empty,
+    Stale,
+    Slash,
+    TooLong,
 }
 
 fn editable(row: &Queued) -> Option<CommandId> {
@@ -25,7 +49,17 @@ fn editable(row: &Queued) -> Option<CommandId> {
 }
 
 impl QueueView {
-    pub(in crate::chat) fn focused(&self, window: &Window, cx: &App) -> bool {
+    pub(in crate::chat) fn sync_appearance(&self, font: &FontConfig, theme: &Theme, cx: &mut App) {
+        if let Some(edit) = &self.edit
+            && !edit.input.read(cx).presentation_matches(font, theme, None)
+        {
+            edit.input.update(cx, |input, cx| {
+                input.set_appearance(font.clone(), theme.clone(), cx)
+            });
+        }
+    }
+
+    pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.focus(cx).is_some_and(|focus| focus.is_focused(window))
     }
 
@@ -39,14 +73,13 @@ impl ChatPane {
         let Some(edit) = &mut self.queue.edit else {
             return false;
         };
-        let Some(result) = edit.saving.and_then(|id| self.session.take_ack(id)) else {
+        let State::Saving { command, .. } = edit.state else {
             return false;
         };
-        if let Some(rejected) = result {
-            edit.saving = None;
-            edit.error = Some(rejected.localize());
-        } else {
-            self.queue.edit = None;
+        match self.session.take_ack(command) {
+            None => return false,
+            Some(Some(rejected)) => edit.state = State::Failed(rejected.localize()),
+            Some(None) => self.queue.edit = None,
         }
         true
     }
@@ -64,26 +97,25 @@ impl ChatPane {
 }
 
 impl Edit {
-    fn problem(&self, row: Option<&Queued>, cx: &App) -> Option<String> {
+    fn validate(&self, row: Option<&Queued>, cx: &App) -> Validation {
+        let Some(row) = row else {
+            return Validation::Stale;
+        };
         let text = self.input.read(cx).text();
-        if row.is_none() {
-            Some(fl!("chat-queue-stale"))
-        } else if text.trim_start().starts_with('/') {
-            Some(fl!("chat-queue-slash"))
-        } else if text.len() > MAX_PROMPT_SIZE {
-            Some(fl!("chat-prompt-too-long"))
-        } else {
-            None
+        if text.len() > MAX_PROMPT_SIZE {
+            return Validation::TooLong;
         }
-    }
-
-    fn can_save(&self, row: Option<&Queued>, cx: &App) -> bool {
-        self.saving.is_none()
-            && self.problem(row, cx).is_none()
-            && row.is_some_and(|row| {
-                let text = self.input.read(cx).text();
-                text != row.text && (!text.trim().is_empty() || !row.attachments.is_empty())
-            })
+        let trimmed = text.trim_start();
+        if trimmed.starts_with('/') {
+            return Validation::Slash;
+        }
+        if trimmed.is_empty() && row.attachments.is_empty() {
+            return Validation::Empty;
+        }
+        if text == row.text {
+            return Validation::Unchanged;
+        }
+        Validation::Ready
     }
 }
 
@@ -163,15 +195,23 @@ impl SheprdWindow {
             input.reset_history(true);
             input
         });
-        let typed = cx.subscribe(&input, |_, _, _: &Changed, cx| cx.notify());
+        let target = chat.target.clone();
+        let typed = cx.subscribe(&input, move |this, _, _: &Changed, cx| {
+            if let Some(chat) = this.chats.at_mut(&target)
+                && let Some(edit) = &mut chat.queue.edit
+                && matches!(edit.state, State::Failed(_))
+            {
+                edit.state = State::Editing;
+            }
+            cx.notify();
+        });
         chat.queue.open = None;
         chat.queue.edit = Some(Edit {
             id,
             token,
             input: input.clone(),
             _typed: typed,
-            saving: None,
-            error: None,
+            state: State::Editing,
         });
         self.focus_chat(pane, window, cx);
         window.focus(&input.focus_handle(cx), cx);
@@ -181,7 +221,7 @@ impl SheprdWindow {
     fn finish_queue_edit(
         &mut self,
         pane: &str,
-        save: bool,
+        action: Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -189,14 +229,14 @@ impl SheprdWindow {
             return;
         };
         let Some(edit) = &chat.queue.edit else { return };
-        if edit.saving.is_some() || edit.input.read(cx).is_composing() {
+        if matches!(edit.state, State::Saving { .. }) || edit.input.read(cx).is_composing() {
             return;
         }
-        if save {
+        if matches!(action, Action::Save) {
             let Some(row) = chat.edit_row(edit) else {
                 return;
             };
-            if !chat.attached() || !edit.can_save(Some(row), cx) {
+            if !chat.attached() || edit.validate(Some(row), cx) != Validation::Ready {
                 return;
             }
             let result = chat.send(Command::EditQueued {
@@ -208,9 +248,14 @@ impl SheprdWindow {
             });
             if let Some(edit) = &mut chat.queue.edit {
                 match result {
-                    Ok(id) => edit.saving = Some(id),
+                    Ok(command) => {
+                        edit.state = State::Saving {
+                            command,
+                            text: edit.input.read(cx).text().to_owned().into(),
+                        }
+                    }
                     Err(error) => {
-                        edit.error = Some(error.localize());
+                        edit.state = State::Failed(error.localize());
                         cx.notify();
                         return;
                     }
@@ -238,23 +283,61 @@ impl SheprdWindow {
             .border_1()
             .border_color(rgb(theme.primary()))
             .bg(rgb(theme.surface));
-        if edit.saving.is_some() {
-            return Some(panel.child(fl!("chat-queue-saving")));
+        if let State::Saving { text, .. } = &edit.state {
+            let status = if chat.attached() {
+                fl!("chat-queue-saving")
+            } else {
+                fl!("chat-queue-unconfirmed")
+            };
+            let copy = self
+                .chat_copy_button(
+                    "chat-queue-copy-edit",
+                    "chat-queue-copy-edit".into(),
+                    text.clone(),
+                    fl!("chat-copy-message-done"),
+                    cx,
+                )
+                .role(Role::Button)
+                .aria_label(fl!("chat-copy"))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(corners::CONTROL))
+                .bg(rgb(theme.active))
+                .child(fl!("chat-copy"));
+            return Some(
+                panel
+                    .child(
+                        div()
+                            .id("chat-queue-revision")
+                            .max_h(px(120.))
+                            .overflow_y_scroll()
+                            .child(crate::chat::view::queue::whole(text)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(self.chat_small_text())
+                            .child(div().flex_1().min_w_0().child(status))
+                            .children((!text.is_empty()).then_some(copy)),
+                    ),
+            );
         }
         let row = chat.edit_row(edit);
-        let enabled = chat.attached() && edit.can_save(row, cx);
-        let note = edit
-            .problem(row, cx)
-            .or_else(|| edit.error.clone())
-            .unwrap_or_else(|| {
-                if !chat.attached() {
-                    fl!("chat-reconnecting")
-                } else if row.is_some_and(|row| row.held) {
-                    fl!("chat-queue-held-note")
-                } else {
-                    fl!("chat-queue-edit-note")
-                }
-            });
+        let validation = edit.validate(row, cx);
+        let enabled = chat.attached() && validation == Validation::Ready;
+        let note = match validation {
+            Validation::Stale => fl!("chat-queue-stale"),
+            Validation::Slash => fl!("chat-queue-slash"),
+            Validation::TooLong => fl!("chat-prompt-too-long"),
+            _ => match &edit.state {
+                State::Failed(error) => error.clone(),
+                _ if !chat.attached() => fl!("chat-reconnecting"),
+                _ if row.is_some_and(|row| row.held) => fl!("chat-queue-held-note"),
+                _ => fl!("chat-queue-edit-note"),
+            },
+        };
         let keys = chat.target.pane_id.clone();
         let cancel = keys.clone();
         let save = keys.clone();
@@ -274,25 +357,38 @@ impl SheprdWindow {
                 .child(label)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
+        let history = input.clone();
+        let panel = Self::chat_history_field(
+            panel,
+            &input,
+            move |_, redo, cx| {
+                if history.read(cx).is_composing() {
+                    return false;
+                }
+                history.update(cx, |input, cx| input.restore(redo, &mut Vec::new(), cx));
+                true
+            },
+            cx,
+        );
         Some(
             panel
-                .child(input.clone())
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     if input.read(cx).is_composing() {
                         return;
                     }
-                    if crate::actions::history_key(key) {
-                        input.update(cx, |input, cx| {
-                            input.restore(key.modifiers.shift, &mut Vec::new(), cx)
-                        });
-                    } else if key.key == "enter" && key.modifiers == Modifiers::shift() {
+                    if key.key == "enter" && key.modifiers == Modifiers::shift() {
                         input.update(cx, |input, cx| input.paste("\n", cx));
                     } else if !event.is_held
                         && !key.modifiers.modified()
                         && matches!(key.key.as_str(), "enter" | "escape")
                     {
-                        this.finish_queue_edit(&keys, key.key == "enter", window, cx);
+                        let action = if key.key == "enter" {
+                            Action::Save
+                        } else {
+                            Action::Cancel
+                        };
+                        this.finish_queue_edit(&keys, action, window, cx);
                     } else {
                         return;
                     }
@@ -310,6 +406,9 @@ impl SheprdWindow {
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(rgb(theme.subtext()))
+                                .when(matches!(edit.state, State::Failed(_)), |note| {
+                                    note.debug_selector(|| "chat-queue-error".into())
+                                })
                                 .child(note),
                         )
                         .child(
@@ -317,7 +416,7 @@ impl SheprdWindow {
                                 .bg(rgb(theme.active))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     cx.stop_propagation();
-                                    this.finish_queue_edit(&cancel, false, window, cx);
+                                    this.finish_queue_edit(&cancel, Action::Cancel, window, cx);
                                 })),
                         )
                         .child(
@@ -329,7 +428,7 @@ impl SheprdWindow {
                                     b.on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
-                                            this.finish_queue_edit(&save, true, window, cx);
+                                            this.finish_queue_edit(&save, Action::Save, window, cx);
                                         },
                                     ))
                                 }),

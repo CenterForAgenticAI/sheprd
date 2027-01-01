@@ -72,26 +72,40 @@ impl SheprdWindow {
         let Some(input) = &chat.composer else {
             return field;
         };
-        let undo = chat.target.pane_id.clone();
-        let redo = undo.clone();
-        let keys = undo.clone();
+        let pane = chat.target.pane_id.clone();
+        Self::chat_history_field(
+            field,
+            input,
+            move |this, redo, cx| this.restore_composer(&pane, redo, cx),
+            cx,
+        )
+    }
+
+    pub(in crate::chat::view) fn chat_history_field<
+        E: ParentElement + InteractiveElement + IntoElement,
+    >(
+        field: E,
+        input: &Entity<crate::multiline_input::MultilineInput>,
+        restore: impl Fn(&mut Self, bool, &mut Context<Self>) -> bool + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let undo = restore.clone();
+        let redo = restore.clone();
         field
             .child(input.clone())
             .when(input.read(cx).can_restore(false), |field| {
                 field.on_action(cx.listener(move |this, _: &crate::actions::Undo, _, cx| {
-                    this.restore_composer(&undo, false, cx);
+                    undo(this, false, cx);
                 }))
             })
             .when(input.read(cx).can_restore(true), |field| {
                 field.on_action(cx.listener(move |this, _: &crate::actions::Redo, _, cx| {
-                    this.restore_composer(&redo, true, cx);
+                    redo(this, true, cx);
                 }))
             })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if crate::actions::history_key(key)
-                    && this.restore_composer(&keys, key.modifiers.shift, cx)
-                {
+                if crate::actions::history_key(key) && restore(this, key.modifiers.shift, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }

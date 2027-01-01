@@ -441,18 +441,10 @@ impl ChatPane {
     /// reconnecting goes out with the next connection.
     pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
         let command = self.with_space(command);
-        let message = self.session.submit(command)?;
-        let ClientMessage::Command { id, .. } = &message else {
-            return Err(Error::NotAttached);
-        };
-        let id = *id;
-        let Some((_, link)) = &self.link else {
-            return Ok(id);
-        };
-        match link.send(message) {
-            Err(Error::NotAttached) | Ok(()) => Ok(id),
-            Err(error) => Err(error),
-        }
+        self.session.submit_to(command, |message| match &self.link {
+            Some((_, link)) => link.send(message),
+            None => Err(Error::NotAttached),
+        })
     }
 
     pub(super) fn start(

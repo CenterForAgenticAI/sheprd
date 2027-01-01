@@ -1,7 +1,6 @@
-//! Sending what the composer holds: a prompt for the agent, or the code
-//! or key a sign-in in progress asked for.
+//! Sending chat commands and submitting the composer draft.
 
-use super::super::chats;
+use crate::chat::chats;
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
@@ -11,6 +10,56 @@ use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE};
 
 impl SheprdWindow {
+    /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
+    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
+        self.remember_chat_mode(pane_id, &command, cx);
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        pane.error = pane.send(command).err().map(|error| error.localize());
+        cx.notify();
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the command id so callers such as `chat switch`
+    /// can wait for the matching `Ack`.
+    pub(crate) fn chat_send_tracked(
+        &mut self,
+        pane_id: &str,
+        target: &crate::chat::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> crate::chat::Result<sheprd_chat_protocol::CommandId> {
+        if self.chats.is_foreground_target(target) {
+            self.remember_chat_mode(pane_id, &command, cx);
+        }
+        let Some(pane) = self
+            .chats
+            .at_mut(target)
+            .filter(|pane| pane.target.pane_id == pane_id)
+        else {
+            return Err(crate::chat::Error::NotAttached);
+        };
+        let result = pane.send(command);
+        pane.error = result.as_ref().err().map(|error| error.localize());
+        cx.notify();
+        result
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &crate::chat::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> crate::chat::Result<()> {
+        self.chat_send_tracked(pane_id, target, command, cx)
+            .map(|_| ())
+    }
+
     /// Typed commands belong to the window. Programmatic sends (e.g. forms)
     /// still go directly to the agent.
     pub(in crate::chat) fn submit_chat_draft(
@@ -20,10 +69,10 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane(pane_id)
-            && !super::super::view::sign_in::wants_code(pane)
+            && !crate::chat::view::sign_in::wants_code(pane)
             && let Some(input) = &pane.composer
             && input.read(cx).text().trim().strip_prefix('/')
-                == Some(super::super::next_steps::COMMAND)
+                == Some(crate::chat::next_steps::COMMAND)
         {
             self.open_chat_suggestions(pane_id, window, cx);
             return;

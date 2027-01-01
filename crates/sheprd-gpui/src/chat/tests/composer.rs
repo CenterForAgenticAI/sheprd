@@ -398,6 +398,14 @@ fn editable_queue() -> (ServerMessage, sheprd_chat_protocol::Queued) {
     )
 }
 
+fn repeat_key(cx: &mut gpui::VisualTestContext, key: &str) {
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: crate::keymap::parse_keystroke(key).unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+}
+
 #[gpui::test]
 fn queue_edit_preserves_attachments_and_draft_until_ack(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -415,6 +423,7 @@ fn queue_edit_preserves_attachments_and_draft_until_ack(cx: &mut TestAppContext)
     cx.simulate_input("révisé");
     cx.simulate_keystrokes("enter");
     poll(&view, &program, cx);
+    repeat_key(cx, "enter");
     assert!(cx.debug_bounds("chat-queue-save").is_none());
     let Some(ClientMessage::Command {
         id,
@@ -479,6 +488,7 @@ fn queue_edit_survives_delivery_and_escape_only_cancels_the_edit(cx: &mut TestAp
     cx.simulate_keystrokes("escape");
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-queue-editor").is_none());
+    repeat_key(cx, "escape");
     cx.simulate_input("next");
     cx.simulate_keystrokes("enter");
     assert_eq!(prompt_text(&mut stream), "next");
@@ -518,9 +528,148 @@ fn queue_edit_rejection_keeps_the_held_message_edit_for_retry(cx: &mut TestAppCo
         poll(&view, &program, cx);
         cx.debug_bounds("chat-queue-save").is_some()
     });
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.pane("w1:p1").unwrap().session.rejection(), None);
+    });
     let retry = cx.debug_bounds("chat-queue-save").unwrap().center();
     cx.simulate_click(retry, Modifiers::default());
     assert!(
         matches!(read(&mut stream), Some(ClientMessage::Command {id: next, command: retried}) if next != id && retried == command)
     );
+}
+
+#[gpui::test]
+fn queue_edit_pending_text_can_be_copied_after_disconnect_and_resolves_on_reconnect(
+    cx: &mut TestAppContext,
+) {
+    use crate::chat::link::Link;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, editable_queue().0, cx);
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input(" updated");
+    cx.simulate_keystrokes("enter");
+    let sent = read(&mut stream).unwrap();
+    let ClientMessage::Command {
+        id,
+        command: Command::EditQueued { .. },
+    } = sent
+    else {
+        panic!("expected edit")
+    };
+    drop(stream);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| !view.chats.pane("w1:p1").unwrap().attached())
+    });
+    assert!(cx.debug_bounds("chat-queue-save").is_none());
+    let copy = cx.debug_bounds("chat-queue-copy-edit").unwrap().center();
+    cx.simulate_click(copy, Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("original updated")
+    );
+    view.update(cx, |view, _| {
+        let chat = view.chats.pane_mut("w1:p1").unwrap();
+        chat.start(Instant::now(), 0, 1, &mut |_, since, resend| {
+            assert_eq!(resend.as_slice(), std::slice::from_ref(&sent));
+            Link::start(program.path.clone(), since, resend)
+        });
+    });
+    let (mut stream, _) = program.accept();
+    assert_eq!(read(&mut stream), Some(sent));
+    send(&mut stream, &welcome());
+    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-queue-editor").is_none()
+    });
+}
+
+#[gpui::test]
+fn queue_edit_rejection_clears_on_typing_and_leaves_unrelated_errors_alone(
+    cx: &mut TestAppContext,
+) {
+    use sheprd_chat_protocol::Rejection;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, editable_queue().0, cx);
+    let other = view.update(cx, |view, _| {
+        view.chats
+            .pane_mut("w1:p1")
+            .unwrap()
+            .send(Command::Cancel)
+            .unwrap()
+    });
+    assert!(matches!(read(&mut stream), Some(ClientMessage::Command { id, .. }) if id == other));
+    send(
+        &mut stream,
+        &ServerMessage::Ack {
+            id: other,
+            rejected: Some(Rejection::Unsupported),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .unwrap()
+                .session
+                .rejection()
+                .is_some()
+        })
+    });
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input(" revision");
+    cx.simulate_keystrokes("enter");
+    let Some(ClientMessage::Command {
+        id,
+        command: Command::EditQueued { .. },
+    }) = read(&mut stream)
+    else {
+        panic!("expected edit")
+    };
+    send(
+        &mut stream,
+        &ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::QueueFull),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-queue-error").is_some()
+    });
+    cx.update(|window, cx| {
+        let field = view
+            .read(cx)
+            .chats
+            .pane("w1:p1")
+            .unwrap()
+            .queue
+            .focus(cx)
+            .unwrap();
+        window.focus(&field, cx);
+    });
+    poll(&view, &program, cx);
+    cx.simulate_input("!");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-error").is_none());
+    assert!(cx.debug_bounds("chat-queue-save").is_some());
+    cx.simulate_keystrokes("escape");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-editor").is_none());
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chats.pane("w1:p1").unwrap().session.rejection(),
+            Some(Rejection::Unsupported)
+        );
+    });
 }

@@ -1337,7 +1337,8 @@ Click the pencil to edit a queued or held message. **Enter** saves, **Shift+Ente
 adds a line and **Escape** cancels. Saving keeps the message’s place, attachments
 and held status. Your composer draft stays separate. Editing doesn’t pause
 delivery. If the message leaves the queue or changes on another device, you
-can still copy your edits.
+can still copy your edits. If the connection drops while saving, **Copy**
+keeps the revised text available while the chat waits for confirmation.
 
 When the agent supports steering, each queued row has a curved arrow. Hover
 over it for **Steer the current turn with this message**. Click it to send

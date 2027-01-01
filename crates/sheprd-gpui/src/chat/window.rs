@@ -6,11 +6,7 @@ use super::{
     chats::{self, ChatInput, Connect},
     discovery,
 };
-use crate::{
-    SheprdWindow,
-    i18n::{Localize, fl},
-    multiline_input::MultilineInput,
-};
+use crate::{SheprdWindow, i18n::fl, multiline_input::MultilineInput};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Command, Status};
 use std::time::Instant;
@@ -260,6 +256,7 @@ impl SheprdWindow {
             if !pane.available() {
                 continue;
             }
+            pane.queue.sync_appearance(&font, theme, cx);
             pane.text_focus.get_or_insert_with(|| {
                 changed = true;
                 cx.focus_handle()
@@ -573,56 +570,6 @@ impl SheprdWindow {
         window.prevent_default();
     }
 
-    /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
-    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
-        self.remember_chat_mode(pane_id, &command, cx);
-        let Some(pane) = self.chats.pane_mut(pane_id) else {
-            return;
-        };
-        pane.error = pane.send(command).err().map(|error| error.localize());
-        cx.notify();
-    }
-
-    /// Sends `command` to `pane_id` only if its attached chat still matches
-    /// `target`, returning the command id so callers such as `chat switch`
-    /// can wait for the matching `Ack`.
-    pub(crate) fn chat_send_tracked(
-        &mut self,
-        pane_id: &str,
-        target: &super::Target,
-        command: Command,
-        cx: &mut Context<Self>,
-    ) -> super::Result<sheprd_chat_protocol::CommandId> {
-        if self.chats.is_foreground_target(target) {
-            self.remember_chat_mode(pane_id, &command, cx);
-        }
-        let Some(pane) = self
-            .chats
-            .at_mut(target)
-            .filter(|pane| pane.target.pane_id == pane_id)
-        else {
-            return Err(super::Error::NotAttached);
-        };
-        let result = pane.send(command);
-        pane.error = result.as_ref().err().map(|error| error.localize());
-        cx.notify();
-        result
-    }
-
-    /// Sends `command` to `pane_id` only if its attached chat still matches
-    /// `target`, returning the submission result so callers such as the Command
-    /// Deck do not mark failed sends as answered.
-    pub(crate) fn chat_send_checked(
-        &mut self,
-        pane_id: &str,
-        target: &super::Target,
-        command: Command,
-        cx: &mut Context<Self>,
-    ) -> super::Result<()> {
-        self.chat_send_tracked(pane_id, target, command, cx)
-            .map(|_| ())
-    }
-
     /// Enter sends the draft, Shift-Enter starts a new line of it, and
     /// Escape cancels a running turn.
     pub(super) fn chat_key_down(
@@ -801,13 +748,11 @@ impl SheprdWindow {
         let Some(input) = pane.composer.clone() else {
             return;
         };
-        if input.read(cx).is_composing() {
+        let field = input.read(cx);
+        if field.is_composing() || !field.focus.is_focused(window) {
             return;
         }
-        if !input.read(cx).focus.is_focused(window) {
-            return;
-        }
-        let text = input.read(cx).text().to_owned();
+        let empty = field.text().is_empty();
         let key = event.keystroke.key.as_str();
         if matches!(key, "up" | "down" | "tab" | "enter" | "escape")
             && self.chat_palette_key(pane_id, key, false, window, cx)
@@ -820,7 +765,7 @@ impl SheprdWindow {
             return;
         };
         match key {
-            "up" | "down" if text.is_empty() || pane.history.recalling() => {
+            "up" | "down" if empty || pane.history.recalling() => {
                 let recalled = if key == "up" {
                     pane.history.older(pane.session.transcript())
                 } else {

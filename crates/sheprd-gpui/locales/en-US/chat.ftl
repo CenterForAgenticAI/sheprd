@@ -183,6 +183,7 @@ chat-queue-edit = Edit queued message
 chat-queue-cancel = Cancel
 chat-queue-save = Save
 chat-queue-saving = Saving…
+chat-queue-unconfirmed = Reconnecting… Save not yet confirmed.
 chat-queue-stale = This message changed or left the queue. Copy your edits before closing.
 chat-queue-slash = Queued messages can’t start with a slash.
 chat-queue-editing = Editing

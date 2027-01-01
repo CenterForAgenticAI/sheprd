@@ -459,6 +459,15 @@ impl SheprdWindow {
                 this.chat_key_down(&key_pane, event, window, cx);
             }))
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                // Save and Cancel return focus to the composer before key-up.
+                if event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 this.chat_capture_key(&capture_pane, event, window, cx);
             }))
             .capture_action(cx.listener({
