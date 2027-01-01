@@ -50,15 +50,20 @@ impl ChatClose {
                     .copied()
                     .find(|a| a.display_name() == t.agent)
             })?;
-        let mut chat = Self::from_entries(
-            agent,
-            &info.id,
-            info.cwd.as_deref(),
-            info.title.as_deref(),
-            &t.entries,
-        );
-        chat.omitted |= t.truncated;
+        // A kept thread's live snapshot has no replay markers. Its title
+        // can also be derived from a reconstructed prompt. Leave both to
+        // the importer and record just the close until it runs.
+        let (title, entries) = match &t.thread {
+            Some(_) => (None, &[][..]),
+            None => (info.title.as_deref(), t.entries.as_slice()),
+        };
+        let mut chat = Self::from_entries(agent, &info.id, info.cwd.as_deref(), title, entries);
+        chat.omitted |= t.truncated || (t.thread.is_some() && !t.entries.is_empty());
         Some(chat)
+    }
+
+    pub(crate) fn mark_omitted(&mut self) {
+        self.omitted = true;
     }
 
     pub(crate) fn from_entries(
@@ -199,6 +204,13 @@ pub struct SavedChat {
     pub closed_at: Option<i64>,
 }
 
+// Older unscoped ids may refer to unverified replay text. Never reuse
+// those rows, even when a later close has a newer timestamp than the file.
+fn saved_id(agent: Agent, session: &str, cwd: &str) -> String {
+    let scope = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, cwd.as_bytes());
+    format!("chat:{}@{scope}:{session}", agent.name())
+}
+
 impl SavedChat {
     pub fn imported(s: &crate::Session, host: &str, folders: Option<&[PathBuf]>) -> Option<Self> {
         let cwd = s.cwd.as_deref()?;
@@ -230,7 +242,7 @@ impl SavedChat {
         updated_at: i64,
     ) -> Self {
         Self {
-            id: format!("chat:{}:{session}", agent.name()),
+            id: saved_id(agent, &session, &cwd),
             agent,
             session,
             cwd,
@@ -261,14 +273,18 @@ impl Store {
              CREATE INDEX IF NOT EXISTS saved_chats_native ON saved_chats(native_id);
              CREATE VIRTUAL TABLE IF NOT EXISTS saved_chat_text USING fts5(body);",
         )?;
+        // Closing can race the scan. An empty close must neither advance
+        // a transcript's timestamp nor block its earlier, on-disk messages.
         let row: Option<i64> = tx
             .query_row(
                 "INSERT INTO saved_chats VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-             ON CONFLICT(id) DO UPDATE SET cwd=excluded.cwd, title=coalesce(excluded.title,title),
+             ON CONFLICT(id) DO UPDATE SET title=coalesce(excluded.title,title),
                 updated_ms=excluded.updated_ms,
-                count=CASE WHEN excluded.count > 0 THEN excluded.count ELSE count END,
-                events=CASE WHEN excluded.count > 0 THEN excluded.events ELSE events END
-             WHERE excluded.updated_ms >= updated_ms RETURNING rowid",
+                count=excluded.count, events=excluded.events
+             WHERE excluded.cwd = cwd AND (
+                (count = 0 AND excluded.count > 0) OR
+                (excluded.updated_ms >= updated_ms AND (count = 0 OR excluded.count > 0))
+             ) RETURNING rowid",
                 params![
                     chat.id,
                     key(chat.agent),
@@ -352,7 +368,7 @@ impl Store {
             "SELECT s.agent, s.native_id, s.cwd, s.title, s.updated_ms, s.count, {time}, s.rowid,
                 CASE WHEN ?2 IS NULL THEN 0 ELSE s.rowid IN (
                     SELECT rowid FROM saved_chat_text WHERE saved_chat_text MATCH ?2
-                ) END
+                ) END, s.id
              FROM saved_chats s {join}
              WHERE (?1 IS NULL OR s.native_id=?1)
              ORDER BY {time} DESC, s.updated_ms DESC, s.rowid DESC"
@@ -378,6 +394,10 @@ impl Store {
                 continue;
             }
             let mut chat = SavedChat::new(agent, session, cwd, row.get(3)?, row.get(4)?);
+            // Only read the scoped index built with replay markers.
+            if row.get::<_, String>(9)? != chat.id {
+                continue;
+            }
             if !needle.is_empty()
                 && ![
                     chat.title.as_deref().unwrap_or_default(),
@@ -510,6 +530,9 @@ impl Store {
 
     pub fn conversation_messages(&self, chat: &SavedChat) -> Result<(Vec<Event>, bool)> {
         if chat.id.starts_with("chat:") {
+            if chat.id != saved_id(chat.agent, &chat.session, &chat.cwd) {
+                return Ok((Vec::new(), true));
+            }
             return self.saved_messages(&chat.id);
         }
         self.recent_messages(&chat.id)

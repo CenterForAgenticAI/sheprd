@@ -32,6 +32,7 @@ impl SheprdWindow {
         if self.zen_layout() {
             self.command(crate::controls::Command::ToggleZenMode, window, cx);
         }
+        self.end_first_chat();
         self.config.sidebar_style.activity_bar = true;
         self.show_activity_panel(ActivityPanel::Traces, window, cx);
         if !self.config.traces.enabled {
