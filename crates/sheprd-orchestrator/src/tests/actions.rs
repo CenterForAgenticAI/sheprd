@@ -1,5 +1,5 @@
-use super::*;
 use crate::actions::{Action, DispatchRequest, Site, perform};
+use crate::tests::*;
 use sheprd_client::ConnectTarget;
 use sheprd_remote::teleport::{AgentKind, Host};
 use std::{
@@ -25,7 +25,12 @@ mod titles;
 /// process holds it open for writing (Linux would refuse to run it).
 fn compile_fake_herdr(program: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake_herdr.rs");
-    let status = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    let mut compiler = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()));
+    // Direct rustc calls bypass Cargo's linker setting. MSVC link.exe can
+    // leave vctip holding telemetry files open past test-home cleanup.
+    #[cfg(all(windows, target_env = "msvc"))]
+    compiler.arg("-Clinker=rust-lld");
+    let status = compiler
         .args(["--edition", "2021", "-o"])
         .arg(program)
         .arg(&source)
@@ -67,11 +72,15 @@ fn fake_herdr_stays_in_the_test_sandbox() {
     install_fake_herdr(bin.path());
     let name = format!("herdr{}", std::env::consts::EXE_SUFFIX);
     if let Some(home) = std::env::var_os("SHEPRD_TEST_HOME") {
+        let home = PathBuf::from(home);
+        assert!(home.join("dispatch-fixture").join(&name).is_file());
+        #[cfg(all(windows, target_env = "msvc"))]
         assert!(
-            PathBuf::from(home)
-                .join("dispatch-fixture")
-                .join(&name)
-                .is_file()
+            !home
+                .join("data/Microsoft/VSApplicationInsights")
+                .try_exists()
+                .unwrap(),
+            "linking the fixture started Visual Studio telemetry in the test home"
         );
     }
     assert!(bin.path().join(name).is_file());

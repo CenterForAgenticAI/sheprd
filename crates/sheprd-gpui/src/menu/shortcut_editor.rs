@@ -3,6 +3,7 @@
 // i18n: migrated
 use super::Page;
 use crate::i18n::fl;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     config::Config,
@@ -168,7 +169,7 @@ impl SheprdWindow {
             .spawn(async move { save(name, binding) });
         cx.spawn_in(window, async move |this, cx| {
             let result = saved.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 let current = this
                     .menu
                     .shortcut_editor

@@ -134,10 +134,11 @@ async fn a_relay_that_never_answers_gives_way_and_the_one_that_did_goes_first() 
         let begun = Instant::now();
         let (_connection, mut tunnel) = connect::open(here.path(), &host).await.unwrap();
         let took = begun.elapsed();
-        // First the silent relay costs its head start, not the 10 seconds
-        // it took alone; then the relay that worked is tried first.
+        // First the silent relay costs only the short sampling delay, not
+        // the 10 seconds it took alone; then the relay that worked is tried
+        // first.
         if round == 0 {
-            assert!(took >= Duration::from_millis(1_500), "{took:?}");
+            assert!(took >= Duration::from_millis(20), "{took:?}");
             assert!(took < Duration::from_secs(5), "{took:?}");
         } else {
             assert!(took < Duration::from_millis(1_500), "{took:?}");

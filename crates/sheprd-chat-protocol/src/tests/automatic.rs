@@ -231,6 +231,7 @@ fn a_turn_the_person_wrote_in_is_not_an_updates() {
     };
     let ended = || {
         EntryKind::Turn(TurnSummary {
+            model: None,
             patch: None,
             ended_ms: None,
             duration_ms: 1,

@@ -255,6 +255,27 @@ fn ssh_config_expands_include_wildcards() {
 }
 
 #[test]
+fn ssh_config_passes_over_what_may_not_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let kept = home.path().join("Documents");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("a.conf"), "Host alpha\n").unwrap();
+    let mut reader = ssh_config::Reader::new(home.path().into(), {
+        let kept = kept.clone();
+        move |path: &Path| {
+            assert!(!path.starts_with(&kept), "{path:?} was opened");
+            Ok(Some(
+                "Include ~/Documents/a.conf ~/Documents/*.conf\nHost bravo\n".into(),
+            ))
+        }
+    })
+    .within(move |path| !path.starts_with(&kept));
+    reader.include("~/.ssh/config", 0, &[]).unwrap();
+    let found: Vec<String> = reader.candidates().into_iter().map(|c| c.target).collect();
+    assert_eq!(found, ["bravo"]);
+}
+
+#[test]
 fn ssh_config_read_errors_name_the_file() {
     let mut reader = ssh_config::Reader::new("/home/me".into(), |_: &Path| {
         Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))

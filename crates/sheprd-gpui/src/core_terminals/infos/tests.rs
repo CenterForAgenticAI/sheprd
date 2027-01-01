@@ -51,6 +51,28 @@ fn a_started_terminal_outlives_one_list_that_missed_it() {
 }
 
 #[test]
+fn a_started_terminal_is_starting_until_a_list_names_its_foreground() {
+    let mut infos = Infos::default();
+    let id = infos.insert_started(info("t2")).id;
+    // A list asked for before the start, then one that cannot tell yet.
+    answer(&mut infos, Vec::new());
+    assert!(infos.is_starting(&id));
+    answer(&mut infos, vec![info("t2")]);
+    assert!(infos.is_starting(&id));
+    let mut named = info("t2");
+    named.foreground = Some(sheprd_backend::Process {
+        name: "zsh".into(),
+        pid: 7,
+        argv: vec!["zsh".into()],
+    });
+    answer(&mut infos, vec![named]);
+    assert!(!infos.is_starting(&id));
+    // Losing the foreground later does not make it a start again.
+    answer(&mut infos, vec![info("t2")]);
+    assert!(!infos.is_starting(&id));
+}
+
+#[test]
 fn a_list_is_dated_by_when_it_was_asked_for() {
     let mut infos = Infos::default();
     assert_eq!(infos.read_at(), None);

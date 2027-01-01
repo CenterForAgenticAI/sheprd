@@ -5,7 +5,11 @@
 //! only then. Advertising is a convenience: a failure is logged and the
 //! daemon carries on.
 
-use crate::{app::firewalld::bridge_reaches_outside, auth::nearby::fingerprint_bytes, web::State};
+use crate::{
+    app::interfaces::{SYSFS, is_lan},
+    auth::nearby::fingerprint_bytes,
+    web::State,
+};
 use mdns_sd::{IfKind, IfPredicate, ServiceDaemon, ServiceInfo};
 use std::{net::IpAddr, path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
@@ -40,39 +44,6 @@ const HOST_SUFFIX: &str = "-sheprd";
 /// The longest label DNS allows.
 const MAX_LABEL: usize = 63;
 
-/// How the names of interfaces that lead to no LAN begin, in lowercase:
-/// virtual machines, containers, VPNs, and Apple's device-to-device links.
-/// A bridge named like these may still join the LAN ([`is_lan`]).
-const VIRTUAL_INTERFACES: &[&str] = &[
-    // keep-sorted start
-    "anpi",
-    "awdl",
-    "br-",
-    "bridge",
-    "cni",
-    "docker",
-    "flannel",
-    "incusbr",
-    "llw",
-    "lxcbr",
-    "lxdbr",
-    "podman",
-    "tailscale",
-    "tap",
-    "tun",
-    "utun",
-    "vboxnet",
-    "veth",
-    "virbr",
-    "vmenet",
-    "vmnet",
-    "vnet",
-    "wg",
-    "zerotier",
-    "zt",
-    // keep-sorted end
-];
-
 /// The host name advertised for `computer`, Sheprd's own: its letters,
 /// digits, and hyphens, then [`HOST_SUFFIX`].
 pub(super) fn host_name(computer: &str) -> String {
@@ -95,29 +66,6 @@ pub(super) fn host_name(computer: &str) -> String {
         label => label,
     };
     format!("{label}{HOST_SUFFIX}.local.")
-}
-
-/// Where Linux describes its network interfaces.
-const SYSFS: &str = "/sys/class/net";
-
-/// Whether the LAN reaches this computer through the interface called `name`:
-/// one not named as virtual, or a bridge that Linux, at `sysfs`, says has a
-/// physical port, whatever its name (`bridge0`, `br-lan`).
-pub(super) fn is_lan(name: &str, sysfs: &Path) -> bool {
-    !is_virtual(name) || bridge_reaches_outside(&sysfs.join(name))
-}
-
-/// Whether `name` is one virtual interfaces are given.
-pub(super) fn is_virtual(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    // Hyper-V names the host's side of every switch `vEthernet (SWITCH)`. An
-    // external switch holds the LAN address; these two are internal.
-    if let Some(switch) = name.strip_prefix("vethernet (") {
-        return switch.starts_with("wsl") || switch.starts_with("default switch");
-    }
-    VIRTUAL_INTERFACES
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
 }
 
 /// Whether another computer can connect to `ip` as a DNS record gives it.

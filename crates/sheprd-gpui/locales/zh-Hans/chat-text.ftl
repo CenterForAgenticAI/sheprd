@@ -13,3 +13,4 @@ chat-text-hours-ago = { $hours } 小时 { $minutes } 分钟前
 chat-text-turn-time = { $turn } · { $time }
 chat-text-turn-tokens = { $turn } · 输入 { $input } · 输出 { $output }
 chat-text-turn-tokens-thinking = { $turn } · 输入 { $input } · 输出 { $output } · 思考 { $thought }
+chat-text-turn-model = { $model } · { $turn }

@@ -771,7 +771,8 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = started.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            // The window that made the checkout, as for a prompted chat.
+            let _ = cx.update(|window, cx| this.update(cx, |this, cx| {
                 if !this.select_worktree_host(&endpoint, &target, cx) {
                     this.local_error = Some(crate::Error::StaleWorkspace.localize());
                     return;
@@ -801,7 +802,7 @@ impl SheprdWindow {
                     // The checkout is there; its shell still opens.
                     this.new_kept_workspace(Some(&label), Some(checkout), cx);
                 }
-            }});
+            }}));
         })
         .detach();
     }

@@ -27,3 +27,5 @@ pr-actions-merge-title = Слить pull request
 # Слияние stacked pull request также затрагивает открытые pull request'ы под ним.
 # $numbers перечисляет их снизу вверх, например "#1362, #1364".
 pr-actions-merge-stack = При слиянии также попадут { $numbers }, снизу вверх.
+pr-actions-draft-account = Аккаунт GitHub: { $account }
+pr-actions-draft-changed = Изменился pull request или аккаунт GitHub. Запросите действие ещё раз.

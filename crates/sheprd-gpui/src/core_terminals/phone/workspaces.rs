@@ -4,6 +4,7 @@
 //! phone is told why, unless the person confirmed there that they are
 //! discarded, as the force delete dialog does.
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{SheprdWindow, browser::Scope, remote::supervisor::Supervisor};
 use gpui::{Context, Window};
 use sheprd_remote::work;
@@ -109,7 +110,7 @@ impl SheprdWindow {
                     Answer::Failed(removal_failure(error))
                 }
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if result.is_ok() {
                     this.close_kept_workspace_in(&scope, &workspace, window, cx);
                 }

@@ -4,6 +4,7 @@ fn turn(id: u64, ended_ms: Option<u64>) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(TurnSummary {
+            model: None,
             patch: None,
             duration_ms: 1000,
             ended_ms,

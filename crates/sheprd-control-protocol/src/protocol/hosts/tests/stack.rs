@@ -64,3 +64,30 @@ fn a_stacked_pull_request_round_trips_its_layers_and_queue_entry() {
     let (read_stack, read_queue): (StackInfo, QueueInfo) = serde_json::from_value(wire).unwrap();
     assert_eq!((read_stack, read_queue), (stack, queue));
 }
+
+#[test]
+fn draft_requests_require_a_destination_and_never_accept_confirmation() {
+    for (op, wire) in [
+        (
+            HostOp::PrDraft {
+                draft: true,
+                url: None,
+            },
+            r#"{"op":"pr_draft","draft":true}"#,
+        ),
+        (
+            HostOp::PrDraft {
+                draft: false,
+                url: Some("https://github.com/example/project/pull/8".into()),
+            },
+            r#"{"op":"pr_draft","draft":false,"url":"https://github.com/example/project/pull/8"}"#,
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&op).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<HostOp>(wire).unwrap(), op);
+    }
+    assert!(serde_json::from_str::<HostOp>(r#"{"op":"pr_draft"}"#).is_err());
+    assert!(
+        serde_json::from_str::<HostOp>(r#"{"op":"pr_draft","draft":false,"yes":true}"#).is_err()
+    );
+}

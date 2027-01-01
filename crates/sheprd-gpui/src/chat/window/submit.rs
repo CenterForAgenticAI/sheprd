@@ -149,7 +149,11 @@ impl SheprdWindow {
                     pane.home_sent = Some(crate::motion::now());
                     if matches!(
                         pane.menu,
-                        Some(chats::Menu::HomeModes | chats::Menu::HomeHosts)
+                        Some(
+                            chats::Menu::HomeModes
+                                | chats::Menu::HomeHosts
+                                | chats::Menu::HomeFolders
+                        )
                     ) {
                         pane.menu = None;
                     }

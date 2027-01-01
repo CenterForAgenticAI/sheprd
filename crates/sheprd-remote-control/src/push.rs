@@ -10,43 +10,61 @@
 //! cannot make the daemon post to an arbitrary host.
 
 pub(crate) mod directives;
+#[cfg(feature = "server")]
 mod encrypt;
 mod event;
 mod finish;
 mod plain;
 mod pr_ready;
+#[cfg(feature = "server")]
 mod presence;
+#[cfg(feature = "server")]
 mod send;
+#[cfg(feature = "server")]
 mod subscription;
+#[cfg(feature = "server")]
 mod terminals;
+#[cfg(feature = "server")]
 mod throttle;
 mod triggers;
 mod turn_pull;
+#[cfg(feature = "server")]
 mod vapid;
 
+#[cfg(feature = "server")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "server")]
 use std::{io, path::PathBuf};
 
+#[cfg(feature = "server")]
 pub(crate) use encrypt::{MAX_PAYLOAD, encrypt};
-pub(crate) use event::EventId;
-pub(crate) use finish::recapped;
-pub(crate) use pr_ready::ReadyPulls;
+pub use event::EventId;
+pub use finish::recapped;
+pub use pr_ready::ReadyPulls;
+#[cfg(feature = "server")]
 pub(crate) use presence::{Hold, Near};
-#[cfg(test)]
+#[cfg(all(feature = "server", test))]
 pub(crate) use presence::{MAX_HELD, NEAR_TTL_MS};
-pub(crate) use send::{Delivery, Outcome, Sender, Urgency};
-#[cfg(test)]
+#[cfg(feature = "server")]
+pub(crate) use send::{Delivery, Outcome, Sender};
+#[cfg(all(feature = "server", test))]
 pub(crate) use send::{Topic, outcome};
+#[cfg(feature = "server")]
 pub(crate) use subscription::Subscription;
+#[cfg(feature = "server")]
 pub(crate) use terminals::{
     Agents as TerminalAgents, Moved, Seen as SeenAgent, decide as decide_terminal, is_running,
 };
+#[cfg(feature = "server")]
 pub(crate) use throttle::Throttle;
-pub use triggers::Privacy;
-pub(crate) use triggers::{Chat, Kind, Notification, decide, excerpt, more_reports_come};
-pub(crate) use turn_pull::TurnPull;
+pub use triggers::{
+    Chat, Kind, Notification, Privacy, Urgency, decide, excerpt, more_reports_come,
+};
+pub use turn_pull::TurnPull;
+#[cfg(feature = "server")]
 pub(crate) use vapid::Vapid;
 
+#[cfg(feature = "server")]
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
@@ -95,6 +113,7 @@ pub enum Error {
     // keep-sorted end
 }
 
+#[cfg(feature = "server")]
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
 /// What the service worker receives, as JSON, once the browser decrypts a
@@ -102,6 +121,7 @@ pub(crate) type Result<T> = std::result::Result<T, Error>;
 /// notification with the same tag, opens `url` when tapped, and sets the
 /// app icon's badge to `badge`. With `clear` set it closes the notification
 /// tagged `tag` instead, and `title` and `body` are empty.
+#[cfg(feature = "server")]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Message {
     /// Questions waiting across every chat, for the Badging API.
@@ -116,5 +136,5 @@ pub(crate) struct Message {
     pub url: String,
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "server", test))]
 mod tests;

@@ -27,10 +27,20 @@ pub(super) fn file(root: &Path, path: &Path) -> io::Result<Option<File>> {
     if !super::session_file(root, path) {
         return Ok(None);
     }
+    beneath(root, path)
+}
+
+/// Opens `path`, which the caller built itself, when it is a regular file
+/// beneath `root` reached through no links. `None` when there is none.
+pub(super) fn beneath(root: &Path, path: &Path) -> io::Result<Option<File>> {
     let Ok(relative) = path.strip_prefix(root) else {
         return Ok(None);
     };
-    open(root, relative)
+    match open(root, relative) {
+        // Windows reports one that is missing, or its folder, as an error.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        opened => opened,
+    }
 }
 
 #[cfg(unix)]

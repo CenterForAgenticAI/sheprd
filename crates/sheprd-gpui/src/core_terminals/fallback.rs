@@ -172,6 +172,7 @@ impl SheprdWindow {
         // keeps that workspace anew.
         let kept = self.default_workspace_kept(cx);
         match &self.core_terminals.fallback {
+            Fallback::Off if self.first_screen_open() => {}
             Fallback::Off if kept => self.start_fallback_shell(),
             Fallback::Retry(when) if when.elapsed() >= std::time::Duration::from_secs(10) => {
                 self.core_terminals.fallback = Fallback::Off

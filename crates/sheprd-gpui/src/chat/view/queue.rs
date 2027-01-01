@@ -5,7 +5,7 @@
 mod edit;
 
 use crate::chat::chats::ChatPane;
-use crate::chat::view::{Hues, automatic, disclosure::chevron, layout::Sender};
+use crate::chat::view::{Hues, automatic, disclosure::chevron, layout::Sender, once};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
@@ -212,6 +212,13 @@ impl SheprdWindow {
                     .flex_none()
                     .text_color(rgb(hues.purple))
                     .child(safe_text(&guest.label(), 100))
+            }))
+            .children(queued.once.as_ref().and_then(once::waits_for).map(|who| {
+                div()
+                    .debug_selector(move || format!("chat-queued-once-{index}"))
+                    .flex_none()
+                    .text_color(rgb(theme.subtext()))
+                    .child(who)
             }))
             .children(kind.map(|kind| {
                 let sender = Sender::Sheprd(kind);

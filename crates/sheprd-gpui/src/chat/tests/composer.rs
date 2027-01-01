@@ -236,6 +236,7 @@ fn a_long_queue_keeps_the_composer_in_the_pane(cx: &mut TestAppContext) {
     transcript.status = Status::Working;
     transcript.queued = (0..20)
         .map(|n| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),
@@ -274,6 +275,7 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
     transcript.queued = [true, false]
         .into_iter()
         .map(|steered| sheprd_chat_protocol::Queued {
+            once: None,
             edit_token: None,
             guest: None,
             attachments: Vec::new(),
@@ -361,6 +363,7 @@ fn editable_queue() -> (ServerMessage, sheprd_chat_protocol::Queued) {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Working;
     let row = Queued {
+        once: None,
         edit_token: Some(CommandId::random()),
         id: CommandId::random(),
         guest: None,
@@ -542,6 +545,18 @@ fn queue_edit_rejection_keeps_the_held_message_edit_for_retry(cx: &mut TestAppCo
 fn queue_edit_pending_text_can_be_copied_after_disconnect_and_resolves_on_reconnect(
     cx: &mut TestAppContext,
 ) {
+    reconnect_queue_edit(cx, None);
+}
+
+#[gpui::test]
+fn queue_edit_rejected_after_reconnect_can_be_retried(cx: &mut TestAppContext) {
+    reconnect_queue_edit(cx, Some(sheprd_chat_protocol::Rejection::QueueFull));
+}
+
+fn reconnect_queue_edit(
+    cx: &mut TestAppContext,
+    rejected: Option<sheprd_chat_protocol::Rejection>,
+) {
     use crate::chat::link::Link;
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -583,7 +598,19 @@ fn queue_edit_pending_text_can_be_copied_after_disconnect_and_resolves_on_reconn
     let (mut stream, _) = program.accept();
     assert_eq!(read(&mut stream), Some(sent));
     send(&mut stream, &welcome());
-    send(&mut stream, &ServerMessage::Ack { id, rejected: None });
+    send(&mut stream, &ServerMessage::Ack { id, rejected });
+    if rejected.is_some() {
+        wait_until(|| {
+            poll(&view, &program, cx);
+            cx.debug_bounds("chat-queue-error").is_some()
+        });
+        let retry = cx.debug_bounds("chat-queue-save").unwrap().center();
+        cx.simulate_click(retry, Modifiers::default());
+        assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
+            id: next, command: Command::EditQueued { text, .. }
+        }) if next != id && text == "original updated"));
+        return;
+    }
     wait_until(|| {
         poll(&view, &program, cx);
         cx.debug_bounds("chat-queue-editor").is_none()
