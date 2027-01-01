@@ -665,7 +665,7 @@ fn new_lease_id() -> Result<LeaseId> {
     Ok(LeaseId::new(format!("lease-{}", random_hex(16)?)))
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut raw = vec![0u8; bytes];
     getrandom::fill(&mut raw).map_err(|error| Error::Randomness(error.to_string()))?;
     let mut out = String::with_capacity(bytes * 2);

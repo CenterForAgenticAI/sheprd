@@ -163,13 +163,19 @@ pub fn serve_on<B: Backend + 'static>(
         })?;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    crate::engine::recording::start(&connected_engine, Arc::clone(&shutdown));
+    let recorder = crate::engine::recording::start(&connected_engine, Arc::clone(&shutdown));
     Ok(ServerHandle {
         path,
         shutdown,
         accept_thread: Some(accept_thread),
         reaper_thread: Some(reaper_thread),
-        close_connections: Some(Box::new(move || connected_engine.close_log_connections())),
+        close_connections: Some(Box::new(move || {
+            connected_engine.close_log_connections();
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Some(handle) = recorder {
+                let _ = handle.join();
+            }
+        })),
     })
 }
 

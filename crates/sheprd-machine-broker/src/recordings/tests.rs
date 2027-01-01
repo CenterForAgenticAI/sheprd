@@ -1,48 +1,123 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use writer::{Writer, prune};
+use std::time::Instant;
+use writer::Writer;
 
-#[test]
-fn local_replay_survives_restart_and_prunes_oldest_frames() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join(FILE_NAME);
-    assert!(list(&path).unwrap().is_empty());
-    assert!(!path.exists());
+fn jpeg(w: u32) -> Vec<u8> {
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-        .encode_image(&image::RgbImage::new(4, 3))
+        .encode_image(&image::RgbImage::new(w, 3))
         .unwrap();
-    let mut writer = Writer::new(&path).unwrap();
-    assert!(writer.save("a", "one", "Agent", 0, b"bad").is_err());
-    for (id, at) in [("a", 1), ("b", 2), ("a", 3), ("c", 4)] {
-        writer.save(id, "one", "Agent", at, &jpeg).unwrap();
+    jpeg
+}
+
+#[test]
+fn local_mp4_replay_survives_restart_and_preserves_variable_frame_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(FILE_NAME);
+    assert!(list(&root).unwrap().is_empty());
+    assert!(!root.exists());
+    let mut writer = Writer::new(&root, 256 << 20).unwrap();
+    let t = Instant::now();
+    let mut movie = None;
+    let frame1 = jpeg(4);
+    assert!(writer.save(&mut movie, "dev", "Agent", t, b"bad").is_err());
+    for ms in [0, 100, 1500] {
+        writer
+            .save(
+                &mut movie,
+                "dev",
+                "Agent",
+                t + Duration::from_millis(ms),
+                &frame1,
+            )
+            .unwrap();
     }
-    drop(writer);
+    assert!(list(&root).unwrap().is_empty());
+    writer
+        .finish(&mut movie, t + Duration::from_secs(3))
+        .unwrap();
+    let sessions = list(&root).unwrap();
+    let s = &sessions[0];
+    let video = movie_path(&root, &s.id).unwrap();
+    let data = fs::read(&video).unwrap();
+    assert_eq!(&data[4..8], b"ftyp");
+    assert_eq!(&data[28..32], b"mdat");
+    assert_eq!(&data[44 + 3 * frame1.len()..48 + 3 * frame1.len()], b"moov");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            video.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
     }
-    let sessions = list(&path).unwrap();
+    assert_eq!(s.frames, 3);
+    assert_eq!(s.end_ms - s.start_ms, 3000);
+    let positions = positions(&root, &s.id).unwrap();
     assert_eq!(
-        sessions.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
-        ["c", "a", "b"]
+        positions.iter().map(|p| p.at_ms).collect::<Vec<_>>(),
+        [0, 100, 1500]
     );
-    assert_eq!(sessions[1].frames, 2);
-    let index = positions(&path, "a").unwrap();
-    assert_eq!((index[0].at_ms, index[1].at_ms), (1, 3));
-    assert_eq!(frame(&path, "a", index[0].id).unwrap(), jpeg);
-    assert!(frame(&path, "b", index[0].id).is_err());
-    let db = open(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
-    prune(&db, 2, 4, 4 * jpeg.len() as i64).unwrap();
-    assert!(positions(&path, "b").unwrap().is_empty());
-    prune(&db, 2, 2, 4 * jpeg.len() as i64).unwrap();
-    assert!(frame(&path, "a", index[0].id).is_err());
-    prune(&db, 2, 2, jpeg.len() as i64).unwrap();
-    assert_eq!(list(&path).unwrap(), sessions[..1]);
-    delete(&path, "c").unwrap();
-    assert!(list(&path).unwrap().is_empty());
+    assert_eq!(frame(&root, &s.id, positions[2]).unwrap(), frame1);
+    assert!(delete(&root, "../outside").is_err());
+    writer
+        .save(&mut movie, "dev", "Other", t, &jpeg(5))
+        .unwrap();
+    writer
+        .finish(&mut movie, t + Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(list(&root).unwrap().len(), 2);
+    writer.set_limit(data.len() as u64).unwrap();
+    assert!(!video.exists());
+    let remaining = list(&root).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].agent, "Other");
+    delete(&root, &remaining[0].id).unwrap();
+    assert!(list(&root).unwrap().is_empty());
+}
+
+#[test]
+fn recording_rotates_on_resize_and_recovers_after_interruption() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(FILE_NAME);
+    let writer = Writer::new(&root, 256 << 20).unwrap();
+    let mut movie = None;
+    let now = Instant::now();
+    writer
+        .save(&mut movie, "dev", "Agent", now, &jpeg(4))
+        .unwrap();
+    writer
+        .save(
+            &mut movie,
+            "dev",
+            "Agent",
+            now + Duration::from_secs(1),
+            &jpeg(5),
+        )
+        .unwrap();
+    assert!(Writer::new(&root, 256 << 20).is_err());
+    drop(movie);
+    drop(writer);
+    let _writer = Writer::new(&root, 256 << 20).unwrap();
+    assert_eq!(list(&root).unwrap().len(), 1);
+    assert!(
+        !root
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .any(|f| f.path().extension().is_some_and(|ext| ext == "part"))
+    );
+    assert_eq!(
+        root.read_dir()
+            .unwrap()
+            .flatten()
+            .filter(|f| f.path().extension().is_some_and(|ext| ext == "mp4"))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -55,7 +130,7 @@ fn recording_a_png_only_guest_falls_back_to_a_bounded_jpeg() {
     image::DynamicImage::new_rgb8(16, 12)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    let jpeg = crate::mcp::recording_frame(|request| Ok(match request {
+    let jpeg = crate::mcp::recording_frame(&mut None,|request| Ok(match request {
         Request::Frame { .. } => json!({"ok":false,"error":"unsupported","message":"no jpeg"}),
         Request::Screenshot => json!({"ok":true,"png":base64::engine::general_purpose::STANDARD.encode(png.get_ref()),"width":16,"height":12}),
         _ => unreachable!(),

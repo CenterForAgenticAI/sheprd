@@ -5,7 +5,7 @@ use super::{
     screens,
     shell::{AppView, Page, empty},
     theme::Palette,
-    widgets::{Weight, button, icon_button},
+    widgets::{Weight, button, icon_button, segments},
 };
 use gpui::{
     Bounds, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent, ObjectFit, Pixels,
@@ -27,6 +27,7 @@ pub(crate) struct Library {
     updated: Option<Instant>,
     player: Option<Player>,
     task: Option<Task<()>>,
+    playback: Option<Task<()>>,
     error: Option<String>,
     confirming: Option<String>,
     deleting: bool,
@@ -38,7 +39,10 @@ struct Player {
     cursor: usize,
     playing: bool,
     picture: Option<Arc<RenderImage>>,
-    shown: Option<Instant>,
+    shown: Option<usize>,
+    elapsed_ms: u64,
+    clock: Option<Instant>,
+    speed: u64,
     track: Option<Bounds<Pixels>>,
 }
 
@@ -51,40 +55,95 @@ impl Player {
             playing: true,
             picture: None,
             shown: None,
+            elapsed_ms: 0,
+            clock: None,
+            speed: 1,
             track: None,
         }
     }
 
+    fn duration(&self) -> u64 {
+        self.session
+            .end_ms
+            .saturating_sub(self.session.start_ms)
+            .max(1)
+    }
+
     fn seek(&mut self, index: usize) {
+        if let Some(position) = self
+            .positions
+            .get(index.min(self.positions.len().saturating_sub(1)))
+        {
+            self.seek_ms(position.at_ms);
+        }
+    }
+
+    fn seek_ms(&mut self, ms: u64) {
         self.playing = false;
-        self.cursor = index.min(self.positions.len().saturating_sub(1));
-        self.shown = None;
+        self.clock = None;
+        self.elapsed_ms = ms.min(self.duration());
+        self.cursor = self.index_at(self.elapsed_ms);
+    }
+
+    fn index_at(&self, ms: u64) -> usize {
+        self.positions
+            .partition_point(|p| p.at_ms <= ms)
+            .saturating_sub(1)
     }
 
     fn toggle(&mut self) {
-        if !self.playing && self.cursor + 1 >= self.positions.len() {
-            self.seek(0);
+        if !self.playing && self.elapsed_ms >= self.duration() {
+            self.seek_ms(0);
         }
         self.playing = !self.playing;
+        self.clock = self.playing.then(Instant::now);
     }
 
-    fn advance(&mut self) {
-        if self.playing
-            && self
-                .shown
-                .is_some_and(|at| at.elapsed() >= Duration::from_millis(500))
-        {
-            if self.cursor + 1 < self.positions.len() {
-                self.cursor += 1;
-                self.shown = None;
-            } else {
+    fn advance(&mut self, now: Instant) {
+        if !self.playing || self.shown.is_none() {
+            return;
+        }
+        if let Some(last) = self.clock.replace(now) {
+            let ms = now.saturating_duration_since(last).as_millis() as u64;
+            self.clock = Some(last + Duration::from_millis(ms));
+            self.elapsed_ms = (self.elapsed_ms + ms * self.speed).min(self.duration());
+            self.cursor = self.index_at(self.elapsed_ms);
+            if self.elapsed_ms >= self.duration() {
                 self.playing = false;
             }
         }
     }
 }
 
+fn timestamp(ms: u64) -> String {
+    format!("{}:{:02}", ms / 60000, ms / 1000 % 60)
+}
+
 impl AppView {
+    fn open_recording(&mut self, clip: Session, window: &mut Window, cx: &mut Context<Self>) {
+        self.recordings.task = None;
+        self.recordings.confirming = None;
+        self.recordings.player = Some(Player::new(clip));
+        self.recordings.playback = Some(cx.spawn_in(window, async move |view, cx| {
+            loop {
+                if view
+                    .update_in(cx, |view, window, cx| {
+                        if let Some(controller) = view.controller.clone() {
+                            view.follow_recordings(&controller, window, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(33))
+                    .await;
+            }
+        }));
+        cx.notify();
+    }
+
     fn close_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(player) = self.recordings.player.take()
             && let Some(picture) = player.picture
@@ -92,6 +151,7 @@ impl AppView {
             cx.drop_image(picture, Some(window));
         }
         self.recordings.task = None;
+        self.recordings.playback = None;
         self.recordings.error = None;
         self.recordings.updated = None;
         cx.notify();
@@ -147,11 +207,12 @@ impl AppView {
             return;
         }
         let playing = player.playing;
-        player.advance();
-        if playing != player.playing {
+        let elapsed = player.elapsed_ms;
+        player.advance(Instant::now());
+        if playing != player.playing || elapsed / 100 != player.elapsed_ms / 100 {
             cx.notify();
         }
-        if player.shown.is_some() {
+        if player.shown == Some(player.cursor) {
             return;
         }
         let session = player.session.id.clone();
@@ -171,9 +232,9 @@ impl AppView {
                     first
                 }
             };
-            let bytes = recordings::frame(&path, &session, position.id)?;
+            let bytes = recordings::frame(&path, &session, position)?;
             let picture = screens::decode(&bytes)
-                .ok_or_else(|| Error::InvalidRequest("Cannot decode this picture".into()))?;
+                .ok_or_else(|| Error::InvalidRequest("Cannot decode this video frame".into()))?;
             Ok::<_, Error>((index, picture))
         });
         library.task = Some(cx.spawn_in(window, async move |view, cx| {
@@ -195,10 +256,10 @@ impl AppView {
                         if let Some(old) = player.picture.replace(picture) {
                             cx.drop_image(old, Some(window));
                         }
-                        player.shown = Some(Instant::now());
-                        if cursor + 1 == player.positions.len() {
-                            player.playing = false;
+                        if player.shown.is_none() {
+                            player.clock = Some(Instant::now());
                         }
+                        player.shown = Some(cursor);
                     }
                     Err(error) => {
                         player.playing = false;
@@ -253,9 +314,9 @@ impl AppView {
             .as_ref()
             .is_some_and(|s| s.record_agents);
         let page = div().child(div().text_color(colors.sub).pb(px(12.)).child(if enabled {
-            "Automatic recording is on. Playback skips unchanged pictures."
+            "MP4 recording is on. Videos appear here when you take over or a clip ends."
         } else {
-            "Turn on Record agent sessions in Settings → General to save VM screens here."
+            "Turn on Record agent sessions in Settings → General to save MP4 videos here."
         }));
         let page = page.children(
             self.data
@@ -282,12 +343,10 @@ impl AppView {
             let id = session.id.clone();
             let key = |action| SharedString::from(format!("{action}-{id}"));
             let start = self.clock.precise(session.start_ms, self.data.now_ms);
-            let end = self.clock.precise(session.end_ms, self.data.now_ms);
-            let detail = if session.frames == 1 {
-                format!("{start} · 1 picture")
-            } else {
-                format!("{start} – {end} · {} pictures", session.frames)
-            };
+            let detail = format!(
+                "{start} · {} · MP4",
+                timestamp(session.end_ms.saturating_sub(session.start_ms))
+            );
             let mut row = div()
                 .flex()
                 .items_center()
@@ -353,11 +412,8 @@ impl AppView {
                             colors,
                         )
                         .on_click(cx.listener(
-                            move |view, _: &ClickEvent, _, cx| {
-                                view.recordings.task = None;
-                                view.recordings.confirming = None;
-                                view.recordings.player = Some(Player::new(clip.clone()));
-                                cx.notify();
+                            move |view, _: &ClickEvent, window, cx| {
+                                view.open_recording(clip.clone(), window, cx);
                             },
                         )),
                     )
@@ -405,6 +461,21 @@ impl AppView {
                             "{} · {}",
                             player.session.machine, player.session.agent
                         )),
+                )
+                .child(
+                    button("show-mp4", None, "Show MP4", Weight::Plain, true, colors).on_click(
+                        cx.listener(|view, _: &ClickEvent, _, cx| {
+                            if let (Some(controller), Some(player)) =
+                                (&view.controller, &view.recordings.player)
+                                && let Ok(path) = recordings::movie_path(
+                                    controller.recordings_path(),
+                                    &player.session.id,
+                                )
+                            {
+                                cx.reveal_path(&path);
+                            }
+                        }),
+                    ),
                 ),
         );
         if let Some(error) = &self.recordings.error {
@@ -415,9 +486,23 @@ impl AppView {
         };
         let at = player.cursor;
         let count = player.positions.len();
-        let time = self
-            .clock
-            .precise(player.positions[at].at_ms, self.data.now_ms);
+        let progress = player.elapsed_ms as f32 / player.duration() as f32;
+        let speed_view = cx.entity().downgrade();
+        let speed = segments(
+            "playback-speed",
+            &[(1, "1×"), (2, "2×"), (4, "4×"), (8, "8×")],
+            player.speed,
+            colors,
+            move |speed, _, cx| {
+                let _ = speed_view.update(cx, |view, cx| {
+                    if let Some(player) = &mut view.recordings.player {
+                        player.advance(Instant::now());
+                        player.speed = speed;
+                        cx.notify();
+                    }
+                });
+            },
+        );
         let view = cx.entity().downgrade();
         let track = div()
             .relative()
@@ -430,7 +515,7 @@ impl AppView {
                         .rounded_full()
                         .h_full()
                         .bg(colors.agent)
-                        .w(relative((at + 1) as f32 / count as f32)),
+                        .w(relative(progress)),
                 ),
             )
             .child(
@@ -455,7 +540,9 @@ impl AppView {
                     {
                         let part = f32::from(event.position.x - track.left())
                             / f32::from(track.size.width).max(1.);
-                        player.seek((part * player.positions.len() as f32) as usize);
+                        player.seek_ms(
+                                (part.clamp(0., 1.) * player.duration() as f32).round() as u64
+                            );
                         cx.notify();
                     }
                 }),
@@ -473,7 +560,7 @@ impl AppView {
         };
         let label = if player.playing {
             "Pause"
-        } else if at + 1 == count {
+        } else if player.elapsed_ms >= player.duration() {
             "Replay"
         } else {
             "Play"
@@ -485,10 +572,21 @@ impl AppView {
                 .rounded(px(8.))
                 .overflow_hidden()
                 .bg(colors.side)
-                .child(
-                    img(picture.clone())
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
+                .when_else(
+                    !player.playing && player.shown != Some(at),
+                    |area| {
+                        area.flex()
+                            .items_center()
+                            .justify_center()
+                            .child("Seeking…")
+                    },
+                    |area| {
+                        area.child(
+                            img(picture.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        )
+                    },
                 ),
         )
         .child(track)
@@ -500,24 +598,26 @@ impl AppView {
                 .gap(px(8.))
                 .child(step("Previous", false, cx))
                 .child(
-                    button("play", None, label, Weight::Primary, count > 1, colors).when(
-                        count > 1,
-                        |button| {
-                            button.on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                if let Some(player) = &mut view.recordings.player {
-                                    player.toggle();
-                                    cx.notify();
-                                }
-                            }))
-                        },
+                    button("play", None, label, Weight::Primary, true, colors).on_click(
+                        cx.listener(|view, _: &ClickEvent, _, cx| {
+                            if let Some(player) = &mut view.recordings.player {
+                                player.toggle();
+                                cx.notify();
+                            }
+                        }),
                     ),
                 )
+                .child(speed)
                 .child(step("Next", true, cx))
                 .child(
                     div()
                         .text_size(px(12.))
                         .text_color(colors.sub)
-                        .child(format!("{time} · {} / {count}", at + 1)),
+                        .child(format!(
+                            "{} / {}",
+                            timestamp(player.elapsed_ms),
+                            timestamp(player.duration())
+                        )),
                 ),
         )
     }
@@ -536,17 +636,15 @@ mod tests {
             end_ms: 60_000,
             frames: 3,
         });
-        player.positions = vec![
-            Position { id: 1, at_ms: 1 },
-            Position {
-                id: 2,
-                at_ms: 30_000,
-            },
-            Position {
-                id: 3,
-                at_ms: 60_000,
-            },
-        ];
+        player.session.start_ms = 0;
+        player.positions = [0, 30000, 55000]
+            .into_iter()
+            .map(|ms| {
+                let mut p = Position::default();
+                p.at_ms = ms;
+                p
+            })
+            .collect();
         player
     }
 
@@ -608,16 +706,21 @@ mod tests {
     }
 
     #[test]
-    fn playback_skips_idle_time_pauses_on_seek_and_restarts_at_the_end() {
+    fn playback_uses_video_time_and_speed_and_pauses_on_seek() {
         let mut player = player();
-        player.advance();
+        let now = Instant::now();
+        player.shown = Some(0);
+        player.advance(now);
+        player.advance(now + Duration::from_secs(1));
         assert_eq!(player.cursor, 0);
-        player.shown = Some(Instant::now() - Duration::from_secs(1));
-        player.advance();
+        player.speed = 4;
+        player.advance(now + Duration::from_secs(9));
         assert_eq!(player.cursor, 1);
+        assert_eq!(player.elapsed_ms, 33000);
         player.seek(100);
         assert_eq!(player.cursor, 2);
         assert!(!player.playing);
+        player.seek_ms(60000);
         player.toggle();
         assert!(player.playing);
         assert_eq!(player.cursor, 0);

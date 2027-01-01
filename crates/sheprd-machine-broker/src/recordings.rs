@@ -1,17 +1,20 @@
-//! Local screen recordings. Only the local UI and CLI read this file. No
-//! pictures or lease credentials are added to history, audit or MCP replies.
-
+//! Private local MP4 library. Only the local UI and CLI read it. The index
+//! contains labels and seek offsets. Exported movies contain only video.
 use crate::{Error, Result};
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use sheprd_machine_screen::{MAX_STREAM_JPEG_BYTES, validate_jpeg_dimensions};
-use std::{path::Path, time::Duration};
+use sheprd_remote_control::recording::HEADER_LEN;
+use std::{
+    fs::{self, OpenOptions},
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-pub const FILE_NAME: &str = "machine-recordings.sqlite3";
-const MAX_FRAMES: i64 = 12_000;
-const MAX_SESSIONS: i64 = 100;
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-const MAX_BYTES: i64 = 256 << 20;
+pub const FILE_NAME: &str = "machine-recordings";
+const MAX_SESSIONS: usize = 100;
+const MAX_FRAMES: usize = 15 * 600 + 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Session {
@@ -23,40 +26,52 @@ pub struct Session {
     pub frames: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Position {
-    pub id: i64,
     pub at_ms: u64,
+    offset: u64,
+    len: u32,
 }
 
-fn check(jpeg: &[u8]) -> Result<()> {
-    if jpeg.len() > MAX_STREAM_JPEG_BYTES
-        || !jpeg.ends_with(&[255, 217])
-        || validate_jpeg_dimensions(jpeg, (4096, 4096)).is_none()
-    {
-        return Err(Error::InvalidRequest("Invalid recording frame".into()));
+fn invalid() -> Error {
+    Error::InvalidRequest("Invalid recording".into())
+}
+
+fn check(jpeg: &[u8]) -> Result<(u32, u32)> {
+    if jpeg.len() > MAX_STREAM_JPEG_BYTES || !jpeg.ends_with(&[255, 217]) {
+        return Err(invalid());
     }
-    Ok(())
+    validate_jpeg_dimensions(jpeg, (1920, 1080)).ok_or_else(invalid)
 }
 
-fn open(path: &Path, flags: OpenFlags) -> Result<Connection> {
-    let db = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+fn open(root: &Path, flags: OpenFlags) -> Result<Connection> {
+    let db = Connection::open_with_flags(
+        root.join("index.sqlite3"),
+        flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
     db.busy_timeout(Duration::from_secs(2))?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;")?;
     Ok(db)
 }
 
-/// Newest activity first. Reading an empty library never creates a database.
-pub fn list(path: &Path) -> Result<Vec<Session>> {
-    if !path.try_exists()? {
+pub fn movie_path(root: &Path, id: &str) -> Result<PathBuf> {
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    Ok(root.join(format!("{id}.mp4")))
+}
+
+/// Newest finished videos first. Reading an empty library never creates it.
+pub fn list(root: &Path) -> Result<Vec<Session>> {
+    if !root.join("index.sqlite3").try_exists()? {
         return Ok(Vec::new());
     }
-    let db = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = open(root, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut query = db.prepare(
-        "SELECT session, machine, agent, min(at_ms), max(at_ms), count(*)
-         FROM frames GROUP BY session ORDER BY max(id) DESC LIMIT ?1",
+        "SELECT id, machine, agent, start_ms, end_ms, length(samples)/8
+         FROM movies WHERE bytes IS NOT NULL ORDER BY end_ms DESC, rowid DESC LIMIT ?1",
     )?;
-    let rows = query.query_map([MAX_SESSIONS], |row| {
+    let rows = query.query_map([MAX_SESSIONS as i64], |row| {
         Ok(Session {
             id: row.get(0)?,
             machine: row.get(1)?,
@@ -69,120 +84,316 @@ pub fn list(path: &Path) -> Result<Vec<Session>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Freeze the index for playback so eviction cannot silently move the cursor.
-pub fn positions(path: &Path, session: &str) -> Result<Vec<Position>> {
-    let db = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut query =
-        db.prepare("SELECT id, at_ms FROM frames WHERE session=?1 ORDER BY id LIMIT ?2")?;
-    let rows = query.query_map(params![session, MAX_FRAMES], |row| {
-        Ok(Position {
-            id: row.get(0)?,
-            at_ms: row.get::<_, i64>(1)?.cast_unsigned(),
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
-pub fn frame(path: &Path, session: &str, id: i64) -> Result<Vec<u8>> {
-    let db = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let jpeg: Vec<u8> = db.query_row(
-        "SELECT jpeg FROM frames WHERE session=?1 AND id=?2 AND length(jpeg)<=?3",
-        params![session, id, MAX_STREAM_JPEG_BYTES as i64],
+/// The same (time in 60ths, length) pairs used to build the MP4 sample tables.
+pub fn positions(root: &Path, session: &str) -> Result<Vec<Position>> {
+    let db = open(root, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let data: Vec<u8> = db.query_row(
+        "SELECT samples FROM movies WHERE id=?1 AND length(samples)<=?2",
+        params![session, (MAX_FRAMES * 8) as i64],
         |row| row.get(0),
     )?;
+    let mut offset = u64::from(HEADER_LEN);
+    let mut positions = Vec::new();
+    let (pairs, tail) = data.as_chunks::<8>();
+    if !tail.is_empty() {
+        return Err(invalid());
+    }
+    for pair in pairs {
+        let tick = u32::from_be_bytes(pair[..4].try_into().map_err(|_| invalid())?);
+        let len = u32::from_be_bytes(pair[4..].try_into().map_err(|_| invalid())?);
+        let at_ms = u64::from(tick) * 1000 / 60;
+        if len == 0
+            || len as usize > MAX_STREAM_JPEG_BYTES
+            || positions
+                .last()
+                .is_some_and(|p: &Position| p.at_ms >= at_ms)
+        {
+            return Err(invalid());
+        }
+        positions.push(Position { at_ms, offset, len });
+        offset += u64::from(len);
+    }
+    Ok(positions)
+}
+
+pub fn frame(root: &Path, session: &str, position: Position) -> Result<Vec<u8>> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = opts.open(movie_path(root, session)?)?;
+    file.seek(SeekFrom::Start(position.offset))?;
+    let mut jpeg = vec![0; position.len as usize];
+    file.read_exact(&mut jpeg)?;
     check(&jpeg)?;
     Ok(jpeg)
 }
 
-pub fn delete(path: &Path, session: &str) -> Result<()> {
-    let db = open(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    db.execute("DELETE FROM frames WHERE session=?1", [session])?;
+pub fn delete(root: &Path, session: &str) -> Result<()> {
+    let db = open(root, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    remove(&db, root, session)
+}
+
+fn remove(db: &Connection, root: &Path, id: &str) -> Result<()> {
+    let path = movie_path(root, id)?;
+    for file in [path.with_extension("part"), path] {
+        match fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    db.execute("DELETE FROM movies WHERE id=?1", [id])?;
     Ok(())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) mod writer {
     use super::*;
-    use std::fs::OpenOptions;
+    use sheprd_remote_control::recording::parts;
+    use std::{
+        fs::File,
+        io::Write,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
 
-    pub(crate) struct Writer(Connection);
+    pub(crate) struct Writer {
+        root: PathBuf,
+        db: Connection,
+        _exclusive: File,
+        limit: u64,
+    }
 
-    impl Writer {
-        pub(crate) fn new(path: &Path) -> Result<Self> {
-            let mut opts = OpenOptions::new();
-            opts.write(true).create(true).truncate(false);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-                opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-                let file = opts.open(path)?;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            }
-            #[cfg(not(unix))]
-            opts.open(path)?;
-            let db = open(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            db.execute_batch(
-                "PRAGMA auto_vacuum=FULL;
-                 CREATE TABLE IF NOT EXISTS frames (
-                   id INTEGER PRIMARY KEY AUTOINCREMENT,
-                   session TEXT NOT NULL, machine TEXT NOT NULL, agent TEXT NOT NULL,
-                   at_ms INTEGER NOT NULL, bytes INTEGER NOT NULL, jpeg BLOB NOT NULL
-                 );
-                 CREATE INDEX IF NOT EXISTS by_session ON frames(session,id,at_ms,bytes);",
-            )?;
-            Ok(Self(db))
+    pub(crate) struct Movie {
+        id: String,
+        out: File,
+        start: Instant,
+        start_ms: u64,
+        size: (u32, u32),
+        bytes: usize,
+        samples: Vec<(u32, u32)>,
+    }
+
+    impl Movie {
+        fn tick(&self, now: Instant) -> u32 {
+            (now.saturating_duration_since(self.start).as_micros() * 60 / 1_000_000).min(600 * 60)
+                as u32
         }
 
-        pub(crate) fn save(
-            &mut self,
-            session: &str,
-            machine: &str,
-            agent: &str,
-            at_ms: u64,
-            jpeg: &[u8],
-        ) -> Result<()> {
-            check(jpeg)?;
-            let tx = self.0.transaction()?;
-            tx.execute(
-                "INSERT INTO frames(session,machine,agent,at_ms,bytes,jpeg)
-                        VALUES (?1,?2,?3,?4,?5,?6)",
-                params![
-                    session,
-                    machine,
-                    agent,
-                    at_ms.cast_signed(),
-                    jpeg.len() as i64,
-                    jpeg
-                ],
-            )?;
-            prune(&tx, MAX_SESSIONS, MAX_FRAMES, MAX_BYTES)?;
-            tx.commit()?;
-            Ok(())
+        pub(crate) fn elapsed(&self, now: Instant) -> bool {
+            self.tick(now) >= 600 * 60
+        }
+
+        fn full(&self, now: Instant, size: (u32, u32), len: usize) -> bool {
+            self.size != size
+                || self.bytes + len > 64 << 20
+                || self.elapsed(now)
+                || self.samples.len() >= MAX_FRAMES
         }
     }
 
-    pub(super) fn prune(db: &Connection, sessions: i64, frames: i64, bytes: i64) -> Result<()> {
-        // Use the covering index to account for storage without reading images.
-        db.execute(
-            "DELETE FROM frames WHERE session IN
-                (SELECT session FROM frames GROUP BY session ORDER BY max(id) DESC LIMIT -1 OFFSET ?1)",
-            [sessions],
-        )?;
-        let (mut count, mut used): (i64, i64) = db.query_row(
-            "SELECT count(*),coalesce(sum(bytes),0) FROM frames INDEXED BY by_session",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        while count > frames || used > bytes {
-            let size: i64 = db.query_row(
-                "DELETE FROM frames WHERE id=(SELECT min(id) FROM frames) RETURNING bytes",
-                [],
-                |row| row.get(0),
+    impl Writer {
+        pub(crate) fn new(root: &Path, limit: u64) -> Result<Self> {
+            let mut dir = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                dir.mode(0o700);
+            }
+            match dir.create(root) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
+                _ => {}
+            }
+            let meta = root.symlink_metadata()?;
+            if !meta.is_dir() {
+                return Err(invalid());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o077 != 0 {
+                    return Err(invalid());
+                }
+            }
+            // Another broker with a different socket may share the settings path.
+            // Never recover or prune its in-progress files.
+            let exclusive = OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(root.join("writer.lock"))?;
+            exclusive.try_lock().map_err(std::io::Error::from)?;
+            let db = open(
+                root,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
             )?;
-            count -= 1;
-            used = used.saturating_sub(size);
+            db.execute_batch(
+                "PRAGMA auto_vacuum=FULL;
+                 CREATE TABLE IF NOT EXISTS movies (
+                   id TEXT PRIMARY KEY, machine TEXT NOT NULL, agent TEXT NOT NULL,
+                   start_ms INTEGER NOT NULL, end_ms INTEGER, bytes INTEGER, samples BLOB
+                 );",
+            )?;
+            // A killed broker can leave an unfinished mdat. Only touch files
+            // for which this library actually has a reservation.
+            let mut query = db.prepare("SELECT id FROM movies WHERE bytes IS NULL")?;
+            let partials = query
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(query);
+            for id in partials {
+                remove(&db, root, &id)?;
+            }
+            let writer = Self {
+                root: root.to_owned(),
+                db,
+                _exclusive: exclusive,
+                limit,
+            };
+            writer.prune()?;
+            Ok(writer)
         }
-        Ok(())
+
+        pub(crate) fn set_limit(&mut self, limit: u64) -> Result<()> {
+            if self.limit != limit {
+                self.limit = limit;
+                self.prune()?;
+            }
+            Ok(())
+        }
+
+        fn begin(
+            &self,
+            machine: &str,
+            agent: &str,
+            size: (u32, u32),
+            now: Instant,
+        ) -> Result<Movie> {
+            let id = crate::engine::random_hex(16)?;
+            let start_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let path = movie_path(&self.root, &id)?.with_extension("part");
+            let mut out = opts.open(&path)?;
+            if let Err(e) = self.db.execute(
+                "INSERT INTO movies(id,machine,agent,start_ms) VALUES (?1,?2,?3,?4)",
+                params![id, machine, agent, start_ms.cast_signed()],
+            ) {
+                let _ = fs::remove_file(path);
+                return Err(e.into());
+            }
+            if let Err(error) = out.write_all(&[0; HEADER_LEN as usize]) {
+                let _ = remove(&self.db, &self.root, &id);
+                return Err(error.into());
+            }
+            Ok(Movie {
+                id,
+                out,
+                start: now,
+                start_ms,
+                size,
+                bytes: 0,
+                samples: Vec::new(),
+            })
+        }
+
+        pub(crate) fn save(
+            &self,
+            movie: &mut Option<Movie>,
+            machine: &str,
+            agent: &str,
+            now: Instant,
+            jpeg: &[u8],
+        ) -> Result<()> {
+            let size = check(jpeg)?;
+            if movie
+                .as_ref()
+                .is_some_and(|m| m.full(now, size, jpeg.len()))
+            {
+                self.finish(movie, now)?;
+            }
+            let m = match movie {
+                Some(m) => m,
+                None => movie.insert(self.begin(machine, agent, size, now)?),
+            };
+            let tick = m.tick(now);
+            if m.samples.last().is_some_and(|s| s.0 >= tick) {
+                return Ok(());
+            }
+            if let Err(e) = m.out.write_all(jpeg) {
+                let _ = remove(&self.db, &self.root, &m.id);
+                *movie = None;
+                return Err(e.into());
+            }
+            m.samples.push((tick, jpeg.len() as u32));
+            m.bytes += jpeg.len();
+            Ok(())
+        }
+
+        pub(crate) fn finish(&self, movie: &mut Option<Movie>, now: Instant) -> Result<()> {
+            let Some(mut m) = movie.take() else {
+                return Ok(());
+            };
+            let end = m.tick(now).max(m.samples.last().map_or(1, |s| s.0 + 1));
+            let result = (|| -> Result<()> {
+                let parts = parts(&m.samples, end, m.size).ok_or_else(invalid)?;
+                m.out.write_all(&parts.index)?;
+                m.out.rewind()?;
+                m.out.write_all(&parts.header)?;
+                m.out.flush()?;
+                let path = movie_path(&self.root, &m.id)?;
+                fs::rename(path.with_extension("part"), path)?;
+                let index: Vec<u8> = m
+                    .samples
+                    .iter()
+                    .flat_map(|(tick, len)| tick.to_be_bytes().into_iter().chain(len.to_be_bytes()))
+                    .collect();
+                self.db.execute(
+                    "UPDATE movies SET end_ms=?2,bytes=?3,samples=?4 WHERE id=?1",
+                    params![
+                        m.id,
+                        (m.start_ms + u64::from(end) * 1000 / 60).cast_signed(),
+                        m.out.metadata()?.len().cast_signed(),
+                        index
+                    ],
+                )?;
+                Ok(())
+            })();
+            if result.is_err() {
+                let _ = remove(&self.db, &self.root, &m.id);
+            }
+            result?;
+            self.prune()
+        }
+
+        fn prune(&self) -> Result<()> {
+            let mut query = self.db.prepare(
+                "SELECT id,bytes FROM movies WHERE bytes IS NOT NULL ORDER BY end_ms DESC,rowid DESC",
+            )?;
+            let rows = query
+                .query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.cast_unsigned()))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut total = 0u64;
+            for (i, (id, len)) in rows.into_iter().enumerate() {
+                total = total.saturating_add(len);
+                if i >= MAX_SESSIONS || total > self.limit {
+                    remove(&self.db, &self.root, &id)?;
+                }
+            }
+            Ok(())
+        }
     }
 }
 

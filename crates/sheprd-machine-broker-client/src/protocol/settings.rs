@@ -82,11 +82,18 @@ pub struct NewMachineDefaults {
 pub struct BrokerSettings {
     pub on_quit: OnQuit,
     pub record_agents: bool,
+    /// Maximum space for finished recordings. None uses the default of 1 GiB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_limit_mib: Option<u32>,
     pub agents: AgentRules,
     pub new_machines: NewMachineDefaults,
 }
 
 impl BrokerSettings {
+    pub fn recording_limit_mib(&self) -> u32 {
+        self.recording_limit_mib.unwrap_or(1024).clamp(256, 4096)
+    }
+
     /// These settings with `change` made, its numbers brought within bounds.
     #[must_use]
     pub fn changed(mut self, change: SettingsChange) -> Self {
@@ -95,6 +102,7 @@ impl BrokerSettings {
             SettingsChange::MakeMachines { allowed } => self.agents.make_machines = allowed,
             SettingsChange::Power { allowed } => self.agents.power = allowed,
             SettingsChange::RecordAgents { enabled } => self.record_agents = enabled,
+            SettingsChange::RecordingLimit { mib } => self.recording_limit_mib = Some(mib),
             SettingsChange::RunCommands { allowed } => self.agents.run_commands = allowed,
             SettingsChange::KeepSlot { kept } => self.agents.keep_slot_for_person = kept,
             SettingsChange::LongestLease { seconds } => {
@@ -108,6 +116,9 @@ impl BrokerSettings {
     /// Brings numbers edited by hand within bounds.
     #[must_use]
     pub fn within_bounds(mut self) -> Self {
+        if self.recording_limit_mib.is_some() {
+            self.recording_limit_mib = Some(self.recording_limit_mib());
+        }
         let longest = &mut self.agents.longest_lease_seconds;
         *longest = clamp_ttl(*longest).max(MIN_AGENT_LEASE_SECONDS);
         self
@@ -127,6 +138,7 @@ pub enum SettingsChange {
     OnQuit { value: OnQuit },
     Power { allowed: bool },
     RecordAgents { enabled: bool },
+    RecordingLimit { mib: u32 },
     RunCommands { allowed: bool },
     // keep-sorted end
 }

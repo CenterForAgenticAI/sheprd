@@ -897,32 +897,43 @@ request individual frames with `vm_frame`.
 #### Agent screen recordings
 
 In Sheprd VM, turn on **Settings → General → Record agent sessions**.
-Recording is off by default. While the broker runs, it samples each agent or
-automation's VM desktop about once a second, even with the viewer closed.
+Recording is off by default. While an agent or automation drives a machine,
+the broker saves its desktop as silent MP4 video, even with the viewer closed.
 Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
 the guest with permission to capture its screen. Headless sandboxes have no
-screen to record. Brief changes between samples and commands that run out of
-view won't appear.
+screen to record. Commands without visible output won't appear.
 
-Choose **Take over** on the machine as usual. Recording stops when the agent
-asks for a person, you take over, or the lease ends. **Hand back** starts a
-new session. Open **Recordings** in the sidebar and choose **Replay** to
-review the pictures saved so far. Playback skips unchanged screens. Pause,
-step through pictures or click the progress bar to jump. Playback never
-sends input to the machine. The time shown is when each picture was taken.
+The recorder uses Motion JPEG at up to 1920 × 1080 and 15 frames per second.
+It holds unchanged frames for their original duration. Capture speed depends
+on the host and guest. Some players only support H.264 in an MP4 file.
+Sheprd VM can play these recordings without any extra software.
+
+Choose **Take over** as usual. Recording stops when the agent asks for a
+person, you take over, the lease ends or you turn recording off. **Hand back**
+starts a new recording. A clip also ends after ten minutes, at about 64 MiB
+of video or when the recorded dimensions change. The broker continues with
+a new clip while the agent drives.
+
+Open **Recordings** and choose **Replay** on a finished clip. Pause, step
+one frame at a time, click the progress bar to seek or choose a speed from
+1× to 8×. Playback never sends input to the machine. Choose **Show MP4** to
+find the file and copy it elsewhere. Use the trash button and confirm to
+delete a clip.
 
 **Anything visible in the VM, including secrets, can appear in recordings.**
-The broker keeps them in a private local file, `machine-recordings.sqlite3`,
-beside its token file. Turning recording off leaves saved pictures available.
-Use the trash button and confirm to delete a recording. If the agent is still
-driving, new pictures can appear again. The oldest pictures or sessions
-are removed to stay within 256 MiB of images, 12,000 pictures and 100 sessions.
+The broker keeps the videos and a private index in `machine-recordings`
+beside its token file. Turning recording off leaves finished videos available.
+**Recording storage** limits finished videos to 256 MiB, 1 GiB (default)
+or 4 GiB. The broker removes the oldest clips first when you reduce the limit,
+exceed it or exceed 100 clips. An interrupted clip may be lost if the broker
+exits unexpectedly.
 
 ```sh
 sheprd-machine-broker recordings on
 sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings limit 1024
 sheprd-machine-broker recordings off
-sheprd-machine-broker recordings list --json
+sheprd-machine-broker recordings list --json  # includes the path to each MP4
 ```
 
 All four accept `--json`. Use `--socket PATH` for the running broker with
