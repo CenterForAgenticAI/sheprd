@@ -146,24 +146,41 @@ impl SheprdWindow {
             })
     }
 
-    /// The agent in `pane`, as `chat` keys panes, as an alert names it: a
-    /// Herdr 1 pane of the selected host, or a herdr-core terminal of any.
+    /// The agent in the Herdr 1 `pane` of the selected host as an alert names
+    /// it, if one runs there.
     pub(crate) fn pane_target(&self, pane: &str) -> Option<Target> {
-        if pane.starts_with("core:") || pane.starts_with("core@") {
-            let (tab, terminal) = self.core_terminals.terminal_keyed(pane)?;
-            return self.terminal_target(tab, &terminal);
-        }
-        self.live
-            .snapshot
-            .as_ref()?
-            .agents
-            .iter()
-            .any(|agent| agent.pane_id == pane)
-            .then(|| self.herdr_1_place(self.selected_endpoint))
-            .flatten()
-            .map(|place| Target {
-                place,
-                what: What::Agent(pane.to_owned()),
+        let snapshot = self.live.snapshot.as_ref()?;
+        snapshot.agents.iter().find(|agent| agent.pane_id == pane)?;
+        self.named_target(self.selected_endpoint, pane)
+    }
+
+    /// `pane`, as `chat` keys panes, as an alert names an agent there, whether
+    /// or not one runs: a Herdr 1 pane of the host at `index`, or a
+    /// herdr-core terminal of the host its key names.
+    pub(crate) fn named_target(&self, index: usize, pane: &str) -> Option<Target> {
+        let (place, id) = match crate::chat::core_pane::parse_key(pane) {
+            Some((host, terminal)) => {
+                let index = self
+                    .endpoints
+                    .iter()
+                    .position(|endpoint| Host::of(&scope(endpoint)) == host)?;
+                let id = terminal.as_str().to_owned();
+                (self.terminal_place(index, &id)?, id)
+            }
+            None => (self.herdr_1_place(index)?, pane.to_owned()),
+        };
+        Some(Target {
+            place,
+            what: What::Agent(id),
+        })
+    }
+
+    /// Whether an agent runs in `target` that this window can watch.
+    pub(crate) fn runs_agent(&self, target: &Target, cx: &App) -> bool {
+        self.endpoint_index(target.place.endpoint())
+            .and_then(|index| Device::read(self, index, cx))
+            .is_some_and(|device| {
+                device.holds(&target.place) == Holds::Here && !device.agents_of(target).is_empty()
             })
     }
 
@@ -173,12 +190,7 @@ impl SheprdWindow {
         let index = self.selected_endpoint;
         let target = self.space_target(index, id)?;
         let waits = FinishAlerts::waits(cx, &target);
-        let runs = || {
-            Device::read(self, index, cx).is_some_and(|device| {
-                device.holds(&target.place) == Holds::Here && !device.agents_of(&target).is_empty()
-            })
-        };
-        (waits || runs()).then_some((target, waits))
+        (waits || self.runs_agent(&target, cx)).then_some((target, waits))
     }
 
     /// Asks for an alert when `target` finishes, or cancels it, and says so.
@@ -356,9 +368,33 @@ impl SheprdWindow {
         }
     }
 
+    /// Shows `agent` of the device `endpoint`. Returns whether the window
+    /// went there, or will once its workspace is in front.
+    fn open_finished_agent(
+        &mut self,
+        endpoint: &str,
+        agent: &AgentTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let AgentTarget::Core { terminal, .. } = agent
+            && !crate::core_terminals::t3::is_t3_thread(terminal)
+        {
+            let index = self.endpoint_index(endpoint);
+            return index
+                .zip(TerminalId::new(terminal.as_str()).ok())
+                .is_some_and(|(index, terminal)| {
+                    self.show_core_terminal_on(index, &terminal, window, cx)
+                });
+        }
+        self.open_listed_agent(endpoint, agent, window, cx);
+        // The window stays where it is when it cannot switch device.
+        self.endpoints[self.selected_endpoint].id == endpoint
+    }
+
     /// Goes to what a finished alert is about and dismisses it. One that
     /// cannot be reached stays, and says why.
-    pub(super) fn open_finish_alert(
+    pub(crate) fn open_finish_alert(
         &mut self,
         target: &Target,
         window: &mut Window,
@@ -377,10 +413,8 @@ impl SheprdWindow {
         let endpoint = target.place.endpoint();
         let refused = match self.finish_alert_way(&alert, cx) {
             Way::Agent(agent) => {
-                self.open_listed_agent(endpoint, &agent, window, cx);
-                // The window stays where it is when it cannot switch device.
-                let arrived = self.endpoints[self.selected_endpoint].id == endpoint;
-                (!arrived).then(|| fl!("finish-alerts-away"))
+                let opened = self.open_finished_agent(endpoint, &agent, window, cx);
+                (!opened).then(|| fl!("finish-alerts-away"))
             }
             Way::Workspace => {
                 let to = NavigationTarget::Workspace(alert.workspace.as_str());

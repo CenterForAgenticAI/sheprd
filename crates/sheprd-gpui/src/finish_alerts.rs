@@ -239,6 +239,11 @@ impl FinishAlerts {
         Self::waiting(cx).any(|alert| alert.target == *target)
     }
 
+    /// Whether there is an alert for `target`, waiting or finished.
+    pub(crate) fn holds(cx: &App, target: &Target) -> bool {
+        Self::all(cx).iter().any(|alert| alert.target == *target)
+    }
+
     /// Adds `alert` in place of an older one for its target. An alert that
     /// still waits is never dropped for it.
     fn arm(cx: &mut App, alert: Alert) -> Asked {
@@ -279,7 +284,7 @@ impl FinishAlerts {
 
     /// Cancels the alert for `target`, or dismisses it once finished.
     pub(crate) fn remove(cx: &mut App, target: &Target) {
-        if Self::all(cx).iter().any(|alert| alert.target == *target) {
+        if Self::holds(cx, target) {
             Self::update(cx, |alerts| alerts.retain(|alert| alert.target != *target));
         }
     }

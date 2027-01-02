@@ -48,6 +48,11 @@ const READ_EVERY: Duration = Duration::from_secs(3);
 /// How a thread not yet opened names its pane in the session, apart from
 /// every herdr-core terminal id.
 const PANE_PREFIX: &str = "t3-thread:";
+
+/// Whether an agent's `pane` names a T3 Code thread, which may run in no tab.
+pub(crate) fn is_t3_thread(pane: &str) -> bool {
+    pane.starts_with(PANE_PREFIX)
+}
 /// How long a clicked thread waits for the chat program and the core
 /// before its start is given up.
 const WANT_FOR: Duration = Duration::from_secs(30);

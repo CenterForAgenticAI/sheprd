@@ -6,7 +6,6 @@ use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
     chat::{ChatOp, LinkInfo, MAX_BRIEF, Reply, valid_brief},
 };
-use crate::finish_alerts::{self, FinishAlerts};
 use gpui::App;
 use sheprd_chat_protocol::Settings;
 use std::time::Duration;
@@ -306,49 +305,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
-        ChatOp::Alert { switch, pane } => in_window(&caller, cx, |view, window, cx| {
-            let pane = pane
-                .or_else(|| callers_pane(&caller))
-                .or_else(|| view.focused_core_key(window, cx))
-                .or_else(|| {
-                    view.live
-                        .snapshot
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.focused_pane_id.clone())
-                });
-            let Some(pane) = pane else {
-                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
-            };
-            let unwatchable = || format!("Pane {pane} runs no agent this window can watch");
-            let Some(target) = view.pane_target(&pane) else {
-                return not_found(unwatchable());
-            };
-            let waits = FinishAlerts::waits(cx, &target);
-            let on = switch.apply(waits);
-            // Off also dismisses one already finished.
-            let asked = if on && waits {
-                finish_alerts::Asked::Waits
-            } else {
-                view.set_finish_alert(target, on, cx)
-            };
-            let alert = match asked {
-                finish_alerts::Asked::Waits => true,
-                finish_alerts::Asked::Cancelled => false,
-                finish_alerts::Asked::NotRunning => return not_found(unwatchable()),
-                finish_alerts::Asked::Full => {
-                    return Response::error(
-                        ErrorCode::Failed,
-                        "Too many alerts wait already; cancel one first",
-                    );
-                }
-            };
-            Response::Chat {
-                reply: Reply::Alert {
-                    pane_id: pane,
-                    alert,
-                },
-            }
-        }),
+        ChatOp::Alert { switch, pane } => alert::set(&caller, switch, pane, cx),
         ChatOp::View { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             // A herdr-core pane is nobody's Herdr pane: the one holding the
             // keyboard comes before Herdr's focused pane.
@@ -883,6 +840,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     }
 }
 
+mod alert;
 mod brief_copy;
 mod convert;
 mod inbox;
