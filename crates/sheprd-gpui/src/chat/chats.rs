@@ -90,6 +90,7 @@ pub(crate) struct ChatPane {
     pub(crate) next: super::next_steps::State,
     /// Auto: follows the Next suggestions until the pull request is ready.
     pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
+    pub(crate) timer: super::timer::Timer,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// Inputs to the localized placeholder already installed on the composer.
     pub(in crate::chat) composer_hint: Option<(bool, Option<String>)>,
@@ -198,6 +199,7 @@ pub(crate) struct ChatPane {
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,
+    pub(super) pending_command: Option<crate::chat::window::submit::PendingCommand>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
     /// Multiplexed stream scheduling priority for this chat.
@@ -315,6 +317,7 @@ impl ChatPane {
             palette: Default::default(),
             next: Default::default(),
             autopilot: Default::default(),
+            timer: Default::default(),
             composer: None,
             composer_hint: None,
             long_form: Default::default(),
@@ -370,6 +373,7 @@ impl ChatPane {
             shortcuts: Default::default(),
             drafts_menu: Default::default(),
             pending_shortcut_uses: Vec::new(),
+            pending_command: None,
             steps: Default::default(),
             stream_priority: sheprd_chat_protocol::mux::Priority::Background,
             syncing: false,

@@ -147,7 +147,7 @@ impl SheprdWindow {
         let hover_pane = pane.clone();
         let choice = row.choice();
         let runs = matches!(row, Completion::Shortcut(s)
-            if crate::chat::shortcuts::run::runs(&s.text, chat.session.transcript()));
+            if crate::chat::shortcuts::run::runs(&s.text));
         let mut staged = 0;
         let (selector, label, detail) = match row {
             Completion::Shortcut(s) => {

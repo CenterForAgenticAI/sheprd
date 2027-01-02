@@ -4,7 +4,7 @@
 
 use super::{Kept, Saved, Shot, fetch, markdown};
 use crate::chat::{
-    rich::{self, Block, Breaks, Inline, Style},
+    rich::{self, Block, Inline, Markdown, Style},
     visual::{Drawn, VisualId, Visuals},
 };
 use gpui::RenderImage;
@@ -212,7 +212,7 @@ fn texture(picture: Picture) -> Option<Arc<RenderImage>> {
 /// `text` parsed as the chat's messages are, with its line breaks kept, as
 /// GitHub keeps them, and `#123` leading to that pull request or issue.
 fn prose(text: &str, repo: &str, visuals: &mut Visuals) -> Vec<Block> {
-    let Some(mut blocks) = rich::parse_with(text, Breaks::Hard, visuals) else {
+    let Some(mut blocks) = rich::parse_with(text, Markdown::Lines, visuals) else {
         // Too much for the rich layout: shown as written.
         return vec![Block::Code {
             id: VisualId::of(("pr-source", text)),

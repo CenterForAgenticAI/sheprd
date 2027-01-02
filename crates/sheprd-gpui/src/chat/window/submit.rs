@@ -1,16 +1,61 @@
-//! Sending what the composer holds: a prompt for the agent, or the code
-//! or key a sign-in in progress asked for.
+//! Submitting a prompt, a personal shell command, or a sign-in answer.
 
-use super::super::chats;
+use crate::chat::{chats, drafts::command_line, next_steps, shortcuts::approve, view::sign_in};
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
     multiline_input::MultilineInput,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE};
+use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE, run_step};
+
+/// Keep an unaccepted command editable until the runner acknowledges it.
+pub(in crate::chat) struct PendingCommand {
+    id: sheprd_chat_protocol::CommandId,
+    line: String,
+    uses: Vec<String>,
+}
 
 impl SheprdWindow {
+    pub(super) fn settle_chat_commands(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
+        let mut used = Vec::new();
+        for pane in self.chats.all_panes_mut() {
+            let Some(pending) = &pane.pending_command else {
+                continue;
+            };
+            let Some(rejection) = pane.session.take_ack(pending.id) else {
+                continue;
+            };
+            let Some(mut pending) = pane.pending_command.take() else {
+                continue;
+            };
+            changed = true;
+            if rejection.is_some() {
+                continue;
+            }
+            used.append(&mut pending.uses);
+            if let Some(input) = &pane.composer
+                && !sign_in::wants_code(pane)
+                && pane.attachments.is_empty()
+                && pane.uploading == 0
+                && !input.read(cx).is_composing()
+                && command_line(input.read(cx).text()) == Some(pending.line.as_str())
+            {
+                pane.long_form.close();
+                input.update(cx, |field, cx| {
+                    field.clear(cx);
+                    field.set_fill(false, cx);
+                });
+            }
+        }
+        if !used.is_empty() {
+            crate::text_shortcuts::Store::record_uses(cx, &used);
+        }
+        changed
+    }
+
     /// Typed commands belong to the window. Programmatic sends (e.g. forms)
     /// still go directly to the agent.
     pub(in crate::chat) fn submit_chat_draft(
@@ -20,15 +65,99 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane(pane_id)
-            && !super::super::view::sign_in::wants_code(pane)
+            && !sign_in::wants_code(pane)
             && let Some(input) = &pane.composer
-            && input.read(cx).text().trim().strip_prefix('/')
-                == Some(super::super::next_steps::COMMAND)
         {
-            self.open_chat_suggestions(pane_id, window, cx);
-            return;
+            let draft = input.read(cx).text();
+            if draft.trim().strip_prefix('/') == Some(next_steps::COMMAND) {
+                self.open_chat_suggestions(pane_id, window, cx);
+                return;
+            }
+            if let Some(line) = command_line(draft) {
+                self.confirm_chat_command(pane_id, line.to_owned(), window, cx);
+                return;
+            }
         }
         self.send_chat_composer(pane_id, cx);
+    }
+
+    /// A paste or a component can fill the composer. Confirm the exact line
+    /// before treating a draft as shell input, and never approve a later edit.
+    fn confirm_chat_command(
+        &mut self,
+        pane_id: &str,
+        line: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if !pane.session.transcript().runs_private_commands() {
+            pane.error = Some(fl!("chat-run-unsupported"));
+            cx.notify();
+            return;
+        }
+        if !run_step::valid_line(&line) || !pane.attachments.is_empty() || pane.uploading > 0 {
+            pane.error = Some(fl!("chat-run-invalid"));
+            cx.notify();
+            return;
+        }
+        if !approve::fits_prompt(&line) {
+            pane.error = Some(fl!("chat-run-too-long", max = approve::MAX_ASKED));
+            cx.notify();
+            return;
+        }
+        if pane.pending_command.is_some() || window.has_active_prompt() {
+            return;
+        }
+        let target = pane.target.clone();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &fl!("chat-run-confirm"),
+            Some(&line),
+            &[
+                PromptButton::cancel(fl!("chat-shortcuts-approve-cancel")),
+                PromptButton::new(fl!("chat-run-button")),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = this.update_here(cx, |this, _, cx| {
+                let Some(pane) = this.chats.pane_mut(&target.pane_id) else {
+                    return;
+                };
+                let Some(input) = pane.composer.clone() else {
+                    return;
+                };
+                if pane.target != target
+                    || pane.pending_command.is_some()
+                    || sign_in::wants_code(pane)
+                    || !pane.session.transcript().runs_private_commands()
+                    || !pane.attachments.is_empty()
+                    || pane.uploading > 0
+                    || command_line(input.read(cx).text()) != Some(line.as_str())
+                {
+                    return;
+                }
+                match pane.send(Command::RunCommand { line: line.clone() }) {
+                    Ok(id) => {
+                        pane.error = None;
+                        pane.pending_command = Some(PendingCommand {
+                            id,
+                            line,
+                            uses: std::mem::take(&mut pane.pending_shortcut_uses),
+                        });
+                    }
+                    Err(error) => pane.error = Some(error.localize()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Sends what the composer holds.

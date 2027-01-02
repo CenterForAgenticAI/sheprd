@@ -61,7 +61,7 @@ pub(crate) fn describe(tool: &Tool) -> Described {
         None => Described::new(format!("{verb} files"), icon),
     };
     match tool.kind {
-        ToolKind::Execute => command(&clean(&tool.title)),
+        ToolKind::Execute | ToolKind::UserCommand => command(&clean(&tool.title)),
         ToolKind::Edit => on("Editing", Icon::Edit),
         ToolKind::Delete => on("Deleting", Icon::Edit),
         ToolKind::Move => Described::new("Moving files", Icon::Edit),

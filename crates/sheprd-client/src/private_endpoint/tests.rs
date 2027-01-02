@@ -167,3 +167,11 @@ fn split_and_cloned_closers_share_one_file_descriptor() {
     assert_eq!(cloned.raw_fd(), fd);
     assert_eq!(cloned_again.raw_fd(), fd);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_kernel_says_which_process_connected() {
+    let address = address();
+    let (_listener, server, _client) = pair(&address);
+    assert_eq!(server.peer_process(), Some(std::process::id()));
+}

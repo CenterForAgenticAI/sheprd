@@ -27,9 +27,13 @@ MACOS_RELEASE = "${{ fromJSON((github.event_name != 'pull_request' || (github.ev
 
 
 def condition_matches(job, context, jobs=JOBS):
+    expression = re.search(r"^    if: >-\n((?:      .+\n)+)", jobs[job], re.M)[1]
+    return evaluate_condition(expression, context)
+
+
+def evaluate_condition(expression, context):
     # Interpret only the boolean/equality subset used by these job conditions.
     # Unsupported syntax fails rather than executing workflow text as Python.
-    expression = re.search(r"^    if: >-\n((?:      .+\n)+)", jobs[job], re.M)[1]
     expression = " ".join(expression.split()).replace("&&", "and").replace("||", "or")
 
     expression = re.sub(r"!(?!=)", "not ", expression).replace("labels.*.name", "labels")
@@ -257,6 +261,13 @@ class CiPolicy(unittest.TestCase):
         self.assertFalse(gate("false", "skipped", "skipped", "skipped", "success", scripts="",
                               source="skipped"))
 
+        # A failed matrix may report cancellation after stopping its siblings.
+        for event in ("pull_request", "push", "workflow_dispatch"):
+            for result in ("failure", "cancelled"):
+                for checks, windows in ((result, "success"), ("success", result)):
+                    with self.subTest(event=event, checks=checks, windows=windows):
+                        self.assertFalse(gate("true", checks, windows, "success", "success", event=event))
+
         # A pull request needing every platform for macOS code leaves Windows
         # out (scripts/ci-scope.py): skipped passes, and a Windows run that
         # should not have happened, or a main run without Windows, fails.
@@ -352,6 +363,16 @@ class CiPolicy(unittest.TestCase):
         self.assertIn("\n  group: ci-${{ github.workflow }}-${{ github.ref }}\n"
                       "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n", WORKFLOW)
 
+    def test_platform_matrices_stop_on_the_first_failure(self):
+        for name in ("ci", "updater"):
+            workflow = (ROOT / ".github/workflows" / f"{name}.yml").read_text()
+            matrices = [job for job in re.split(r"^  [a-z-]+:\n", workflow, flags=re.M)
+                        if "      matrix:\n" in job]
+            self.assertTrue(matrices, name)
+            for job in matrices:
+                self.assertIn("      fail-fast: true\n", job, name)
+                self.assertNotIn("continue-on-error: true", job, name)
+
     def test_a_merge_never_cancels_a_run_on_main(self):
         # The run in progress finishes and only the newest merge waits.
         kept = {"false", "${{ github.ref != 'refs/heads/main' }}",
@@ -375,7 +396,12 @@ class CiPolicy(unittest.TestCase):
                 if "actions/checkout@" in job:
                     self.assertIn("persist-credentials: false", job)
                 if "Swatinem/rust-cache@" in job:
-                    self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", job)
+                    save = "github.ref == 'refs/heads/main'"
+                    if name in ("checks", "windows"):
+                        save += " && matrix.features == 'default'"
+                        self.assertNotIn("key: checks-${{ matrix.features }}", job)
+                        self.assertNotIn("key: ${{ matrix.runner }}-${{ matrix.features }}", job)
+                    self.assertIn("save-if: ${{ " + save + " }}", job)
         # Keep runners a fixed hosted set; never accept a PR-controlled label.
         # Members' macOS jobs may move to our own Macs through
         # CI_MACOS_RUNNER, a repository variable only admins set; which runs
@@ -400,6 +426,61 @@ class CiPolicy(unittest.TestCase):
         ])
         self.assertEqual(re.findall(r"^          - runner: (.+)$", WORKFLOW, re.M),
                          ["ubuntu-24.04", "ubuntu-24.04-arm"])
+
+    def test_parallel_lint_and_test_matrix(self):
+        windows = JOBS["windows"]
+        for job in ("windows", "windows-native"):
+            self.assertIn("CARGO_INCREMENTAL: '0'", JOBS[job])
+        self.assertNotIn("--release", windows)
+        self.assertNotIn("cargo build", windows)
+        # The release workflow builds Windows ARM64; CI runs no tests there.
+        self.assertIn("        runner: [windows-2025]\n", windows)
+        self.assertNotIn("windows-11-arm", WORKFLOW)
+        self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
+        self.assertIn("        task: [check, lint]\n", windows)
+        self.assertIn("matrix.task == 'lint' && '-lint' || ''", windows)
+        for step in ("Install cargo-nextest", "Check the Moonframe layout"):
+            self.assertIn(f"- name: {step}\n        if: matrix.task == 'check'\n", windows)
+        legs = {"cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
+                "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default"}
+        runner = (ROOT / ".cargo/ci-tests.sh").read_text()
+        for command in ('args=(--locked "${scope[@]}")',
+                        'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
+                        'nextest=(cargo nextest run --profile ci)\n'
+                        'if [[ $SCOPE != --workspace ]]; then nextest+=(--no-tests=pass); fi\n'
+                        'env "$runner_var=./$runner" "${nextest[@]}" "${args[@]}"',
+                        'cargo test --doc "${args[@]}"'):
+            self.assertIn(command, runner)
+        # The checks job lints and tests the crates ci-scope.py selected
+        # (the workspace on main); Windows runs only with every platform.
+        scoped = ("        if: matrix.features == '{leg}' && env.SCOPE != ''\n"
+                  "        run: read -ra scope <<< \"$SCOPE\" && {command}\n")
+        self.assertIn("      SCOPE: ${{ needs.commits.outputs.cargo_scope }}\n", JOBS["checks"])
+        for name in ("checks", "windows"):
+            self.assertIn("        features: [default, all]\n", JOBS[name])
+            self.assertIn("${{ matrix.features }})\n", re.search(r"^    name: .+\n", JOBS[name], re.M)[0])
+            self.assertIn("-default\n          save-if:", JOBS[name])
+            test_step = ("        if: env.SCOPE != ''\n" if name == "checks" else
+                         "        if: matrix.task == 'check'\n")
+            test_step += ("        shell: bash\n        env:\n"
+                          "          FEATURES: ${{ matrix.features }}\n")
+            if name == "windows":
+                test_step += "          SCOPE: --workspace\n"
+            self.assertEqual(JOBS[name].count(test_step + "        run: bash .cargo/ci-tests.sh\n"), 1)
+            for command, leg in legs.items():
+                if name == "windows":
+                    line = (f"        if: matrix.task == 'lint' && matrix.features == '{leg}'\n"
+                            f"        run: {command.format('--workspace')}\n")
+                else:
+                    line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
+                self.assertIn(line, JOBS[name])
+
+    def test_windows_signer_test_targets_the_updater_and_requires_a_match(self):
+        native = JOBS["windows-native"]
+        self.assertIn("cargo test --locked -p sheprd-updater --lib -- "
+                      "windows::tests::signer_matches_what_powershell_reports --exact --ignored", native)
+        self.assertIn("grep -Fq 'test result: ok. 1 passed;'", native)
+        self.assertNotIn("-p sheprd-gpui signer_matches", native)
 
     def test_linux_checks_bound_cargo_memory_for_both_architectures(self):
         checks = JOBS["checks"]

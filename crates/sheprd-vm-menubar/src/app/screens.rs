@@ -92,15 +92,19 @@ impl Screens {
 
 /// The session has already checked the format and size; only the two formats
 /// it lets through are tried.
-fn decode(encoded: &[u8]) -> Option<Arc<RenderImage>> {
+pub(super) fn decode(encoded: &[u8]) -> Option<Arc<RenderImage>> {
     let format = if encoded.starts_with(&[0xFF, 0xD8]) {
         ImageFormat::Jpeg
     } else {
         ImageFormat::Png
     };
-    let mut pixels = image::load_from_memory_with_format(encoded, format)
-        .ok()?
-        .into_rgba8();
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(encoded), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(160_000_000);
+    reader.limits(limits);
+    let mut pixels = reader.decode().ok()?.into_rgba8();
     // GPUI draws blue first.
     for pixel in pixels.pixels_mut() {
         pixel.0.swap(0, 2);

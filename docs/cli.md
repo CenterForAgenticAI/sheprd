@@ -328,6 +328,7 @@ that chat.
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat auto [on\|off\|toggle] [--pane ID]` | Turn Auto on or off in the chat in your pane (or ID, else the focused one; default: toggle) and print what its band says. Once a turn ends, Auto sends the chat's Next suggestion itself (fix CI or failing tests, address review issues, resolve conflicts, merge main, commit and open a PR), waits while checks run, and stops when the pull request is ready to merge, after 10 steps since you last wrote, or when a turn leaves the same problem. It never merges or removes a worktree. Off in every chat until you turn it on there, pull request or not; it acts only after a turn it saw end, so resting chats stay put. From a script, on never resets the step count or a stop; only the person's Resume or prompt does. A chat's own agent may turn its Auto off but not on. Exits 5 when the pane has no chat, 8 when its own agent asks for on |
 | `chat alert [on\|off\|toggle] [--pane ID]` | Ask for an alert when the agent in your pane (or ID, else the focused one) finishes, as **Alert Me When Finished** in its menu does, or cancel or dismiss it (`off`) (default: toggle). Unlike a notification, a [finished alert](../website/docs/notifications.md#alert-me-when-finished) stays on a card until the user opens or dismisses it. Each is for one finish. JSON reports `alert`, whether one waits now. Exits 5 when the pane runs no agent the window can watch, and 1 when too many alerts wait already |
+| `chat timer [TIME] [--pane ID]` | Show when Sheprd stops the chat in your pane (or ID, else the focused one), or with TIME, such as `45m`, `1h`, or `1h30m` (10 seconds to 7 days), have it stopped then, [whatever its agent is doing](rich-chat.md#time-limit). This can set or shorten a limit, never extend or remove one: only the person does, in the chat. `--json` has `pane_id`, `ends_ms`, `seconds_left`, and `reached`. Exits 5 when the pane has no chat, 8 when the chat already stops sooner or its program is too old |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
@@ -775,6 +776,71 @@ the page did not answer within three minutes, and 8 off a Mac or without
 Xcode, `node`, or `npm`. This is separate from
 [watching a simulator from a phone](mobile-devices.md).
 
+### Machines across SSH hosts
+
+In **Sheprd VM > All hosts**, choose **Add SSH host** and enter an SSH
+alias or `user@host`. Sheprd VM works on its own at both ends.
+
+1. Verify that SSH works from this computer without prompting and that
+   you trust the host key. Configure ports and identity files in
+   `~/.ssh/config`. Sheprd VM saves only the destination.
+2. If the host has no responding broker, choose **Install Sheprd VM** on
+   its card and confirm the address. If already installed, open Sheprd VM
+   or start its broker using the default socket for the SSH account.
+3. The page groups local machines and each remote broker’s VMs and
+   sandboxes by host. **Refresh** checks again. Automatic checks run
+   every 30 seconds while the page is visible. **Remove** forgets a
+   saved destination and leaves the remote machines running.
+
+If the remote broker is unavailable, the same SSH connection asks a running
+Sheprd desktop there for its VMs. This fallback omits headless sandboxes.
+The host heading identifies the source. Checking status never starts an app or service remotely.
+
+When the main Sheprd app is running, the page also lists the hosts from
+its open windows, including disconnected and disabled hosts. These entries
+show Sheprd’s VM list. A saved SSH destination stays separate even if its
+name matches a Sheprd host.
+
+The standalone CLI ships at
+`/Applications/Sheprd VM.app/Contents/MacOS/sheprd-machine-broker` on macOS.
+It manages the same saved destinations. `hosts status` reads a machine list
+as JSON over SSH without saving the address. The `source` field identifies
+the `broker` or `desktop` that supplied the `machines` array.
+
+```sh
+sheprd-machine-broker hosts add me@mini
+sheprd-machine-broker hosts list --json
+sheprd-machine-broker hosts status me@mini
+sheprd-machine-broker hosts remove me@mini
+```
+
+#### Install Sheprd VM over SSH
+
+A release build of Sheprd VM downloads a signed release for the remote
+platform, verifies it locally, and sends it over SSH. The receiver checks
+the checksum again. Installation runs as the SSH user without `sudo` and
+refuses to replace an occupied destination. A local development build
+without a release verification key cannot download installers.
+
+- **Apple silicon Mac**. The installer verifies the code signature and
+  places the app in `~/Applications/Sheprd VM.app`. It opens in the
+  background if the SSH user is signed in at the console. Otherwise,
+  open it after signing in.
+- **Linux x86-64 or ARM64**. The installer uses `dpkg-deb` or `ar` and
+  `tar` with xz support to extract just the VM programs and licenses from
+  the signed Linux package into `~/.local/opt/sheprd-vm`. System libraries
+  must already be present. Where user systemd is available, the installer
+  enables and starts the broker at login unless a service already exists.
+  Otherwise, run `~/.local/opt/sheprd-vm/sheprd-vm-menubar` on the host.
+
+For scripts, the following command installs without saving the destination.
+On macOS the executable is inside `/Applications/Sheprd VM.app/Contents/MacOS/`.
+Use `sheprd-machine-broker hosts add` to keep the address in **All hosts**.
+
+```sh
+sheprd-vm-menubar --install-host me@mini --yes
+```
+
 ### Standalone VM broker over MCP
 
 For a client that only needs virtual machines, run the broker service and
@@ -896,6 +962,53 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+#### Agent screen recordings
+
+In Sheprd VM, turn on **Settings → General → Record agent sessions**.
+Recording is off by default. While an agent or automation drives a machine,
+the broker saves its desktop as silent MP4 video, even with the viewer closed.
+Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
+the guest with permission to capture its screen. Headless sandboxes have no
+screen to record. Commands without visible output won't appear.
+
+The recorder uses Motion JPEG at up to 1920 × 1080 and 15 frames per second.
+It holds unchanged frames for their original duration. Capture speed depends
+on the host and guest. Some players only support H.264 in an MP4 file.
+Sheprd VM can play these recordings without any extra software.
+
+Choose **Take over** as usual. Recording stops when the agent asks for a
+person, you take over, the lease ends or you turn recording off. **Hand back**
+starts a new recording. A clip also ends after ten minutes, at about 64 MiB
+of video or when the recorded dimensions change. The broker continues with
+a new clip while the agent drives.
+
+Open **Recordings** and choose **Replay** on a finished clip. Pause, step
+one frame at a time, click the progress bar to seek or choose a speed from
+1× to 8×. Playback never sends input to the machine. Choose **Show MP4** to
+find the file and copy it elsewhere. Use the trash button and confirm to
+delete a clip.
+
+**Anything visible in the VM, including secrets, can appear in recordings.**
+The broker keeps the videos and a private index in `machine-recordings`
+beside its token file. Turning recording off leaves finished videos available.
+**Recording storage** limits finished videos to 256 MiB, 1 GiB (default)
+or 4 GiB. The broker removes the oldest clips first when you reduce the limit,
+exceed it or exceed 100 clips. An interrupted clip may be lost if the broker
+exits unexpectedly.
+
+```sh
+sheprd-machine-broker recordings on
+sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings limit 1024
+sheprd-machine-broker recordings off
+sheprd-machine-broker recordings list --json  # includes the path to each MP4
+```
+
+All four accept `--json`. Use `--socket PATH` for the running broker with
+`on`, `off` or `status`. The local `list` command reads session metadata
+even when the broker is stopped. For a custom token file, pass the same
+`--tokens PATH` to `list` and Sheprd VM as to the broker.
+
 #### Agent log
 
 Agents can write down what they run, on any computer, for you to read under
@@ -917,7 +1030,7 @@ sheprd-machine-broker log prompt --computer me@server # agents on another one
 | `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
 | `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
 | `log finish ID` | Adds how it went. A result is final. |
-| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while the running broker is too old to keep the log or cannot open it. |
 | `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
 
 `sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
@@ -1177,6 +1290,10 @@ cargo test --locked -p sheprd-remote-control --lib host_sharing
 ```
 
 ### Virtual Macs on other computers
+
+For a read-only inventory, [Sheprd VM > All hosts](#machines-across-ssh-hosts)
+combines saved SSH hosts with the hosts in open Sheprd windows. For the
+latter, use `sheprd window list --json` and `sheprd machine --host HOST list --json`.
 
 When both slots here are busy, `machine --host HOST` borrows a virtual Mac
 on another Mac this window reaches, by its host ID or label. This app runs

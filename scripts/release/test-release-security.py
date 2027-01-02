@@ -112,7 +112,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("refs/heads/main", macos)
         self.assertIn("target: [aarch64-apple-darwin, x86_64-apple-darwin]\n", macos)
         for command in ('cargo build --locked --release -p sheprd-gpui --target "$TARGET"',
-                        'cargo test --locked --release -p sheprd-gpui --test cli --target "$TARGET"'):
+                        'bash .cargo/test-built-cli.sh "$TARGET" "$RUNNER_TEMP/release.jsonl"'):
             self.assertIn(command, macos)
             self.assertIn(command, jobs["build"])
         self.assertIn("MACOS_RELEASE: ${{ needs.build-macos.result }}", jobs["checks-passed"])
@@ -123,44 +123,6 @@ class ReleaseTargets(unittest.TestCase):
         # The release gate requires this job, and the release workflow no
         # longer runs the update manifest contract itself.
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*manifest.py' -v", jobs["source-checks"])
-        windows = jobs["windows"]
-        # The release workflow builds Windows ARM64; CI runs no tests there.
-        self.assertIn("        runner: [windows-2025]\n", windows)
-        self.assertNotIn("windows-11-arm", workflow)
-        self.assertIn("    runs-on: ${{ matrix.runner }}\n", windows)
-        # Each platform splits into a default-features and an all-features
-        # leg that run side by side; every check runs in exactly one of them.
-        legs = {"cargo clippy --locked {} --all-targets --all-features -- -D warnings": "all",
-                "cargo clippy --locked {} --all-targets --no-default-features -- -D warnings": "default"}
-        runner = (ROOT / ".cargo/ci-tests.sh").read_text()
-        for command in ('args=(--locked "${scope[@]}")',
-                        'if [[ ${FEATURES:?} == all ]]; then\n    args+=(--all-features)\nfi',
-                        'nextest=(cargo nextest run --profile ci)\n'
-                        'if [[ $SCOPE != --workspace ]]; then nextest+=(--no-tests=pass); fi\n'
-                        'env "$runner_var=./$runner" "${nextest[@]}" "${args[@]}"',
-                        'cargo test --doc "${args[@]}"'):
-            self.assertIn(command, runner)
-        # The checks job lints and tests the crates ci-scope.py selected
-        # (the workspace on main); Windows runs only with every platform.
-        scoped = ("        if: matrix.features == '{leg}' && env.SCOPE != ''\n"
-                  "        run: read -ra scope <<< \"$SCOPE\" && {command}\n")
-        self.assertIn("      SCOPE: ${{ needs.commits.outputs.cargo_scope }}\n", jobs["checks"])
-        for name in ("checks", "windows"):
-            self.assertIn("        features: [default, all]\n", jobs[name])
-            self.assertIn("${{ matrix.features }})\n", re.search(r"^    name: .+\n", jobs[name], re.M)[0])
-            self.assertIn("${{ matrix.features }}\n          save-if:", jobs[name])
-            test_step = ("        if: env.SCOPE != ''\n" if name == "checks" else "")
-            test_step += ("        shell: bash\n        env:\n"
-                          "          FEATURES: ${{ matrix.features }}\n")
-            if name == "windows":
-                test_step += "          SCOPE: --workspace\n"
-            self.assertEqual(jobs[name].count(test_step + "        run: bash .cargo/ci-tests.sh\n"), 1)
-            for command, leg in legs.items():
-                if name == "windows":
-                    line = f"        if: matrix.features == '{leg}'\n        run: {command.format('--workspace')}\n"
-                else:
-                    line = scoped.format(leg=leg, command=command.format('"${scope[@]}"'))
-                self.assertIn(line, jobs[name])
         # What no platform changes runs once, off the platform legs.
         for command in ("cargo fmt --all -- --check", "bash scripts/check-file-size.sh",
                         "python3 scripts/check-sorted.py", "python3 scripts/check-i18n.py",
@@ -179,8 +141,6 @@ class ReleaseTargets(unittest.TestCase):
             steps = [step for step in jobs["checks"].split("      - ") if command in step]
             self.assertEqual(len(steps), 1, command)
             self.assertIn(macos_only, steps[0])
-        self.assertNotIn("--release", windows)
-        self.assertNotIn("cargo build", windows)
         # The installer check runs only for its inputs and with every
         # platform, and the gate requires it then, and its absence otherwise.
         package = jobs["windows-package"]
@@ -215,7 +175,10 @@ class ReleaseTargets(unittest.TestCase):
         self.assertIn('test "$PACKAGE" = success', jobs["checks-passed"])
         self.assertIn('{ [ "$PACKAGE_INPUTS" = false ] || [ "$WINDOWS_SCOPE" = false ]; } && test "$PACKAGE" = skipped', jobs["checks-passed"])
         # The optimized performance build waits for main.
-        self.assertIn("      - name: Release-mode performance budget\n        if: github.event_name != 'pull_request'\n", native)
+        self.assertIn("        task: [GUI, performance]\n", native)
+        self.assertIn("""exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"task":"performance"}]' || '[]') }}""", native)
+        self.assertIn("      - name: Release-mode performance budget\n        if: matrix.task == 'performance'\n", native)
+        self.assertIn("key: native-${{ matrix.runner }}-${{ matrix.task }}", native)
 
     def test_workflow_and_metadata_contract(self):
         # Keep this offline and dependency-free; actionlint validates YAML syntax.
@@ -265,7 +228,6 @@ class ReleaseTargets(unittest.TestCase):
                         'python scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"',
                         '"target/$TARGET/release/herdr-core.exe" --version',
                         'test "$(rustc -vV | sed -n \'s/^host: //p\')" = "$TARGET"',
-                        'python scripts/release/generate-notices.py',
                         'python scripts/release/package-windows.py "$VERSION" "$TARGET"',
                         'python scripts/release/windows-installer.py install-iscc',
                         'python scripts/release/windows-installer.py build "$VERSION" "$TARGET"',
@@ -273,7 +235,9 @@ class ReleaseTargets(unittest.TestCase):
                         'name: windows-package-${{ matrix.target }}'):
             self.assertIn(command, windows)
         macos = jobs["macos-build"]
-        self.assertIn("    runs-on: macos-15\n", macos)
+        self.assertIn("fromJSON(vars.CI_MACOS_RUNNER", macos)
+        self.assertIn("    runs-on: macos-15\n", jobs["sign"])
+        self.assertIn("    runs-on: ubuntu-24.04\n", jobs["attest"])
         self.assertNotIn("intel", workflow)
         self.assertIn('python3 scripts/release/smoke-cli.py "target/$TARGET/release/sheprd"', macos)
         self.assertIn('"target/$TARGET/release/sheprd-automate" --version', macos)
@@ -308,9 +272,7 @@ class ReleaseTargets(unittest.TestCase):
             # smoke-tested instead, and CI runs the suites on this commit.
             self.assertNotIn("cargo test", jobs[name], name)
             self.assertNotIn("cargo install", jobs[name], name)
-            self.assertIn("uses: taiki-e/install-action@", jobs[name], name)
-            self.assertIn("tool: cargo-about@0.9.2\n", jobs[name], name)
-            self.assertIn("fallback: none\n", jobs[name], name)
+            self.assertIn("uses: ./.github/actions/release-notices", jobs[name], name)
         self.assertNotIn("macos-checks", workflow)
         # CI gates signing, not building: the builds overlap CI, and every
         # job that signs or publishes waits behind ci-gate.
@@ -321,7 +283,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("check-ci.py", jobs["validate"])
         self.assertNotIn("actions: read", jobs["validate"])
         self.assertNotIn("check-ci.py", (ROOT / "scripts/release/dispatch.sh").read_text())
-        self.assertIn("    needs: [validate, ci-gate, nix, macos-build, linux, windows, windows-sign]\n", jobs["sign"])
+        self.assertIn("    needs: [validate, ci-gate, nix, macos-build, linux, linux-host, windows, windows-sign]\n", jobs["sign"])
         self.assertIn("needs.ci-gate.result == 'success'", jobs["sign"])
         # The Nix flake builds this commit before anything is signed.
         self.assertIn("needs.nix.result == 'success'", jobs["sign"])
@@ -345,7 +307,7 @@ class ReleaseTargets(unittest.TestCase):
             self.assertRegex(jobs[name], r"    needs: \[[^]]*\bwindows\b")
         attest = jobs["attest"].replace("${{ needs.validate.outputs.version }}", VERSION)
         signed = re.search(r"^          files: (.+)$", attest, re.M)[1].split()
-        subjects = re.findall(r"^            dist/(\S+)$", attest, re.M)
+        subjects = re.findall(r"^            dist/(\S+)$", attest.split("subject-path: |")[1].split("      - run:")[0], re.M)
         self.assertEqual(sorted(signed), sorted(MANIFEST.base_names(VERSION)))
         self.assertEqual(sorted(subjects), sorted(MANIFEST.base_names(VERSION)))
         for script in ("verify-release.sh", "gpg-sign-release.sh"):
@@ -360,7 +322,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertEqual(workflow.count('artifact-manifest.py create "$VERSION" dist'), 1)
         self.assertNotIn("scripts/package-linux.sh", workflow)
         self.assertNotIn("uses: actions/cache", workflow)
-        for name in ("macos-build", "linux", "windows", "metadata", "changelog"):
+        for name in ("macos-build", "linux", "linux-host", "windows", "metadata", "changelog"):
             self.assertIn("    needs: validate\n", jobs[name])
             self.assertNotIn("secrets.", jobs[name])
             self.assertNotIn("environment:", jobs[name])
@@ -494,12 +456,12 @@ class ReleaseTargets(unittest.TestCase):
         for name in ("update-manifest.json", "update-manifest.sig"):
             self.assertIn(f"            dist/{name}\n", sign)
         self.assertIn('test "$(wc -c < dist/update-manifest.sig | tr -d \' \')" = 64', sign)
-        # Host builds: built static in each Linux job, listed and signed here.
+        # Host builds: built in parallel with each Linux job, listed and signed here.
         self.assertIn('create dist "$VERSION" --hosts', sign)
         self.assertIn('test "$(wc -c < dist/host-manifest.sig | tr -d \' \')" = 64', sign)
         for name in ("host-manifest.json", "host-manifest.sig"):
             self.assertIn(f"            dist/{name}\n", sign)
-        self.assertIn('build-host.sh "$VERSION" "$HOST_TARGET" dist', jobs["linux"])
+        self.assertIn('build-host.sh "$VERSION" "$HOST_TARGET" dist', jobs["linux-host"])
         # Their sheprd-acp: signed here (schema 5) and packed with both builds
         # into one archive, kept out of the Linux packages the attest job reads.
         self.assertIn('create host-chats "$VERSION" --host-chats', sign)

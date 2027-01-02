@@ -16,6 +16,7 @@ use std::{
     cell::RefCell,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// File name of the note a restart leaves for the version after it.
@@ -177,6 +178,12 @@ struct Inner {
     restarting: Option<bool>,
 }
 
+/// Keeps an SSH installation safe from update restarts, even if its window closes.
+#[must_use = "keep the hold until the remote installation finishes"]
+pub struct RemoteInstallHold {
+    _lease: Arc<()>,
+}
+
 /// The app's updates. Only the main thread uses it, and never waits on it.
 pub struct Updates {
     placement: Placement,
@@ -184,6 +191,8 @@ pub struct Updates {
     /// Whether to open a window again after an update; `None` at other starts.
     reopen: Option<bool>,
     inner: RefCell<Inner>,
+    // Only the UI acquires holds. Workers can only release them.
+    remote_installs: Arc<()>,
 }
 
 impl Updates {
@@ -209,6 +218,7 @@ impl Updates {
             placement,
             note,
             reopen: left.as_ref().map(|left| left.window),
+            remote_installs: Arc::new(()),
             inner: RefCell::new(Inner {
                 updater,
                 consent: match outcome {
@@ -336,9 +346,21 @@ impl Updates {
         self.inner.borrow_mut().outcome = None;
     }
 
+    /// Acquire before spawning the worker. Once the app has committed to
+    /// quitting for an update it is too late to accept another installation.
+    pub fn hold_for_remote_install(&self) -> Option<RemoteInstallHold> {
+        self.inner
+            .borrow()
+            .restarting
+            .is_none()
+            .then(|| RemoteInstallHold {
+                _lease: Arc::clone(&self.remote_installs),
+            })
+    }
+
     /// Moves an update along; called a few times a second. Returns whether the
     /// app must quit now for the new version to take over, once.
-    pub fn advance(&self, now: Activity<'_>) -> bool {
+    pub fn advance(&self, mut now: Activity<'_>) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.updater.poll();
         let offered = match inner.updater.state() {
@@ -378,6 +400,7 @@ impl Updates {
                 inner.failure = failure;
             }
         }
+        now.busy |= Arc::strong_count(&self.remote_installs) > 1;
         inner.held = hold(now, inner.consent);
         if inner.updater.restart_ready() {
             // Something began while the new version was being checked, and that

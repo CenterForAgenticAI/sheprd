@@ -128,7 +128,7 @@ struct ReducerTests {
     }
 
     static let names = [
-        "entries", "permissions", "session", "roles",
+        "entries", "permissions", "session", "roles", "time_limit",
         "rejected_duplicate_permission", "rejected_entry_order", "rejected_no_modes",
         "rejected_not_text", "rejected_unknown_entry", "rejected_unknown_permission",
     ]

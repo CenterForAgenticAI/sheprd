@@ -50,6 +50,7 @@ internal fun composerActions(
     onSession: () -> Unit,
     onSendShortcut: ((String) -> Unit)?,
     suggestions: SuggestionActions?,
+    onTimer: (() -> Unit)?,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit = composerActions(
     fleet = fleet,
@@ -69,6 +70,7 @@ internal fun composerActions(
     onSession = onSession,
     onSendShortcut = onSendShortcut,
     suggestions = suggestions,
+    onTimer = onTimer?.takeIf { transcript?.offersTimeLimit == true },
     onText = onText,
 )
 
@@ -93,6 +95,7 @@ internal fun composerActions(
     enabled: Boolean = true,
     onSendShortcut: ((String) -> Unit)? = null,
     suggestions: SuggestionActions? = null,
+    onTimer: (() -> Unit)? = null,
     onText: (String, Boolean) -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
@@ -156,6 +159,7 @@ internal fun composerActions(
             if (picker == null) null else { kind -> picker.page = ContextPage(kind = kind) },
             onManage = { manage = true },
             suggests = suggestions != null,
+            onTimer = onTimer,
             sendsImmediately = ::sendsImmediately,
         )
     } else if (!manage && enabled) {

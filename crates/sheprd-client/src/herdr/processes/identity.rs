@@ -105,5 +105,54 @@ pub fn local_identity(_pid: u32) -> Option<ProcessIdentity> {
     None
 }
 
+/// Every process on this host that can be read, with its PID.
+pub fn local_processes() -> Vec<(u32, ProcessIdentity)> {
+    #[cfg(target_os = "linux")]
+    let pids = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok());
+    #[cfg(target_os = "macos")]
+    let pids = libproc::processes::pids_by_type(libproc::processes::ProcFilter::All)
+        .unwrap_or_default()
+        .into_iter();
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let pids = std::iter::empty();
+    pids.filter_map(|pid: u32| Some((pid, local_identity(pid)?)))
+        .collect()
+}
+
+/// Whether `root` started `pid`, or started what did. `None` when `pid` is
+/// gone or cannot be read.
+pub fn descends_from(pid: u32, root: u32) -> Option<bool> {
+    descends(pid, root, |pid| Some(local_identity(pid)?.parent))
+}
+
+/// Ancestors looked through at most.
+const MAX_ANCESTORS: usize = 1024;
+
+fn descends(pid: u32, root: u32, parent: impl Fn(u32) -> Option<u32>) -> Option<bool> {
+    let (mut child, mut above) = (pid, parent(pid)?);
+    for _ in 0..MAX_ANCESTORS {
+        if above == root {
+            return Some(true);
+        }
+        if above <= 1 {
+            return Some(false);
+        }
+        match parent(above) {
+            Some(next) => (child, above) = (above, next),
+            // It ended meanwhile, and `child` has another parent, or it is
+            // one this user may not read, which `root` did not start.
+            None => match parent(child) {
+                Some(now) if now != above => above = now,
+                _ => return Some(false),
+            },
+        }
+    }
+    Some(false)
+}
+
 #[cfg(test)]
 mod tests;

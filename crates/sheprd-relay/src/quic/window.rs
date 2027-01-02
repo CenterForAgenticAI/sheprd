@@ -293,7 +293,7 @@ impl Widened {
         let (hub, address) = (&self.hub, self.window.address);
         let reserve = |bytes: u32| match need {
             Need::Speed => hub.reserve_spare(address, bytes.into()),
-            Need::Room => hub.reserve_buffer(address, bytes.into()),
+            Need::Room => hub.reserve_room(address, bytes.into()),
         };
         let mut state = self.window.state();
         let mut next = state.sizes;

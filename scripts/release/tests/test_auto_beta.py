@@ -125,6 +125,13 @@ class StableOrder(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
+    def test_packaged_archives_skip_recompression(self):
+        uploads = re.findall(r"^      - uses: actions/upload-artifact@.*\n((?:        .*\n)+)", RELEASE, re.M)
+        stored = [re.search(r"^          name: (.+)$", step, re.M)[1] for step in uploads
+                  if "compression-level: 0\n" in step]
+        self.assertCountEqual(stored, ["linux-package-${{ matrix.target }}", "windows-package-${{ matrix.target }}",
+                                       "windows-signed-${{ matrix.target }}", "macos-signed"])
+
     def test_a_merge_never_cancels_the_running_beta(self):
         self.assertIn("  group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}\n"
                       "  cancel-in-progress: false\n", RELEASE)
@@ -146,6 +153,7 @@ class FailedGate(unittest.TestCase):
             "stop-failed-beta-nix": "nix",
             "stop-failed-beta-macos": "macos-build",
             "stop-failed-beta-linux": "linux",
+            "stop-failed-beta-linux-host": "linux-host",
             "stop-failed-beta-windows": "windows",
             "stop-failed-beta-changelog": "changelog",
             "stop-failed-beta-metadata": "metadata",
@@ -175,12 +183,10 @@ class FailedGate(unittest.TestCase):
         )
         # Matrix build jobs fail fast on main betas so a sibling leg does not
         # delay cancellation, while dispatched releases keep all legs running.
-        for name in ("macos-build", "linux", "windows"):
+        for name in ("macos-build", "linux", "linux-host", "windows", "windows-sign", "windows-smoke"):
             with self.subTest(matrix_job=name):
                 self.assertIn("      fail-fast: ${{ github.event_name == 'push' }}\n", jobs[name])
-        self.assertIn("      fail_fast: ${{ github.event_name == 'push' }}\n", jobs["nix"])
-        nix = (ROOT / ".github/workflows/nix.yml").read_text()
-        self.assertIn("      fail-fast: ${{ inputs.fail_fast == true }}\n", nix)
+        self.assertIn("      ref: ${{ needs.validate.outputs.sha }}\n", jobs["nix"])
 
 
 class Notes(unittest.TestCase):

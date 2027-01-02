@@ -237,6 +237,43 @@ async fn one_address_or_block_takes_only_its_share_of_the_buffer() {
 }
 
 #[tokio::test]
+async fn a_shared_address_can_grow_without_spending_the_relays_budget() {
+    let hub = hub(Limits {
+        max_buffer_per_ip: std::num::NonZeroU64::new(64 << 20),
+        ..Limits::default()
+    });
+    let first = in_block(0);
+    let same_prefix = "2001:db8:7::2".parse().unwrap();
+    let half = hub.reserve_spare(first, 32 << 20).unwrap();
+    assert!(hub.reserve_spare(same_prefix, 1).is_none());
+    let rest = hub.reserve_buffer(same_prefix, 32 << 20).unwrap();
+    assert!(hub.reserve_room(first, 1).is_none());
+    assert!(hub.reserve_buffer(first, 1).is_none());
+    assert!(hub.reserve_spare(in_block(1), 1).is_none());
+    let neighbour = hub.reserve_buffer(in_block(1), 64 << 20).unwrap();
+    assert!(hub.reserve_buffer(in_block(2), 1).is_none());
+    let private = "10.0.0.1".parse().unwrap();
+    let remaining = hub.reserve_buffer(private, 384 << 20).unwrap();
+    assert!(hub.reserve_buffer(private, 1).is_none());
+    let metrics = hub.exposition();
+    for sample in [
+        r#"relay_capacity{resource="buffered_bytes_per_address"} 67108864"#,
+        r#"relay_capacity{resource="buffered_bytes_per_block"} 134217728"#,
+        r#"relay_buffer_refusals_total{scope="total"} 1"#,
+        r#"relay_buffer_refusals_total{scope="address"} 1"#,
+        r#"relay_buffer_refusals_total{scope="block"} 1"#,
+        r#"relay_refusals_total{reason="buffer_full"} 3"#,
+    ] {
+        assert!(
+            metrics.lines().any(|line| line == sample),
+            "missing {sample}"
+        );
+    }
+    drop((half, rest, neighbour, remaining));
+    assert!(hub.reserve_buffer(first, 64 << 20).is_some());
+}
+
+#[tokio::test]
 async fn a_relay_out_of_buffer_budget_takes_no_more_connections_or_sessions() {
     // Room for one connection's base windows, and no session.
     let relay = start_both(&options(Limits {
@@ -254,6 +291,16 @@ async fn a_relay_out_of_buffer_budget_takes_no_more_connections_or_sessions() {
     // Only the listener needs a window in this direction.
     let (_, status) = dial_as(relay.http, &route.to_string(), &phone()).await;
     assert_eq!(status, Status::Busy);
+    // One connection, one outgoing dial and one incoming stream.
+    let text = relay.hub.exposition();
+    assert!(
+        text.lines()
+            .any(|line| line == r#"relay_buffer_refusals_total{scope="total"} 3"#)
+    );
+    assert!(
+        text.lines()
+            .any(|line| line == r#"relay_refusals_total{reason="buffer_full"} 3"#)
+    );
 }
 
 #[tokio::test]

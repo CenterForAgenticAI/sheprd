@@ -356,7 +356,8 @@ impl<R: FnMut(Update)> Session<R> {
         words: &str,
         from: Option<sheprd_chat_protocol::Agent>,
     ) -> Result<(), Rejection> {
-        if self.past_waking() {
+        // The time limit ended the agent, not the chat: the news waits, held.
+        if self.past_waking() && !self.time_is_up() {
             return Err(Rejection::NotReady);
         }
         let part = |row| Part {
@@ -365,7 +366,7 @@ impl<R: FnMut(Update)> Session<R> {
             words: words.to_owned(),
             from,
         };
-        let stopped = self.stopped_by_person();
+        let stopped = self.time_is_up() || self.stopped_by_person();
         let mut queued = self.transcript.queued.clone();
         let total: usize = queued.iter().map(|row| row.text.len()).sum();
         // A steered prompt is already with the agent, or prepared for it.

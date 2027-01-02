@@ -93,3 +93,75 @@ fn a_draft_typed_on_the_phone_is_finished_here(cx: &mut TestAppContext) {
         Some("begun on the phone, then finished here")
     );
 }
+
+#[gpui::test]
+fn clearing_a_private_command_recovers_the_latest_phone_draft(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let phone = EditorId::random();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.draft = Some(Draft {
+        text: "original".into(),
+        editor: phone,
+    });
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        composer_text(&view, cx).as_deref() == Some("original")
+    });
+    let select_all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    cx.simulate_keystrokes(select_all);
+    cx.simulate_input("$ echo private");
+    send(
+        &mut stream,
+        &change(
+            Change::Draft {
+                draft: Draft {
+                    text: "newer".into(),
+                    editor: phone,
+                },
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .panes()
+                .next()
+                .unwrap()
+                .session
+                .transcript()
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.text == "newer")
+        })
+    });
+    assert_eq!(composer_text(&view, cx).as_deref(), Some("$ echo private"));
+    cx.simulate_keystrokes(select_all);
+    cx.simulate_keystrokes("backspace");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    assert_eq!(composer_text(&view, cx).as_deref(), Some("newer"));
+    cx.simulate_input(" here");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
+        command: Command::SetDraft { text, .. }, ..
+    }) if text == "newer here"));
+}

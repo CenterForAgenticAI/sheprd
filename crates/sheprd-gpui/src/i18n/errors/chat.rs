@@ -249,6 +249,7 @@ impl Localize for sheprd_chat_protocol::Rejection {
             Self::GuestOnly => fl!("error-chat-rejection-guest-only"),
             Self::NotCreator => fl!("error-chat-rejection-not-creator"),
             Self::StoppedByPerson => fl!("error-chat-rejection-stopped-by-person"),
+            Self::TimeLimit => fl!("error-chat-rejection-time-limit"),
             Self::InvalidGuest => fl!("error-chat-rejection-invalid-guest"),
             Self::HiddenText => fl!("error-chat-rejection-hidden-text"),
             Self::InvalidCommand => fl!("error-chat-rejection-invalid-command"),

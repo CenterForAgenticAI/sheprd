@@ -1,6 +1,8 @@
 //! What the agent sends: responses to the session's requests, session updates,
 //! and its own requests (permission questions).
 
+mod exit;
+
 use acp::v1 as wire;
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -406,6 +408,7 @@ impl<R: FnMut(Update)> Session<R> {
             let mut commands = self.transcript.commands.clone();
             self.add_pod_command(&mut commands);
             self.add_budget_command(&mut commands);
+            self.add_timer_command(&mut commands);
             if commands != self.transcript.commands {
                 self.emit(Change::Commands { commands });
             }
@@ -639,6 +642,7 @@ impl<R: FnMut(Update)> Session<R> {
             if let Change::Commands { commands } = change {
                 self.add_pod_command(commands);
                 self.add_budget_command(commands);
+                self.add_timer_command(commands);
             }
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
@@ -938,56 +942,5 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         self.next_queued();
-    }
-
-    pub(super) fn exited(&mut self, code: Option<i32>, stderr: &[String]) {
-        let summary = match code {
-            Some(5) if self.config.harness == Some(Agent::Muse) && self.acp_session.is_none() => {
-                "Muse Code could not start ACP. Check `muse acp --help` on this host and verify ACP is enabled for your build.".to_owned()
-            }
-            Some(0) => format!("{} exited.", self.config.agent),
-            Some(code) => format!("{} exited with status {code}.", self.config.agent),
-            None => format!("{} was stopped.", self.config.agent),
-        };
-        let mut message = summary.clone();
-        if !stderr.is_empty() && code != Some(0) {
-            message.push('\n');
-            message.push_str(&stderr.join("\n"));
-        }
-        self.asked.clear();
-        self.end_agent_text();
-        self.drop_guests(sheprd_chat_protocol::Rejection::NotReady);
-        let pending: Vec<PermissionId> = self.transcript.permissions.iter().map(|p| p.id).collect();
-        for id in pending {
-            self.emit(Change::PermissionResolved { id });
-        }
-        self.cancel_sign_in();
-        self.pending.clear();
-        self.pending_model = None;
-        self.pending_switch = None;
-        self.finish_budget(None);
-        self.recovery.clear();
-        self.turn = None;
-        self.watchdog.clear();
-        self.ready = false;
-        if self.transcript.turn.is_some() {
-            self.emit(Change::Turn { turn: None });
-        }
-        self.clear_queue();
-        let gone = project::kill_all(&self.transcript, now_ms());
-        self.emit_all(gone);
-        let level = if code == Some(0) {
-            NoticeLevel::Info
-        } else {
-            NoticeLevel::Error
-        };
-        let notice = self.projector.notice(level, message);
-        self.emit(notice);
-        let restarts = self.restarts();
-        self.status(Status::Exited {
-            message: summary,
-            restarts,
-        });
-        self.keep_entries();
     }
 }

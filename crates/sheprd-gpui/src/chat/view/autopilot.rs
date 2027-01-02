@@ -50,6 +50,10 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        // Auto sends nothing to a chat whose time is up; its band says that.
+        if chat.time_limit().is_some_and(|limit| limit.reached) {
+            return None;
+        }
         let phase = chat.autopilot.phase();
         let text = status(&phase, chat.autopilot.steps())?;
         let theme = &self.theme;
