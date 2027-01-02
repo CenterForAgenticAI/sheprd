@@ -237,7 +237,7 @@ extension Fleet.Machine {
     /// The phone can reach Sheprd even when Sheprd cannot list workspaces.
     var workspaceDetail: String? {
         guard case .online = status else { return nil }
-        switch homeState {
+        switch workspaceState {
         case .waiting: return String(localized: "Waiting for the workspace list…")
         case .current: return nil
         case .unreachable: return String(localized: "Sheprd can’t reach Herdr on this computer.")

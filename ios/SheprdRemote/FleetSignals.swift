@@ -111,7 +111,7 @@ final class FleetSignals {
                 computer: machine.computer,
                 presentedStatus: presented,
                 status: machine.status,
-                homeFailed: machine.homeState.failed,
+                homeFailed: machine.workspaceState.failed,
                 needsUpdate: machine.needsUpdate,
                 offlineSince: offlineSince
             )

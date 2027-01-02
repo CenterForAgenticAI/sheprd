@@ -213,10 +213,21 @@ final class HomeRestoreTests: XCTestCase {
             WorkspacesListState.emptyMachineRow(for: machine, displayName: computer.name)
         }
         XCTAssertEqual(row().title, "Connecting…")
-        machine.homeState = .unreachable
+        // The subscription is live, but the report says Herdr is down.
+        machine.homeState = .current
+        XCTAssertTrue(machine.watching)
+        XCTAssertFalse(machine.hasCurrentHome)
         XCTAssertEqual(row().title, "Workspaces unavailable")
+        XCTAssertEqual(row().subtitle, "Can’t reach Herdr")
         XCTAssertEqual(row().action, .openDetails(device: computer.device))
         XCTAssertTrue(row().accessibilityLabel.contains("Herdr"))
+        XCTAssertTrue(try XCTUnwrap(machine.workspaceDetail).contains("Herdr"))
+        XCTAssertEqual(HomeSummary.emptyState(for: [machine]), .unavailable)
+        let failure = row()
+        machine.homeState = .unreachable
+        XCTAssertEqual(row(), failure)
+        machine.homeState = .waiting
+        XCTAssertEqual(row().title, "Connecting…")
         machine.home?.connected = true
         machine.homeState = .current
         XCTAssertEqual(row().action, .newWorkspace(device: computer.device))

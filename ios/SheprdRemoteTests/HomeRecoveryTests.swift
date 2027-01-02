@@ -34,6 +34,10 @@ final class HomeRecoveryTests: XCTestCase {
             let restore = try XCTUnwrap(fleet.restoreMissingHomes())
             if arrival == .afterRestore { await restore.value }
             if arrival != .beforeUnlock { fleet.handle(report, from: computer.device) }
+            let machine = try XCTUnwrap(fleet.machines.first)
+            let row = WorkspacesListState.emptyMachineRow(for: machine, displayName: computer.name)
+            XCTAssertEqual(row.title, "Workspaces unavailable")
+            XCTAssertEqual(row.action, .openDetails(device: computer.device))
             XCTAssertEqual(fleet.signals.signatures[computer.device], ["pending"])
             XCTAssertEqual(fleet.signals.hostRequests.map(\.id), [request])
             XCTAssertEqual(fleet.signals.gitHubAccounts, [[account]])

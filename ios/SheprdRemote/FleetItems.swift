@@ -202,8 +202,14 @@ extension Fleet {
             if case .online = status { return false }
             return status == .revoked || lastKnownStatus == .revoked
         }
-        /// A connected socket alone cannot confirm an empty workspace or chat list.
-        var hasCurrentHome: Bool { watching && home?.connected == true }
+        /// A live subscription can still report that Herdr is unreachable.
+        /// Until a report arrives, a cached Home says nothing about this link.
+        var workspaceState: HomeState {
+            guard watching else { return homeState }
+            guard let home else { return .waiting }
+            return home.connected ? .current : .unreachable
+        }
+        var hasCurrentHome: Bool { workspaceState == .current }
         var hasWorkspaceSnapshot: Bool { home?.suppliesWorkspaces == true }
 
         static func cached(_ computer: Computer, in cache: Cache) -> Self {

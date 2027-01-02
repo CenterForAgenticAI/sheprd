@@ -58,10 +58,10 @@ final class HomeSummary {
             case .revoked: return nil
             case .connecting: state = .loading
             case .online:
-                switch machine.homeState {
+                switch machine.workspaceState {
                 case .waiting: state = .loading
-                case .current where machine.hasCurrentHome: continue
-                case .current, .unreachable, .refused:
+                case .current: continue
+                case .unreachable, .refused:
                     if state != .loading { state = .unavailable }
                 }
             case .offline, .outdated, .relayBanned:
