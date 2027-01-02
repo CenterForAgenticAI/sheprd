@@ -242,7 +242,11 @@ fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-queue-copy-1").is_none());
     let row = cx.debug_bounds("chat-queued-0").unwrap().center();
     cx.simulate_click(row, Modifiers::default());
+    let area = cx.debug_bounds("chat-queue-viewport").unwrap();
+    overlay::scroll_queue_to_bottom(cx, area);
+    poll(&view, &program, cx);
     let copy = cx.debug_bounds("chat-queue-copy-0").unwrap().center();
+    assert!(area.contains(&copy), "copy at {copy:?} outside {area:?}");
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
