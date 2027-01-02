@@ -426,6 +426,7 @@ pub(super) const CORE: &[Entry] = &[
     feature(Feature::CloudRailway),
     #[cfg(feature = "sprites")]
     feature(Feature::CloudSprites),
+    feature(Feature::Lumen),
     #[cfg(feature = "mcp")]
     feature(Feature::Mcp),
     #[cfg(feature = "mcp")]

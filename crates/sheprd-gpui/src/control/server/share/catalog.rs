@@ -86,7 +86,7 @@ pub(super) fn build_catalog(
             probe_ids.push(host_id.clone());
         }
         let host_key = crate::config::chat::host_key(&target);
-        let allowed = view.config.chat.agents_for_host(host_key.as_deref());
+        let allowed = view.config.chat_agents_for_host(host_key.as_deref());
         let agents = match inventory {
             Some(ref inv) => {
                 let permitted = allowed.filter(&inv.agent_list());

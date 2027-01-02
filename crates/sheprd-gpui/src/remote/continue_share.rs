@@ -84,10 +84,7 @@ impl From<fetch::Fetched> for Shared {
     fn from(fetched: fetch::Fetched) -> Self {
         let transcript = fetched.transcript;
         let name = transcript.agent.trim();
-        let agent = Agent::ALL.iter().copied().find(|agent| {
-            agent.display_name().eq_ignore_ascii_case(name)
-                || agent.name().eq_ignore_ascii_case(name)
-        });
+        let agent = sheprd_client::one_shot::naming_agent(name);
         let said = || {
             transcript
                 .entries
@@ -270,7 +267,7 @@ impl SheprdWindow {
             return Some(Vec::new());
         }
         let agents = self.chats.agents.agents(LOCAL)?;
-        Some(self.config.chat.agents_for_host(None).filter(agents))
+        Some(self.config.chat_agents_for_host(None).filter(agents))
     }
 
     pub(crate) fn pick_share_agent(&mut self, agent: Agent, cx: &mut Context<Self>) {

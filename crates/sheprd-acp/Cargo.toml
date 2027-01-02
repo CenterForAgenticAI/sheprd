@@ -49,6 +49,12 @@ unicode-width.workspace       = true
 url.workspace                 = true
 uuid.workspace                = true
 
+# The application owns the runtime, built-in tools and OS credentials.
+moonkit-lumen = { features = ["worker"], optional = true, workspace = true }
+secrecy = { optional = true, workspace = true }
+sheprd-credentials = { optional = true, workspace = true }
+tokio = { optional = true, workspace = true }
+
 [dev-dependencies]
 rusqlite.workspace       = true
 sheprd-backend.workspace = true
@@ -78,4 +84,8 @@ windows-sys = { features = [
 [features]
 default = ["tmux"]
 integration-test = []
+lumen = ["moltis"]
+lumen-local = ["moltis-local"]
+moltis = ["dep:moonkit-lumen", "dep:secrecy", "dep:sheprd-credentials", "dep:tokio"]
+moltis-local = ["moltis", "moonkit-lumen/local"]
 tmux = ["dep:sheprd-tmux", "dep:sheprd-backend"]

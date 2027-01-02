@@ -274,15 +274,16 @@ impl SettingsWindow {
                 crate::caffeine::configure(&loaded.config.status_bar, cx);
                 // Settings may outlive every main window, whose reload also follows it.
                 crate::i18n::follow_config(&loaded.config.language, cx);
-                // The language list's choices follow the setting (a tag
-                // without messages is listed), so a list opened before the
-                // setting changed would pick by stale positions.
-                if loaded.config.language != self.config.language
-                    && self
-                        .dropdown
-                        .as_ref()
-                        .is_some_and(|open| open.field == super::inputs::DropdownField::Language)
-                {
+                // Never pick by a stale position after the choices change.
+                if self.dropdown.as_ref().is_some_and(|open| match open.field {
+                    super::inputs::DropdownField::Language => {
+                        loaded.config.language != self.config.language
+                    }
+                    super::inputs::DropdownField::ShortcutAgent => {
+                        loaded.config.features.lumen != self.config.features.lumen
+                    }
+                    _ => false,
+                }) {
                     self.dropdown = None;
                 }
                 // A main window's reload follows notification settings; with

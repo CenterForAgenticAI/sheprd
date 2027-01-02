@@ -152,10 +152,25 @@ fn antigravity_and_probed_chat_agents_including_gemini_are_offered() {
 }
 
 #[test]
-fn every_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
+fn moltis_is_offered_only_by_the_host_chat_probe() {
+    let mut picker = picker_with(Landing::Terminal, true);
+    picker.offer(Err(sheprd_client::Error::Disconnected));
+    assert!(
+        !picker
+            .offered_chats()
+            .contains(&Landing::Chat(Agent::Moltis))
+    );
+    picker.offer_chats(vec![Agent::Moltis]);
+    assert!(picker.choose(Landing::Chat(Agent::Moltis), Backend::CORE));
+    picker.allow_chats(false);
+    assert_eq!(picker.chosen, Landing::Terminal);
+}
+
+#[test]
+fn every_external_chat_agent_has_a_non_fetcher_binary_for_host_lookup() {
     for agent in Agent::ALL {
         let bins: Vec<&str> = chat_binaries(*agent).collect();
-        assert!(!bins.is_empty(), "{agent:?}");
+        assert_eq!(bins.is_empty(), *agent == Agent::Moltis, "{agent:?}");
         assert!(!bins.contains(&"npx"), "{agent:?}: {bins:?}");
     }
     assert!(chat_binaries(Agent::Antigravity).any(|bin| bin == "agy"));

@@ -55,3 +55,51 @@ fn deferred_local_probe_tracks_probing_and_preserves_force() {
     assert!(!harnesses.is_probing("local"));
     assert_ne!(harnesses.revision(), rev1);
 }
+
+#[core::prelude::v1::test]
+fn a_save_during_agent_discovery_discards_the_old_inventory_and_refreshes_once() {
+    let mut hosts = Harnesses::default();
+    let now = Instant::now();
+    assert!(hosts.begin("local", LOCAL_REFRESH, now));
+    for _ in 0..2 {
+        assert!(!hosts.begin("local", Duration::ZERO, now));
+    }
+    assert!(hosts.finish("local", Some(HostAgents::from_agents([Agent::Claude]))));
+    assert!(hosts.agents("local").is_none());
+    assert!(hosts.begin("local", Duration::ZERO, now));
+    assert!(!hosts.finish("local", Some(HostAgents::from_agents([Agent::Moltis]))));
+    assert_eq!(hosts.agents("local"), Some([Agent::Moltis].as_slice()));
+}
+
+#[cfg(unix)]
+#[core::prelude::v1::test]
+fn desktop_inventory_sets_its_profile_locally_and_inside_the_ssh_script() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join(".herdr/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("sheprd-acp");
+    crate::test_executable::write(
+        &program,
+        r#"#!/bin/sh
+printf '%s %s' "$SHEPRD_PROVIDER_PROFILE" "$*"
+"#,
+        0o700,
+    )
+    .unwrap();
+    let probe = Probing::Local(program);
+    for args in ["agents --json", "agents"] {
+        let expected = format!("sheprd {args}");
+        assert_eq!(probe.run_args(args).unwrap(), expected.as_bytes());
+        let result = sheprd_client::new_command("/bin/sh")
+            .env_clear()
+            .env("HOME", root.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env(PROFILE_ENV, "simple")
+            .arg("-c")
+            .arg(inventory_script(args))
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, expected.as_bytes());
+    }
+}

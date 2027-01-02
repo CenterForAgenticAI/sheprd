@@ -52,6 +52,7 @@ impl Started {
 /// A chat pane's sign-in, as this window follows it.
 #[derive(Debug, Default)]
 pub(crate) struct Here {
+    pub(in crate::chat) models: Option<crate::chat::models::Update>,
     /// A sign-in started from this window, until it is let go.
     started: Option<Started>,
     /// Whether the sign-in asked for a code or key at the last poll: what
@@ -89,7 +90,7 @@ impl Here {
 /// `code` if it has the shape of a one-time device code (letters, digits,
 /// and dashes), the only code shown, copied, or offered to copy: the chat's
 /// program names it and may run on another computer.
-pub(in crate::chat) fn device_code(code: &str) -> Option<&str> {
+pub(crate) fn device_code(code: &str) -> Option<&str> {
     let shaped = (1..=40).contains(&code.len())
         && code
             .bytes()
@@ -237,6 +238,9 @@ impl SheprdWindow {
         let mut steps = Vec::new();
         let mut texts = Vec::new();
         for pane in self.chats.panes_mut() {
+            if pane.sign_in.models.is_some() && pane.follow_models(now) {
+                cx.notify();
+            }
             let asking = wants_code(pane);
             let was_asking = std::mem::replace(&mut pane.sign_in.asking, asking);
             if let Some(composer) = pane.composer.clone()

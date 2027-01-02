@@ -595,7 +595,7 @@ pub fn methods_for(agent: Agent) -> Vec<AuthOption> {
                     Agent::Kimi => "Kimi",
                     Agent::Omp | Agent::Opencode | Agent::Pi => "Anthropic / OpenAI",
                     Agent::Muse => "Muse",
-                    Agent::Antigravity => return None,
+                    Agent::Antigravity | Agent::Moltis => return None,
                 };
                 return Some(AuthOption {
                     id,
@@ -633,7 +633,7 @@ pub fn methods_for(agent: Agent) -> Vec<AuthOption> {
                 ),
                 Agent::Antigravity => ("Sign in with Google", "Opens Antigravity sign-in."),
                 Agent::Muse => ("Sign in with Muse", "Starts Muse login on this computer."),
-                Agent::Omp | Agent::Pi => return None,
+                Agent::Moltis | Agent::Omp | Agent::Pi => return None,
             };
             Some(AuthOption {
                 id,

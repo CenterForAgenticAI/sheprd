@@ -23,6 +23,10 @@ mod traces;
 pub enum Error {
     #[error("name an agent ({}) or give a command after `--`", Agent::names())]
     MissingAgent,
+    #[error("this build does not include Lumen")]
+    MoltisDisabled,
+    #[error("Lumen is disabled on this host (SHEPRD_DISABLE_LUMEN=1 or SHEPRD_DISABLE_MOLTIS=1)")]
+    MoltisPaused,
     #[error("unknown agent `{0}`; known agents are {names}", names = Agent::names())]
     UnknownAgent(String),
     #[error("unknown option `{}`", .0.to_string_lossy())]
@@ -94,6 +98,8 @@ pub(crate) enum Parsed {
     /// Carry many client connections to this host's chats over stdin and
     /// stdout at once.
     Multiplex,
+    MoltisWorker,
+    Providers,
     /// Continue the exact chat belonging to this kept core terminal.
     Restore(sheprd_chat_protocol::EndpointId),
     Rewind(crate::rewind::Command),
@@ -200,6 +206,18 @@ pub(crate) struct Options {
 }
 
 impl Options {
+    /// Check before claiming recovery state or consuming a continuation.
+    pub(crate) fn check_availability(&self) -> Result<(), Error> {
+        if let AgentChoice::Builtin {
+            agent: Agent::Moltis,
+            ..
+        } = self.agent
+        {
+            crate::agents::require_moltis()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn command(program: OsString, args: Vec<OsString>) -> Self {
         Self {
             adapter: false,
@@ -350,6 +368,25 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("display") => {
             args.next();
             return display::parse(args);
+        }
+        Some("providers" | "moltis-worker") => {
+            let providers = args.next().is_some_and(|arg| arg == "providers");
+            if providers {
+                match args.next() {
+                    Some(arg) if arg == "--json" => {}
+                    Some(arg) if arg == "--help" || arg == "-h" => return Ok(Parsed::Help),
+                    Some(arg) => return Err(Error::UnknownOption(arg)),
+                    None => return Err(Error::MissingValue("providers --json")),
+                }
+            }
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(if providers {
+                Parsed::Providers
+            } else {
+                Parsed::MoltisWorker
+            });
         }
         Some("agents") => {
             args.next();
@@ -616,6 +653,18 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
 /// `options`, with agent switching enabled for every built-in agent and
 /// refused only for a custom command (`-- COMMAND`).
 fn choosable(mut options: Options) -> Result<Parsed, Error> {
+    if let AgentChoice::Builtin {
+        agent: Agent::Moltis,
+        args,
+    } = &options.agent
+    {
+        if !cfg!(feature = "moltis") {
+            return Err(Error::MoltisDisabled);
+        }
+        if let Some(extra) = args.first() {
+            return Err(Error::UnknownOption(extra.clone()));
+        }
+    }
     if options.continuation.is_some()
         && (options.load.is_some()
             || options.thread.is_some()

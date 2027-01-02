@@ -345,6 +345,7 @@ pub fn unix_update_script(agent: Agent) -> Option<String> {
     let bin = binary_name(agent);
     let npm_pkg = npm_package(agent).unwrap_or("");
     let self_cmd = match agent {
+        Agent::Moltis => return None,
         Agent::Antigravity
         | Agent::Claude
         | Agent::Codex

@@ -53,6 +53,9 @@ struct ChatHost {
 pub(crate) fn agent_summary(info: &AgentInfo) -> String {
     let mut parts = Vec::new();
     let choices = info.model_choices();
+    if info.agent == Agent::Moltis && choices.is_empty() {
+        return fl!("settings-models-setup");
+    }
     if choices.len() == 1 {
         parts.push(fl!(
             "settings-chat-agent-model-single",
@@ -344,7 +347,11 @@ impl SettingsWindow {
     /// models, thinking levels, and modes.
     pub(super) fn chat_agent_controls(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let (hosts, selected_index) = self.chat_agent_hosts(cx);
+        let (mut hosts, selected_index) = self.chat_agent_hosts(cx);
+        let lumen = self.offers_lumen();
+        if !lumen && let Some(inventory) = &mut hosts[selected_index].inventory {
+            inventory.agents.retain(|info| info.agent != Agent::Moltis);
+        }
         let selected = &hosts[selected_index];
         let allowed = self
             .config
@@ -506,13 +513,18 @@ impl SettingsWindow {
                 );
             }
             None => {
-                let count = Agent::ALL.len();
-                for (index, &agent) in Agent::ALL.iter().enumerate() {
+                let agents: Vec<_> = Agent::ALL
+                    .iter()
+                    .copied()
+                    .filter(|&agent| lumen || agent != Agent::Moltis)
+                    .collect();
+                let count = agents.len();
+                for (index, &agent) in agents.iter().enumerate() {
                     let last = index + 1 == count;
                     let row = self.chat_agent_row(
                         agent,
                         None,
-                        Agent::ALL,
+                        &agents,
                         allowed,
                         selected.key.clone(),
                         selected.label.clone(),
@@ -617,6 +629,9 @@ impl SettingsWindow {
         }
         if last {
             row = row.last();
+        }
+        if agent == Agent::Moltis {
+            return row.switch(switch);
         }
         if let Some(endpoint_id) = endpoint_id {
             let mut controls = div().flex().items_center().gap(px(8.));

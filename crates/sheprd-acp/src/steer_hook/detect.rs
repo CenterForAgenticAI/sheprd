@@ -46,9 +46,13 @@ pub(crate) fn installed_in(
         Agent::Gemini => gemini_installed(home),
         Agent::Copilot => copilot_installed(home, env),
         Agent::Claude => claude_installed(home, env),
-        Agent::Codex | Agent::Kimi | Agent::Muse | Agent::Omp | Agent::Opencode | Agent::Pi => {
-            false
-        }
+        Agent::Codex
+        | Agent::Kimi
+        | Agent::Moltis
+        | Agent::Muse
+        | Agent::Omp
+        | Agent::Opencode
+        | Agent::Pi => false,
     }
 }
 

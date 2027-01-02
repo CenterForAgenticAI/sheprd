@@ -440,7 +440,10 @@ impl SheprdWindow {
                 let fresh = enabled && now.saturating_duration_since(at) <= plan::CLAIM_FRESH;
                 let mut returned = Vec::new();
                 for (record, line) in claimed {
-                    if fresh && self.continue_restored_chat(&scope, &record, &line, dir, now, cx) {
+                    if fresh
+                        && self.config.features.chat_agent_enabled(record.agent)
+                        && self.continue_restored_chat(&scope, &record, &line, dir, now, cx)
+                    {
                         tracing::info!(
                             pane = %record.pane,
                             agent = %record.agent,

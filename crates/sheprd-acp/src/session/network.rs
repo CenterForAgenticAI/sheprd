@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use acp::v1 as wire;
-use sheprd_chat_protocol::NoticeLevel;
+use sheprd_chat_protocol::{Agent, NoticeLevel};
 
 use super::{Pending, Session, Update};
 
@@ -77,8 +77,10 @@ pub(super) struct Recovery {
 }
 
 impl Recovery {
-    pub(super) fn start(&mut self, request: wire::PromptRequest) {
-        self.request = Some(request);
+    pub(super) fn start(&mut self, agent: Option<Agent>, request: wire::PromptRequest) {
+        // Moonkit owns safe retries. Keeping another copy for automatic
+        // recovery here could repeat a billed turn or a completed tool.
+        self.request = (agent != Some(Agent::Moltis)).then_some(request);
     }
 
     /// Once there is evidence of work, never replay the original instruction
@@ -123,10 +125,7 @@ impl<R: FnMut(Update)> Session<R> {
         let recovery = &mut self.recovery;
         if recovery.request.is_none()
             || recovery.attempts >= ATTEMPTS
-            || !retryable(
-                error,
-                self.config.harness == Some(sheprd_chat_protocol::Agent::Codex),
-            )
+            || !retryable(error, self.config.harness == Some(Agent::Codex))
         {
             return false;
         }

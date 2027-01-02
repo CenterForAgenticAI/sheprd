@@ -137,6 +137,8 @@
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
             outputHashes."moonkit-luau-${moonkitPackage.version}" = moonkitHash;
+            # The Lumen protocol and optional worker share a separate Moonkit revision.
+            outputHashes."moonkit-harness-0.1.0" = "sha256-k8+7az0fe1pYZmjP+wg2K3yIXThUhUK7k7gnr4OFgKc=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };

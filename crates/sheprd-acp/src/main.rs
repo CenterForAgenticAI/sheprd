@@ -28,6 +28,8 @@ mod history;
 mod known;
 mod library;
 mod locks;
+#[cfg(feature = "moltis")]
+mod lumen;
 mod mcp;
 mod memory;
 mod mirror;
@@ -76,6 +78,10 @@ fn main() -> ExitCode {
     sheprd_chat_protocol::github_calls::install("chat");
 
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(all(unix, feature = "moltis-local"))]
+    if raw_args.as_slice() == [std::ffi::OsStr::new("moltis-local-host")] {
+        return lumen::run(lumen::local);
+    }
     if raw_args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         return match terminal_ux::run(terminal_ux::ClientCommand::Attach {
             target: None,
@@ -122,6 +128,15 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        #[cfg(feature = "moltis")]
+        Ok(cli::Parsed::Providers) => lumen::run(lumen::providers),
+        #[cfg(feature = "moltis")]
+        Ok(cli::Parsed::MoltisWorker) => lumen::run(lumen::worker),
+        #[cfg(not(feature = "moltis"))]
+        Ok(cli::Parsed::Providers | cli::Parsed::MoltisWorker) => {
+            eprintln!("sheprd-acp: this build does not include Lumen");
+            ExitCode::FAILURE
+        }
         Ok(cli::Parsed::Agents { json }) => {
             let path = agents::search_path(
                 std::env::var_os("PATH").as_deref(),
@@ -130,6 +145,8 @@ fn main() -> ExitCode {
             let installed = agents::installed(Some(&path));
             if json {
                 let report = known::inventory(installed, known::dir().as_deref());
+                #[cfg(feature = "moltis")]
+                let report = lumen::inventory(report);
                 match serde_json::to_string(&report) {
                     Ok(text) => {
                         println!("{text}");
@@ -312,6 +329,10 @@ fn main() -> ExitCode {
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::MockupServe(path)) => mockup_result(mockup::serve(&path)),
         Ok(cli::Parsed::Run(options)) => {
+            if let Err(error) = options.check_availability() {
+                eprintln!("sheprd-acp: {error}");
+                return ExitCode::FAILURE;
+            }
             let _ = sheprd_client::prompts::ensure_builtins_default();
             match app::run(options) {
                 Ok(()) => ExitCode::SUCCESS,

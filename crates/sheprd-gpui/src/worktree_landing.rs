@@ -88,7 +88,7 @@ fn terminal_agent(agent: Agent) -> Option<AgentKind> {
         Agent::Claude => Some(AgentKind::Claude),
         Agent::Codex => Some(AgentKind::Codex),
         Agent::Copilot => Some(AgentKind::Copilot),
-        Agent::Gemini | Agent::Muse => None,
+        Agent::Gemini | Agent::Moltis | Agent::Muse => None,
         Agent::Kimi => Some(AgentKind::Kimi),
         Agent::Omp => Some(AgentKind::Omp),
         Agent::Opencode => Some(AgentKind::Opencode),
@@ -448,11 +448,7 @@ impl SheprdWindow {
         }
         let host = crate::teleport::host_for(&selected.connection.target).ok()?;
         let host_key = (!host.is_local()).then(|| host.machine_identity());
-        let allowed = self
-            .config
-            .chat
-            .agents_for_host(host_key.as_deref())
-            .clone();
+        let allowed = self.config.chat_agents_for_host(host_key.as_deref());
         let mut picker =
             Picker::new(host.clone(), chosen, self.landing_chats_at(index)).allowing(allowed);
         let pi_program = Some(self.config.chat.pi_program);
@@ -531,10 +527,7 @@ impl SheprdWindow {
         let agents = self.probed_chat_agents_at(index);
         let allowed = self.menu.landing.as_ref().map(|picker| {
             let host_key = (!picker.host.is_local()).then(|| picker.host.machine_identity());
-            self.config
-                .chat
-                .agents_for_host(host_key.as_deref())
-                .clone()
+            self.config.chat_agents_for_host(host_key.as_deref())
         });
         if let Some(picker) = &mut self.menu.landing {
             if let Some(allowed) = allowed {

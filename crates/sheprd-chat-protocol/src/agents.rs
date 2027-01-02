@@ -11,6 +11,9 @@ type Candidate = (&'static str, &'static [&'static str]);
 // Keep the closed, exhaustively matchable wire enum and the static slices
 // consumed by Moonframe. Moonkit also knows agents outside this protocol.
 macro_rules! agents {
+    // The private worker has no external program in Moonkit's catalog.
+    (@identity Moltis) => { None };
+    (@identity $variant:ident) => { Some(Identity::$variant) };
     ($($variant:ident => $login:literal;)+) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         pub enum Agent {
@@ -19,19 +22,16 @@ macro_rules! agents {
 
         impl Agent {
             pub const ALL: &[Self] = &[$(Self::$variant,)+];
-            pub const NAMES: &[&str] = &[$(Identity::$variant.name(),)+];
+            pub const NAMES: &[&str] = &[$(Self::$variant.name(),)+];
 
-            pub const fn identity(self) -> Identity {
+            pub const fn identity(self) -> Option<Identity> {
                 match self {
-                    $(Self::$variant => Identity::$variant,)+
+                    $(Self::$variant => agents!(@identity $variant),)+
                 }
             }
 
             fn from_identity(identity: Identity) -> Option<Self> {
-                match identity {
-                    $(Identity::$variant => Some(Self::$variant),)+
-                    _ => None,
-                }
+                Self::ALL.iter().copied().find(|agent| agent.identity() == Some(identity))
             }
 
             pub fn login_hint(self) -> &'static str {
@@ -65,6 +65,7 @@ agents! {
     Copilot => "run `copilot` and use /login, or for GitHub Enterprise `copilot login --host HOST` with GH_HOST set";
     Gemini => "run `gemini` once to sign in";
     Kimi => "run `kimi login`";
+    Moltis => "connect a provider in Settings > Models";
     Muse => "run `muse login`";
     Omp => "run `omp login` or set your provider's API key";
     Opencode => "run `opencode auth login`";
@@ -74,15 +75,26 @@ agents! {
 
 impl Agent {
     pub fn entry(self) -> Option<Entry> {
-        Catalog::Sheprd.entry(self.identity())
+        Catalog::Sheprd.entry(self.identity()?)
     }
 
-    pub fn name(self) -> &'static str {
-        self.identity().name()
+    pub const fn name(self) -> &'static str {
+        match self.identity() {
+            Some(identity) => identity.name(),
+            None => "lumen",
+        }
+    }
+
+    /// Stable identifier for transcripts and settings exchanged with older clients.
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Moltis => "moltis",
+            _ => self.name(),
+        }
     }
 
     pub fn display_name(self) -> &'static str {
-        self.entry().map_or(self.name(), Entry::display_name)
+        self.entry().map_or("Lumen", Entry::display_name)
     }
 
     pub fn updater_identity(value: &str) -> Option<Self> {
@@ -99,6 +111,9 @@ impl FromStr for Agent {
     type Err = UnknownAgent;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
+        if name == Self::Moltis.name() || name == "moltis" {
+            return Ok(Self::Moltis);
+        }
         Catalog::Sheprd
             .lookup(name)
             .and_then(|entry| Self::from_identity(entry.agent()))
@@ -112,10 +127,11 @@ impl fmt::Display for Agent {
     }
 }
 
-/// On the wire an agent is its name, as on `herdr-acp`'s command line.
+/// Keep the original ID in saved threads and ACP frames. Older clients
+/// reject an entire transcript when they encounter an unknown agent.
 impl serde::Serialize for Agent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
+        serializer.serialize_str(self.wire_name())
     }
 }
 

@@ -105,7 +105,7 @@ impl Settings {
             })
             .collect();
         Self {
-            agent: agent.name().to_owned(),
+            agent: agent.wire_name().to_owned(),
             auto_accept: transcript.auto_accept,
             mode: transcript.modes.as_ref().map(|modes| modes.current.clone()),
             model: transcript.runs_named_model().map(str::to_owned),
@@ -128,7 +128,7 @@ impl Settings {
             return carried;
         };
         Some(Self {
-            agent: agent.name().to_owned(),
+            agent: agent.wire_name().to_owned(),
             model: Some(model.to_owned()),
             ..carried.unwrap_or_default()
         })
@@ -136,7 +136,7 @@ impl Settings {
 
     /// Whether they are for `agent`.
     pub fn is_for(&self, agent: Agent) -> bool {
-        self.agent == agent.name()
+        self.agent == agent.name() || self.agent == agent.wire_name()
     }
 
     /// The variable's value, refused past [`MAX_SETTINGS`].

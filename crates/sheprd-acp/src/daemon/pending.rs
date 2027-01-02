@@ -34,6 +34,10 @@ pub(super) struct PendingChatClaim {
     /// told from a claim whose create crashed before it resolved one.
     #[serde(default)]
     pub pi_program_resolved: bool,
+    /// The session to reopen if the worker died after accepting the initial
+    /// prompt but before its chat row committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moltis_prompt_session: Option<String>,
     #[serde(default)]
     pub auto_accept_acked: bool,
     #[serde(default)]
@@ -92,6 +96,7 @@ pub(super) fn claim_pending_chat(
         boot_id: Some(boot_id.clone()),
         pi_program: None,
         pi_program_resolved: false,
+        moltis_prompt_session: None,
         auto_accept_acked: false,
         mode_acked: false,
         model_acked: false,

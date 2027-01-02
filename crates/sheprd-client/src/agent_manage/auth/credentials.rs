@@ -38,6 +38,7 @@ pub fn api_key_env_var(agent: Agent, value: &str) -> &'static str {
         Agent::Gemini => "GEMINI_API_KEY",
         Agent::Copilot => "GITHUB_TOKEN",
         Agent::Kimi => "KIMI_API_KEY",
+        Agent::Moltis => "",
         Agent::Muse => "MUSE_API_KEY",
         Agent::Omp | Agent::Opencode | Agent::Pi => {
             if trimmed.starts_with("sk-ant-") {
@@ -75,6 +76,9 @@ pub(crate) fn saved_env_in(
     home: Option<&Path>,
     config_dir: Option<&Path>,
 ) -> Vec<(String, String)> {
+    if agent == Agent::Moltis {
+        return Vec::new();
+    }
     if let Some(dir) = config_dir {
         match std::fs::read_to_string(env_file_in(dir, agent)) {
             Ok(text) => return parse_env(&text),
@@ -130,6 +134,9 @@ pub(crate) fn save_api_key_to(
     agent: Agent,
     cleaned: &str,
 ) -> Result<String> {
+    if agent == Agent::Moltis {
+        return Err(Error::NoLoginCommand(agent.name()));
+    }
     let dir = config_dir.join("agent-env");
     #[cfg(unix)]
     {
@@ -334,6 +341,7 @@ pub fn is_authenticated_in(
                     .join("credentials.json"),
             ) || non_empty_file(home.join(".gemini").join("oauth_creds.json"))
         }
+        Agent::Moltis => false,
         Agent::Muse => {
             if has_env(&["MUSE_API_KEY"]) {
                 return true;
@@ -400,6 +408,7 @@ fn allowed_auth_domains(agent: Agent) -> &'static [&'static str] {
         Agent::Copilot => &["github.com"],
         Agent::Gemini | Agent::Antigravity => &["accounts.google.com", "google.com"],
         Agent::Kimi => &["kimi.com", "moonshot.cn", "moonshot.ai"],
+        Agent::Moltis => &[],
         Agent::Muse => &["muse.ai"],
         Agent::Omp => &[],
         Agent::Opencode | Agent::Pi => &[

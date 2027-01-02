@@ -290,6 +290,7 @@ fn handle_chat_event(daemon: &Arc<SharedDaemon>, event: ChatEvent) {
                     let space_opened = record.run_state == RunState::Idle
                         || record.queued_prompts.len() < prev_queued_len;
                     let can_flush = space_opened
+                        && record.agent != sheprd_chat_protocol::Agent::Moltis
                         && daemon.auto_continue_on_reboot
                         && record.auto_continue
                         && record.run_state != RunState::Blocked

@@ -220,7 +220,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let carried = self.config.settings.get_or_insert_with(|| Settings {
-            agent: agent.name().to_owned(),
+            agent: agent.wire_name().to_owned(),
             ..Settings::default()
         });
         carried.options.retain(|setting| setting.id != option_id);

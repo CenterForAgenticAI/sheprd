@@ -1,7 +1,7 @@
 //! Stateless builders for the shell lines and `tab.create` payloads that start
 //! a `herdr-acp` chat inside a Herdr 1 tab.
 
-use super::{AgentChoice, PROGRAM, PROGRAM_ENV};
+use super::{AgentChoice, PROGRAM, PROGRAM_ENV, launch_env, profile_assignment};
 use serde_json::json;
 use sheprd_chat_protocol::{Agent, PiProgram};
 use std::{
@@ -46,7 +46,8 @@ pub(crate) fn command_line(
     if cfg!(windows) {
         format!("& $env:{PROGRAM_ENV} {options}{agent}")
     } else {
-        format!(" sh -c 'exec \"${PROGRAM_ENV}\" {options}{agent}'")
+        let profile = profile_assignment(agent);
+        format!(" sh -c '{profile}exec \"${PROGRAM_ENV}\" {options}{agent}'")
     }
 }
 
@@ -80,9 +81,9 @@ pub(crate) fn shell_words(
     env: &BTreeMap<String, String>,
 ) -> Option<Vec<String>> {
     let mut words = Vec::with_capacity(env.len() + 4);
-    if !env.is_empty() {
+    if agent == Agent::Moltis || !env.is_empty() {
         words.push("env".to_owned());
-        words.extend(env.iter().map(|(name, value)| format!("{name}={value}")));
+        words.extend(launch_env(agent, env).map(|(name, value)| format!("{name}={value}")));
     }
     words.push(program.to_str()?.to_owned());
     words.extend(choice.option().map(str::to_owned));
@@ -106,8 +107,9 @@ pub(crate) fn remote_command_line(
         "{}{agent}",
         brief.map_or_else(String::new, crate::chat::brief::Brief::remote_words)
     );
+    let profile = profile_assignment(agent);
     format!(
-        " env {}={} sh -c {}",
+        " env {profile}{}={} sh -c {}",
         sheprd_chat_protocol::PI_PROGRAM_ENV,
         pi_program.name(),
         sheprd_client::shell_quote(&crate::chat::remote_program_script(&args))
@@ -142,9 +144,8 @@ pub(crate) fn tab_params(
         "label": agent.display_name(),
         "focus": focus,
     });
-    let mut env: serde_json::Map<String, serde_json::Value> = extra
-        .iter()
-        .map(|(name, value)| (name.clone(), json!(value)))
+    let mut env: serde_json::Map<String, serde_json::Value> = launch_env(agent, extra)
+        .map(|(name, value)| (name.to_owned(), json!(value)))
         .collect();
     if let Some(program) = program {
         env.insert(PROGRAM_ENV.to_owned(), json!(program.to_string_lossy()));

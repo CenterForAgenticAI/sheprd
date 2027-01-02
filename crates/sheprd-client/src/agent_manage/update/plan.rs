@@ -61,7 +61,9 @@ impl Default for PlanInputs<'_> {
 
 /// Primary CLI binary name for `agent`.
 pub fn binary_name(agent: Agent) -> &'static str {
-    agent.identity().program()
+    agent
+        .identity()
+        .map_or("sheprd-acp", |identity| identity.program())
 }
 
 /// Canonical npm package name for agents distributed through npm.
@@ -90,7 +92,7 @@ fn self_update_args(agent: Agent) -> Option<&'static [&'static str]> {
         | Agent::Omp => Some(&["update"]),
         Agent::Opencode => Some(&["upgrade"]),
         Agent::Pi => Some(&["update", "--self"]),
-        Agent::Gemini | Agent::Kimi => None,
+        Agent::Gemini | Agent::Kimi | Agent::Moltis => None,
     }
 }
 
@@ -100,6 +102,9 @@ pub fn find_agent_binary(
     path: Option<&OsStr>,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
+    if agent == Agent::Moltis {
+        return None;
+    }
     environment(path, home)
         .exact(Policy::SheprdClient)
         .resolve(binary_name(agent))

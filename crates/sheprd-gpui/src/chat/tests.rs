@@ -236,6 +236,7 @@ pub(super) fn fixture_cwd(path: &str) -> String {
 }
 
 /// Polls until `done` holds, at most [`WAIT`].
+#[track_caller]
 fn wait_until(mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done() {

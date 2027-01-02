@@ -478,6 +478,10 @@ fn parses_mise_ls_json_entries() {
 #[test]
 fn unix_update_scripts_never_pipe_remote_installers_and_ignore_scripts() {
     for &agent in Agent::ALL {
+        if agent == Agent::Moltis {
+            assert!(unix_update_script(agent).is_none());
+            continue;
+        }
         let script = unix_update_script(agent).expect("unix update script");
         assert!(
             !script.contains("| sh") && !script.contains("| bash"),

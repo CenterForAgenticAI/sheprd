@@ -16,6 +16,8 @@ pub const MAX_INVENTORY_BYTES: usize = 512 * 1024;
 /// on its host.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentInfo {
+    // Discovery advertises the public CLI name, even on mixed-version hosts.
+    #[serde(serialize_with = "serialize_name")]
     pub agent: Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Modes>,
@@ -23,6 +25,10 @@ pub struct AgentInfo {
     pub options: Vec<ConfigOption>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<Settings>,
+}
+
+fn serialize_name<S: serde::Serializer>(agent: &Agent, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(agent.name())
 }
 
 impl AgentInfo {

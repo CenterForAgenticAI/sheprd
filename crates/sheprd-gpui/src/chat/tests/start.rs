@@ -493,6 +493,34 @@ fn a_start_from_a_replaced_connection_types_nothing(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn lumen_requires_opt_in_before_and_after_discovery(cx: &mut gpui::TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        local_window(view, &peer, cx);
+        assert!(matches!(
+            view.start_chat(Agent::Moltis, None, None),
+            Err(start::Error::LumenDisabled)
+        ));
+        let id = view.endpoints[0].id.clone();
+        view.chats
+            .agents
+            .record(&id, vec![Agent::Codex, Agent::Moltis]);
+        assert_eq!(view.probed_chat_agents().unwrap(), [Agent::Codex]);
+        assert!(matches!(
+            view.chat_line(Agent::Moltis),
+            Err(start::Error::LumenDisabled)
+        ));
+        view.config.features.lumen = true;
+        assert_eq!(
+            view.probed_chat_agents().unwrap(),
+            [Agent::Codex, Agent::Moltis]
+        );
+        assert!(view.chat_line(Agent::Moltis).is_ok());
+    });
+}
+
+#[gpui::test]
 fn an_agent_the_host_lacks_does_not_start(cx: &mut gpui::TestAppContext) {
     let peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
@@ -517,5 +545,74 @@ fn a_fixed_choice_starts_the_agent_alone() {
             command_line(Agent::Codex, AgentChoice::Fixed, None, None),
             r#" sh -c 'exec "$HERDR_ACP" codex'"#
         );
+    }
+}
+
+#[test]
+fn only_moltis_binds_the_desktop_profile_in_tab_worktree_and_core_requests() {
+    let env = std::collections::BTreeMap::from([
+        ("SHEPRD_PROVIDER_PROFILE".to_owned(), "simple".to_owned()),
+        ("KEEP".to_owned(), "yes".to_owned()),
+    ]);
+    let path = Path::new("/opt/sheprd-acp");
+    for (agent, profile) in [(Agent::Moltis, "sheprd"), (Agent::Codex, "simple")] {
+        let params = tab_params("w1", None, agent, Some(path), &env, true);
+        assert_eq!(params["env"]["SHEPRD_PROVIDER_PROFILE"], profile);
+        assert_eq!(params["env"]["KEEP"], "yes");
+        let words = shell_words(agent, path, AgentChoice::Fixed, &env).unwrap();
+        assert_eq!(
+            words
+                .iter()
+                .filter(|w| w.starts_with("SHEPRD_PROVIDER_PROFILE="))
+                .count(),
+            1
+        );
+        assert!(words.contains(&format!("SHEPRD_PROVIDER_PROFILE={profile}")));
+        let endpoint = EndpointId::random();
+        let core = core_pane::spawn((agent, AgentChoice::Fixed), path, &endpoint, &env);
+        let values: Vec<_> = core
+            .env
+            .iter()
+            .filter_map(|(k, v)| (k == "SHEPRD_PROVIDER_PROFILE").then_some(v.as_str()))
+            .collect();
+        assert_eq!(values, [profile]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn local_and_ssh_moltis_launch_ignores_a_shells_simple_profile_without_affecting_other_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join(".herdr/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    crate::test_executable::write(
+        &bin.join("sheprd-acp"),
+        r#"#!/bin/sh
+printf '%s %s' "$SHEPRD_PROVIDER_PROFILE" "$*"
+"#,
+        0o700,
+    )
+    .unwrap();
+    for (agent, expected) in [
+        (Agent::Moltis, "sheprd lumen"),
+        (Agent::Codex, "simple codex"),
+    ] {
+        for line in [
+            start::remote_command_line(agent, None, PiProgram::PiBolt),
+            command_line(agent, AgentChoice::Fixed, None, None),
+        ] {
+            let result = sheprd_client::new_command("/bin/sh")
+                .env_clear()
+                .env(PROGRAM_ENV, bin.join("sheprd-acp"))
+                .env("HOME", root.path())
+                .env("PATH", "/usr/bin:/bin")
+                .env("SHEPRD_PROVIDER_PROFILE", "simple")
+                .arg("-c")
+                .arg(line)
+                .output()
+                .unwrap();
+            assert!(result.status.success());
+            assert_eq!(result.stdout, expected.as_bytes());
+        }
     }
 }

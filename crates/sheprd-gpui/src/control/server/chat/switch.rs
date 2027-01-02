@@ -26,7 +26,8 @@ pub(super) fn list(caller: &Caller, pane: Option<String>, cx: &mut App) -> Respo
         let Some(chat) = view.chats.pane(&pane).filter(|chat| chat.available()) else {
             return not_found(format!("Pane {pane} has no chat this window can switch"));
         };
-        let transcript = chat.session.transcript().clone();
+        let mut transcript = chat.session.transcript().clone();
+        crate::chat::switch::filter_agents(&mut transcript, &view.config.features);
         let inventory = view
             .endpoints
             .get(view.selected_endpoint)
@@ -108,7 +109,8 @@ pub(super) fn submit(
                     "Pane {pane} has no chat this window can switch"
                 )));
             };
-            let transcript = chat.session.transcript().clone();
+            let mut transcript = chat.session.transcript().clone();
+            crate::chat::switch::filter_agents(&mut transcript, &view.config.features);
             if transcript.read_only || chat.target.existing.is_some() {
                 return Err(Response::error(
                     ErrorCode::Unsupported,
@@ -121,6 +123,12 @@ pub(super) fn submit(
                 .and_then(|harnesses| harnesses.current);
 
             let validate = |target: Agent| -> Result<(), Response> {
+                if current != Some(target) && !view.config.features.chat_agent_enabled(target) {
+                    return Err(Response::error(
+                        ErrorCode::Unsupported,
+                        crate::chat::StartError::LumenDisabled.to_string(),
+                    ));
+                }
                 let Some(harnesses) = &transcript.harnesses else {
                     return Err(Response::error(
                         ErrorCode::Unsupported,

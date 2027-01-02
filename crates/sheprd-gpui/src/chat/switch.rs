@@ -39,6 +39,16 @@ pub(crate) fn model_choices(option: Option<&ConfigOption>) -> Vec<ModelChoiceInf
         .collect()
 }
 
+/// Both the desktop and the direct socket command list and validate against
+/// this snapshot. Keep the running agent so its model can still be changed.
+pub(crate) fn filter_agents(transcript: &mut Transcript, features: &crate::config::Features) {
+    if let Some(harnesses) = &mut transcript.harnesses {
+        harnesses.available.retain(|&agent| {
+            harnesses.current == Some(agent) || features.chat_agent_enabled(agent)
+        });
+    }
+}
+
 /// Builds a [`Reply::SwitchOptions`] from a live `transcript` and an optional
 /// lookup for cached models of other installed agents.
 pub(crate) fn options_reply(
@@ -111,7 +121,26 @@ pub(crate) fn run_at(
     model: Option<String>,
 ) -> crate::Result<Reply> {
     let (mut reader, mut writer) = connect(chat)?;
-    let (welcome_pane, transcript) = read_snapshot(&mut reader)?;
+    let (welcome_pane, mut transcript) = read_snapshot(&mut reader)?;
+    if transcript
+        .harnesses
+        .as_ref()
+        .is_some_and(|h| h.available.contains(&Agent::Moltis))
+    {
+        let features = crate::config::Config::load()
+            .map(|config| config.features)
+            .unwrap_or_default();
+        if let Some(target) = agent
+            && !features.chat_agent_enabled(target)
+            && transcript.harnesses.as_ref().and_then(|h| h.current) != Some(target)
+        {
+            return Err(rejected(
+                ErrorCode::Unsupported,
+                super::StartError::LumenDisabled.to_string(),
+            ));
+        }
+        filter_agents(&mut transcript, &features);
+    }
     let pane_id = welcome_pane.unwrap_or_else(|| "current".to_owned());
 
     if agent.is_none() && model.is_none() {

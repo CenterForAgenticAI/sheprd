@@ -33,6 +33,19 @@ fn agents_accepts_json_and_rejects_unknown_args() {
 }
 
 #[test]
+fn private_modes_reject_extra_arguments() {
+    assert_eq!(parse(args(&["providers", "--json"])), Ok(Parsed::Providers));
+    assert_eq!(parse(args(&["moltis-worker"])), Ok(Parsed::MoltisWorker));
+    for invalid in [
+        &["providers"][..],
+        &["providers", "--json", "key"],
+        &["moltis-worker", "moltis"],
+    ] {
+        assert!(parse(args(invalid)).is_err());
+    }
+}
+
+#[test]
 fn multiplex_takes_nothing_more() {
     assert_eq!(parse(args(&["multiplex"])), Ok(Parsed::Multiplex));
     assert!(matches!(

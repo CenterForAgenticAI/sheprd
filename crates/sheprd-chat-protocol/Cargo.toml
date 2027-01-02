@@ -13,6 +13,7 @@ workspace = true
 base64.workspace     = true
 flate2.workspace     = true
 moonkit-agents.workspace = true
+moonkit-lumen.workspace = true
 serde.workspace      = true
 serde_json.workspace = true
 sha2.workspace       = true

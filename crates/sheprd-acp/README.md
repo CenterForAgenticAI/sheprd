@@ -16,6 +16,156 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Built-in Lumen chat
+
+Build the helper with `cargo build --locked -p sheprd-acp --features lumen`.
+Use `--features lumen-local` to include local inference. The workspace pins
+`moonkit-lumen` for the ACP worker, provider control protocol, tools and
+session recovery. The helper supplies the runtime, private directories,
+OS credential storage, child process policy and trusted built-in MCP catalogs.
+Clients use the protocol through `sheprd_chat_protocol::providers`. They can
+manage models without linking the worker or the inference engine.
+
+`sheprd-acp agents --json` lists `lumen` when this build supports it, even
+before setup. Set up the provider on the host as shown below, then start
+`sheprd-acp lumen`. The agent uses the same chat, permissions, cancellation
+and resume protocol as external ACP agents. No Moltis gateway is required.
+
+On the desktop, turn on **Settings > Labs > Lumen** or set `lumen = true`
+under `[features]`. This switch defaults to off. It controls new chats,
+and agent switching on local and remote hosts. Turning it
+off keeps running chats and saved providers. The standalone `sheprd-acp`
+helper still follows its build options and host environment.
+
+Older commands can still use `moltis`. Both names select the same agent,
+saved sessions and provider profiles. The original `moltis` and `moltis-local`
+build features and `SHEPRD_DISABLE_MOLTIS=1` remain supported.
+
+For a temporary rollback set `SHEPRD_DISABLE_LUMEN=1` in the environment
+of the helper on the host that runs the chat. Restart the launcher or
+daemon if it inherited its environment earlier. Fresh helpers omit Lumen
+from inventory and refuse new chats, resumes, provider management and
+local model host startup. Existing processes keep running. Remove the
+variable and relaunch to use the same profiles and history again. This
+switch controls rollout, and anyone able to change the environment can
+override it. Set it separately on remote hosts.
+
+The host launches its own executable as a private ACP worker. A chat pins
+a provider-specific model choice and keeps continuation state in the user's
+private state directory. Changing the default affects new chats. A removed
+choice requires an explicit selection. Each tool requests one approval.
+File tools stay within the workspace. Set Tools to Off for a chat without
+tools.
+
+For a daemon-managed chat use `sheprd-acp new lumen`. SheprdBackend can
+create the same chat with `Agent::Moltis` and reattach through its thread
+ID. The daemon uses the Sheprd provider profile. A daemon restart reconnects
+to surviving workers. After a reboot, resume the original session manually.
+Review interrupted work before sending another prompt.
+
+Lumen lists the thread and sidebar tools from the same code as the
+built-in MCP servers. A session reuses complete listings while every
+server is an unopened built-in. It starts each server only on its first
+approved call in a turn and checks its tool list before dispatch. External
+servers still start for discovery. All server processes close after the turn.
+
+The worker can reuse its HTTP pool and converted tool definitions within a
+provider configuration. It resolves credentials and checks the provider
+revision on each turn.
+
+An approved `run_command` uses a disposable workspace copy with networking
+disabled. Hidden files, symlinks and common credential files are excluded.
+Review commands carefully. Other project files may still contain sensitive
+data, and the model receives command output. The copy is discarded when the
+command ends. Use the file tools for persistent changes. The isolated
+shell requires Linux x86-64 or arm64, Bubblewrap, user namespaces and
+seccomp. If isolation cannot start, the command fails without running on
+the host.
+
+Fallbacks are off by default. When a model has an ordered fallback list,
+the chat asks before using that list and shows every endpoint and model.
+Approving permits conversation history, attachments and tool data to go to
+those destinations. Denying ends the turn without sending the prompt. The
+approval survives resume. A changed list needs fresh approval, and a new
+account or endpoint invalidates its previous choice. Only the primary's
+direct list applies. A fallback can take over when a request could not
+be sent or was explicitly rejected, such as a rate limit. A timeout,
+lost connection after delivery or generic server failure can leave the
+outcome unknown. In that case the chat stops, even if no text arrived.
+Sending the request again may incur another charge. Once a model answers, that
+turn stays with it, including follow-up requests after tools. The chat
+shows which provider answered. Tool approvals remain separate.
+
+With tools enabled, `spawn_agent` asks before running a foreground subagent
+on the current endpoint and model. Review the task and supplied context.
+The child starts with those inputs and can ask to read, list or search
+workspace files. Each operation needs separate permission. Stop a child
+from its activity or cancel the parent to stop its foreground children. A turn allows
+four children in total and two at once. A child cannot delegate and has a
+two-minute limit, eight iterations and twelve tool calls.
+
+For work that should continue after the current turn, `spawn_background`
+asks you to approve one task on the displayed model and endpoint. It may
+incur charges. The worker sends the task and a fixed instruction, with
+no parent history, tools or fallback. Each task can run for two minutes
+and return up to 16 KiB. A chat runs up to two at once with at most four
+launches per turn. **Stop a background task separately** from its activity,
+even while the chat is idle. Cancelling the parent leaves launched tasks
+running. Closing the worker interrupts unfinished tasks. Resuming a chat
+never reruns them.
+
+Ask the same chat and model to use `spawn_list`, or give a `task_id` to
+`spawn_status`, `spawn_result` or `cancel_spawn`. Each requires manual
+approval. Approving `spawn_result` shares the answer as a tool result in
+the conversation. The worker keeps up to 32 private records per session
+and expires completed records after 24 hours on access. Background
+completion never triggers an automatic model call.
+
+Optional auxiliary models require a separate grant for each use, naming
+the model, destination and data to share. Compaction shares older text
+and tool exchanges. A vision model can describe the current images for a
+text-only model. The chat history then uses the descriptions. A title model
+receives up to 1,000 characters of the first assistant answer. Declining
+a title keeps the answer. Auxiliary calls have no tools or fallback, and
+local model chats cannot use network auxiliaries.
+
+Streaming defaults to SSE. Custom providers explicitly configured for the
+Responses API also support WebSocket and automatic transport selection.
+Clients should hide routing controls unless the provider snapshot advertises
+`supports_routing`.
+
+Apps use `sheprd-acp providers --json` over private pipes. Send one
+versioned request as a JSON
+line on stdin and keep it open while reading progress and a final result
+or error on stdout. Closing stdin cancels pending work. Never log requests
+or sign-in events. The default profile is `sheprd`. Simple uses the
+`simple` request profile and sets `SHEPRD_PROVIDER_PROFILE=simple` for
+inventory and headless chat processes. Sheprd terminal and daemon chats
+pin the `sheprd` profile even when switching agents in a session that
+inherited a different value.
+
+### First Lumen provider
+
+For a fresh profile, this example connects an OpenAI-compatible server you
+already run and trust on the chat host. Replace the loopback port if needed.
+The server must provide `/v1/models` and accept chat completions without a
+key. The helper checks the endpoint and lists its models. Revision zero
+prevents replacing an existing configuration.
+
+```sh
+sheprd-acp providers --json
+```
+
+Paste this single line on stdin and leave the pipe open until the helper
+returns its result. Never paste credentials into chat or shell arguments.
+
+```json
+{"version":1,"profile":"sheprd","op":"save","revision":0,"draft":{"kind":"custom","alias":"Local","endpoint":"http://127.0.0.1:8080/v1"}}
+```
+
+Check `sheprd-acp agents --json` and start `sheprd-acp lumen`. If a chat is
+already open, use **Reload models** before sending its first prompt.
+
 ## Virtual pods
 
 Virtual pods are off by default. Enable **Settings → Labs → Virtual pods**

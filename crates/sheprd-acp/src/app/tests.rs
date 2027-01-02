@@ -45,6 +45,22 @@ fn gemini_auth_uses_explicit_method_then_configured_credentials() {
 }
 
 #[test]
+fn terminal_launches_and_switches_pin_moltis_but_embedded_chats_keep_their_profile() {
+    use crate::agents::Agent;
+    let launch = |agent, headless, history| {
+        builtin(agent, None, true, history, (false, &[]), None, headless)
+            .start
+            .env
+    };
+    let pin = ("SHEPRD_PROVIDER_PROFILE", "sheprd");
+    for history in [Some(std::path::Path::new(".")), None] {
+        assert!(launch(Agent::Moltis, false, history).contains(&pin));
+        assert!(launch(Agent::Moltis, true, history).is_empty());
+        assert!(!launch(Agent::Codex, false, history).contains(&pin));
+    }
+}
+
+#[test]
 fn choose_offers_antigravity() {
     let choices = choices_from(
         crate::agents::Agent::Claude,

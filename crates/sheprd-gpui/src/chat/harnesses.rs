@@ -3,7 +3,10 @@
 //! on an SSH host over `ssh`. The answer is kept per Herdr connection and
 //! asked again now and then, so an agent installed meanwhile shows up.
 
-use super::{Route, start::Program};
+use super::{
+    Route,
+    start::{PROFILE, PROFILE_ENV, Program},
+};
 use crate::SheprdWindow;
 use gpui::prelude::*;
 use sheprd_chat_protocol::{Agent, HostAgents, MAX_INVENTORY_BYTES};
@@ -48,6 +51,9 @@ struct Probe {
     agents: Option<Vec<Agent>>,
     asked: Instant,
     running: bool,
+    /// Settings changed after this probe began. Drop its stale answer and
+    /// make one fresh request, even if several saves arrived in that time.
+    rerun: bool,
 }
 
 /// The installed agents and cached capabilities of each Herdr connection, by its id.
@@ -144,7 +150,11 @@ impl Harnesses {
     /// Whether `endpoint` should be asked now; marks it asked when so.
     fn begin(&mut self, endpoint: &str, refresh: Duration, now: Instant) -> bool {
         match self.probes.get_mut(endpoint) {
-            Some(probe) if probe.running || now.duration_since(probe.asked) < refresh => false,
+            Some(probe) if probe.running => {
+                probe.rerun |= refresh.is_zero();
+                false
+            }
+            Some(probe) if now.duration_since(probe.asked) < refresh => false,
             Some(probe) => {
                 probe.running = true;
                 probe.asked = now;
@@ -158,6 +168,7 @@ impl Harnesses {
                         agents: None,
                         asked: now,
                         running: true,
+                        rerun: false,
                     },
                 );
                 true
@@ -179,15 +190,19 @@ impl Harnesses {
     }
 
     /// Records an answer; a failed ask keeps the last one known.
-    fn finish(&mut self, endpoint: &str, inventory: Option<HostAgents>) {
+    fn finish(&mut self, endpoint: &str, inventory: Option<HostAgents>) -> bool {
         if let Some(probe) = self.probes.get_mut(endpoint) {
             probe.running = false;
+            if std::mem::take(&mut probe.rerun) {
+                return true;
+            }
             if let Some(inventory) = inventory {
                 probe.agents = Some(inventory.agent_list());
                 probe.inventory = Some(inventory);
             }
             self.revision = self.revision.wrapping_add(1);
         }
+        false
     }
 }
 
@@ -196,6 +211,15 @@ enum Probing {
     Local(PathBuf),
     Remote(sheprd_client::ConnectTarget),
     Ssh(String),
+}
+
+/// Set this inside the remote script. An SSH connection does not carry
+/// the desktop process environment, and a host may also run Simple.
+fn inventory_script(args: &str) -> String {
+    format!(
+        "export {PROFILE_ENV}={PROFILE}; {}",
+        super::remote_program_script(args)
+    )
 }
 
 impl Probing {
@@ -207,7 +231,7 @@ impl Probing {
                 let cancelled = AtomicBool::new(false);
                 return super::remote_route::with_command(
                     target,
-                    &super::remote_program_script(args),
+                    &inventory_script(args),
                     &cancelled,
                     |command| {
                         let mut output = Vec::new();
@@ -227,14 +251,16 @@ impl Probing {
             }
             Self::Local(program) => {
                 let mut command = sheprd_client::new_command(program);
-                command.args(args.split_whitespace());
+                command
+                    .env(PROFILE_ENV, PROFILE)
+                    .args(args.split_whitespace());
                 if let Some(path) = crate::login_env::path() {
                     command.env("PATH", path);
                 }
                 (command, None)
             }
             Self::Ssh(host) => {
-                let script = super::remote_program_script(args);
+                let script = inventory_script(args);
                 sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Quick)
                     .ok()?
             }
@@ -391,7 +417,9 @@ impl SheprdWindow {
                 {
                     return;
                 }
-                this.chats.agents.finish(&id, inventory);
+                if this.chats.agents.finish(&id, inventory) {
+                    return this.probe_chat_agents_for(&id, true, cx);
+                }
                 this.refresh_landing_chats();
                 cx.notify();
             });
@@ -416,8 +444,7 @@ impl SheprdWindow {
             let host = crate::config::chat::host_key(&endpoint.connection.target);
             Some(
                 self.config
-                    .chat
-                    .agents_for_host(host.as_deref())
+                    .chat_agents_for_host(host.as_deref())
                     .filter(agents),
             )
         })

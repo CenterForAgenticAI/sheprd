@@ -732,7 +732,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.turn = Some(self.next_request);
             self.answering = self.transcript.model_label();
             if recoverable {
-                self.recovery.start(request);
+                self.recovery.start(self.config.harness, request);
             }
             self.watchdog.start(std::time::Instant::now());
             self.emit(Change::Turn {

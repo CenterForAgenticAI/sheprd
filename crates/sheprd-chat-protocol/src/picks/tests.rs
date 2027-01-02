@@ -26,6 +26,16 @@ fn write(dir: &Path, offered: Option<&str>, picked: Option<&str>) {
 }
 
 #[test]
+fn lumen_keeps_the_original_settings_paths() {
+    let dir = Path::new("settings");
+    assert_eq!(offered_path(dir, Agent::Moltis), dir.join("moltis.json"));
+    assert_eq!(
+        picked_path(dir, Agent::Moltis),
+        dir.join("moltis.picked.json")
+    );
+}
+
+#[test]
 fn the_model_picked_in_a_chat_is_the_one_the_agent_offered_as_its_model() {
     let dir = tempfile::tempdir().unwrap();
     write(

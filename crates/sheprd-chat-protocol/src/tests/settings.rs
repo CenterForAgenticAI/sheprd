@@ -163,3 +163,17 @@ fn a_named_model_is_forgotten_wherever_the_chat_left_it() {
     client.apply(&status(Status::Idle)).unwrap();
     assert_eq!(client.named_model, None);
 }
+
+#[test]
+fn lumen_carries_the_chosen_model_across_helper_versions() {
+    let agent = Agent::Moltis;
+    let mut settings = Settings::starting(agent, None, Some("North")).unwrap();
+    assert_eq!(settings.agent, "moltis");
+    for name in ["moltis", "lumen"] {
+        settings.agent = name.into();
+        let decoded = Settings::decode(&settings.encode().unwrap()).unwrap();
+        assert!(decoded.is_for(agent));
+        assert!(!decoded.is_for(Agent::Codex));
+        assert_eq!(decoded.model.as_deref(), Some("North"));
+    }
+}

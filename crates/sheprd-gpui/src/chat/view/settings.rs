@@ -3,11 +3,11 @@
 //! rest behind one more button, and how full the context window is.
 
 use super::{super::chats::ChatPane, Hues, layout::layout_for};
-use crate::i18n::fl;
 use crate::{
     SheprdWindow, chat::chats::Menu, config::corners, notifications::safe_text,
     search_input::SearchInput,
 };
+use crate::{chat::models, i18n::fl};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
     Choice, Command, ConfigOption, OptionCategory, OptionKind, OptionValue, Transcript, Usage,
@@ -104,9 +104,11 @@ fn switches(option: &ConfigOption) -> bool {
 
 /// The settings the header has no button for.
 fn others(transcript: &Transcript) -> Vec<&ConfigOption> {
+    let moltis = models::is_moltis(transcript);
     transcript
         .options
         .iter()
+        .filter(|option| !moltis || !models::refresh_option(option))
         .filter(|option| {
             !AT_HAND.contains(&option.category)
                 || transcript.option(option.category).map(|first| &first.id) != Some(&option.id)
@@ -516,9 +518,10 @@ impl SheprdWindow {
             let id = option.id.clone();
             let pane = pane_id.clone();
             let selector = format!("chat-setting-{}", option.id);
+            let (label, hint) = models::setting_label(transcript, option);
             let button = self
                 .chat_header_button(selector.clone().into())
-                .tooltip(self.chat_setting_hint(&option.name, &option.current_name()))
+                .tooltip(self.chat_setting_hint(&option.name, hint.as_deref().unwrap_or(&label)))
                 .child(self.chat_setting_icon(&selector, category_icon(category)))
                 // A button squeezed by a single-line footer truncates its label;
                 // the model yields width first while short labels like High or
@@ -535,7 +538,7 @@ impl SheprdWindow {
                         .flex_shrink_1()
                         .max_w(px(200.))
                         .truncate()
-                        .child(safe_text(&option.current_name(), 80)),
+                        .child(safe_text(&label, 80)),
                 );
             buttons.push(match &option.kind {
                 OptionKind::Toggle { current } => {
@@ -762,7 +765,15 @@ impl SheprdWindow {
                 let OptionKind::Select { choices, current } = &option.kind else {
                     return div().into_any_element();
                 };
+                let moltis =
+                    models::is_moltis(transcript) && option.category == OptionCategory::Model;
                 header.push(heading(&option.name).into_any_element());
+                if moltis {
+                    header.extend(
+                        self.model_menu_actions(chat, cx)
+                            .map(IntoElement::into_any_element),
+                    );
+                }
                 let query = chat
                     .menu_search
                     .as_ref()
@@ -807,7 +818,12 @@ impl SheprdWindow {
                             heading(choice.group.as_deref().unwrap_or("")).into_any_element(),
                         );
                     }
-                    let (name, description) = described(&choice.name, choice.description.as_ref());
+                    let name = if moltis {
+                        models::choice_name(choice)
+                    } else {
+                        &choice.name
+                    };
+                    let (name, description) = described(name, choice.description.as_ref());
                     let pane = pane_id.clone();
                     let menu = menu.clone();
                     let command = Command::SetOption {
@@ -816,6 +832,7 @@ impl SheprdWindow {
                             id: choice.id.clone(),
                         },
                     };
+                    let target = moltis.then(|| (chat.target.clone(), chat.session.since()));
                     let factor = self.render_chat_choice_factor(transcript, option, choice, cx);
                     rows.push(
                         row(index, &choice.id == current)
@@ -830,6 +847,10 @@ impl SheprdWindow {
                             .children(description)
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 cx.stop_propagation();
+                                if let Some((target, cursor)) = &target {
+                                    this.pick_chat_model(target, *cursor, &command, window, cx);
+                                    return;
+                                }
                                 this.toggle_chat_menu(&pane, menu.clone(), window, cx);
                                 this.chat_send(&pane, command.clone(), cx);
                             }))

@@ -257,6 +257,12 @@ impl SheprdWindow {
             pane.error = Some(fl!("chat-prompt-too-long"));
             return;
         }
+        if pane.model_warning().is_some() || pane.needs_models() {
+            // The inline status offers retry or an explicit selection.
+            // Leave text, files and prompt history exactly as they were.
+            cx.notify();
+            return;
+        }
         if self.route_home_prompt(pane_id, &text, cx) {
             return;
         }
