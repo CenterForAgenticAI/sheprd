@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// Where a workspace's checkout lives, which decides how its GitHub
 /// repository is identified.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// This machine: local Git verifies the checkout before trusting it.
     #[default]

@@ -24,8 +24,7 @@ pub struct Exchange {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     Acquire {
-        keys: Vec<Id>,
-        since: i64,
+        keys: Vec<(Id, i64)>,
     },
     Finish {
         results: Vec<(Id, Option<Sealed>)>,
@@ -128,10 +127,10 @@ impl Board {
                     .is_some_and(|a| a.at >= wall_ms.saturating_sub(super::RETAIN_MS))
         });
         match action {
-            Action::Acquire { keys, since } => {
+            Action::Acquire { keys } => {
                 let mut room = MAX_FRAME / 2;
                 let mut slots = Vec::with_capacity(keys.len());
-                for key in keys {
+                for (key, since) in keys {
                     if !self.slots.contains_key(&key)
                         && self.slots.len() >= MAX_SLOTS
                         && !self.evict()

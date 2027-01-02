@@ -426,7 +426,7 @@ impl Cache {
     /// Request fresh details without discarding the visible value or interrupting
     /// an in-flight lookup. The poll task still owns dispatch and account backoff.
     pub fn refresh(&mut self, input: Input, now: Instant) {
-        super::shared::invalidate_reads();
+        super::shared::invalidate_checkout(&self.view.origin, &input);
         if self.active.contains(&input) {
             return;
         }
@@ -475,7 +475,7 @@ impl Cache {
     /// Collects and dispatches lookups. Whether anything this window shows
     /// changed, including answers another window recorded.
     pub fn poll(&mut self, now: Instant) -> bool {
-        let changed = self.dispatch(now);
+        let changed = self.dispatch(now, super::shared::enabled());
         let countdown_changed = self.poll_countdown(now);
         let Ok(store) = self.store.try_borrow() else {
             return changed || countdown_changed;
@@ -505,7 +505,7 @@ impl Cache {
         })
     }
 
-    fn dispatch(&mut self, now: Instant) -> bool {
+    pub(super) fn dispatch(&mut self, now: Instant, saved_reads: bool) -> bool {
         let mut changed = self.collect(now);
         let Some(token) = self.token.clone().filter(|_| self.active.is_empty()) else {
             return changed;
@@ -513,21 +513,33 @@ impl Cache {
         let Ok(mut store) = self.store.try_borrow_mut() else {
             return changed;
         };
-        // A paused account's checkouts are held by the worker, which alone
-        // learns whose they are; with every account paused there is nothing
-        // to ask.
-        if pause(&store, &token, now).is_some() {
+        // With no live readers, only missing views can benefit from a
+        // disk lookup. An authentication pause never permits restoration.
+        let paused: Vec<_> = token
+            .logins()
+            .filter_map(|login| {
+                store
+                    .pauses
+                    .iter()
+                    .find(|p| p.login == login && now < p.until)
+                    .cloned()
+            })
+            .collect();
+        let all_paused = paused.len() == token.logins().count();
+        if all_paused && (!saved_reads || !paused.iter().any(|p| p.rate_limited)) {
             return changed;
         }
-        let paused: Vec<String> = token
-            .logins()
-            .filter(|login| store.pause(login, now).is_some())
-            .map(str::to_owned)
-            .collect();
         let mut batch = Vec::new();
-        while batch.len() < self.batch.0.max(1)
+        let mut remaining = self.queue.len();
+        while remaining > 0
+            && batch.len() < self.batch.0.max(1)
             && let Some(input) = self.queue.pop_front()
         {
+            remaining -= 1;
+            if all_paused && store.entry(&self.view, &input).is_some() {
+                self.queue.push_back(input);
+                continue;
+            }
             if self.reported(&store, &input) {
                 continue;
             }

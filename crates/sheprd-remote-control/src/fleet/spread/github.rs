@@ -186,8 +186,7 @@ mod tests {
             ticket: [0; 16],
             account: [1; 32],
             action: Action::Acquire {
-                keys: vec![[2; 32]],
-                since: 123,
+                keys: vec![([2; 32], 123)],
             },
         };
         let local = crate::control::Request::GitHubCache {

@@ -84,7 +84,7 @@ pub(super) fn fetch_batch(
     origin: &Origin,
     origins: &mut Origins,
     tokens: &Tokens,
-    paused: &[String],
+    paused: &[super::store::Pause],
     cancelled: impl Fn() -> bool,
 ) -> Batch {
     let mut batch = Batch::default();
@@ -113,7 +113,20 @@ pub(super) fn fetch_batch(
                 },
             )
         }));
-        if paused.contains(&login) {
+        if let Some(hold) = paused.iter().find(|p| p.login == login) {
+            let mut targets = targets;
+            if hold.rate_limited
+                && let Some(mut reads) = super::shared::Reads::start(&token)
+            {
+                reads.saved(
+                    &mut targets,
+                    origin,
+                    &token,
+                    &cancelled,
+                    &mut batch,
+                    hold.until,
+                );
+            }
             batch
                 .held
                 .extend(targets.into_iter().map(|(input, _)| (input, login.clone())));
@@ -129,7 +142,7 @@ pub(super) fn fetch_batch(
         let mut reads = super::shared::Reads::start(&token);
         let mut targets = targets;
         if let Some(cache) = &mut reads {
-            cache.select(&mut targets, &token, &cancelled, &mut batch);
+            cache.select(&mut targets, origin, &token, &cancelled, &mut batch);
             cooldown = cache.paused();
         }
         let before = batch.found.len();

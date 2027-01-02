@@ -72,7 +72,13 @@ fn broker(board: &Mutex<Board>, member: u8) -> impl Fn(Exchange) -> Reply + '_ {
 
 fn refresh(cache: &mut Reads<'_>, token: &ServerToken) {
     let mut targets = vec![checkout("feature")];
-    cache.select(&mut targets, token, &|| false, &mut Batch::default());
+    cache.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        token,
+        &|| false,
+        &mut Batch::default(),
+    );
     assert_eq!(targets.len(), 1);
     let pr = cache
         .answer(response(), &targets[0].1, token, &|| false, None)
@@ -98,7 +104,13 @@ fn two_computers_reuse_one_alias_and_reopen_the_result_offline() {
     let mut reader = Reads::open(&token, b.path(), &second).unwrap();
     let mut targets = vec![checkout("feature"), checkout("missing")];
     let mut batch = Batch::default();
-    reader.select(&mut targets, &token, &|| false, &mut batch);
+    reader.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        &token,
+        &|| false,
+        &mut batch,
+    );
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].0.branch, "missing");
     let found = batch.found[0].1.as_ref().unwrap().as_ref().unwrap();
@@ -108,7 +120,13 @@ fn two_computers_reuse_one_alias_and_reopen_the_result_offline() {
     reader.complete(&token, false, false, &mut None);
     let mut offline = Reads::open(&token, b.path(), &|_| panic!("unexpected IPC")).unwrap();
     let mut targets = vec![checkout("feature")];
-    offline.select(&mut targets, &token, &|| false, &mut Batch::default());
+    offline.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        &token,
+        &|| false,
+        &mut Batch::default(),
+    );
     assert!(targets.is_empty());
 }
 
@@ -126,7 +144,13 @@ fn only_matching_accounts_share_backoff_and_cached_status_is_read_only() {
     reader.since = now().0 + 1;
     let mut targets = vec![checkout("feature"), checkout("missing")];
     let mut batch = Batch::default();
-    reader.select(&mut targets, &token, &|| false, &mut batch);
+    reader.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        &token,
+        &|| false,
+        &mut batch,
+    );
     assert!(targets.is_empty());
     assert!(batch.cached[0].paused.is_some());
     let pr = batch.found[0].1.as_ref().unwrap().as_ref().unwrap();
@@ -148,7 +172,13 @@ fn only_matching_accounts_share_backoff_and_cached_status_is_read_only() {
     ] {
         let mut other = Reads::open(&other_token, dir.path(), &send).unwrap();
         let mut targets = vec![checkout("feature")];
-        other.select(&mut targets, &other_token, &|| false, &mut Batch::default());
+        other.select(
+            &mut targets,
+            &crate::pull_request::Origin::Local,
+            &other_token,
+            &|| false,
+            &mut Batch::default(),
+        );
         assert_eq!(targets.len(), 1);
         assert!(other.paused().is_none());
     }
@@ -188,8 +218,7 @@ fn lease_is_bound_to_the_reader_and_expires_after_disconnect() {
     };
     let acquire = || {
         request(Action::Acquire {
-            keys: vec![[0; 32]],
-            since: 0,
+            keys: vec![([0; 32], 0)],
         })
     };
     let read = |slot| Reply::Read {
@@ -221,8 +250,7 @@ fn lease_is_bound_to_the_reader_and_expires_after_disconnect() {
     );
     assert!(
         !request(Action::Acquire {
-            keys: vec![[0; 32]; 21],
-            since: 0
+            keys: vec![([0; 32], 0); 21],
         })
         .valid()
     );
@@ -241,7 +269,13 @@ fn first_refusal_restores_only_matching_lookups_and_keeps_the_reset() {
     reads.since = now().0 + 1;
     let mut batch = Batch::default();
     let mut targets = vec![checkout("feature"), checkout("other")];
-    reads.select(&mut targets, &token, &|| false, &mut batch);
+    reads.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        &token,
+        &|| false,
+        &mut batch,
+    );
     assert_eq!(targets.len(), 2);
     let wait = Duration::from_secs(100);
     batch.failed.push((
@@ -294,7 +328,13 @@ fn successful_empty_branch_results_are_shared_but_never_used_during_a_pause() {
     let send = broker(&board, 1);
     let mut reads = Reads::open(&token, dir.path(), &send).unwrap();
     let mut targets = vec![checkout("feature")];
-    reads.select(&mut targets, &token, &|| false, &mut Batch::default());
+    reads.select(
+        &mut targets,
+        &crate::pull_request::Origin::Local,
+        &token,
+        &|| false,
+        &mut Batch::default(),
+    );
     let empty = json!({"data":{"repository":{"pullRequests":{"nodes":[]}}}});
     assert!(
         reads
@@ -311,7 +351,13 @@ fn successful_empty_branch_results_are_shared_but_never_used_during_a_pause() {
         }
         let mut batch = Batch::default();
         let mut targets = vec![checkout("feature")];
-        cache.select(&mut targets, &token, &|| false, &mut batch);
+        cache.select(
+            &mut targets,
+            &crate::pull_request::Origin::Local,
+            &token,
+            &|| false,
+            &mut batch,
+        );
         assert!(targets.is_empty());
         assert_eq!(matches!(batch.found[0].1, Ok(None)), !paused);
     }
@@ -373,4 +419,48 @@ fn concurrent_numbered_readers_spend_one_github_request() {
         assert_eq!(pr.url, waiter.join().unwrap().unwrap().unwrap().url);
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn paused_restart_restores_local_answers_despite_an_unrelated_refresh() {
+    use crate::pull_request::Origin::Local;
+    let dir = tempfile::tempdir().unwrap();
+    let token = token();
+    let mut first = Reads::open(&token, dir.path(), &|_| Reply::Unavailable).unwrap();
+    let (mut input, target) = checkout("feature");
+    input.repo_key = Some("/isolated-restart".into());
+    first.began -= 120_000;
+    first
+        .answer(response(), &target, &token, &|| false, None)
+        .unwrap()
+        .unwrap();
+    drop(first);
+    let mut other = input.clone();
+    other.branch = "unrelated".into();
+    Mark::checkout(&Local, &other).invalidate();
+    Mark::pull("https://github.com/example/project/pull/99999").invalidate();
+    let mut reader = Reads::open(&token, dir.path(), &|_| {
+        panic!("no fleet request during local restore")
+    })
+    .unwrap();
+    assert!(reader.paused().is_none());
+    let mut batch = Batch::default();
+    let mut targets = vec![(input.clone(), target.clone()), checkout("unknown")];
+    let until = Instant::now() + Duration::from_secs(60);
+    reader.saved(&mut targets, &Local, &token, &|| false, &mut batch, until);
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].0.branch, "unknown");
+    let pr = batch.found[0].1.as_ref().unwrap().as_ref().unwrap();
+    assert!(pr.id.is_empty() && pr.merge_methods.is_empty());
+    assert!(batch.cached[0].age >= Duration::from_secs(120));
+    assert!(batch.cached[0].paused.is_some());
+    Mark::checkout(&Local, &input).invalidate();
+    let later = UnixMillis(now().0 + 120_000);
+    reader.until = Some(later);
+    let mut targets = vec![(input, target)];
+    let mut batch = Batch::default();
+    reader.saved(&mut targets, &Local, &token, &|| false, &mut batch, until);
+    assert_eq!(reader.until, Some(later));
+    assert!(batch.found.is_empty());
+    assert_eq!(targets.len(), 1);
 }

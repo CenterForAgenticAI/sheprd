@@ -5,6 +5,10 @@ mod checkout;
 mod tests;
 pub(super) use checkout::Cached;
 mod disk;
+mod fence;
+use fence::Mark;
+pub(super) use fence::invalidate_checkout;
+pub use fence::invalidate_pull;
 mod seal;
 pub mod wire;
 
@@ -20,17 +24,13 @@ use seal::Keys;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    sync::{
-        OnceLock,
-        atomic::{AtomicI64, Ordering},
-    },
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 use wire::{Action, Decision, Exchange, Id, Reply, Sealed};
 
 type SendRequest<'a> = dyn Fn(Exchange) -> Reply + Send + Sync + 'a;
 static SEND: OnceLock<(std::path::PathBuf, Box<SendRequest<'static>>)> = OnceLock::new();
-static AFTER: AtomicI64 = AtomicI64::new(0);
 const REUSE_MS: i64 = 45_000;
 const RETAIN_MS: i64 = 86_400_000;
 
@@ -42,30 +42,27 @@ pub fn install(
     let _ = SEND.set((state.join("github-cache"), Box::new(send)));
 }
 
-/// Called on the UI thread for explicit requests, writes and webhook nudges.
-/// No pre-change reply may satisfy the next refresh, even within the same tick.
-pub fn invalidate_reads() {
-    if SEND.get().is_none() {
-        return;
-    }
-    AFTER.fetch_max(now().0.saturating_add(1), Ordering::Relaxed);
+pub(super) fn enabled() -> bool {
+    SEND.get().is_some() && !crate::transport::installed()
 }
 
 /// Fence in-flight responses synchronously. SQLite work belongs off the UI thread.
 pub(crate) fn sign_out(profile: &crate::Profile) {
     let Some((root, _)) = SEND.get() else { return };
-    invalidate_reads();
     let token = ServerToken::new(profile.server.clone(), profile.token.clone());
+    let Some(keys) = Keys::new(&token) else {
+        return;
+    };
+    Mark::Account(keys.account).invalidate();
+    let account = keys.scope(&token.server);
+    let id = keys.account;
     let _ = std::thread::Builder::new()
         .name("github-cache-signout".into())
         .spawn(move || {
-            let Some(keys) = Keys::new(&token) else {
-                return;
-            };
-            if let Some(account) = keys.scope(&token.server)
+            if let Some(account) = account
                 && let Some(disk) = checked(Disk::open(root))
             {
-                checked(disk.forget(&account, &keys.account));
+                checked(disk.forget(&account, &id));
             }
         });
 }
@@ -96,6 +93,7 @@ pub(super) struct Reads<'a> {
     ticket: [u8; 16],
     since: i64,
     began: i64,
+    marks: BTreeMap<Id, Vec<Mark>>,
     hits: BTreeMap<Id, (Sealed, Origin)>,
     waiting: Vec<Id>,
     owned: BTreeMap<Id, Option<Sealed>>,
@@ -106,7 +104,7 @@ pub(super) struct Reads<'a> {
 
 impl Reads<'static> {
     pub(super) fn start(token: &ServerToken) -> Option<Self> {
-        if crate::transport::installed() {
+        if !enabled() {
             return None;
         }
         let (root, send) = SEND.get()?;
@@ -136,10 +134,8 @@ impl<'a> Reads<'a> {
             fallback: Vec::new(),
             lease: None,
             began: now().0,
-            since: now()
-                .0
-                .saturating_sub(REUSE_MS)
-                .max(AFTER.load(Ordering::Relaxed)),
+            since: now().0.saturating_sub(REUSE_MS),
+            marks: BTreeMap::new(),
             hits: BTreeMap::new(),
             waiting: Vec::new(),
             owned: BTreeMap::new(),
@@ -175,12 +171,7 @@ impl<'a> Reads<'a> {
         })
     }
 
-    pub(super) fn acquire(
-        &mut self,
-        ids: impl IntoIterator<Item = Id>,
-        cancelled: &impl Fn() -> bool,
-    ) {
-        let mut missing = Vec::new();
+    fn load_local(&mut self, ids: impl IntoIterator<Item = Id>) {
         for id in ids {
             if let Some(local) =
                 checked(self.disk.read(&id, self.began.saturating_sub(RETAIN_MS))).flatten()
@@ -188,8 +179,18 @@ impl<'a> Reads<'a> {
             {
                 self.hits.insert(id, (local, Origin::Disk));
             }
-            if self.hits.get(&id).is_none_or(|(v, _)| v.at < self.since) && !missing.contains(&id) {
-                missing.push(id);
+        }
+    }
+
+    fn acquire(&mut self, ids: &[Id], cancelled: &impl Fn() -> bool) {
+        self.load_local(ids.iter().copied());
+        let mut missing = Vec::new();
+        for &id in ids {
+            let since = self.since.max(self.cutoff(&id));
+            if self.hits.get(&id).is_none_or(|(v, _)| v.at < since)
+                && !missing.contains(&(id, since))
+            {
+                missing.push((id, since));
             }
         }
         // Join a concurrent refresh without holding a SQLite or fleet lock.
@@ -199,7 +200,6 @@ impl<'a> Reads<'a> {
         while !missing.is_empty() && !cancelled() {
             let Reply::Read { slots, pause } = self.exchange(Action::Acquire {
                 keys: missing.clone(),
-                since: self.since,
             }) else {
                 break;
             };
@@ -212,7 +212,7 @@ impl<'a> Reads<'a> {
                 self.pause(UnixMillis(pause.at));
             }
             let mut waiting = Vec::new();
-            for (id, slot) in missing.into_iter().zip(slots) {
+            for ((id, since), slot) in missing.into_iter().zip(slots) {
                 match slot {
                     Decision::Fetch => {
                         self.owned.insert(id, None);
@@ -229,21 +229,16 @@ impl<'a> Reads<'a> {
                             self.hits.insert(id, (hit, Origin::Fleet));
                         }
                     }
-                    Decision::Wait => waiting.push(id),
+                    Decision::Wait => waiting.push((id, since)),
                 }
             }
-            self.waiting.clone_from(&waiting);
+            self.waiting = waiting.iter().map(|(id, _)| *id).collect();
             missing = waiting;
             if missing.is_empty() || self.until.is_some() || Instant::now() + delay >= deadline {
                 break;
             }
             std::thread::sleep(delay);
             delay = (delay * 2).min(Duration::from_millis(800));
-        }
-        // A nudge during coordination invalidates pre-change reads. Keep
-        // the old start time in that case so this batch cannot republish.
-        if self.began >= AFTER.load(Ordering::Relaxed) {
-            self.began = now().0;
         }
     }
 
@@ -266,7 +261,7 @@ impl<'a> Reads<'a> {
         parse: impl FnOnce(Value) -> Option<super::Result>,
     ) -> Option<(Option<PullRequest>, Duration)> {
         let (sealed, origin) = self.hits.get(&id)?;
-        if sealed.at < AFTER.load(Ordering::Relaxed) {
+        if sealed.at < self.cutoff(&id) {
             return None;
         }
         let stale = sealed.at < self.since;
@@ -276,6 +271,9 @@ impl<'a> Reads<'a> {
         let pr = parse(self.keys.open(&id, sealed)?)?.ok()?;
         match &pr {
             Some(value) => {
+                if fence::pull_changed(&value.url, sealed.at) {
+                    return None;
+                }
                 let report = disk::report(&self.account, value, sealed.at, "fleet")?;
                 if !checked(self.disk.accept(report, *origin, None))? {
                     return None;
@@ -294,7 +292,8 @@ impl<'a> Reads<'a> {
     }
 
     pub(super) fn remember(&mut self, id: Id, pr: &PullRequest, response: &Value) {
-        if self.began < AFTER.load(Ordering::Relaxed) {
+        self.bind(id, Mark::pull(&pr.url));
+        if self.began < self.cutoff(&id) {
             return;
         }
         let Some(report) = disk::report(&self.account, pr, self.began, "local") else {
@@ -311,7 +310,7 @@ impl<'a> Reads<'a> {
     }
 
     fn publish(&mut self, id: Id, response: &Value) {
-        if self.began < AFTER.load(Ordering::Relaxed) {
+        if self.began < self.cutoff(&id) {
             return;
         }
         let Some(sealed) = self.keys.seal(&id, self.began, response) else {
@@ -333,11 +332,8 @@ impl<'a> Reads<'a> {
         if let Some(lease) = &self.lease {
             checked(self.disk.release(lease));
         }
-        if self.began < AFTER.load(Ordering::Relaxed) {
-            self.owned.values_mut().for_each(|v| *v = None);
-        }
         if denied {
-            invalidate_reads();
+            Mark::Account(self.keys.account).invalidate();
             checked(self.disk.forget(&self.account, &self.keys.account));
             self.owned.values_mut().for_each(|v| *v = None);
         } else {
@@ -374,7 +370,7 @@ impl<'a> Reads<'a> {
         let results = std::mem::take(&mut self.owned)
             .into_iter()
             .map(|(id, v)| {
-                let value = v.filter(|s| s.data.len() <= room);
+                let value = v.filter(|s| s.at >= self.cutoff(&id) && s.data.len() <= room);
                 room -= value.as_ref().map_or(0, |s| s.data.len());
                 (id, value)
             })
@@ -429,14 +425,21 @@ pub(super) fn numbered(
         ))
     });
     if let (Some(r), Some(id)) = (&mut reads, lookup) {
-        r.acquire([id], &cancelled);
+        r.bind(
+            id,
+            Mark::pull(&format!(
+                "{}/{owner}/{repo}/pull/{number}",
+                token.server.web_url()
+            )),
+        );
+        r.acquire(&[id], &cancelled);
         let hit = r.hit(id, |v| Some(parse(v)));
         let mut waiting = r.waiting.contains(&id);
         if !waiting && hit.is_none() && r.paused().is_none() && !cancelled() {
             match checked(r.disk.begin(&r.account, address)) {
                 Some(mk::Refresh::Fetch(lease)) => {
                     r.lease = Some(lease);
-                    if r.began >= AFTER.load(Ordering::Relaxed) {
+                    if r.began >= r.cutoff(&id) {
                         r.began = now().0;
                     }
                 }

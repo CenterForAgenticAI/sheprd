@@ -3,7 +3,7 @@ use super::{Reads, rate_error};
 use crate::{
     ServerToken,
     pull_request::{
-        Input, Result,
+        Input, Origin, Result,
         batch::{Batch, answer_for},
         fetch::Target,
     },
@@ -18,19 +18,92 @@ pub(in crate::pull_request) struct Cached {
 }
 
 impl Reads<'_> {
+    fn lookups(&mut self, targets: &[(Input, Target)], origin: &Origin) -> Vec<super::Id> {
+        targets
+            .iter()
+            .filter_map(|(input, t)| {
+                let id = self.target(t)?;
+                self.bind(id, super::Mark::checkout(origin, input));
+                Some(id)
+            })
+            .collect()
+    }
+
     pub(in crate::pull_request) fn select(
         &mut self,
         targets: &mut Vec<(Input, Target)>,
+        origin: &Origin,
         token: &ServerToken,
         cancelled: &impl Fn() -> bool,
         batch: &mut Batch,
     ) {
-        let ids = targets
-            .iter()
-            .filter_map(|(_, t)| self.target(t))
-            .collect::<Vec<_>>();
-        self.acquire(ids, cancelled);
+        let ids = self.lookups(targets, origin);
+        self.acquire(&ids, cancelled);
         self.use_answers(targets, token, cancelled, batch);
+    }
+
+    /// A pause restored from the call log may predate this process and
+    /// Moonkit's budget. Read local snapshots only. Leave misses held by
+    /// the existing pause, even if it expires while resolving the checkout.
+    pub(in crate::pull_request) fn saved(
+        &mut self,
+        targets: &mut Vec<(Input, Target)>,
+        origin: &Origin,
+        token: &ServerToken,
+        cancelled: &impl Fn() -> bool,
+        batch: &mut Batch,
+        until: std::time::Instant,
+    ) {
+        let ids = self.lookups(targets, origin);
+        self.load_local(ids);
+        let Some(wait) = until.checked_duration_since(std::time::Instant::now()) else {
+            return;
+        };
+        let restored = moonkit_github::UnixMillis(
+            super::now()
+                .0
+                .saturating_add(wait.as_millis().min(86_400_000) as i64),
+        );
+        self.until = self.until.max(Some(restored));
+        let Some(wait) = self.paused() else { return };
+        targets.retain(|(input, target)| {
+            if cancelled() {
+                return true;
+            }
+            !self.reuse(input, target, token, cancelled, batch, Some(wait))
+        });
+    }
+
+    fn reuse(
+        &mut self,
+        input: &Input,
+        target: &Target,
+        token: &ServerToken,
+        cancelled: &impl Fn() -> bool,
+        batch: &mut Batch,
+        paused: Option<Duration>,
+    ) -> bool {
+        let Some(id) = self.target(target) else {
+            return false;
+        };
+        let Some((mut pr, age)) = self.hit(id, |v| answer_for(v, target, token, cancelled, None))
+        else {
+            return false;
+        };
+        if let Some(pr) = &mut pr
+            && paused.is_some()
+        {
+            pr.id.clear();
+            pr.merge_methods.clear();
+            pr.merge_state_status = crate::pull_request::MergeState::Unknown;
+        }
+        batch.cached.push(Cached {
+            input: input.clone(),
+            age,
+            paused,
+        });
+        batch.found.push((input.clone(), Ok(pr)));
+        true
     }
 
     fn use_answers(
@@ -46,26 +119,10 @@ impl Reads<'_> {
                 batch.deferred.push(input.clone());
                 return false;
             }
+            if self.reuse(input, target, token, cancelled, batch, paused) {
+                return false;
+            }
             if let Some(id) = self.target(target) {
-                if let Some((mut pr, age)) =
-                    self.hit(id, |v| answer_for(v, target, token, cancelled, None))
-                {
-                    if let Some(pr) = &mut pr
-                        && paused.is_some()
-                    {
-                        // A stale view is for display only.
-                        pr.id.clear();
-                        pr.merge_methods.clear();
-                        pr.merge_state_status = crate::pull_request::MergeState::Unknown;
-                    }
-                    batch.cached.push(Cached {
-                        input: input.clone(),
-                        age,
-                        paused,
-                    });
-                    batch.found.push((input.clone(), Ok(pr)));
-                    return false;
-                }
                 if paused.is_none() && self.hits.contains_key(&id) {
                     self.fallback.push((input.clone(), target.clone()));
                 }

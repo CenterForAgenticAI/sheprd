@@ -110,3 +110,46 @@ fn a_shared_pause_keeps_the_original_check_time_and_visible_status() {
     assert!(view.message.unwrap().contains("GitHub rate limit reached"));
     assert_eq!(peer.cache.rate_limit_wait("fixture", now), Some(cooldown));
 }
+
+#[test]
+fn restored_rate_limit_allows_only_missing_views_to_read_disk() {
+    let mut peer = Peer::new();
+    let now = Instant::now();
+    let wait = Duration::from_secs(600);
+    peer.cache.apply_paces(
+        vec![(
+            "fixture".into(),
+            sheprd_client::github_calls::Pace {
+                refused: Some(wait),
+                ..Default::default()
+            },
+        )],
+        now,
+    );
+    let warm = input("warm");
+    let cold = input("cold");
+    peer.cache.seed(warm.clone(), fixture().unwrap(), now);
+    peer.cache.schedule([cold.clone()], now);
+    peer.cache.refresh(warm.clone(), now);
+    assert!(peer.cache.dispatch(now, true));
+    let (_, inputs, _, _, paused) = peer.incoming.try_recv().unwrap();
+    assert_eq!(inputs, [cold]);
+    assert_eq!(paused.len(), 1);
+    assert!(paused[0].rate_limited);
+    assert_eq!(paused[0].until, now + wait);
+    assert_eq!(peer.cache.queue.front(), Some(&warm));
+}
+
+#[test]
+fn restored_authentication_failure_never_dispatches_a_saved_read() {
+    let mut peer = Peer::new();
+    let now = Instant::now();
+    peer.cache.store.borrow_mut().set_pause(
+        "fixture",
+        now + ERROR_BACKOFF,
+        Some(&Error::Authentication),
+    );
+    peer.cache.schedule([input("private")], now);
+    peer.cache.dispatch(now, true);
+    assert!(peer.incoming.try_recv().is_err());
+}
