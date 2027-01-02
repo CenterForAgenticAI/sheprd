@@ -149,6 +149,7 @@ impl Localize for StartError {
             Self::BriefHost(_) => fl!("error-chat-start-brief-host"),
             Self::BriefUnsupported => fl!("error-chat-start-brief-unsupported"),
             Self::Disabled => fl!("error-chat-start-disabled"),
+            Self::EditUnsupported => fl!("error-chat-start-edit-unsupported"),
             Self::FindUnsupported => fl!("error-chat-start-find-unsupported"),
             Self::Line => fl!("error-chat-start-line"),
             Self::LumenDisabled => fl!("error-chat-start-lumen-disabled"),

@@ -138,10 +138,7 @@ impl SheprdWindow {
                 // One Retry shows at a time; the next waits its turn.
                 Seen::Late if !chat.told && offered.is_none() && late.is_none() => {
                     chat.told = true;
-                    let retryable = !matches!(
-                        chat.starting.resume.as_ref().map(|r| &r.session),
-                        Some(crate::chat::resume::SessionStart::New(_))
-                    );
+                    let retryable = !chat.starting.resume.as_ref().is_some_and(|r| r.one_use());
                     late = Some((chat.starting.agent, chat.pane.clone(), retryable));
                     retryable
                 }

@@ -94,10 +94,11 @@ fn the_last_frame_stays_until_the_terminal_draws_again(cx: &mut TestAppContext) 
         cx.update(|window, cx| view.update(cx, |view, cx| view.poll(window, cx)))
             .then_some(())
     });
+    view.read_with(cx, |view, _| assert!(!view.restoring()));
     // Attached again, the terminal reports its title before a frame.
     let second = Scripted::default();
     second.push(vec![SurfaceUpdate::Title("sh".into())]);
-    let link = worker::spawn(second, terminal, size(80, 24), Role::Active).unwrap();
+    let link = worker::spawn(second.clone(), terminal, size(80, 24), Role::Active).unwrap();
     cx.update(|_, cx| view.update(cx, |view, cx| view.relink(link, cx)));
     until(|| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.poll(window, cx)))
@@ -107,5 +108,18 @@ fn the_last_frame_stays_until_the_terminal_draws_again(cx: &mut TestAppContext) 
         let view = view.read(cx);
         assert_eq!(view.title(), Some("sh"));
         assert!(view.has_frame(), "the old frame is kept");
+        assert!(
+            view.restoring(),
+            "an old frame cannot release the restore slot"
+        );
+    });
+    second.push(vec![SurfaceUpdate::Frame(frame())]);
+    until(|| {
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.poll(window, cx);
+                (!view.restoring()).then_some(())
+            })
+        })
     });
 }

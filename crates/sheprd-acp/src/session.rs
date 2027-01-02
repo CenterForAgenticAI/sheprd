@@ -24,6 +24,7 @@ mod idle;
 mod inbox;
 mod keep;
 mod known;
+mod launch;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
@@ -602,33 +603,6 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn notice(&mut self, level: sheprd_chat_protocol::NoticeLevel, text: String) {
         let notice = self.projector.notice(level, text);
         self.emit(notice);
-    }
-
-    pub(crate) fn continue_from(
-        &mut self,
-        launch: sheprd_chat_protocol::thread::continuation::Launch,
-    ) {
-        if let Some(thread) = &mut self.transcript.thread {
-            thread.parent = launch.parent;
-        }
-        if launch.fork.is_some() {
-            self.notice(
-                sheprd_chat_protocol::NoticeLevel::Info,
-                format!(
-                    "Codex fork requested · Visible excerpt only · No prompt sent\n{}",
-                    launch.quote
-                ),
-            );
-            return;
-        }
-        self.notice(
-            sheprd_chat_protocol::NoticeLevel::Info,
-            format!(
-                "Quoted context for your first message · No prompt sent\n{}",
-                launch.quote
-            ),
-        );
-        self.thread.restore_handoff(launch.quote);
     }
 
     /// Opens the ACP connection.

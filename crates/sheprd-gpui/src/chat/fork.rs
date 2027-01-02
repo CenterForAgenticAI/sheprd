@@ -1,9 +1,6 @@
 //! A prompt fork starts a fresh ACP thread beside its source. Only a
 //! one-shot continuation ID reaches the shell, never the conversation.
-use super::{
-    StartError, Surface,
-    resume::{Resume, SessionStart},
-};
+use super::{StartError, Surface, resume::Resume};
 use crate::{SheprdWindow, i18n::fl, window::Flash};
 use gpui::{Context, Task};
 use sheprd_chat_protocol::{
@@ -57,6 +54,7 @@ fn prepare(dir: PathBuf, parent: Parent) -> Result<Prepared, Error> {
     })?;
     let id = ThreadId::random();
     Launch {
+        draft: None,
         fork: None,
         cwd: record.cwd.clone(),
         parent: Some(parent),
@@ -98,10 +96,7 @@ impl SheprdWindow {
             return Err(Error::Changed);
         }
         let agent = fork.agent;
-        let resume = Resume {
-            session: SessionStart::New(fork.id),
-            cwd: fork.cwd.clone(),
-        };
+        let resume = Resume::fork(fork.id, fork.cwd.clone());
         self.with_resume(resume, cx, |view, cx| {
             // Focus can move while the host reads the transcript. Use the
             // source pane's own backend and workspace in every case.

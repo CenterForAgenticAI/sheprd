@@ -232,3 +232,16 @@ fn a_chat_closed_while_another_agent_answers_reopens_as_its_own() {
     let saved = ChatClose::capture(&transcript).unwrap();
     assert_eq!((saved.agent, saved.session.as_str()), (Agent::Claude, "s1"));
 }
+
+#[test]
+fn editing_starts_a_new_chat_with_only_the_saved_prompt_identity() {
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let edit = Resume::prompt(thread, sheprd_chat_protocol::EntryId(42), "/work".into());
+    let mut args = vec!["sheprd-acp".into(), "codex".into()];
+    edit.insert_into(&mut args);
+    assert_eq!(
+        args.join(" "),
+        format!("sheprd-acp --edit-prompt {thread}/42 codex")
+    );
+    assert_eq!(edit.line_words(), format!("--edit-prompt {thread}/42 "));
+}

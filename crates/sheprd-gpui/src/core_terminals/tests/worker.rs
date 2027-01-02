@@ -24,6 +24,7 @@ pub(super) struct Scripted {
     /// Answers to history requests other than a clear, first in first out;
     /// with none left, a request is done.
     pub(super) answers: Arc<Mutex<Vec<HistoryAnswer>>>,
+    replaying: Arc<std::sync::atomic::AtomicBool>,
     fail_attach: bool,
     /// Held by a test to keep the worker waiting in `next`.
     pub(super) gate: Arc<Mutex<()>>,
@@ -113,11 +114,20 @@ impl Terminal for ScriptedTerminal {
         Ok(())
     }
 
+    fn replay_pending(&self) -> bool {
+        self.0.replaying.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>, Failure> {
         drop(self.0.gate.lock().unwrap());
         let batch = self.0.updates.lock().unwrap().pop();
-        match batch {
-            Some(_) => {
+        match &batch {
+            Some(updates) => {
+                if updates.iter().any(|u| matches!(u, SurfaceUpdate::Frame(_))) {
+                    self.0
+                        .replaying
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
                 let received = self.0.received.lock().unwrap().len();
                 self.0.handed.lock().unwrap().push(received);
             }
@@ -193,12 +203,13 @@ fn commands_reach_the_terminal_in_order_and_screens_come_back() {
     link.send(Command::Resize(size(100, 30)));
     let received = until(|| {
         let received = backend.received.lock().unwrap().clone();
-        (received.len() == 4).then_some(received)
+        (received.len() == 5).then_some(received)
     });
     assert_eq!(
         received,
         [
             Command::Resize(size(80, 24)),
+            Command::CellPixels(8, 16),
             Command::Focus(true),
             Command::Input(ClientPaneInputEvent::TextCommit("ls".into())),
             Command::Resize(size(100, 30)),
@@ -373,3 +384,43 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
 mod history;
 mod idle;
 mod mailbox;
+
+#[test]
+fn replay_sets_cell_pixels_before_output_and_holds_paste_and_history_until_the_frame() {
+    let backend = Scripted::default();
+    backend
+        .replaying
+        .store(true, std::sync::atomic::Ordering::Release);
+    let gate = backend.gate.lock().unwrap();
+    let link = worker::spawn_on_grid(
+        backend.clone(),
+        TerminalId::new("t1").unwrap(),
+        super::accessibility::look().grid(size(80, 24)),
+        Role::Active,
+    )
+    .unwrap();
+    let paste = Command::Input(ClientPaneInputEvent::Paste("first\nsecond".into()));
+    link.send(paste.clone());
+    link.send(Command::History {
+        id: 7,
+        request: History::Text,
+    });
+    backend.push(vec![SurfaceUpdate::Title("loading".into())]);
+    backend.push(vec![SurfaceUpdate::Frame(super::history::frame(80, 24))]);
+    drop(gate);
+    until(|| (backend.received.lock().unwrap().len() >= 4).then_some(()));
+    // Both replay batches saw the measured cell, but neither saw the paste.
+    assert_eq!(*backend.handed.lock().unwrap(), [2, 2]);
+    assert_eq!(
+        *backend.received.lock().unwrap(),
+        [
+            Command::Resize(size(80, 24)),
+            Command::CellPixels(9, 17),
+            paste,
+            Command::History {
+                id: 0,
+                request: History::Text
+            }
+        ]
+    );
+}

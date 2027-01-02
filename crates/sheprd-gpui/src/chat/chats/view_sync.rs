@@ -156,6 +156,13 @@ impl ChatPane {
         }
     }
 
+    /// The entry at the top of the view, or `None` while it follows the end.
+    pub(crate) fn reading_entry(&self) -> Option<EntryId> {
+        self.glide.stopped().then_some(())?;
+        let top = self.list.logical_scroll_top().item_ix;
+        self.list_keys.get(top).map(|(entry, _)| *entry)
+    }
+
     /// Only pair directives with the revisions their bodies were prepared for.
     /// A hidden pane can be several snapshots ahead of its view.
     pub(crate) fn interaction_keys(&self) -> Option<&[(EntryId, u64)]> {

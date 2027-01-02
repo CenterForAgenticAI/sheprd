@@ -357,6 +357,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 }
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
+                h.combine(transcript.session?.id); h.combine(transcript.readOnly)
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
                 h.combine(transcript.readOnly); h.combine(transcript.session?.id)
@@ -579,6 +580,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 promptsOnly: config.filter.promptsOnly,
                 peeked: peeked,
                 canPeek: !id.hasPrefix("archive/"),
+                edit: promptEditor(turnId),
                 collapsedMeta: collapsedMeta,
                 bottomPadding: gap,
                 style: style

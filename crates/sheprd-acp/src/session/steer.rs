@@ -520,6 +520,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.guest,
             outgoing.role,
         );
+        // Keep the exact mid-turn boundary available for prompt editing.
         self.keep_entries();
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }

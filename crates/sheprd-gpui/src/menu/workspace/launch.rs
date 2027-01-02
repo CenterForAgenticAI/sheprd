@@ -19,6 +19,13 @@ impl SheprdWindow {
                 (WorkspaceMenuAction::Favorite(true), Label::FAVORITE)
             });
         }
+        if let Some((_, waits)) = &self.menu.space_alert {
+            items.push(if *waits {
+                (WorkspaceMenuAction::Alert(false), Label::CANCEL_ALERT)
+            } else {
+                (WorkspaceMenuAction::Alert(true), Label::ALERT)
+            });
+        }
         // Grouping is no launcher, but closes both menus' lists the same way.
         if self.menu.space_groupable {
             items.push((WorkspaceMenuAction::MoveToGroup, Label::MOVE_TO_GROUP));
@@ -69,6 +76,18 @@ impl SheprdWindow {
             fl!("agent-favorites-removed", agent = agent)
         };
         self.show_flash(Flash::success(text), cx);
+    }
+
+    /// Asks for an alert when the space's agents finish, or cancels it.
+    pub(super) fn set_menu_alert(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self
+            .menu_target_current()
+            .then(|| self.menu.space_alert.take())
+            .flatten();
+        self.dismiss_menu(window, cx);
+        if let Some((target, _)) = target {
+            self.set_finish_alert(target, on, cx);
+        }
     }
 
     fn local_menu_folder(&self) -> Option<PathBuf> {

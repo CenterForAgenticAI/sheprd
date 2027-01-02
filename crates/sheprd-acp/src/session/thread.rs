@@ -68,6 +68,8 @@ pub(super) struct Thread {
     held: Vec<Agent>,
     /// How the agent starting now takes over; `None` for the chat's first.
     joining: Option<Joining>,
+    /// One-use editor for an unsent rewind. A shared edit supersedes it.
+    pub(super) launch_editor: Option<sheprd_chat_protocol::EditorId>,
     /// Where each agent switched away from left the conversation.
     left: HashMap<Agent, Left>,
     /// A resumed session replays its own history, which the transcript

@@ -60,7 +60,7 @@ mod spaces;
 mod split;
 mod start;
 mod starting;
-mod t3;
+pub(crate) mod t3;
 mod tabs;
 #[cfg(test)]
 mod testing;
@@ -441,6 +441,7 @@ pub(crate) struct CoreTerminals {
     /// A shown tab whose active pane should take the keyboard once its view
     /// exists.
     focus_wanted: Option<TabId>,
+    restore_waiting: Vec<(TabId, TerminalId)>,
     pending_link: Option<sidebar::PendingLink>,
     pub(crate) hub: Hub,
     /// Local `sheprd-acp daemon` backend connection (`TerminalBackend::Sheprd`).
@@ -564,16 +565,7 @@ impl CoreTerminals {
         let Some(shown) = self.tabs.get(&tab).filter(|shown| shown.holds_chats()) else {
             return Vec::new();
         };
-        let zoomed = shown
-            .zoom_at(crate::motion::now())
-            .filter(|(_, amount)| *amount >= 1.)
-            .map(|(terminal, _)| terminal);
-        shown
-            .panes
-            .terminals()
-            .into_iter()
-            .filter(|terminal| zoomed.is_none_or(|zoomed| zoomed == *terminal))
-            .collect()
+        shown.drawn_at(crate::motion::now())
     }
 
     /// Makes `terminal` the pane in use in `tab`; whether that changed.
@@ -862,7 +854,6 @@ impl SheprdWindow {
         self.poll_core_hubs(window, cx);
         self.place_started_core_terminal(window, cx);
         self.end_closed_core_terminals(cx);
-        self.relink_stale_core_views(cx);
         // The next terminal waiting starts once the last one answered.
         self.start_core_shell();
         self.sync_core_tabs(window, cx);
@@ -982,7 +973,14 @@ impl SheprdWindow {
         }
         match self.core_pane_view(tab) {
             Some(view) => window.focus(&view.read(cx).focus_handle().clone(), cx),
-            None => self.core_terminals.focus_wanted = Some(tab),
+            None => {
+                // A hidden terminal must not retain the keyboard, or be
+                // mistaken for a control the user focused during the wait.
+                if self.core_terminals.focused_pane(window, cx).is_some() {
+                    window.focus(&self.focus, cx);
+                }
+                self.core_terminals.focus_wanted = Some(tab);
+            }
         }
     }
 

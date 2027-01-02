@@ -167,6 +167,7 @@ pub(crate) struct View {
     /// may be allowed from here, so nothing is sent on or signed unread.
     pub shown_whole: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
     history: History,
+    launch_draft: Option<sheprd_chat_protocol::Draft>,
     quit_armed: bool,
     /// The entries were let go while the chat is idle: the pane still shows
     /// what was drawn, and a new snapshot comes before the next draw.
@@ -199,6 +200,16 @@ impl View {
         match message {
             ServerMessage::Welcome { .. } => {}
             ServerMessage::Snapshot { cursor, transcript } => {
+                // A rewind opens with an unsent draft. A resync must never
+                // overwrite edits or bring back a draft the user cleared.
+                if self.transcript.draft.is_none()
+                    && self.composer.text.is_empty()
+                    && let Some(draft) = &transcript.draft
+                    && !draft.text.is_empty()
+                {
+                    self.launch_draft = Some(draft.clone());
+                    self.composer.set(draft.text.clone());
+                }
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.cache.clear();
@@ -257,6 +268,20 @@ impl View {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
             ServerMessage::Bye { reason } => return Received::Closed(reason),
+        }
+        // A different editor or a send retires the original draft. Leave
+        // local changes alone even when the shared text was cleared.
+        if let Some(seed) = &self.launch_draft
+            && self
+                .transcript
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.editor != seed.editor || draft.text.is_empty())
+        {
+            if self.composer.text == seed.text {
+                self.composer.take();
+            }
+            self.launch_draft = None;
         }
         if self.choice >= self.options() {
             self.choice = 0;
@@ -495,7 +520,18 @@ impl View {
             }
             _ => {}
         }
+        if !empty && self.composer.text.is_empty() {
+            return self.discard_launch_draft();
+        }
         None
+    }
+
+    fn discard_launch_draft(&mut self) -> Option<Out> {
+        self.launch_draft.take().map(|draft| {
+            Out::Command(Command::DiscardLaunchDraft {
+                editor: draft.editor,
+            })
+        })
     }
 
     fn working(&self) -> bool {
@@ -511,7 +547,7 @@ impl View {
     fn interrupt(&mut self) -> Option<Out> {
         if !self.composer.text.is_empty() {
             self.composer.take();
-            return None;
+            return self.discard_launch_draft();
         }
         if self.working() {
             return self.cancel();

@@ -496,6 +496,11 @@ pub enum Command {
         text: String,
         editor: crate::EditorId,
     },
+    /// Clears the initial continuation draft only while untouched and
+    /// owned by this editor. Older programs refuse it as unsupported.
+    DiscardLaunchDraft {
+        editor: crate::EditorId,
+    },
     /// Requests a page of older entries strictly before `before` from the
     /// chat's kept on-disk thread (revision 8) or in-memory transcript.
     LoadHistory {

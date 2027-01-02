@@ -42,17 +42,25 @@ internal fun ChatPrompt(
     /** Set when an update from Sheprd woke the turn: its line stands for the prompt. */
     line: UpdateLine? = null,
     onRun: (Boolean) -> Unit = {},
+    onEdit: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var actions by remember(text) { mutableStateOf(false) }
-    val hold = if (text.isBlank() && onFork == null) Modifier else Modifier
+    val edit = onEdit?.takeUnless { line != null }
+    val hold = if (text.isBlank() && edit == null && onFork == null) Modifier else Modifier
         .pointerInput(text) { detectTapGestures(onLongPress = { actions = true }) }
         .semantics {
-            if (onFork != null) {
-                customActions = listOf(CustomAccessibilityAction("Fork from this prompt") {
-                    onFork()
-                    true
-                })
+            if (onFork != null || edit != null) {
+                customActions = buildList {
+                    if (onFork != null) add(CustomAccessibilityAction("Fork from this prompt") {
+                        onFork()
+                        true
+                    })
+                    if (edit != null) add(CustomAccessibilityAction("Edit and rewind") {
+                        edit()
+                        true
+                    })
+                }
             }
             onLongClick("Prompt actions") {
                 actions = true
@@ -73,7 +81,7 @@ internal fun ChatPrompt(
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.weight(1f).then(hold).padding(14.dp),
                 )
-                if (onFork != null) {
+                if (onFork != null || edit != null) {
                     IconButton(onClick = { actions = true }) {
                         Icon(Icons.Default.MoreHoriz, "Prompt actions")
                     }
@@ -83,6 +91,12 @@ internal fun ChatPrompt(
     }
     if (actions) {
         ModalBottomSheet(onDismissRequest = { actions = false }) {
+            if (edit != null) {
+                TextButton(onClick = {
+                    actions = false
+                    edit()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Edit and rewind") }
+            }
             if (text.isNotBlank()) TextButton(onClick = {
                 actions = false
                 if (!copyText(context, "Prompt", text)) {

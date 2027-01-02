@@ -15,7 +15,7 @@ const SHELL: &str = "herdr-ui";
 
 /// What the core lists of a live stand-in shell running an agent that reports
 /// its own status, as `herdr-core get` reports it.
-fn shell(address: &str) -> TerminalInfo {
+pub(super) fn shell(address: &str) -> TerminalInfo {
     TerminalInfo {
         agent: AgentStatus::Idle,
         cwd: None,

@@ -152,7 +152,7 @@ impl CoreTerminalView {
     }
 
     fn prepare_paste(&self, request: Request, window: &mut Window, cx: &mut App) -> bool {
-        if self.observe || self.stale || self.ended() {
+        if self.observe || self.is_stale() || self.ended() {
             return false;
         }
         let target = self
@@ -287,7 +287,7 @@ impl CoreTerminalView {
             let Some(pending) = pending.as_ref() else {
                 return false;
             };
-            if pending.cancel.load(Ordering::Acquire) || self.stale || self.ended() {
+            if pending.cancel.load(Ordering::Acquire) || self.is_stale() || self.ended() {
                 Some(Err(sheprd_client::Error::UploadCancelled.into()))
             } else {
                 match pending.result.try_recv() {

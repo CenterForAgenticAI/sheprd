@@ -269,3 +269,29 @@ fn a_control_focused_elsewhere_keeps_the_keyboard(cx: &mut gpui::TestAppContext)
     let kept = cx.update(|window, _| control.is_focused(window));
     assert!(kept);
 }
+
+#[gpui::test]
+fn deferred_focus_stops_commands_targeting_the_previous_pane(cx: &mut gpui::TestAppContext) {
+    let (view, cx, tab) = super::commands::window_with_split(cx, &["t1", "t2", "t3", "t4", "t5"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let key = (tab, id("t5"));
+            let fifth = view.core_terminals.views.remove(&key).unwrap();
+            assert_eq!(view.core_command_pane(window, cx), Some((tab, id("t1"))));
+            view.core_terminals
+                .tabs
+                .get_mut(&tab)
+                .unwrap()
+                .activate(id("t5"));
+            view.focus_core_terminal(tab, window, cx);
+            assert_eq!(view.core_terminals.focused_pane(window, cx), None);
+            view.core_terminals.views.insert(key.clone(), fifth);
+            view.flush_core_focus(window, cx);
+            assert_eq!(
+                view.core_terminals.focused_pane(window, cx),
+                Some(key.clone())
+            );
+            assert_eq!(view.core_command_pane(window, cx), Some(key));
+        })
+    });
+}

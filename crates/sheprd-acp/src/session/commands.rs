@@ -1,13 +1,14 @@
 //! What clients ask for.
 
 mod answers;
+mod draft;
 mod queue;
 mod stop;
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
-    Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
-    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
+    Attachment, Author, Change, Command, CommandId, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionValue,
+    Origin, PermissionId, Queued, Rejection, Status, Turn,
 };
 
 use crate::project::STOP_METHOD;
@@ -180,11 +181,15 @@ impl<R: FnMut(Update)> Session<R> {
                 } else {
                     // Never clear a newer draft (including identical words
                     // typed by another client) on delayed delivery.
-                    let clear = draft_editor.filter(|editor| {
+                    let clear = draft_editor.and_then(|editor| {
                         self.transcript
                             .draft
                             .as_ref()
-                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                            .filter(|draft| {
+                                (draft.editor == editor && draft.text == text)
+                                    || Some(draft.editor) == self.thread.launch_editor
+                            })
+                            .map(|draft| draft.editor)
                     });
                     let result = self.prompt(id, text, attachments, Some(origin));
                     if result.is_ok()
@@ -210,7 +215,18 @@ impl<R: FnMut(Update)> Session<R> {
                 } else {
                     let attached = !attachments.is_empty();
                     match self.timer_command(text, origin.as_ref(), word, attached) {
-                        Ok(Some(text)) => self.prompt(id, text, attachments, origin),
+                        Ok(Some(text)) => {
+                            let terminal = origin.as_ref().is_some_and(|o| {
+                                o.device == sheprd_chat_protocol::Device::Terminal
+                                    && o.guest.is_none()
+                                    && !o.automated
+                            });
+                            let result = self.prompt(id, text, attachments, origin);
+                            if terminal && result.is_ok() {
+                                self.retire_launch_draft();
+                            }
+                            result
+                        }
                         Ok(None) => Ok(()),
                         Err(refused) => Err(refused),
                     }
@@ -298,6 +314,12 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetPrsReady { state, urls } => self.set_prs_ready(state, &urls),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
+            Command::DiscardLaunchDraft { editor } => {
+                if self.thread.launch_editor == Some(editor) {
+                    self.retire_launch_draft();
+                }
+                Ok(())
+            }
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
@@ -511,18 +533,7 @@ impl<R: FnMut(Update)> Session<R> {
                 )
             })
             .collect();
-        let mut shown = text.to_owned();
-        for attachment in attachments {
-            if !shown.is_empty() {
-                shown.push('\n');
-            }
-            // Unix filenames can contain line breaks. Keep each label on one line.
-            shown.push_str(sheprd_chat_protocol::ATTACHED);
-            shown.extend(attachment.name().chars().map(|c| match c {
-                '\r' | '\n' | '\u{2028}' | '\u{2029}' => ' ',
-                _ => c,
-            }));
-        }
+        let (shown, files) = draft::shown_prompt(text, attachments);
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
@@ -616,7 +627,7 @@ impl<R: FnMut(Update)> Session<R> {
         Some(Outgoing {
             automated,
             blocks,
-            files: attachments.len(),
+            files,
             role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
@@ -721,7 +732,7 @@ impl<R: FnMut(Update)> Session<R> {
                 .prompted(&shown, guest.as_ref(), handoff, withdraw);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
-            // Make this boundary available to forks before the reply arrives.
+            // A second chat can start from this prompt while the reply streams.
             self.keep_entries();
             // A continuation must never turn guest input into an owner instruction.
             let recoverable = guest.is_none() && kind == PromptKind::Message;
@@ -913,26 +924,6 @@ impl<R: FnMut(Update)> Session<R> {
         );
         if !self.request("session/set_config_option", &request, Pending::SetOption) {
             return Err(Rejection::AgentUnavailable);
-        }
-        Ok(())
-    }
-
-    /// Keeps a composer's unsent text for every client to show.
-    fn set_draft(
-        &mut self,
-        text: String,
-        editor: sheprd_chat_protocol::EditorId,
-    ) -> Result<(), Rejection> {
-        if !Draft::fits(&text) {
-            return Err(Rejection::PromptTooLong);
-        }
-        // Typing announces a prompt: the agent starts while it is written.
-        if !text.trim().is_empty() {
-            self.wake();
-        }
-        let draft = Draft { text, editor };
-        if self.transcript.draft.as_ref() != Some(&draft) {
-            self.emit(Change::Draft { draft });
         }
         Ok(())
     }

@@ -208,7 +208,8 @@ fn typed_command_requires_confirmation_and_never_sends_a_prompt(cx: &mut TestApp
     answer(cx, fl!("chat-shortcuts-approve-cancel"));
     assert_eq!(draft(&view, cx), "$ echo hello");
     cx.simulate_keystrokes("enter");
-    answer(cx, fl!("chat-run-button"));
+    let recorded = crate::day_journal::tests::chat_actions(|| answer(cx, fl!("chat-run-button")));
+    assert_eq!(recorded, ["run_command"]);
     poll(&view, &program, cx);
     let Some(ClientMessage::Command {
         id,

@@ -127,6 +127,20 @@ impl CoreTerminals {
         self.hub_of(host)?.backend()
     }
 
+    /// The ID of `host`'s herdr-core, while it answers.
+    pub(crate) fn core_id(&self, host: &Host) -> Option<&str> {
+        Some(self.backend_of(host)?.core().hello().core.id.as_str())
+    }
+
+    /// Whether the backend `terminal` runs in answers on `host` and has
+    /// listed its terminals: until then, one it does not name may still run.
+    pub(crate) fn lists_for(&self, host: &Host, terminal: &TerminalId) -> bool {
+        self.answers_for(host, terminal)
+            && self
+                .infos_of(host)
+                .is_some_and(|infos| infos.has_listed(terminal))
+    }
+
     pub(super) fn sheprd_backend_of(
         &self,
         host: &Host,
@@ -184,19 +198,28 @@ impl CoreTerminals {
     /// lost backend's last list may name agents that have since stopped, so
     /// none is reported until it answers again.
     pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
+        self.answers_for(host, terminal)
+            .then(|| self.listed(host, terminal))
+            .flatten()
+    }
+
+    /// Whether the backend `terminal` runs in answers on `host`, whatever the
+    /// host's others do. While it does not, a terminal missing from the list
+    /// may still run.
+    pub(crate) fn answers_for(&self, host: &Host, terminal: &TerminalId) -> bool {
         if terminal.is_sheprd() {
-            self.sheprd_backend_of(host)?;
+            self.sheprd_backend_of(host).is_some()
         } else if terminal.is_tmux() {
-            self.infos_of(host)?.tmux_available().then_some(())?;
+            self.infos_of(host).is_some_and(Infos::tmux_available)
         } else if terminal.is_rex() {
             #[cfg(feature = "rex")]
-            self.infos_of(host)?.rex_available().then_some(())?;
+            let rex = self.infos_of(host).is_some_and(Infos::rex_available);
             #[cfg(not(feature = "rex"))]
-            return None;
+            let rex = false;
+            rex
         } else {
-            self.backend_of(host)?;
+            self.backend_of(host).is_some()
         }
-        self.listed(host, terminal)
     }
 
     /// `host`'s last list of `terminal`, found by its address or by its name.

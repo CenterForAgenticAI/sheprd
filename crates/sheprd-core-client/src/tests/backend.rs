@@ -521,3 +521,29 @@ fn the_view_is_told_which_rows_the_terminal_wrapped() {
 }
 
 mod history;
+
+#[test]
+fn empty_wake_waits_for_the_cores_first_output() {
+    let (backend, mut mock) = backend();
+    let mut terminal = attached(&backend, &mut mock, Role::Active);
+    terminal.waker().unwrap()();
+    assert!(terminal.next(Duration::ZERO).unwrap().is_empty());
+    assert!(terminal.replay_pending());
+    mock.send(5, Kind::Data, b"restored");
+    assert!(shown(&terminal.next(WAIT).unwrap()).contains("restored"));
+    assert!(!terminal.replay_pending());
+}
+
+#[test]
+fn a_silent_core_shell_still_becomes_ready() {
+    let (backend, mut mock) = backend();
+    let mut terminal = attached(&backend, &mut mock, Role::Active);
+    assert!(
+        terminal
+            .next(WAIT)
+            .unwrap()
+            .iter()
+            .any(|u| matches!(u, SurfaceUpdate::Frame(_)))
+    );
+    assert!(!terminal.replay_pending());
+}

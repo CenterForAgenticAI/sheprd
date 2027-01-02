@@ -424,11 +424,6 @@ impl Chat {
         read(&lock(&self.state).transcript)
     }
 
-    pub(crate) fn read_connected<R>(&self, read: impl FnOnce(&Transcript) -> R) -> Option<R> {
-        let state = lock(&self.state);
-        state.connected.then(|| read(&state.transcript))
-    }
-
     /// What a list row shows, without copying the transcript.
     pub(crate) fn summary(&self) -> Summary {
         let state = lock(&self.state);

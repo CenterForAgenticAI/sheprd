@@ -115,14 +115,18 @@ impl SheprdWindow {
     /// The agent a herdr-core tab's menu stars: the pane in use when it
     /// runs one, else the first that does. `None` when the tab runs none.
     pub(crate) fn core_tab_favorite(&self, tab: TabId) -> Option<Starred> {
+        self.in_core_tab(tab, |terminal| self.core_pane_favorite(tab, terminal))
+    }
+
+    /// What `find` makes of `tab`'s pane in use, else of the first pane it
+    /// makes anything of.
+    pub(super) fn in_core_tab<T>(
+        &self,
+        tab: TabId,
+        find: impl Fn(&TerminalId) -> Option<T>,
+    ) -> Option<T> {
         let shown = self.core_terminals.tabs.get(&tab)?;
-        self.core_pane_favorite(tab, &shown.active).or_else(|| {
-            shown
-                .panes
-                .terminals()
-                .into_iter()
-                .find_map(|terminal| self.core_pane_favorite(tab, terminal))
-        })
+        find(&shown.active).or_else(|| shown.panes.terminals().into_iter().find_map(find))
     }
 
     /// The agent in `terminal` of `tab` as favorites know it, or `None`

@@ -60,6 +60,18 @@ sheprd config set chat.layout bubbles
 
 Once your prompt scrolls away, every layout pins it over the top of the conversation, cut to two lines. Click it to go back to the prompt.
 
+### Editing a sent prompt
+
+In a local native chat, hover your prompt and click the pencil beside Copy.
+On iOS and Android, hold a prompt and choose **Edit and rewind**.
+Sheprd opens a new chat with the prompt ready to edit. Reattach any files
+and send when ready. The agent gets a text excerpt from before that prompt.
+The original chat keeps running and retains later messages.
+
+Both chats normally share files. On mobile, choose **New worktree before
+this prompt** when offered to start with a separate copy of the files
+from the checkpoint before that prompt. External actions remain in effect.
+
 ### Width
 
 The default reading width is 800 logical pixels. In Settings > Chat, turn on **Full-width chat** or set **Chat width** with the slider; custom widths range from 320 to 4,000 and shrink to fit narrower windows.

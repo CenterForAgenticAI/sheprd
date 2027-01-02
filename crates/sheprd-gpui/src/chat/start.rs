@@ -62,16 +62,16 @@ const PROGRAM: &str = if cfg!(windows) {
 };
 pub(crate) use sheprd_client::agent_choice::AgentChoice;
 
-/// Whether `program` takes a brief, from its `--help`: an older one would
-/// refuse [`super::brief::FILE_OPTION`] and start nothing. Blocking: run it
-/// off the UI thread.
-pub(crate) fn takes_briefs(program: &Path) -> bool {
-    sheprd_client::agent_choice::offers(program, super::brief::FILE_OPTION)
-}
-
-/// Whether `program` starts a finder, asked as [`takes_briefs`] is.
-pub(crate) fn takes_finds(program: &Path) -> bool {
-    sheprd_client::agent_choice::offers(program, sheprd_chat_protocol::find::FILE_OPTION)
+/// Read all launch capabilities together before publishing the program.
+pub(super) fn capabilities(program: &Path) -> (AgentChoice, [bool; 3]) {
+    sheprd_client::agent_choice::probe(
+        program,
+        [
+            super::brief::FILE_OPTION,
+            sheprd_chat_protocol::find::FILE_OPTION,
+            sheprd_chat_protocol::thread::continuation::EDIT_OPTION,
+        ],
+    )
 }
 
 mod launch;
@@ -104,6 +104,8 @@ pub enum Error {
     BriefUnsupported,
     #[error("ACP chats are off in Settings")]
     Disabled,
+    #[error("Update sheprd-acp on this computer to edit a sent prompt")]
+    EditUnsupported,
     #[error("this computer's sheprd-acp cannot look for a search; update Sheprd")]
     FindUnsupported,
     #[error("the chat's command cannot be typed into a shell")]
@@ -208,16 +210,15 @@ impl SheprdWindow {
         let executor = cx.background_executor().clone();
         let found = executor.spawn(async {
             let program = locate()?;
-            let choice = AgentChoice::of(&program);
-            let briefs = takes_briefs(&program);
-            let finds = takes_finds(&program);
-            Some((program, choice, briefs, finds))
+            let flags = capabilities(&program);
+            Some((program, flags))
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Some((program, choice, briefs, finds)) => {
+                    Some((program, (choice, [briefs, finds, edits]))) => {
+                        this.chats.program_edits = edits;
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
                         this.chats.program_briefs = briefs;

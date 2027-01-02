@@ -266,6 +266,8 @@ data class SessionInfo(
     val cwd: String? = null,
     val id: String,
     val title: String? = null,
+    /** Saved entry IDs mapped to their display IDs after replay. */
+    @SerialName("restored_entries") val restoredEntries: Map<Long, Long> = emptyMap(),
 )
 
 @Serializable

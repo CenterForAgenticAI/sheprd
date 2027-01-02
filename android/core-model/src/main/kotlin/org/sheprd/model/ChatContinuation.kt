@@ -2,6 +2,14 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 
+/** A parent link names an entry on disk. Resolve it only in the destination session. */
+class ParentJump(private val pane: PaneKey, private val savedEntry: Long) {
+    fun displayEntry(key: PaneKey, session: SessionInfo?): Long? {
+        if (key != pane || session == null) return null
+        return session.restoredEntries[savedEntry] ?: savedEntry
+    }
+}
+
 data class ResponsePoint(val through: Long, val ended: Long) {
     companion object {
         /** A steer can insert prompts before the same response ends. */
@@ -33,6 +41,7 @@ data class ContinueRequest(
     val ticket: String? = null,
     val mode: String? = null,
     val agent: String? = null,
+    @kotlinx.serialization.SerialName("local_draft") val localDraft: Boolean = false,
     val query: String? = null,
     val closed: Boolean? = null,
 )
@@ -55,6 +64,7 @@ data class ContinueReply(
     val state: String? = null,
     val pane: String? = null,
     val error: String? = null,
+    val draft: String? = null,
     val searched: Boolean = false,
     val closed: Boolean = false,
 ) {

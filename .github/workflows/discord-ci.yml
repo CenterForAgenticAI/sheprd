@@ -1,0 +1,291 @@
+name: Notify Discord on CI
+
+on:
+  # Posts completed main/release/scheduled CI and platform workflow results to
+  # Discord. Trusted code from main, with no checkout, which reads only what
+  # GitHub's API reports for the completed run.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Android, CI, iOS, Nix, Supply chain, VM Menu Bar]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optional workflow run ID to send (defaults to latest completed CI run on main)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  # One per completed run so simultaneous workflows do not cancel each other.
+  group: discord-ci-${{ github.event.workflow_run.id || inputs.run_id || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: >-
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event != 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.head_branch == 'main' ||
+         startsWith(github.event.workflow_run.head_branch, 'release/')) &&
+        contains(fromJSON('["success", "failure", "timed_out"]'), github.event.workflow_run.conclusion)) ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso'))
+    name: Post CI result to Discord
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Send Discord webhook notification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_CI_WEBHOOK_URL: ${{ secrets.DISCORD_CI_WEBHOOK_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          from urllib import error as urlerror
+          from urllib import parse as urlparse
+          from urllib import request as urlrequest
+
+          ALLOWED_HOSTS = frozenset({
+              "discord.com",
+              "discordapp.com",
+              "ptb.discord.com",
+              "canary.discord.com",
+          })
+          WEBHOOK_PATH = re.compile(r"^/api/webhooks/\d+/[^/\s]+$")
+          CONCLUSIONS = {
+              "success": ("passed", 0x2EA043),
+              "failure": ("failed", 0xDA3633),
+              "timed_out": ("timed out", 0xDA3633),
+          }
+          FIELD_LIMIT = 1024
+          MAX_FAILED_JOBS = 10
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          repo_api = f"repos/{repository}"
+          event_name = os.environ.get("EVENT_NAME", "")
+          webhook_url = os.environ.get("DISCORD_CI_WEBHOOK_URL", "").strip()
+
+          if not webhook_url:
+              if event_name == "workflow_dispatch":
+                  print("::error::DISCORD_CI_WEBHOOK_URL secret is not set", file=sys.stderr)
+                  sys.exit(1)
+              print("::notice::DISCORD_CI_WEBHOOK_URL secret is not set; skipping Discord notification")
+              sys.exit(0)
+
+          parsed_webhook = urlparse.urlparse(webhook_url)
+          if (parsed_webhook.scheme != "https"
+                  or parsed_webhook.hostname not in ALLOWED_HOSTS
+                  or not WEBHOOK_PATH.fullmatch(parsed_webhook.path)):
+              print("::error::DISCORD_CI_WEBHOOK_URL is not a valid Discord webhook URL", file=sys.stderr)
+              sys.exit(1)
+
+          def api(path, *args):
+              return subprocess.check_output(["gh", "api", f"{repo_api}/{path}", *args], text=True)
+
+          def pages(path):
+              return json.loads(api(path, "--paginate", "--slurp"))
+
+          def truncate(text, limit):
+              if len(text) <= limit:
+                  return text
+              return text[: max(0, limit - 1)].rstrip() + "…"
+
+          def sanitize_link_label(text):
+              return re.sub(r"\s+", " ", text).strip().replace("[", "(").replace("]", ")")
+
+          def format_duration(started_at, updated_at):
+              if not started_at or not updated_at:
+                  return None
+              try:
+                  start = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+                  end = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+              except ValueError:
+                  return None
+              seconds = int((end - start).total_seconds())
+              if seconds < 0:
+                  return None
+              hours, rem = divmod(seconds, 3600)
+              minutes, secs = divmod(rem, 60)
+              if hours:
+                  return f"{hours}h {minutes:02d}m {secs:02d}s"
+              if minutes:
+                  return f"{minutes}m {secs:02d}s"
+              return f"{secs}s"
+
+          def resolve_run():
+              run_id = os.environ.get("RUN_ID", "").strip()
+              if run_id:
+                  if not re.fullmatch(r"\d+", run_id):
+                      print(f"::error::Invalid run_id: {run_id!r}", file=sys.stderr)
+                      sys.exit(1)
+                  return json.loads(api(f"actions/runs/{run_id}"))
+              listed = json.loads(api("actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=10"))
+              for candidate in listed.get("workflow_runs") or ():
+                  if (candidate.get("event") != "pull_request"
+                          and candidate.get("conclusion") in CONCLUSIONS):
+                      return candidate
+              print("::error::No completed main CI run found to send", file=sys.stderr)
+              sys.exit(1)
+
+          def format_failed_jobs(jobs):
+              failed = [job for job in jobs if job.get("conclusion") in ("failure", "timed_out")]
+              if not failed:
+                  return "No individual job failed (check workflow logs)"
+              lines = []
+              for job in failed[:MAX_FAILED_JOBS]:
+                  name = truncate(sanitize_link_label(job.get("name") or "Unnamed job"), 80)
+                  url = job.get("html_url")
+                  entry = f"[{name}]({url})" if url else name
+                  failed_step = next(
+                      (
+                          truncate(re.sub(r"\s+", " ", step.get("name") or "").strip(), 80)
+                          for step in (job.get("steps") or ())
+                          if step.get("conclusion") in ("failure", "timed_out") and step.get("name")
+                      ),
+                      None,
+                  )
+                  line = f"- {entry} — {failed_step}" if failed_step else f"- {entry}"
+                  lines.append(line)
+
+              remaining = len(failed) - len(lines)
+              chosen = []
+              used = 0
+              for index, line in enumerate(lines):
+                  hidden = remaining + (len(lines) - index - 1)
+                  tail = f"\n…and {hidden} more" if hidden else ""
+                  addition = (1 if chosen else 0) + len(line)
+                  if used + addition + len(tail) > FIELD_LIMIT:
+                      remaining = hidden + 1
+                      break
+                  chosen.append(line)
+                  used += addition
+              if remaining:
+                  chosen.append(f"…and {remaining} more")
+              return "\n".join(chosen)
+
+          def build_payload(run, jobs):
+              conclusion = run["conclusion"]
+              verb, color = CONCLUSIONS[conclusion]
+              workflow_name = run.get("name") or "Workflow"
+              branch = run.get("head_branch") or "unknown"
+              run_number = run.get("run_number")
+              attempt = run.get("run_attempt") or 1
+              attempt_suffix = f" (attempt {attempt})" if attempt > 1 else ""
+              title = truncate(
+                  f"{workflow_name} {verb} on {branch} (#{run_number}){attempt_suffix}",
+                  256,
+              )
+
+              sha = run.get("head_sha") or ""
+              commit_msg = (run.get("head_commit") or {}).get("message") or run.get("display_title") or ""
+              subject = next((line.strip() for line in commit_msg.splitlines() if line.strip()), "")
+              subject = truncate(re.sub(r"\s+", " ", subject), 240)
+              if sha:
+                  commit_link = f"[`{sha[:7]}`](https://github.com/{repository}/commit/{sha})"
+                  description = f"{commit_link} {subject}".strip()
+              else:
+                  description = subject
+
+              actor = (run.get("triggering_actor") or run.get("actor") or {}).get("login") or "unknown"
+              trigger = run.get("event") or "unknown"
+              fields = [
+                  {"name": "Branch", "value": f"`{branch}`", "inline": True},
+                  {"name": "Trigger", "value": f"{trigger} · {actor}", "inline": True},
+              ]
+              if duration := format_duration(run.get("run_started_at"), run.get("updated_at")):
+                  fields.append({"name": "Duration", "value": duration, "inline": True})
+
+              if conclusion == "success":
+                  passed = sum(1 for job in jobs if job.get("conclusion") == "success")
+                  skipped = sum(1 for job in jobs if job.get("conclusion") == "skipped")
+                  summary = f"{passed} passed" + (f", {skipped} skipped" if skipped else "")
+                  fields.append({"name": "Jobs", "value": summary, "inline": True})
+              else:
+                  fields.append({
+                      "name": "Failed jobs",
+                      "value": format_failed_jobs(jobs),
+                      "inline": False,
+                  })
+
+              embed = {
+                  "title": title,
+                  "url": run.get("html_url"),
+                  "description": description,
+                  "color": color,
+                  "fields": fields,
+                  "footer": {"text": repository},
+              }
+              if run.get("updated_at"):
+                  embed["timestamp"] = run["updated_at"]
+
+              return {
+                  "allowed_mentions": {"parse": []},
+                  "embeds": [embed],
+              }
+
+          def post_discord(url, payload):
+              body = json.dumps(payload).encode("utf-8")
+              headers = {
+                  "Content-Type": "application/json",
+                  "User-Agent": "sheprd-ci-notifier/1.0",
+              }
+              for attempt in range(2):
+                  req = urlrequest.Request(url, data=body, headers=headers, method="POST")
+                  try:
+                      with urlrequest.urlopen(req, timeout=15) as response:
+                          return response.status
+                  except urlerror.HTTPError as err:
+                      raw = err.read().decode("utf-8", errors="replace")
+                      if err.code == 429 and attempt == 0:
+                          delay = 2.0
+                          try:
+                              delay = float(json.loads(raw).get("retry_after", delay))
+                          except (ValueError, TypeError, AttributeError):
+                              retry_header = err.headers.get("Retry-After") if err.headers else None
+                              if retry_header:
+                                  try:
+                                      delay = float(retry_header)
+                                  except ValueError:
+                                      pass
+                          time.sleep(min(max(delay, 0.5), 10.0))
+                          continue
+                      print(f"::error::Discord webhook returned HTTP {err.code}: {raw[:300]}", file=sys.stderr)
+                      sys.exit(1)
+                  except urlerror.URLError as err:
+                      print(f"::error::Discord webhook request failed: {err.reason}", file=sys.stderr)
+                      sys.exit(1)
+
+          run = resolve_run()
+          conclusion = run.get("conclusion")
+          if conclusion not in CONCLUSIONS:
+              print(f"Skipping notification for conclusion={conclusion!r}")
+              sys.exit(0)
+
+          attempt = run.get("run_attempt") or 1
+          jobs = [
+              job
+              for page in pages(f"actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100")
+              for job in page.get("jobs", ())
+          ]
+          if conclusion == "success" and not any(job.get("conclusion") == "success" for job in jobs):
+              print(f"Skipping notification for run {run['id']}: all jobs were skipped")
+              sys.exit(0)
+
+          payload = build_payload(run, jobs)
+          status = post_discord(webhook_url, payload)
+          print(f"Posted Discord notification for {run.get('name')} #{run.get('run_number')} ({conclusion}, HTTP {status})")
+          PY

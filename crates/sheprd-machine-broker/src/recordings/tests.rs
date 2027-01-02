@@ -41,12 +41,23 @@ fn recordings_open_behind_a_linked_parent_but_never_through_a_linked_root() {
     fs::create_dir(&real).unwrap();
     let parent = dir.path().join("parent");
     symlink(&real, &parent).unwrap();
-    drop(Writer::new(&parent.join(FILE_NAME), 256 << 20).unwrap());
-    assert!(list(&parent.join(FILE_NAME)).unwrap().is_empty());
+    let root = parent.join(FILE_NAME);
+    drop(Writer::new(&root, 256 << 20).unwrap());
+    assert!(real.join(FILE_NAME).join("index.sqlite3").is_file());
+    assert!(list(&root).unwrap().is_empty());
 
     let linked = dir.path().join("linked");
     symlink(real.join(FILE_NAME), &linked).unwrap();
     assert!(open(&linked, OpenFlags::SQLITE_OPEN_READ_ONLY).is_err());
+    assert!(list(&linked).is_err());
+
+    // A linked index would redirect both reads and writes to another library.
+    let index = root.join("index.sqlite3");
+    let other = real.join("other.sqlite3");
+    fs::rename(&index, &other).unwrap();
+    symlink(&other, &index).unwrap();
+    assert!(list(&root).is_err());
+    assert!(Writer::new(&root, 256 << 20).is_err());
 }
 
 #[test]

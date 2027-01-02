@@ -704,6 +704,7 @@ pub(crate) struct Chats {
     pub(crate) program_choice: super::start::AgentChoice,
     /// Whether that program takes a brief (`--brief-file`).
     pub(crate) program_briefs: bool,
+    pub(crate) program_edits: bool,
     /// Whether that program looks for a search (`--find-file`).
     pub(crate) program_finds: bool,
     /// Exact pane/process/host targets the user turned back to their terminal.

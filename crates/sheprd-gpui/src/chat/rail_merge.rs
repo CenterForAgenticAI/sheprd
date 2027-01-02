@@ -193,7 +193,7 @@ impl RailMerge {
         }
         let url = target.url.clone();
         self.actions.track(Some(target));
-        self.actions.start_with(action, allowed, token, writes)?;
+        crate::day_journal::start_pull_action(&mut self.actions, action, allowed, token, writes)?;
         self.url = Some(url);
         Ok(())
     }

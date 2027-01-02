@@ -49,6 +49,10 @@ pub(crate) enum Action {
     Favorite {
         favorite: bool,
     },
+    /// Alerts once that agent finishes, or cancels the alert that `waits`.
+    Alert {
+        waits: bool,
+    },
     /// Opens the list of workspaces the tab can move to.
     MoveToWorkspace,
     /// Continue the tab's terminal agent in a chat, in the same pane.
@@ -73,6 +77,8 @@ impl Action {
             (Self::Rename, Target::Pane { .. }) => fl!("pane-menu-rename"),
             (Self::Favorite { favorite: true }, _) => fl!("agent-favorites-remove"),
             (Self::Favorite { favorite: false }, _) => fl!("agent-favorites-add"),
+            (Self::Alert { waits: true }, _) => fl!("finish-alerts-cancel"),
+            (Self::Alert { waits: false }, _) => fl!("finish-alerts-add"),
             (Self::MoveToWorkspace, _) => fl!("tab-menu-move-to-workspace"),
             (Self::MoveToChat(_), _) => fl!("tab-menu-move-to-chat"),
             (Self::Mute(MuteRow::Mute), _) => fl!("tab-menu-mute"),
@@ -138,7 +144,7 @@ impl SheprdWindow {
         match target {
             Target::Tab(tab) => {
                 let mut actions = vec![Action::NewTab, Action::Rename];
-                actions.extend(self.core_favorite_action(target));
+                actions.extend(self.core_agent_actions(target, cx));
                 if !self.core_tab_moves(*tab, cx).is_empty() {
                     actions.push(Action::MoveToWorkspace);
                 }
@@ -154,7 +160,7 @@ impl SheprdWindow {
                 if !shown.observe {
                     actions.push(Action::Rename);
                 }
-                actions.extend(self.core_favorite_action(target));
+                actions.extend(self.core_agent_actions(target, cx));
                 if !shown.observe {
                     actions.extend([Action::SplitRight, Action::SplitDown]);
                 }
@@ -185,11 +191,26 @@ impl SheprdWindow {
         }
     }
 
-    /// The row that stars or unstars `target`'s agent, if it runs one.
-    fn core_favorite_action(&self, target: &Target) -> Option<Action> {
-        self.core_starred(target).map(|star| Action::Favorite {
+    /// The rows about `target`'s agent, if it runs one: its star, and the
+    /// alert for when it finishes.
+    fn core_agent_actions(&self, target: &Target, cx: &App) -> Vec<Action> {
+        let star = self.core_starred(target).map(|star| Action::Favorite {
             favorite: star.favorite,
-        })
+        });
+        let alert = self.core_alert(target).map(|agent| Action::Alert {
+            waits: crate::finish_alerts::FinishAlerts::waits(cx, &agent),
+        });
+        star.into_iter().chain(alert).collect()
+    }
+
+    /// `target`'s agent as an alert names it, if it runs one.
+    fn core_alert(&self, target: &Target) -> Option<crate::finish_alerts::Target> {
+        match target {
+            Target::Tab(tab) => {
+                self.in_core_tab(*tab, |terminal| self.terminal_target(*tab, terminal))
+            }
+            Target::Pane { tab, terminal } => self.terminal_target(*tab, terminal),
+        }
     }
 
     /// Opens the menu of `target` at `anchor`, as a right-click on a
@@ -229,12 +250,12 @@ impl SheprdWindow {
         let mut actions = Vec::new();
         match target {
             Target::Tab(_) => {
-                actions.extend(self.core_favorite_action(target));
+                actions.extend(self.core_agent_actions(target, cx));
                 actions.push(Action::Mute(self.core_mute_row(tab, cx)));
                 actions.push(Action::Close);
             }
             Target::Pane { terminal, .. } => {
-                actions.extend(self.core_favorite_action(target));
+                actions.extend(self.core_agent_actions(target, cx));
                 if let Some(shown) = self.core_terminals.tabs.get(&tab)
                     && shown.panes.count() > 1
                 {
@@ -333,6 +354,11 @@ impl SheprdWindow {
                         star.key,
                         !favorite,
                     );
+                }
+            }
+            (Action::Alert { waits }, target) => {
+                if let Some(agent) = self.core_alert(&target) {
+                    self.set_finish_alert(agent, !waits, cx);
                 }
             }
             (Action::MoveToChat(terminal), _) => {

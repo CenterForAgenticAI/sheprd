@@ -51,9 +51,13 @@ pub enum Error {
     InvalidCommandId(String),
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
-    #[error("usage: sheprd-acp rewind THREAD PROMPT_ENTRY [--files] [--apply]")]
+    #[error("usage: sheprd-acp rewind THREAD PROMPT_ENTRY [--edit-prompt] [--files] [--apply]")]
     Rewind,
-    #[error("--continuation needs a fresh built-in chat without a brief or adapter")]
+    #[error("--edit-prompt needs THREAD/ENTRY")]
+    InvalidPrompt,
+    #[error(
+        "--continuation or --edit-prompt needs a fresh built-in chat without a brief or adapter"
+    )]
     Continuation,
     #[error("`--thread` continues a built-in agent's session named by `--load` or `--resume`")]
     ThreadWithoutLoad,
@@ -178,6 +182,10 @@ pub(crate) struct Options {
     /// prompt reaches this one.
     pub choose: bool,
     pub continuation: Option<sheprd_chat_protocol::thread::ThreadId>,
+    pub edit_prompt: Option<(
+        sheprd_chat_protocol::thread::ThreadId,
+        sheprd_chat_protocol::EntryId,
+    )>,
     pub cwd: Option<PathBuf>,
     /// A file holding a search that found nothing and what its client
     /// knows, which this program reads, removes, and looks with; the chat
@@ -228,6 +236,7 @@ impl Options {
             brief_from: None,
             choose: false,
             continuation: None,
+            edit_prompt: None,
             cwd: None,
             find_file: None,
             gateway: true,
@@ -590,6 +599,16 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 }
                 options.mcp_servers.push(server);
             }
+            Some(sheprd_chat_protocol::thread::continuation::EDIT_OPTION)
+                if options.edit_prompt.is_none() =>
+            {
+                let value = utf8(args.next(), "--edit-prompt")?;
+                let (thread, entry) = value.split_once('/').ok_or(Error::InvalidPrompt)?;
+                options.edit_prompt = Some((
+                    thread.parse().map_err(|_| Error::InvalidPrompt)?,
+                    sheprd_chat_protocol::EntryId(entry.parse().map_err(|_| Error::InvalidPrompt)?),
+                ));
+            }
             Some("--continuation") => {
                 let id = utf8(args.next(), "--continuation")?;
                 options.continuation = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);
@@ -665,9 +684,12 @@ fn choosable(mut options: Options) -> Result<Parsed, Error> {
             return Err(Error::UnknownOption(extra.clone()));
         }
     }
-    if options.continuation.is_some()
+    if (options.continuation.is_some() || options.edit_prompt.is_some())
         && (options.load.is_some()
-            || options.thread.is_some()
+            || (options.continuation.is_some() && options.edit_prompt.is_some())
+            // A daemon worker has a fresh, durably claimed destination ID.
+            // The continuation ID names only the one-use launch file.
+            || (options.thread.is_some() && !(options.headless && options.continuation.is_some()))
             || options.brief_file.is_some()
             || options.find_file.is_some()
             || options.adapter

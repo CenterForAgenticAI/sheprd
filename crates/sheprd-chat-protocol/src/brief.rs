@@ -6,6 +6,7 @@
 //! client that predates it reads the prompt as an ordinary one.
 
 mod error;
+pub mod saved;
 
 pub use error::Error;
 

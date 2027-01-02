@@ -100,6 +100,8 @@ pub enum Error {
     EmptyWorkspaceLabel,
     #[error(transparent)]
     FileDrop(#[from] crate::window::file_drop::Error),
+    #[error(transparent)]
+    FinishAlerts(#[from] crate::finish_alerts::Error),
     #[error("Could not run git in {}: {source}", path.display())]
     GitCommonDir {
         path: PathBuf,

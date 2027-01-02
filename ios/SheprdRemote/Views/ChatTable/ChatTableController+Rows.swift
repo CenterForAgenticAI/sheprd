@@ -16,6 +16,7 @@ extension ChatTableController {
 
     struct Actions {
         var fork: (ResponsePoint) -> Void = { _ in }
+        var editPrompt: (EntryId, String) -> Void = { _, _ in }
         var review: (EntryId) -> Void = { _ in }
         var openURL: (URL) -> Void = { _ in }
         var togglePeek: (EntryId) -> Void = { _ in }
@@ -25,6 +26,17 @@ extension ChatTableController {
         var editQueued: (Queued) -> Void = { _ in }
         var unqueue: (Queued) -> Void = { _ in }
         var sendChatReply: (@MainActor (String) async -> String?)?
+    }
+
+    func promptEditor(_ id: EntryId) -> (() -> Void)? {
+        guard let transcript = store.transcript, !transcript.readOnly, let session = transcript.session?.id,
+              let entry = transcript.entry(id) ?? store.history.entry(id),
+              ResponsePoint.prompt(entry) != nil else { return nil }
+        return { [weak self] in
+            guard let self, let current = self.store.transcript,
+                  current.session?.id == session, !current.readOnly else { return }
+            self.actions.editPrompt(id, session)
+        }
     }
 
     struct Config: Equatable {

@@ -104,32 +104,73 @@ impl ClosedChat {
     }
 }
 
-pub(crate) use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
+
+/// The source of a new tab. Editing opens a fresh provider session.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Session(SessionStart),
+    Prompt(
+        sheprd_chat_protocol::thread::ThreadId,
+        sheprd_chat_protocol::EntryId,
+    ),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Resume {
-    pub(crate) session: SessionStart,
+    source: Source,
     pub(crate) cwd: PathBuf,
 }
 
 impl Resume {
     pub(crate) fn provider(session: String, cwd: PathBuf) -> Self {
         Self {
-            session: SessionStart::Resume(session),
+            source: Source::Session(SessionStart::Resume(session)),
             cwd,
         }
     }
 
-    /// Puts [`SessionStart::args`] before the agent's name, the last word of `argv`.
-    pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
-        let at = argv.len().saturating_sub(1);
-        argv.splice(at..at, self.session.args());
+    pub(in crate::chat) fn fork(id: sheprd_chat_protocol::thread::ThreadId, cwd: PathBuf) -> Self {
+        let session = SessionStart::New(id);
+        Self {
+            source: Source::Session(session),
+            cwd,
+        }
     }
 
-    /// [`SessionStart::args`] as a typed line words them. The id needs no quoting:
-    /// only plain ids are offered.
+    pub(in crate::chat) fn one_use(&self) -> bool {
+        matches!(self.source, Source::Session(SessionStart::New(_)))
+    }
+
+    pub(in crate::chat) fn prompt(
+        thread: sheprd_chat_protocol::thread::ThreadId,
+        entry: sheprd_chat_protocol::EntryId,
+        cwd: PathBuf,
+    ) -> Self {
+        Self {
+            source: Source::Prompt(thread, entry),
+            cwd,
+        }
+    }
+
+    /// Only plain session IDs or a UUID and a number enter the shell line.
+    fn args(&self) -> [String; 2] {
+        match &self.source {
+            Source::Session(session) => session.args(),
+            Source::Prompt(thread, entry) => [
+                sheprd_chat_protocol::thread::continuation::EDIT_OPTION.into(),
+                format!("{thread}/{}", entry.0),
+            ],
+        }
+    }
+
+    pub(crate) fn insert_into(&self, argv: &mut Vec<String>) {
+        let at = argv.len().saturating_sub(1);
+        argv.splice(at..at, self.args());
+    }
+
     pub(crate) fn line_words(&self) -> String {
-        let [option, id] = self.session.args();
+        let [option, id] = self.args();
         format!("{option} {id} ")
     }
 }

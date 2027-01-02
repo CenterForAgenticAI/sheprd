@@ -12,7 +12,9 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 }
 
-fn setup(cx: &mut TestAppContext) -> (gpui::Entity<SheprdWindow>, &mut VisualTestContext) {
+pub(crate) fn setup(
+    cx: &mut TestAppContext,
+) -> (gpui::Entity<SheprdWindow>, &mut VisualTestContext) {
     let fixture: sheprd_client::protocol::ClientShellSnapshot = serde_json::from_str(include_str!(
         "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
     ))

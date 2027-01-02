@@ -163,15 +163,7 @@ impl SheprdWindow {
                         .views
                         .contains_key(&(id, terminal.clone()))
                 {
-                    self.attach_core_views(
-                        vec![(
-                            id,
-                            terminal.clone(),
-                            sheprd_backend::Role::Active,
-                            host.clone(),
-                        )],
-                        cx,
-                    );
+                    self.attach_setup_view(id, terminal.clone(), host.clone(), cx);
                 }
                 if focus {
                     self.show_browser_tab_in(group, id, window, cx);
