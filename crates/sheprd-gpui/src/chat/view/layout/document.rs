@@ -56,6 +56,7 @@ impl ChatLayout for Document {
                             .min_w_0()
                             .mb(px(6.))
                             .child(heading)
+                            .children(row.reaction)
                             .when_some(time, |row, time| row.child(div().flex_1()).child(time)),
                     )
                     .child(row.content)
@@ -65,7 +66,8 @@ impl ChatLayout for Document {
                 .pl(px(12.))
                 .font_weight(FontWeight::NORMAL)
                 .text_size(px(look.text))
-                .child(row.content),
+                .child(row.content)
+                .children(row.reaction.map(|badge| div().flex().child(badge))),
             (Side::Agent, EntryKind::Tool(_)) => div().mt(px(6.)).child(
                 div()
                     .px(px(8.))
