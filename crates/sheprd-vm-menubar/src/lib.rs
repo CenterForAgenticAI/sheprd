@@ -1,11 +1,12 @@
-//! Native macOS menu bar application for managing local virtual machines and
+//! The Sheprd VM app, for macOS and Linux: managing local virtual machines and
 //! authenticated MCP access through `sheprd-machine-broker`.
 //!
 //! Host desktop control is impossible by construction: neither this app nor
 //! `sheprd-machine-broker` requests Accessibility or Screen Recording
-//! permissions on the host Mac.
+//! permissions on the host.
 
 pub mod activity;
+pub mod agent_log;
 pub mod agents;
 pub mod capture;
 pub mod clock;
@@ -18,4 +19,6 @@ pub mod model;
 pub mod names;
 pub mod overview;
 pub mod prefs;
+pub mod remote_install;
+pub mod updates;
 pub mod viewer;

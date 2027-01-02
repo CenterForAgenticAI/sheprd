@@ -4,6 +4,20 @@ mod suite {
     use std::io::Cursor;
 
     #[test]
+    fn desktop_images_keep_the_old_wire_shape_and_sandbox_templates_opt_in() {
+        let old = r#"{"name":"ubuntu","guest_os":"linux","disk_bytes":42}"#;
+        let mut image: ImageInfo = serde_json::from_str(old).expect("old broker image");
+        assert!(!image.sandbox);
+        assert_eq!(serde_json::to_string(&image).expect("unchanged"), old);
+        image.sandbox = true;
+        let wire = serde_json::to_string(&image).expect("sandbox image");
+        assert_eq!(
+            serde_json::from_str::<ImageInfo>(&wire).expect("round trip"),
+            image
+        );
+    }
+
+    #[test]
     fn offline_is_distinct_from_nat_and_isolated() {
         let old: LeasePolicy = serde_json::from_str("{}").expect("legacy policy");
         assert_eq!(old.network, NetworkPolicy::HostNat);
@@ -245,6 +259,13 @@ mod suite {
                 .expect("decode");
         assert!(!partly.agents.power && partly.agents.run_commands);
         assert_eq!(partly.on_quit, OnQuit::LeaveRunning);
+        assert!(!partly.record_agents);
+        assert_eq!(partly.recording_limit_mib(), 1024);
+        let limited = partly
+            .clone()
+            .changed(SettingsChange::RecordingLimit { mib: 1 });
+        assert_eq!(limited.recording_limit_mib(), 256);
+        assert!(!limited.record_agents);
 
         let request = Request::UpdateSettings {
             owner: Owner::new("ui", "UI", OwnerKind::Human).expect("owner"),
@@ -259,6 +280,7 @@ mod suite {
         let reply = WireResponse::ok(Reply::BrokerSettings {
             settings: partly.changed(SettingsChange::KeepSlot { kept: true }),
             problem: None,
+            recording_problem: None,
         });
         let text = serde_json::to_string(&reply).expect("encode reply");
         assert_eq!(

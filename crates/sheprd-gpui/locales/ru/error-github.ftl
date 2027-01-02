@@ -96,6 +96,7 @@ error-github-pull-request-process = { $kind ->
     [wait] Не удалось дождаться завершения процесса для поиска PR Git.
    *[other] Не удалось { $operation } для поиска PR Git.
 }
+error-github-pull-request-refreshing = Этот пул-реквест уже обновляется.
 error-github-pull-request-repository = Репозиторий GitHub недоступен. Проверьте доступ к репозиторию и права токена.
 error-github-pull-request-repository-mismatch = Локальный репозиторий не совпадает с метаданными демона.
 error-github-pull-request-size = Ответ PR превысил предел размера.

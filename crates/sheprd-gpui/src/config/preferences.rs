@@ -153,6 +153,8 @@ pub(crate) enum Preference {
     /// `[sound] volume`, in percent.
     SoundVolume(u8),
     StatusBar(status_bar::Edit),
+    /// Enable remote control and supply the default relays only if unset.
+    PairDevice,
     /// One `[remote]` key.
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
@@ -193,6 +195,9 @@ pub(crate) enum Preference {
     /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
     /// projects open beneath them without being listed.
     SidebarAutoWorkspaceGroups(bool),
+    /// `[sidebar] fold_older_worktrees`: whether worktrees left alone for a
+    /// week move behind their repository's "N older" row.
+    SidebarFoldOlderWorktrees(bool),
     /// `[sidebar] merge_hosts`: how workspaces from multiple hosts are grouped
     /// (`by-host` / `false`, `merged` / `true`, or `hide-host`).
     SidebarMergeHosts(MergeHosts),
@@ -585,6 +590,9 @@ impl Config {
                 Preference::SidebarAutoWorkspaceGroups(value) => {
                     (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
                 }
+                Preference::SidebarFoldOlderWorktrees(value) => {
+                    (Some("sidebar"), "fold_older_worktrees", Some(value.into()))
+                }
                 Preference::SidebarMergeHosts(mode) => (
                     Some("sidebar"),
                     "merge_hosts",
@@ -645,6 +653,21 @@ impl Config {
                 Preference::StatusBar(edit) => {
                     let (key, value) = edit.entry();
                     (Some("status_bar"), key, Some(value))
+                }
+                Preference::PairDevice => {
+                    // One write prevents a second service restart during pairing.
+                    // Check the locked file in case Settings just saved a choice.
+                    let remote = document
+                        .entry("remote")
+                        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                        .as_table_like_mut()
+                        .ok_or(crate::herdr_settings::Error::Table("remote"))?;
+                    if !remote.contains_key("relays") {
+                        let (key, value) = remote::Edit::Relays(remote::sheprd_relays()).entry()?;
+                        remote.insert(key, toml_edit::Item::Value(value));
+                    }
+                    let (key, value) = remote::Edit::Enabled(true).entry()?;
+                    (Some("remote"), key, Some(value))
                 }
                 Preference::Remote(edit) => {
                     let (key, value) = edit.entry()?;

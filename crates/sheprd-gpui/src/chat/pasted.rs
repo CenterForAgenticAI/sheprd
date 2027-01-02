@@ -6,6 +6,7 @@ mod error;
 
 pub(crate) use error::Error;
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
@@ -89,7 +90,7 @@ impl SheprdWindow {
         let pane_id = pane_id.to_owned();
         cx.spawn_in(window, async move |this, cx| {
             let (saved, text) = save.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 let attached = this
                     .chats
                     .pane(&pane_id)

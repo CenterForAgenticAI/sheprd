@@ -1,5 +1,25 @@
 use super::*;
-use control::{ChatCommand, ControlCommand, Invocation, Switch};
+use control::{ChatCommand, ControlCommand, Invocation, LinkSelector, Switch};
+
+#[test]
+fn chat_link_takes_a_pane_or_a_thread() {
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let id = thread.to_string();
+    assert_eq!(
+        command(&["chat", "link"]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Current))
+    );
+    assert_eq!(
+        command(&["chat", "link", "--thread", &id]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Thread(thread)))
+    );
+    assert_eq!(
+        command(&["chat", "link", "--pane", "core:t1"]),
+        ControlCommand::Chat(ChatCommand::Link(LinkSelector::Pane("core:t1".into())))
+    );
+    assert!(parse(&["chat", "link", "--thread", "t1"]).is_err());
+    assert!(parse(&["chat", "link", "--thread", &id, "--pane", "p"]).is_err());
+}
 
 #[test]
 fn inbox_failover_requests_one_named_agent() {
@@ -97,13 +117,29 @@ fn chat_refuses_what_it_does_not_know() {
 }
 
 #[test]
+fn chat_fork_takes_one_prompt_entry() {
+    assert_eq!(
+        command(&["chat", "fork", "42", "--pane", "core:t7"]),
+        ControlCommand::Chat(ChatCommand::Fork {
+            pane: Some("core:t7".into()),
+            entry: 42
+        })
+    );
+    assert!(parse(&["chat", "fork"]).is_err());
+    assert!(parse(&["chat", "fork", "abc"]).is_err());
+    assert!(parse(&["chat", "fork", "1", "2"]).is_err());
+}
+
+#[test]
 fn chat_resume_lists_or_continues_a_session() {
     let resume = |pane: Option<&str>, cwd: Option<&str>, session: Option<&str>, all: bool| {
         ControlCommand::Chat(ChatCommand::Resume {
             pane: pane.map(Into::into),
             cwd: cwd.map(Into::into),
             session: session.map(Into::into),
+            search: None,
             all,
+            closed: false,
         })
     };
     assert_eq!(
@@ -122,6 +158,21 @@ fn chat_resume_lists_or_continues_a_session() {
         command(&["chat", "resume", "abc-1", "--pane", "core:t7"]),
         resume(Some("core:t7"), None, Some("abc-1"), false)
     );
+    assert!(
+        matches!(command(&["chat","resume","--all","--search","closed chat"]),
+        ControlCommand::Chat(ChatCommand::Resume {search: Some(text), all: true, ..}) if text == "closed chat")
+    );
+    assert!(parse(&["chat", "resume", "--search", "word", "abc-1"]).is_err());
+    assert!(matches!(
+        command(&["chat", "resume", "--closed", "--all", "--search", "fix"]),
+        ControlCommand::Chat(ChatCommand::Resume {
+            closed: true,
+            all: true,
+            search: Some(_),
+            ..
+        })
+    ));
+    assert!(parse(&["chat", "resume", "--closed", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "--cwd", "/code"]).is_err());
     assert!(parse(&["chat", "resume", "abc-1", "abc-2"]).is_err());
@@ -337,4 +388,26 @@ fn a_role_is_listed_or_switched_for_one_chat() {
         role(Some("core:t7"), Some("security-auditor"))
     );
     assert_eq!(command(&["chat", "role", "none"]), role(None, Some("none")));
+}
+
+#[test]
+fn chat_timer_reads_or_takes_a_time() {
+    assert_eq!(
+        command(&["chat", "timer"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: None,
+            pane: None
+        })
+    );
+    assert_eq!(
+        command(&["chat", "timer", "1h30m", "--pane", "w1:p2"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: Some(5400),
+            pane: Some("w1:p2".into())
+        })
+    );
+    // Only the person lifts a limit, in the chat itself.
+    for bad in ["off", "60", "8d", "5s"] {
+        assert!(parse(&["chat", "timer", bad]).is_err(), "{bad}");
+    }
 }

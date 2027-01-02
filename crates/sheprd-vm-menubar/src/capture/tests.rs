@@ -80,7 +80,7 @@ fn failed_write_removes_partial_capture_file_and_preserves_error() {
     ));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn encodes_rgb_buffer_to_valid_lossless_png() {
     let rgb = vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];

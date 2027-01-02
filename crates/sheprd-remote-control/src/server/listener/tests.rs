@@ -26,8 +26,14 @@ async fn ip_connections_without_sni_select_the_destination_certificate() {
         let local = tcp.local_addr().unwrap();
         let port = local.port();
         let config = Arc::new(crate::tls::server_config(resolver.clone()).unwrap());
-        let mut listener =
-            TlsListener::new(async move { tcp }, local, config, resolver.clone(), None);
+        let mut listener = TlsListener::new(
+            async move { tcp },
+            local,
+            config,
+            resolver.clone(),
+            crate::server::LocalReached::in_memory(),
+            None,
+        );
         let mut roots = rustls::RootCertStore::empty();
         roots.add(authority.ca_der().to_vec().into()).unwrap();
         let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -96,6 +102,7 @@ async fn a_marked_connection_reaches_the_direct_handler_and_tls_still_works() {
             local,
             config,
             resolver.clone(),
+            crate::server::LocalReached::in_memory(),
             Some(direct),
         );
 

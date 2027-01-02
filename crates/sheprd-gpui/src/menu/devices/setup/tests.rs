@@ -317,3 +317,24 @@ mod server_restart;
 #[cfg(unix)]
 mod terminal_setup;
 mod version_warning;
+
+#[test]
+fn only_an_approved_verified_device_installs_the_suite() -> Result<()> {
+    let mut request = Request::new("dev@lab", "Lab", "dev")?;
+    assert!(request.suite_target().is_none());
+    request.install_suite = true;
+    assert_eq!(
+        request.suite_target(),
+        Some(sheprd_client::ConnectTarget::Ssh {
+            target: "dev@lab".into(),
+            session: "dev".into()
+        })
+    );
+    assert!(
+        request
+            .with_host_keys(HostKeys::Skip)
+            .suite_target()
+            .is_none()
+    );
+    Ok(())
+}

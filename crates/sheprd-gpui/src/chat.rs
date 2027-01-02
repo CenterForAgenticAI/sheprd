@@ -35,6 +35,7 @@ pub(crate) mod drafts;
 mod earlier;
 pub(crate) mod effects;
 mod existing;
+pub(crate) mod fork;
 mod glide;
 mod harnesses;
 mod home;
@@ -76,7 +77,7 @@ pub(crate) mod resume;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;
-mod session;
+pub(crate) mod session;
 mod shortcuts;
 pub(crate) mod start;
 mod summary;
@@ -85,6 +86,7 @@ mod talk;
 pub(crate) mod team;
 mod terminal;
 mod text;
+pub(crate) mod timer;
 mod times;
 mod tool_pane;
 mod tool_state;
@@ -104,6 +106,7 @@ pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 #[cfg(feature = "diagram")]
 pub(crate) use diagram::Chart;
 pub(crate) use discovery::{endpoint as endpoint_of, holds_chat};
+pub(crate) use home::first::FirstRun;
 pub(crate) use text::duration as format_duration;
 pub(crate) use view::autopilot::status as autopilot_status;
 #[cfg(feature = "diagram")]
@@ -280,6 +283,15 @@ impl Target {
         self.route == Route::Local
     }
 
+    /// [`Self::origin`] for a prompt a script had this app send: it reads as
+    /// the person's, but lifts no time limit.
+    pub(crate) fn scripted_origin(&self, cx: &gpui::App) -> sheprd_chat_protocol::Origin {
+        sheprd_chat_protocol::Origin {
+            auto: true,
+            ..self.origin(cx)
+        }
+    }
+
     /// Where a prompt typed here comes from, as the chat's program sees it:
     /// this app, on its machine or reaching it from another, with the
     /// person's text shortcuts its chips show a suggestion of.
@@ -316,11 +328,13 @@ pub(crate) enum Route {
 /// where `cargo install --root ~/.herdr` puts it. A Mac has it only inside the
 /// app bundle, which never joins `PATH`, under either name the updater accepts.
 const REMOTE_PROGRAM_DIRS: &[&str] = &[
+    // Suite setup preserves old commands, so prefer its own binaries.
+    "$HOME/.local/share/sheprd/desktop/bin",
+    "$HOME/Applications/Sheprd.app/Contents/MacOS", // i18n: data
     "$HOME/.herdr/bin",
     "$HOME/.cargo/bin",
     "$HOME/.local/bin",
     "$HOME/Applications/Herdr.app/Contents/MacOS", // i18n: data
-    "$HOME/Applications/Sheprd.app/Contents/MacOS", // i18n: data
     "/Applications/Herdr.app/Contents/MacOS",      // i18n: data
     "/Applications/Sheprd.app/Contents/MacOS",     // i18n: data
 ];

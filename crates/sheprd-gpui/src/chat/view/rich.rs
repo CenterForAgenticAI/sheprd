@@ -19,17 +19,21 @@ mod rhythm;
 use super::{
     copy,
     layout::{Voice, layout_for},
-    selection::{Fragment, Scope, selectable, styled_text},
+    selection::{Fragment, Scope, chips, selectable, styled_text},
 };
 use crate::chat::selection::Cell;
-use accents::{Accents, code_ink};
+use accents::{Accents, code_ink, page_chip};
 use inline::{Piece, Runs, rise, text_baseline};
 use links::Links;
 
 /// The prose's line height, in ems; inline formulas find its baseline with it.
 const LINE_HEIGHT: f32 = 1.6;
+/// Room inside a page's code chip, at each end: a narrow space that lines
+/// do not break at, so what follows the code clears the chip.
+const CHIP_PAD: &str = "\u{202f}";
 
 struct RichContext<'a, 'b, 'c> {
+    tail: Option<TextLayout>,
     /// The chat drawing the blocks, whose buttons' choices they follow.
     pane_id: &'a str,
     /// The message's accents; `None` keeps the ink of a colored fill.
@@ -42,6 +46,8 @@ struct RichContext<'a, 'b, 'c> {
     size: f32,
     /// The message's text size, which a heading does not scale.
     message: f32,
+    /// How the message, or the page, is set.
+    voice: Voice,
     cx: &'b mut Context<'c, SheprdWindow>,
 }
 
@@ -55,16 +61,34 @@ impl SheprdWindow {
         voice: Voice,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.render_rich_with_tail(routing, blocks, visuals, selection, voice, cx)
+            .0
+    }
+
+    pub(super) fn render_rich_with_tail(
+        &self,
+        routing: (&str, links::Mode),
+        blocks: &[Block],
+        visuals: &Visuals,
+        selection: &Scope<'_>,
+        voice: Voice,
+        cx: &mut Context<Self>,
+    ) -> (Div, Option<TextLayout>) {
         let (pane_id, mode) = routing;
         let mut links = Links::new(self, pane_id, cx);
         links.mode = mode;
         let look = self.chat_look();
         let layout = layout_for(self.config.chat.layout);
         let size = voice.size;
-        let accents = layout
-            .ground(voice.side, &look)
-            .map(|ground| Accents::on(&self.theme, ground));
+        let accents = if voice.page {
+            Some(Accents::page(&self.theme))
+        } else {
+            layout
+                .ground(voice.side, &look)
+                .map(|ground| Accents::on(&self.theme, ground))
+        };
         let mut context = RichContext {
+            tail: None,
             pane_id,
             accents,
             visuals,
@@ -72,21 +96,32 @@ impl SheprdWindow {
             selection,
             size,
             message: size,
+            voice,
             cx,
         };
         // A reading width the user chose is followed as set; at the default,
-        // prose keeps to a book's measure inside the wider column.
-        let measure = (self.config.chat.max_width == crate::config::chat::DEFAULT_MAX_WIDTH)
+        // prose keeps to a book's measure inside the wider column. A page's
+        // own sheet sets how wide it reads.
+        let measure = (!voice.page
+            && self.config.chat.max_width == crate::config::chat::DEFAULT_MAX_WIDTH)
             .then_some(size * rhythm::MEASURE);
-        div()
+        let space_before = if voice.page {
+            rhythm::page_space_before
+        } else {
+            rhythm::space_before
+        };
+        let body = div()
             .flex()
             .flex_col()
             .min_w_0()
-            .when(!layout.mono_prose(), |view| view.text_font(&self.config.ui))
+            .when(voice.page || !layout.mono_prose(), |view| {
+                view.text_font(&self.config.ui)
+            })
             .text_size(px(size))
             .when_some(layout.prose(&look), |view, ink| view.text_color(rgb(ink)))
             .line_height(relative(LINE_HEIGHT))
             .children(blocks.iter().enumerate().map(|(index, block)| {
+                context.tail = None;
                 let element = match block {
                     Block::Paragraph {
                         kind,
@@ -96,7 +131,7 @@ impl SheprdWindow {
                         .rich_paragraph(*kind, *indent, content, index, &mut context)
                         .into_any_element(),
                     Block::Math { id, source } => {
-                        let formula = self.rich_math(*id, source, visuals, None, size, context.cx);
+                        let formula = self.rich_math(*id, source, visuals, None, voice, context.cx);
                         let formula = match selection.fragment(Cell::block(index)) {
                             Some(fragment) => fragment.atomic(formula, &self.theme, context.cx),
                             None => formula,
@@ -121,17 +156,21 @@ impl SheprdWindow {
                         .rich_table(align, rows, index, &mut context)
                         .into_any_element(),
                 };
+                if !matches!(block, Block::Paragraph { .. }) {
+                    context.tail = None;
+                }
                 let previous = index.checked_sub(1).and_then(|before| blocks.get(before));
                 div()
                     .id(("rich-block", index))
                     .min_w_0()
-                    .pt(px(size * rhythm::space_before(previous, block)))
+                    .pt(px(size * space_before(previous, block)))
                     .when_some(
                         measure.filter(|_| rhythm::is_prose(block)),
                         |row, measure| row.max_w(px(measure)),
                     )
                     .child(element)
-            }))
+            }));
+        (body, context.tail)
     }
 
     fn rich_paragraph(
@@ -146,14 +185,25 @@ impl SheprdWindow {
         if kind == Kind::Rule {
             return row.h(px(1.)).bg(rgb(self.theme.active));
         }
+        let page = context.voice.page;
+        let scale = if page {
+            rhythm::page_heading_scale
+        } else {
+            rhythm::heading_scale
+        };
         let row = row
             .when_some(heading(kind), |row, level| {
                 row.font_weight(FontWeight::SEMIBOLD)
                     .when_some(context.accents, |row, accents| {
                         row.text_color(rgb(accents.heading))
                     })
-                    .text_size(px(context.size * rhythm::heading_scale(level)))
+                    .text_size(px(context.size * scale(level)))
                     .line_height(relative(1.3))
+                    .when(page && rhythm::ruled(level), |row| {
+                        row.pb(px(context.size * 0.35))
+                            .border_b_1()
+                            .border_color(rgb(self.theme.active))
+                    })
             })
             // A quote owns its fill and ink, so it reads in any message.
             .when(kind == Kind::Quote, |row| {
@@ -166,21 +216,25 @@ impl SheprdWindow {
                     .border_color(rgb(self.theme.ink(self.theme.palette[4])))
             });
         let marker = match kind {
+            // Each depth of a page's lists has its own mark.
+            Kind::Bullet if page && indent % 2 == 1 => Some("◦".to_owned()),
             Kind::Bullet => Some("•".to_owned()),
             Kind::Numbered(n) => Some(format!("{n}.")),
             _ => None,
         };
         // Formulas and sized words in a heading scale from the heading's size.
-        let prose = context.size;
+        let (prose, message) = (context.size, context.message);
         if let Some(level) = heading(kind) {
-            context.size = prose * rhythm::heading_scale(level);
+            context.size = prose * scale(level);
+            // A formula's scale already holds a message's heading.
+            context.message *= scale(level) / rhythm::heading_scale(level);
         }
         let inline = self.rich_inline(
             content,
             context.selection.fragment(Cell::block(block)),
             context,
         );
-        context.size = prose;
+        (context.size, context.message) = (prose, message);
         if let Some(marker) = marker {
             row.flex()
                 .gap(px(8.))
@@ -200,25 +254,43 @@ impl SheprdWindow {
         context: &mut RichContext<'_, '_, '_>,
     ) -> Div {
         let content = context.links.content(content);
+        let page = context.voice.page;
+        let button_fill = rgb(self.theme.primary()).opacity(0.14);
+        let pad = if page { CHIP_PAD } else { "" };
         // Shape prose as a single run sequence: preserves kerning, wrapping,
         // links and inline-code fonts without allocating one element per word.
-        if let Some(Prose { text, spans }) = prose_spans(&content) {
-            let highlights = spans.iter().map(|(range, style)| {
-                (
-                    range.clone(),
+        if let Some(Prose { text, spans }) = prose_spans(&content, pad) {
+            let highlights = spans.iter().flat_map(|(range, style)| {
+                let mut highlight =
                     context
                         .links
                         .mode
-                        .highlight(self.rich_style(style, context.accents)),
-                )
+                        .highlight(self.rich_style(style, context.accents, page));
+                if page {
+                    // Its chip is painted under the text, with round corners.
+                    highlight.background_color = None;
+                }
+                // The font of the code is set on whole runs, so its pads,
+                // in the prose's own, are runs apart.
+                let code = code_within(range, style, pad);
+                [range.start..code.start, code.clone(), code.end..range.end]
+                    .into_iter()
+                    .filter(|run| !run.is_empty())
+                    .map(move |run| (run, highlight))
             });
             let fonts = spans
                 .iter()
                 .filter(|(_, style)| style.code)
-                .map(|(range, _)| (range.clone(), self.config.terminal.family.clone().into()));
+                .map(|(range, style)| {
+                    let code = code_within(range, style, pad);
+                    (code, self.config.terminal.family.clone().into())
+                });
             let text = styled_text(fragment.as_ref(), text, highlights, &self.theme)
                 .with_font_family_overrides(fonts);
             let layout = text.layout().clone();
+            if self.config.chat.layout == crate::config::ChatLayoutMode::IA {
+                context.tail = Some(layout.clone());
+            }
             let targets: Vec<_> = spans
                 .iter()
                 .filter_map(|(range, style)| {
@@ -227,10 +299,34 @@ impl SheprdWindow {
                 .collect();
             // A flex row gives bare text its intrinsic width; a block gives
             // shaping the actual column width so long paragraphs wrap.
+            let coded: Vec<_> = spans
+                .iter()
+                .filter(|(_, style)| page && style.code)
+                .map(|(range, _)| range.clone())
+                .collect();
+            let buttons: Vec<_> = spans
+                .iter()
+                .filter(|(_, style)| style.screen.is_some())
+                .map(|(range, _)| range.clone())
+                .collect();
             let view = div()
                 .debug_selector(|| "chat-prose".into())
                 .w_full()
-                .min_w_0();
+                .min_w_0()
+                .when(!coded.is_empty(), |view| {
+                    let fill = page_chip(&self.theme);
+                    view.relative()
+                        .child(chips(layout.clone(), coded, context.size, fill, 0.))
+                })
+                .when(!buttons.is_empty(), |view| {
+                    view.relative().child(chips(
+                        layout.clone(),
+                        buttons,
+                        context.size,
+                        button_fill,
+                        context.size * 0.14,
+                    ))
+                });
             let content = if targets.is_empty() {
                 text.into_any_element()
             } else {
@@ -265,8 +361,15 @@ impl SheprdWindow {
                             .max_w_full()
                             .when(style.code, |item| {
                                 item.text_font(&self.config.terminal)
-                                    .bg(rgb(self.theme.active))
+                                    .bg(if page {
+                                        page_chip(&self.theme)
+                                    } else {
+                                        rgb(self.theme.active)
+                                    })
                                     .rounded(px(2.))
+                            })
+                            .when(style.screen.is_some(), |item| {
+                                item.bg(button_fill).rounded(px(4.))
                             })
                             .when_some(style.size, |item, size| {
                                 item.text_size(px(context.size * size.scale()))
@@ -278,10 +381,11 @@ impl SheprdWindow {
                         offset += word.len();
                         let marks = [(
                             0..word.len(),
-                            context
-                                .links
-                                .mode
-                                .highlight(self.rich_style(style, context.accents)),
+                            context.links.mode.highlight(self.rich_style(
+                                style,
+                                context.accents,
+                                page,
+                            )),
                         )];
                         let styled =
                             styled_text(selected.as_ref(), word.to_owned(), marks, &self.theme);
@@ -314,13 +418,16 @@ impl SheprdWindow {
                     id, source, scale, ..
                 } => {
                     // The scale already holds the heading's and the span's.
-                    let size = context.message * scale.factor();
+                    let voice = Voice {
+                        size: context.message * scale.factor(),
+                        ..context.voice
+                    };
                     let formula = self.rich_math(
                         *id,
                         source,
                         context.visuals,
                         Some(*scale),
-                        size,
+                        voice,
                         context.cx,
                     );
                     let formula = match &fragment {
@@ -359,13 +466,15 @@ impl SheprdWindow {
         source: &str,
         visuals: &Visuals,
         inline: Option<Scale>,
-        size: f32,
+        Voice { size, page, .. }: Voice,
         cx: &App,
     ) -> Div {
         let layout = layout_for(self.config.chat.layout);
         // Math textures use the theme's ink. Keep that surface behind them
         // when a layout supplies a different message fill, without re-rasterizing.
-        let backdrop = layout.backdrop(&self.chat_look());
+        let backdrop = (!page)
+            .then(|| layout.backdrop(&self.chat_look()))
+            .flatten();
         let ground =
             |view: Div| view.when_some(backdrop, |view, fill| view.bg(rgb(fill)).rounded(px(2.)));
         let shown = visuals.shown(id);
@@ -405,7 +514,7 @@ impl SheprdWindow {
         let (width, height) = (drawn.width * scale, drawn.height * scale);
         ground(if inline.is_some() {
             // The prose font's own metrics place its baseline in the line.
-            let font = if layout.mono_prose() {
+            let font = if !page && layout.mono_prose() {
                 &self.config.terminal
             } else {
                 &self.config.ui
@@ -547,15 +656,24 @@ impl SheprdWindow {
             }))
     }
 
-    fn rich_style(&self, style: &Style, accents: Option<Accents>) -> HighlightStyle {
+    fn rich_style(&self, style: &Style, accents: Option<Accents>, page: bool) -> HighlightStyle {
+        let chip = if page {
+            page_chip(&self.theme)
+        } else {
+            rgb(self.theme.active)
+        };
         HighlightStyle {
             font_weight: if style.size.is_some_and(Size::heavy) {
                 Some(FontWeight::BOLD)
             } else {
-                style.bold.then_some(FontWeight::SEMIBOLD)
+                (style.bold || style.screen.is_some()).then_some(FontWeight::SEMIBOLD)
             },
             font_style: style.italic.then_some(FontStyle::Italic),
-            color: if style.code {
+            color: if style.code && page {
+                accents
+                    .filter(|_| style.link.is_some())
+                    .map(|accents| accents.link)
+            } else if style.code {
                 Some(code_ink(&self.theme))
             } else if style.link.is_some() {
                 accents.map(|accents| accents.link)
@@ -565,15 +683,19 @@ impl SheprdWindow {
                 None
             }
             .map(|color| rgb(color).into()),
-            underline: style.link.as_ref().map(|_| UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
+            underline: style
+                .link
+                .as_ref()
+                .filter(|_| style.screen.is_none())
+                .map(|_| UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
             strikethrough: style.strike.then_some(StrikethroughStyle {
                 thickness: px(1.),
                 ..Default::default()
             }),
-            background_color: style.code.then(|| rgb(self.theme.active).into()),
+            background_color: style.code.then(|| chip.into()),
             ..Default::default()
         }
     }
@@ -593,7 +715,14 @@ struct Prose<'a> {
     spans: Vec<(Range<usize>, &'a Style)>,
 }
 
-fn prose_spans(content: &[Inline]) -> Option<Prose<'_>> {
+/// The words of a span at `range`, without the `pad` a code span has.
+fn code_within(range: &Range<usize>, style: &Style, pad: &str) -> Range<usize> {
+    let pad = if style.code { pad.len() } else { 0 };
+    range.start + pad..range.end - pad
+}
+
+/// `pad` goes at each end of a code span, within its range.
+fn prose_spans<'a>(content: &'a [Inline], pad: &str) -> Option<Prose<'a>> {
     // One shaped run has one text size, so sized spans lay out by word too.
     if content.iter().any(|part| {
         matches!(
@@ -609,7 +738,12 @@ fn prose_spans(content: &[Inline]) -> Option<Prose<'_>> {
         match part {
             Inline::Text(value, style) => {
                 let start = text.len();
-                text.push_str(value);
+                let pad = if style.code && !value.is_empty() {
+                    pad
+                } else {
+                    ""
+                };
+                text.extend([pad, value, pad]);
                 if start != text.len() {
                     spans.push((start..text.len(), style));
                 }

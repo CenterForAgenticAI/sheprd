@@ -447,7 +447,7 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
         .spaces_edit(&[Edit::KeepWorkspace(Workspace {
             id: "ws-1".to_owned(),
             label: "Demo".to_owned(),
-            custom: true,
+            named: sheprd_session::NamedBy::Person,
             cwd: "/tmp/demo".to_owned(),
         })])
         .unwrap();
@@ -750,7 +750,7 @@ fn reset_seq_preserves_newer_queued_events() {
         .spaces_edit(&[Edit::KeepWorkspace(Workspace {
             id: "ws-a".to_owned(),
             label: "A".to_owned(),
-            custom: true,
+            named: sheprd_session::NamedBy::Person,
             cwd: "/tmp/a".to_owned(),
         })])
         .unwrap();
@@ -758,7 +758,7 @@ fn reset_seq_preserves_newer_queued_events() {
         .spaces_edit(&[Edit::KeepWorkspace(Workspace {
             id: "ws-b".to_owned(),
             label: "B".to_owned(),
-            custom: true,
+            named: sheprd_session::NamedBy::Person,
             cwd: "/tmp/b".to_owned(),
         })])
         .unwrap();
@@ -946,3 +946,5 @@ fn mux_v3_rejects_non_multiplexer_and_eof_cleanly() {
         "expected Mux error on banner output, got {err:?}"
     );
 }
+
+mod replay;

@@ -76,7 +76,7 @@ fn extra() -> crate::mcp::Server {
 }
 
 #[test]
-fn claude_and_codex_get_the_chat_s_mcp_servers_on_their_command_lines() {
+fn claude_codex_and_pi_get_the_chat_s_mcp_servers() {
     use crate::agents::Agent;
     let servers = [extra()];
     let text = |args: Vec<std::ffi::OsString>| {
@@ -84,18 +84,35 @@ fn claude_and_codex_get_the_chat_s_mcp_servers_on_their_command_lines() {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
     };
-    let (args, _, given) = native(Agent::Claude, None, &servers);
-    let args = text(args);
+    let claude = native(Agent::Claude, None, &servers);
+    let args = text(claude.args);
     let at = args.iter().position(|arg| arg == "--mcp-config").unwrap();
     assert!(args[at + 1].contains(r#""diagrams""#), "{args:?}");
-    assert!(given);
-    let (args, _, given) = native(Agent::Codex, None, &servers);
-    assert!(text(args).contains(&r#"mcp_servers.diagrams.command="/bin/moonframe""#.to_owned()));
-    assert!(given);
-    let (args, _, given) = native(Agent::Claude, None, &[]);
-    assert!(!text(args).contains(&"--mcp-config".to_owned()) && !given);
-    let (_, _, given) = native(Agent::Pi, None, &servers);
-    assert!(!given);
+    assert!(claude.given);
+    let codex = native(Agent::Codex, None, &servers);
+    assert!(
+        text(codex.args).contains(&r#"mcp_servers.diagrams.command="/bin/moonframe""#.to_owned())
+    );
+    assert!(codex.given);
+    let claude_empty = native(Agent::Claude, None, &[]);
+    assert!(!text(claude_empty.args).contains(&"--mcp-config".to_owned()) && !claude_empty.given);
+    let pi = native(Agent::Pi, None, &servers);
+    assert!(pi.given);
+    let pi_args = text(pi.args);
+    assert!(
+        pi_args.iter().any(|arg| arg.ends_with("sheprd-mcp.js")),
+        "{pi_args:?}"
+    );
+    let pi_env = pi
+        .env
+        .iter()
+        .find(|(key, _)| *key == crate::pi::MCP_SERVERS_ENV)
+        .map(|(_, value)| value.as_str())
+        .unwrap();
+    assert!(pi_env.contains(r#""diagrams""#), "{pi_env}");
+    let pi_empty = native(Agent::Pi, None, &[]);
+    assert!(!pi_empty.given);
+    assert!(pi_empty.env.is_empty());
 }
 
 #[test]

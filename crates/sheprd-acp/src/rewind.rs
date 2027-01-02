@@ -1,4 +1,4 @@
-//! Offline rewind. Never truncate a provider session or replay a prompt.
+//! Rewind into a fresh conversation. Never truncate a provider session or replay a prompt.
 //! The original thread stays readable even if the new launch fails.
 use crate::cli::{Error, Parsed};
 use anyhow::{Context, ensure};
@@ -21,6 +21,7 @@ use std::{
 pub(crate) struct Command {
     thread: ThreadId,
     prompt: EntryId,
+    edit: bool,
     files: bool,
     apply: bool,
 }
@@ -42,11 +43,13 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Parsed, 
     let mut command = Command {
         thread,
         prompt,
+        edit: false,
         files: false,
         apply: false,
     };
     for flag in args {
         match flag.to_str() {
+            Some(thread::continuation::EDIT_OPTION) if !command.edit => command.edit = true,
             Some("--files") if !command.files => command.files = true,
             Some("--apply") if !command.apply => command.apply = true,
             _ => return Err(Error::UnknownOption(flag)),
@@ -55,73 +58,136 @@ pub(crate) fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Parsed, 
     Ok(Parsed::Rewind(command))
 }
 
-/// Produce a fresh, reviewable continuation strictly before the prompt.
-/// Implementations must neither initiate a turn nor change the source.
-trait Rewindable {
-    fn before(&self, record: &Record, prompt: EntryId) -> anyhow::Result<Launch>;
+/// Provider replay may include reconstructed prompts with private payloads.
+/// Only verified saved prompts are eligible for editing or quotation.
+fn history(dir: &Path, id: ThreadId, prompt: EntryId) -> anyhow::Result<Contents> {
+    let (mut contents, replayed) = Contents::read_with_replay(&thread::transcript_path(dir, &id))?;
+    ensure!(
+        !replayed.contains(&prompt),
+        "cannot verify a replayed prompt"
+    );
+    contents.entries.retain(|e| {
+        !replayed.contains(&e.id) || !matches!(e.kind, EntryKind::User { guest: None, .. })
+    });
+    Ok(contents)
 }
 
-impl Rewindable for Contents {
-    fn before(&self, record: &Record, prompt: EntryId) -> anyhow::Result<Launch> {
-        let index = self
-            .entries
-            .binary_search_by_key(&prompt, |e| e.id)
-            .map_err(|_| anyhow::anyhow!("prompt is missing from kept history"))?;
-        ensure!(
-            matches!(
-                self.entries[index].kind,
-                EntryKind::User { guest: None, .. }
-            ),
-            "select a local user prompt"
-        );
-        ensure!(
-            record.thread.segments.len() == 1,
-            "provider changed in this thread"
-        );
-        let agent = record.thread.current().context("missing provider")?.agent;
-        let earlier = &self.entries[..index];
-        ensure!(
-            !self.trimmed.iter().any(|gap| gap.from < prompt),
-            "earlier history was trimmed"
-        );
-        ensure!(
-            !earlier
-                .iter()
-                .any(|e| matches!(e.kind, EntryKind::User { guest: Some(_), .. })),
-            "cannot reconstruct a shared conversation"
-        );
-        let (total, visible) = continuation::excerpt(earlier);
-        let handoff = handoff::build(
-            &visible,
-            handoff::Scope::Full {
-                first_prompt: None,
-                first_guest: None,
-            },
-            &[agent],
-            MAX_QUOTE - 2048,
-        );
-        let quote = match handoff {
-            Some(h) => {
-                ensure!(
-                    h.kept == total && h.text.len() <= MAX_QUOTE,
-                    "earlier messages exceed the reconstruction limit"
-                );
+/// Produce a fresh, reviewable continuation strictly before the prompt.
+/// This never initiates a turn or changes the source.
+fn before(
+    dir: &Path,
+    contents: &Contents,
+    record: &Record,
+    command: &Command,
+) -> anyhow::Result<Launch> {
+    let prompt = command.prompt;
+    let index = contents
+        .entries
+        .binary_search_by_key(&prompt, |e| e.id)
+        .map_err(|_| anyhow::anyhow!("prompt is missing from kept history"))?;
+    let selected = &contents.entries[index].kind;
+    ensure!(
+        matches!(selected, EntryKind::User { guest: None, .. }),
+        "select a local user prompt"
+    );
+    ensure!(
+        command.edit || record.thread.segments.len() == 1,
+        "provider changed in this thread"
+    );
+    let agent = record.thread.agent_at(prompt).context("missing provider")?;
+    let draft = if command.edit {
+        Some(
+            record
+                .thread
+                .saved_prompt(dir, &contents.entries[index])?
+                .context("select an editable prompt")?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    let earlier = &contents.entries[..index];
+    ensure!(
+        !contents.trimmed.iter().any(|gap| gap.from < prompt),
+        "earlier history was trimmed"
+    );
+    ensure!(
+        !earlier
+            .iter()
+            .any(|e| matches!(e.kind, EntryKind::User { guest: Some(_), .. })),
+        "cannot reconstruct a shared conversation"
+    );
+    let (total, visible) = continuation::excerpt(earlier);
+    let handoff = handoff::build(
+        &visible,
+        handoff::Scope::Full {
+            first_prompt: None,
+            first_guest: None,
+        },
+        &[agent],
+        MAX_QUOTE - 2048,
+    );
+    let quote = match handoff {
+        Some(h) => {
+            ensure!(
+                (command.edit || h.kept == total) && h.text.len() <= MAX_QUOTE,
+                "earlier messages exceed the reconstruction limit"
+            );
+            if h.kept < total {
+                format!("Earlier messages were trimmed to fit.\n{}", h.text)
+            } else {
                 h.text
             }
-            None if total == 0 => "Rewound before the first prompt. No earlier messages.".into(),
-            None => anyhow::bail!("cannot reconstruct earlier messages"),
-        };
-        Ok(Launch {
-            fork: None,
-            cwd: record.cwd.clone(),
-            agent,
-            quote,
-            parent: visible.last().map(|entry| Parent {
-                thread: record.thread.id,
-                through: entry.id,
-            }),
-        })
-    }
+        }
+        None if total == 0 && command.edit => String::new(),
+        None if command.edit => "Earlier messages were too long to include.".into(),
+        None if total == 0 => "Rewound before the first prompt. No earlier messages.".into(),
+        None => anyhow::bail!("cannot reconstruct earlier messages"),
+    };
+    // An edit links back to the selected prompt even when the quote is empty.
+    let through = match &draft {
+        Some(_) => Some(prompt),
+        None => visible.last().map(|entry| entry.id),
+    };
+    Ok(Launch {
+        draft,
+        fork: None,
+        cwd: record.cwd.clone(),
+        agent,
+        quote,
+        parent: through.map(|through| Parent {
+            thread: record.thread.id,
+            through,
+        }),
+    })
+}
+
+/// Read a stable prefix from the append-only transcript. No writer lock
+/// is necessary here because the source and the checkout are never changed.
+pub(crate) fn edit(
+    dir: &Path,
+    cwd: &Path,
+    thread: ThreadId,
+    prompt: EntryId,
+) -> anyhow::Result<Launch> {
+    let record = Record::read(&thread::record_path(dir, &thread))?;
+    ensure!(
+        record.thread.id == thread && record.cwd == cwd,
+        "wrong thread or working directory"
+    );
+    let contents = history(dir, thread, prompt)?;
+    before(
+        dir,
+        &contents,
+        &record,
+        &Command {
+            thread,
+            prompt,
+            edit: true,
+            files: false,
+            apply: false,
+        },
+    )
 }
 
 fn source(dir: &Path, cwd: &Path, command: &Command) -> anyhow::Result<(thread::Lock, Launch)> {
@@ -140,8 +206,8 @@ fn source(dir: &Path, cwd: &Path, command: &Command) -> anyhow::Result<(thread::
         !crate::session::durable::pending(dir, id)?,
         "review pending or uncertain prompts first"
     );
-    let contents = Contents::read(&thread::transcript_path(dir, &id))?;
-    Ok((lock, contents.before(&record, command.prompt)?))
+    let contents = history(dir, id, command.prompt)?;
+    Ok((lock, before(dir, &contents, &record, command)?))
 }
 
 fn checkout_idle(cwd: &Path) -> anyhow::Result<()> {
@@ -230,6 +296,12 @@ pub(crate) fn run(command: Command) -> anyhow::Result<()> {
     );
     for line in launch.quote.lines() {
         println!("  {}", line.escape_debug());
+    }
+    if let Some(draft) = &launch.draft {
+        println!("Unsent draft (reattach files separately)");
+        for line in draft.lines() {
+            println!("  {}", line.escape_debug());
+        }
     }
     if let Some(plan) = &plan {
         println!(

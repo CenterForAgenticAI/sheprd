@@ -28,6 +28,7 @@ fn turn(id: u64, prompt: &str, reply: &str) -> Vec<Entry> {
         Entry {
             id: EntryId(id + 2),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 duration_ms: 1_000,
                 ended_ms: Some(id * 1_000),
                 end: TurnEnd::Done,
@@ -137,16 +138,20 @@ fn a_reply_that_draws_more_than_words_never_folds() {
 }
 
 #[test]
-fn a_tool_that_changed_files_or_returned_a_picture_never_folds() {
+fn user_commands_file_changes_and_pictures_never_fold() {
     let picture = r#"[{"type":"image","image":{"data":"","mime_type":"image/png"}}]"#;
-    for (kind, content, folds) in [
-        ("read", "[]", true),
-        ("read", picture, false),
-        ("edit", "[]", false),
-        ("delete", "[]", false),
-        ("move", "[]", false),
+    for (id, kind, content, folds) in [
+        ("local", "user_command", "[]", false),
+        ("sheprd-run-1", "execute", "[]", true),
+        ("t", "execute", "[]", true),
+        ("t", "read", "[]", true),
+        ("t", "read", picture, false),
+        ("t", "edit", "[]", false),
+        ("t", "delete", "[]", false),
+        ("t", "move", "[]", false),
     ] {
-        let tool = format!(r#"{{"call_id":"t","title":"T","kind":"{kind}","content":{content}}}"#);
+        let tool =
+            format!(r#"{{"call_id":"{id}","title":"T","kind":"{kind}","content":{content}}}"#);
         let mut entries = turn(10, &news(7, PASSED), "Ok.");
         entries.insert(
             2,

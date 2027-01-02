@@ -238,6 +238,8 @@ impl SettingsWindow {
         });
         self.plugins
             .refresh_appearance(&self.config, &self.theme, cx);
+        self.skills
+            .refresh_appearance(self.ui_font(), &self.theme, cx);
         self.refresh_code_appearance(cx);
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);
@@ -366,9 +368,12 @@ impl SettingsWindow {
             Section::CloudDevices => div(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => div(),
-            Section::RemoteControl | Section::ServerDeploy | Section::Fleet | Section::Vault => {
-                div()
-            }
+            Section::RemoteControl
+            | Section::ServerDeploy
+            | Section::Skills
+            | Section::Fleet
+            | Section::Vault
+            | Section::CommitSigning => div(),
         };
         div().flex().flex_col().min_w_0().child(content)
     }

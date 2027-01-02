@@ -27,6 +27,13 @@ fn drafts_travel_as_documented() {
         .unwrap(),
         json!({"command": "set_draft", "text": "half", "editor": "00000000-0000-0000-0000-000000000000"})
     );
+    let discard = Command::DiscardLaunchDraft { editor };
+    let wire = serde_json::to_value(&discard).unwrap();
+    assert_eq!(
+        wire,
+        json!({"command": "discard_launch_draft", "editor": editor})
+    );
+    assert_eq!(serde_json::from_value::<Command>(wire).unwrap(), discard);
     let change = Change::Draft {
         draft: draft("half", editor),
     };

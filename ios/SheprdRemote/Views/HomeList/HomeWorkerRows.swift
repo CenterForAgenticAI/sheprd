@@ -5,46 +5,61 @@ import SwiftUI
 /// caller's to look after, so each says only what it does and how it goes.
 /// One with a question is the exception, and shows it as any chat does.
 extension HomeRowContent {
-    /// The lines under `caller`, the ones past `AgentNesting.shown` folded
-    /// into a last line unless `expanded`, then the workers with a question.
+    /// Keep live work visible. Only reports fold, with the latest report's time on the disclosure.
     static func workers(
         of caller: ChatItem, expanded: Bool, pullRequest: (Home.Workspace) -> Home.PullRequest?, now: Date, offline: Bool
     ) -> [HomeRowContent] {
         guard !caller.workers.isEmpty else { return [] }
-        let lines = caller.workers.filter { $0.question == nil }
-        let asking = caller.workers.filter { $0.question != nil }
-        let folds = lines.count > AgentNesting.shown
-        let shown = folds && !expanded ? Array(lines.prefix(AgentNesting.shown)) : lines
-        var rows = shown.enumerated().map { index, item in
-            worker(item, of: caller, continues: folds || index + 1 < shown.count, offline: offline)
+        var live: [ChatItem] = []
+        var reported: [ChatItem] = []
+        var asking: [ChatItem] = []
+        for item in caller.workers {
+            if item.question != nil {
+                asking.append(item)
+            } else if item.statusLine.worker.glyph == .reported {
+                reported.append(item)
+            } else {
+                live.append(item)
+            }
         }
-        if folds { rows.append(fold(caller, hidden: lines.count - shown.count)) }
+        var rows: [HomeRowContent] = []
+        func appendLines(_ items: [ChatItem]) {
+            for (index, item) in items.enumerated() {
+                let nested = Nested(first: index == 0, continues: index + 1 < items.count)
+                rows.append(worker(item, of: caller, nested: nested, offline: offline))
+            }
+        }
+        appendLines(live)
+        if let latest = reported.max(by: { ($0.lastAnswer ?? .distantPast) < ($1.lastAnswer ?? .distantPast) }) {
+            rows.append(fold(caller, count: reported.count, latest: latest.statusLine.worker, expanded: expanded))
+            if expanded { appendLines(reported) }
+        }
         return rows + asking.map { make(.chat($0), grouped: false, pullRequest: pullRequest($0.workspace), now: now, offline: offline) }
     }
 
-    private static func worker(_ item: ChatItem, of caller: ChatItem, continues: Bool, offline: Bool) -> HomeRowContent {
+    private static func worker(_ item: ChatItem, of caller: ChatItem, nested: Nested, offline: Bool) -> HomeRowContent {
         let row = HomeRow.chat(item)
         let line = item.statusLine.worker
         var face = Face(title: RowText.title(of: item), unread: false, line: line, detail: "", offline: offline, markdown: true)
-        face.nested = Nested(continues: continues)
+        face.nested = nested
         face.accessibility = [
             RowMarkdown.plain(face.title), line.spoken, String(localized: "Managed by \(RowMarkdown.plain(RowText.title(of: caller)))"),
         ].joined(separator: ", ")
         return HomeRowContent(
             id: row.id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
-            favorite: row.favoriteTarget, close: .chat(item.key, title: item.chat.title), summarize: item.key, card: nil
+            favorite: row.favoriteTarget, close: .chat(item.key, title: item.chat.title), chatSelection: item.linkSelection, card: nil
         )
     }
 
-    /// The line that shows the folded workers, or hides them again.
-    private static func fold(_ caller: ChatItem, hidden: Int) -> HomeRowContent {
-        let title = hidden > 0 ? String(localized: "\(hidden) more") : String(localized: "Show fewer")
-        var face = Face(title: title, unread: false, detail: "")
-        face.nested = Nested(continues: false)
-        face.accessibility = hidden > 0 ? String(localized: "Show \(hidden) more agents") : String(localized: "Show fewer agents")
+    private static func fold(_ caller: ChatItem, count: Int, latest: ChatStatusLine, expanded: Bool) -> HomeRowContent {
+        let title = count == 1 ? String(localized: "1 subagent") : String(localized: "\(count) subagents")
+        var face = Face(title: title, unread: false, line: latest, detail: "")
+        face.nested = Nested(first: true, continues: false, expanded: expanded)
+        let state = expanded ? String(localized: "Expanded") : String(localized: "Collapsed")
+        face.accessibility = [title, latest.spoken, state].joined(separator: ", ")
         return HomeRowContent(
             id: "workers/\(caller.id)", face: face, status: .unknown, route: nil, read: nil, favorite: nil, close: nil,
-            summarize: nil, card: nil, folds: HomeRow.chat(caller).id
+            chatSelection: nil, card: nil, folds: HomeRow.chat(caller).id
         )
     }
 }

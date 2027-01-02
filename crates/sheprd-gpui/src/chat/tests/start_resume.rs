@@ -18,10 +18,7 @@ use sheprd_client::protocol::{ClientMessage as DaemonMessage, ClientPaneInputEve
 const SESSION: &str = "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10";
 
 fn resume() -> Resume {
-    Resume {
-        session: SESSION.into(),
-        cwd: PathBuf::from("/repo/worktrees/feature"),
-    }
+    Resume::provider(SESSION.into(), PathBuf::from("/repo/worktrees/feature"))
 }
 
 #[gpui::test]
@@ -32,6 +29,16 @@ fn a_resumed_chat_opens_in_its_folder_and_types_resume(cx: &mut gpui::TestAppCon
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
             assert!(view.can_resume_chat());
+            let edit = Resume::prompt(
+                sheprd_chat_protocol::thread::ThreadId::random(),
+                EntryId(1),
+                "/repo".into(),
+            );
+            assert!(matches!(
+                view.start_resumed_chat(Agent::Claude, None, edit, true, cx),
+                Err(start::Error::EditUnsupported)
+            ));
+            assert!(!view.chat_starting());
             view.start_resumed_chat(Agent::Claude, None, resume(), true, cx)
                 .unwrap();
             // Only that one start continues the session.
@@ -98,5 +105,83 @@ fn a_session_is_resumed_only_on_this_computer(cx: &mut gpui::TestAppContext) {
             assert!(!view.chat_starting());
             assert!(view.chats.resume.is_none());
         })
+    });
+}
+
+#[test]
+fn a_fork_passes_only_the_fresh_continuation_id() {
+    let id = sheprd_chat_protocol::thread::ThreadId::random();
+    let fork = Resume::fork(id, PathBuf::from("/repo"));
+    let mut argv = vec!["sheprd-acp".to_owned(), "codex".to_owned()];
+    fork.insert_into(&mut argv);
+    assert_eq!(
+        argv,
+        ["sheprd-acp", "--continuation", &id.to_string(), "codex"]
+    );
+    let line = command_line(Agent::Codex, AgentChoice::Open, None, Some(&fork));
+    assert!(line.contains(&format!("--continuation {id} codex")));
+    assert!(!line.contains("--resume"));
+}
+
+#[gpui::test]
+fn a_prompt_fork_is_pending_immediately_and_clears_on_failure(cx: &mut gpui::TestAppContext) {
+    use sheprd_chat_protocol::{
+        SessionInfo,
+        thread::{Thread, ThreadId},
+    };
+    let (view, _peer, cx) = overlay::open(cx, sheprd_client::ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    transcript.thread = Some(Thread::new(ThreadId::random(), Agent::Claude));
+    transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
+        can_steer: false,
+        continued: None,
+        cwd: None,
+        id: "source".into(),
+        title: None,
+    });
+    transcript.entries = vec![
+        Entry {
+            id: EntryId(1),
+            kind: EntryKind::User {
+                text: "First".into(),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        },
+        agent(2, "Reply"),
+    ];
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-fork-1").is_some());
+    assert!(cx.debug_bounds("chat-fork-2").is_none());
+    let empty = tempfile::tempdir().unwrap();
+    view.update(cx, |view, cx| {
+        view.chats.program = crate::chat::Program::Found(empty.path().join("missing"));
+        view.fork_prompt_or_flash("w1:p1".into(), EntryId(1), cx);
+        assert!(view.chats.forking);
+        assert!(view.flash.is_some());
+        assert!(matches!(
+            view.fork_prompt("w1:p1".into(), EntryId(1), true, || true, cx),
+            Err(fork::Error::Busy)
+        ));
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(!view.chats.forking);
+        assert!(view.flash.is_some());
+        assert!(!view.chat_starting());
     });
 }

@@ -194,6 +194,7 @@ impl SheprdWindow {
                 Some(Answer::Done)
             }
             Change::Close(tab, left) => {
+                self.remember_core_chat(tab, None, cx);
                 for terminal in left {
                     self.end_core_terminal(&Host::Local, terminal);
                 }

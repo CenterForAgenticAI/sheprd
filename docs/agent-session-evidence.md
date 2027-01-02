@@ -11,6 +11,7 @@ session, search by working directory, or use startup argv as current identity.
 On the machine running the agent, using that installation's `sheprd-acp`:
 
 ```sh
+sheprd-acp session-install agy
 sheprd-acp session-install codex
 sheprd-acp session-install copilot
 sheprd-acp session-install opencode
@@ -32,6 +33,22 @@ The installer pins its own helper executable path. Reinstall after moving or
 removing that binary. Installation on SSH/cloud/WSL machines must use the helper
 on that machine, with the intended agent configuration environment.
 
+## Antigravity on Herdr 2
+
+On Linux or macOS, `sheprd-acp session-install agy` writes a dedicated plugin
+under `~/.gemini/config/plugins/sheprd-session-report`. Start
+`agy --no-server` or `agy --no-server --resume ID` in a terminal shell.
+A shared server cannot prove that a hook descends from that foreground process.
+
+The [Antigravity CLI hooks](https://antigravity.google/docs/hooks/?tab=cli)
+clear the previous selection on SessionStart and PreInvocation. Only a Stop
+with `fullyIdle: true` and matching `rootConversationId` and `conversationId`
+identifies a completed top-level turn. Each update advances the revision even if the ID stays the
+same. A conflicting write retries only to clear the selection. An explicit
+busy or blocked terminal status vetoes conversion. Without a verified Stop,
+the terminal stays open. Startup selections and permission switches are never
+forwarded to the chat. Unsupported flags prevent the move.
+
 ## Shared contract
 
 `sheprd_client::herdr::sessions::Binding` version 1 carries:
@@ -39,7 +56,7 @@ on that machine, with the intended agent configuration environment.
 - the owning core ID and terminal address;
 - foreground PID and host-local process birth token;
 - agent kind, exact session reference, and explicit `sheprd:session-v1` provenance;
-- OpenCode's monotonic selection sequence;
+- a selection revision for ordered events and Antigravity hook updates;
 - allowlisted configuration-directory variables, never credentials.
 
 `Binding::parse` validates bounded data against the expected identity.
@@ -83,8 +100,8 @@ absolute source path into the destination environment is not valid relocation.
 
 ## Verified boundaries and remaining work
 
-Mock-core regression tests cover Codex, Copilot and OpenCode conversion using an
-exact bound session, including a custom Codex home. Pure tests cover scope and
+Mock-core regression tests cover Antigravity, Codex, Copilot and OpenCode
+conversion using an exact bound session, including a custom Codex home. Pure tests cover scope and
 birth mismatch, bounds, explicit clears, provenance, config-variable filtering,
 installer preservation and idempotence, and CLI parsing. Native agent hook runs,
 phone end-to-end, remote conversion and live OpenCode plugin loading still need

@@ -10,18 +10,40 @@ use crate::{
     prefs::{Pref, Prefs},
 };
 use serde_json::json;
-use sheprd_machine_broker::TokenSummary;
+use sheprd_machine_broker::{TokenSummary, setup_prompt};
 use sheprd_machine_broker_client::protocol::{
     AuditEntry, BrokerSettings, CapacityInfo, ImageInfo, InstallInfo, MachineInfo, MachineState,
     OwnerKind, SettingsChange,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
+
+/// Whether a machine can be suspended here. QEMU's cannot yet.
+pub const CAN_SUSPEND: bool = cfg!(target_os = "macos");
+
+/// What quitting does with machines it does not leave running, which the
+/// settings keep as [`OnQuit::Suspend`] on every system.
+pub const PUT_AWAY: &str = if CAN_SUSPEND { "Suspend" } else { "Shut down" };
+
+/// This computer, in the middle of a sentence.
+pub const THIS_COMPUTER: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this computer"
+};
+/// The same, where a label starts with it.
+pub const THIS_COMPUTER_LABEL: &str = if cfg!(target_os = "macos") {
+    "This Mac"
+} else {
+    "This computer"
+};
 
 /// Snapshot of broker, MCP, and token state rendered by the menu bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrokerSnapshot {
     pub connected: bool,
     pub embedded_broker: bool,
+    /// Whether the machines run inside this app, so quitting shuts them down.
+    pub machines_end_with_app: bool,
     pub socket_display: String,
     pub broker_bin_path: String,
     pub machines: Vec<MachineInfo>,
@@ -42,6 +64,7 @@ pub struct BrokerSnapshot {
     pub settings: Option<BrokerSettings>,
     /// Why the broker could not read them; agents get the strictest rules.
     pub settings_problem: Option<String>,
+    pub recording_problem: Option<String>,
     /// Whether the running broker is a service this app can restart.
     pub broker_service: bool,
     pub prefs: Prefs,
@@ -51,6 +74,15 @@ pub struct BrokerSnapshot {
     pub notice: Option<String>,
     /// Error message when broker connectivity or an action failed.
     pub last_error: Option<String>,
+}
+
+/// What to do with a new copy of an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloneMode {
+    Keep,
+    Temporary,
+    /// Ready for a command to boot it. Holding a lease would lock out the CLI.
+    Sandbox,
 }
 
 /// Something the person asks for, which the worker does.
@@ -66,12 +98,11 @@ pub enum MenuAction {
     ReleaseHumanLease(String),
     /// Ends the person's lease and returns the VM to the agent waiting for it.
     HandBackVm(String),
-    /// Make a machine from an image and start it if there is room. A machine
-    /// that is not kept is deleted when the person stops driving it.
+    /// Make a machine from an image and start a desktop if there is room.
     CreateVm {
         image: String,
         name: String,
-        keep: bool,
+        mode: CloneMode,
     },
     DeleteVm(String),
     RenameVm {
@@ -95,16 +126,27 @@ pub enum MenuAction {
         image: String,
         new_name: String,
     },
-    /// Download macOS, or Ubuntu, and make a machine with it.
+    /// Make a machine from a broker catalog image, including a sandbox.
     InstallMachine {
-        macos: bool,
+        image: String,
         name: String,
     },
     /// Stop the install under way, or dismiss a failed one.
     CancelInstall,
     CopyStdioMcpConfig,
-    /// Create a key named after an agent, and copy what connects it.
+    /// Copy what an agent on this Mac needs to set itself up, without a key.
+    CopySetupPrompt,
+    /// Copy what an agent on this Mac needs to write to the agent log.
+    CopyLogPrompt,
+    /// Let agents on another computer write to it, over SSH, and copy what they
+    /// need. For one that may already, connect again and copy a new prompt.
+    ConnectLogComputer(String),
+    DisconnectLogComputer(String),
+    /// Create a key named after an agent, and copy the prompt that connects it.
     ConnectAgent(String),
+    /// The same, copying the settings alone, for an app that cannot set itself
+    /// up.
+    ConnectApp(String),
     /// Take one key's access away, by its ID.
     RevokeKey(String),
     EmergencyDisconnect,
@@ -117,7 +159,8 @@ pub enum MenuAction {
     RestartBroker,
     /// Quit, doing with running machines what the settings say.
     Quit,
-    /// Quit, suspending the machines nobody else uses, or not.
+    /// Quit, suspending the machines nobody else uses, or not. Without
+    /// [`CAN_SUSPEND`] they shut down.
     QuitWith {
         suspend: bool,
     },
@@ -131,11 +174,50 @@ impl MenuAction {
             self,
             Self::EmergencyDisconnect
                 | Self::RevokeKey(_)
+                | Self::DisconnectLogComputer(_)
                 | Self::SetPref(Pref::Connections(false))
                 | Self::ReleaseHumanLease(_)
                 | Self::HandBackVm(_)
                 | Self::CancelInstall
         )
+    }
+
+    /// Whether an update waits for it, rather than cut work on machines or
+    /// images off half done.
+    pub fn holds_update(&self) -> bool {
+        match self {
+            Self::StartVm(_)
+            | Self::StopVm { .. }
+            | Self::SuspendVm(_)
+            | Self::CreateVm { .. }
+            | Self::DeleteVm(_)
+            | Self::RenameVm { .. }
+            | Self::KeepVm(_)
+            | Self::DuplicateVm { .. }
+            | Self::SaveImage { .. }
+            | Self::DeleteImage(_)
+            | Self::RenameImage { .. }
+            | Self::InstallMachine { .. }
+            | Self::RestartBroker => true,
+            Self::TakeOverVm(_)
+            | Self::ReleaseHumanLease(_)
+            | Self::HandBackVm(_)
+            | Self::CancelInstall
+            | Self::CopySetupPrompt
+            | Self::CopyLogPrompt
+            | Self::CopyStdioMcpConfig
+            | Self::ConnectAgent(_)
+            | Self::ConnectApp(_)
+            | Self::ConnectLogComputer(_)
+            | Self::DisconnectLogComputer(_)
+            | Self::RevokeKey(_)
+            | Self::EmergencyDisconnect
+            | Self::ChangeSetting(_)
+            | Self::SetPref(_)
+            | Self::OpenAtLogin(_)
+            | Self::Quit
+            | Self::QuitWith { .. } => false,
+        }
     }
 
     /// The existing machine it acts on.
@@ -161,9 +243,15 @@ impl MenuAction {
     pub fn subject(&self) -> String {
         match self {
             Self::CreateVm { name, .. } => name.clone(),
+            Self::InstallMachine { .. } | Self::CancelInstall => "install/".to_owned(),
             Self::DeleteImage(image) | Self::RenameImage { image, .. } => format!("image/{image}"),
             Self::RevokeKey(id) => format!("key/{id}"),
-            Self::ConnectAgent(_) => "connect/".to_owned(),
+            Self::ConnectAgent(_) | Self::ConnectApp(_) => "connect/".to_owned(),
+            Self::CopySetupPrompt => "setup/".to_owned(),
+            Self::CopyLogPrompt => "log/".to_owned(),
+            Self::ConnectLogComputer(host) | Self::DisconnectLogComputer(host) => {
+                format!("log/{host}")
+            }
             Self::RestartBroker => "broker/".to_owned(),
             _ if self.is_setting() => "settings/".to_owned(),
             other => other.machine().unwrap_or_default().to_owned(),
@@ -187,6 +275,7 @@ impl MenuAction {
     pub fn makes(&self) -> Option<&str> {
         match self {
             Self::CreateVm { name, .. }
+            | Self::InstallMachine { name, .. }
             | Self::RenameVm { new_name: name, .. }
             | Self::DuplicateVm { new_name: name, .. } => Some(name),
             _ => None,
@@ -195,6 +284,14 @@ impl MenuAction {
 }
 
 impl BrokerSnapshot {
+    /// What to paste into an agent on this Mac so that it can use the machines.
+    pub fn setup_prompt(&self) -> String {
+        setup_prompt::machines(&setup_prompt::Server::Program {
+            program: &self.broker_bin_path,
+            socket: Path::new(&self.socket_display),
+        })
+    }
+
     /// Shows a changed setting before the broker or the disk has it.
     pub fn show(&mut self, action: &MenuAction) {
         match action {
@@ -214,9 +311,17 @@ impl BrokerSnapshot {
         self.connected && self.settings.is_none()
     }
 
+    /// Sandboxes have no desktop session to suspend, including on a Mac.
+    pub fn suspends_on_quit(&self, name: &str) -> bool {
+        CAN_SUSPEND
+            && !self.machines_end_with_app
+            && self.machines.iter().any(|m| m.name == name && !m.sandbox)
+    }
+
     /// The machines quitting would suspend: those that run and that nobody
-    /// else uses. The agents of an embedded broker lose theirs with it.
-    pub fn suspended_by_quitting(&self) -> Vec<String> {
+    /// else uses. The agents of an embedded broker lose theirs with it. Where
+    /// the machines end with the app, every one that runs, to shut down.
+    pub fn ended_by_quitting(&self) -> Vec<String> {
         self.machines
             .iter()
             .filter(|machine| {
@@ -226,6 +331,7 @@ impl BrokerSnapshot {
                 )
             })
             .filter(|machine| match &machine.driver {
+                _ if self.machines_end_with_app => true,
                 None => true,
                 // One of this app's buttons is at work on it.
                 Some(lease) if lease.owner.id == BUTTON_OWNER => true,
@@ -257,13 +363,24 @@ pub fn format_status_title(snapshot: &BrokerSnapshot) -> String {
         };
     };
     let used = cap.in_use.saturating_add(cap.other_vms);
-    if needs_human {
-        format!("VM {used}/{} !", cap.limit)
-    } else if cap.other_vms > 0 {
-        format!("VM {used}/{} (+{} ext)", cap.limit, cap.other_vms)
-    } else {
-        format!("VM {used}/{}", cap.limit)
+    let mut title = format!("VM {used}/{}", cap.limit);
+    if !needs_human && cap.other_vms > 0 {
+        title.push_str(&format!(" (+{} ext)", cap.other_vms));
     }
+    let running = snapshot
+        .machines
+        .iter()
+        .filter(|m| m.sandbox && m.state.is_live())
+        .count();
+    if running == 1 {
+        title.push_str(" · 1 sandbox");
+    } else if running > 1 {
+        title.push_str(&format!(" · {running} sandboxes"));
+    }
+    if needs_human {
+        title.push_str(" !");
+    }
+    title
 }
 
 /// Formats a compact one-line VM summary for `--status-once`.
@@ -289,7 +406,8 @@ pub fn format_vm_label(machine: &MachineInfo) -> String {
         Some(lease) => format!(" · {}", lease.owner.display_name()),
         None => String::new(),
     };
-    format!("{glyph} {} [{state}{driver}]", machine.name)
+    let kind = if machine.sandbox { " · Sandbox" } else { "" };
+    format!("{glyph} {} [{state}{kind}{driver}]", machine.name)
 }
 
 /// Formats disk size cleanly without floating-point edge cases.

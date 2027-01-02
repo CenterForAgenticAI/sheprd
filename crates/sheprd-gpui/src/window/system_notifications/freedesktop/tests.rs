@@ -14,8 +14,11 @@ pub(super) fn posted(tag: &str) -> Posted {
             id: 0,
         },
         request: None,
+        permission_key: None,
+        pr_url: None,
         at: Instant::now(),
         bus_id: None,
+        dismiss_epoch: 0,
     }
 }
 

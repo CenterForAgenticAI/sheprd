@@ -5,6 +5,7 @@ use super::{
     Link, Port,
     tunnel::{self, Key},
 };
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     browser::WebUrl,
     config::Theme,
@@ -286,7 +287,7 @@ impl SheprdWindow {
         let (endpoint, workspace) = (endpoint.to_owned(), workspace.to_owned());
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
+            let _ = this.update_here(cx, |this, window, cx| match result {
                 Ok(tunnel) => {
                     if let Some(local) = this.tunnels.finish(key, tunnel) {
                         this.open_local_port(&endpoint, &workspace, local, focus, window, cx);

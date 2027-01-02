@@ -15,7 +15,8 @@ struct SessionSheet: View {
     let backend: String?
     /// The chat's plan credit, for each other choice's factor.
     var credit: ChatCreditFeed?
-    /// The chat's pane is gone; the chat screen leaves with the sheet.
+    var chatReference: (() -> String?)?
+    @State private var linkFeedback: ChatLinkFeedback?
     var history: (() -> Void)?
     /// Opens the roles the agent may act as.
     var pickRole: (() -> Void)?
@@ -23,7 +24,7 @@ struct SessionSheet: View {
     @AppStorage(RibbonRole.key) private var offersRoles = false
     @State private var problem: String?
     @State private var confirmingClose = false
-    @State private var closing = false
+    private var closing: Bool { model.closing.contains(.chat(key)) }
     @State private var pendingPush: Bool?
     @State private var confirmedPush: ChatInbox?
     /// The name being typed; `nil` until the field is edited.
@@ -49,6 +50,12 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
+                        if let chatReference {
+                            Button("Copy chat link", systemImage: "link") {
+                                linkFeedback = ChatLinkFeedback.copy(chatReference())
+                            }
+                            .accessibilityIdentifier("chat-copy-link")
+                        }
                         if let history, !transcript.readOnly {
                             Button("Agent history and related chats", systemImage: "clock.arrow.circlepath", action: history)
                         }
@@ -85,6 +92,7 @@ struct SessionSheet: View {
                     .padding(16)
                 }
             }
+            .chatLinkFeedback($linkFeedback)
             .navigationTitle("Session")
             .navigationDestination(isPresented: $sharing) {
                 ShareSessionView(key: key).environment(model)
@@ -285,6 +293,7 @@ struct SessionSheet: View {
         case "opencode": "OpenCode"
         case "kimi": "Kimi Code"
         case "muse": "Muse Code"
+        case "omp": "OMP"
         default: agent.prefix(1).uppercased() + agent.dropFirst()
         }
     }
@@ -410,16 +419,8 @@ struct SessionSheet: View {
     }
 
     private func close() {
-        closing = true
-        Task {
-            do {
-                try await model.fleet.closeChatPane(key)
-                onClosed()
-            } catch {
-                problem = error.localizedDescription
-            }
-            closing = false
-        }
+        model.close(.chat(key, title: name))
+        onClosed()
     }
 
     /// The agent's name for the chat goes in the field and is kept at once;

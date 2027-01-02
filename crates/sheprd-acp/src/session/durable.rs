@@ -3,7 +3,7 @@
 
 mod store;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::collections::VecDeque;
 
@@ -18,6 +18,7 @@ pub(super) struct Journal {
     active: Option<Saved>,
     accepted: VecDeque<CommandId>,
     blocked: bool,
+    pub(super) restored: bool,
 }
 
 impl Journal {
@@ -31,13 +32,16 @@ impl Journal {
 }
 
 impl<R: FnMut(Update)> Session<R> {
-    pub(super) fn clear_queue(&mut self) {
+    /// Lets go of what waited for an agent that is gone, or holds it: always
+    /// where it is kept on disk, and elsewhere when Sheprd ended the agent
+    /// itself (`hold`).
+    pub(super) fn clear_queue(&mut self, hold: bool) {
         // What was to go now is recovered held, and waits to be sent again.
         self.budget.plan.sending.clear();
         if self.interrupt_dispatch() {
             return;
         }
-        if self.idle.waking.is_some() {
+        if hold || self.idle.waking.is_some() || self.once.is_some() {
             self.hold_queue();
             return;
         }
@@ -52,6 +56,10 @@ impl<R: FnMut(Update)> Session<R> {
         let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread) else {
             return;
         };
+        if let Some(state) = &thread.withdrawals {
+            self.thread.withdrawals = state.clone();
+            self.journal.restored = true;
+        }
         let store = FileStore {
             dir: keep.dir.clone(),
             thread: thread.id,
@@ -60,6 +68,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.journal.store = Some(Box::new(store));
         match loaded {
             Ok(Some(state)) => {
+                // A moved thread brings its own decision. Only older
+                // records need the fallback from this machine's journal.
+                if !self.journal.restored {
+                    self.thread.withdrawals.pending = state.withdrawn;
+                    self.journal.restored = true;
+                }
                 self.journal.accepted = state.accepted;
                 for saved in state.active.into_iter().chain(state.waiting) {
                     let mut row = saved.row;
@@ -141,6 +155,7 @@ impl<R: FnMut(Update)> Session<R> {
         Snapshot {
             version: 1,
             thread,
+            withdrawn: self.thread.withdrawals.pending,
             active,
             waiting: waiting
                 .iter()

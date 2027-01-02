@@ -60,7 +60,10 @@ impl TurnSummary {
 
     /// `Worked 12s · 3.2k in · 450 out`.
     pub fn describe(&self) -> String {
-        let mut text = self.took();
+        let mut text = match &self.model {
+            Some(model) => format!("{model} \u{b7} {}", self.took()),
+            None => self.took(),
+        };
         if let Some(tokens) = &self.tokens {
             text.push_str(&format!(
                 " \u{b7} {} in \u{b7} {} out",

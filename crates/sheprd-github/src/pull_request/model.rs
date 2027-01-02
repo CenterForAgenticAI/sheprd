@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// Where a workspace's checkout lives, which decides how its GitHub
 /// repository is identified.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Origin {
     /// This machine: local Git verifies the checkout before trusting it.
     #[default]
@@ -85,6 +85,8 @@ pub struct PullRequest {
     pub is_in_merge_queue: bool,
     #[serde(skip)]
     pub checks_summary: String,
+    #[serde(skip)]
+    pub(super) checks_truncated: bool,
     #[serde(default)]
     pub(super) status_check_rollup: Option<Vec<Check>>,
     pub(super) head_repository_owner: Owner,
@@ -267,6 +269,7 @@ impl SavedPullRequest {
             review_decision: ReviewDecision::None,
             is_in_merge_queue: false,
             checks_summary: "No checks reported".into(),
+            checks_truncated: false,
             status_check_rollup: None,
             head_repository_owner: Owner {
                 login: String::new(),

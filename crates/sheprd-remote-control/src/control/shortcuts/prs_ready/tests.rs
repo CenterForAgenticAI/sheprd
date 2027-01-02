@@ -19,6 +19,7 @@ fn running(texts: &[&str]) -> Transcript {
         text: text.into(),
     };
     let ended = EntryKind::Turn(TurnSummary {
+        model: None,
         duration_ms: 1,
         end: TurnEnd::Done,
         ended_ms: None,
@@ -79,6 +80,7 @@ fn only_a_turn_that_gets_them_ready_is_cancelled() {
 
 fn queued(text: String) -> sheprd_chat_protocol::Queued {
     sheprd_chat_protocol::Queued {
+        once: None,
         edit_token: None,
         attachments: Vec::new(),
         guest: None,

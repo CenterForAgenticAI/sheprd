@@ -10,10 +10,11 @@ use std::{
 use serde::Deserialize;
 use sheprd_chat_protocol::Agent;
 
-use super::{
+use crate::agent_manage::update::{
     MAX_VERSION_BYTES, PROBE_TIMEOUT, SkipReason, UpdateMethod, UpdatePlan, run_capture_bounded,
 };
-use crate::agent_manage::{find_program, search_path};
+use crate::agent_manage::{environment, find_program};
+use moonkit_host::Policy;
 
 /// Cap for captured `mise ls --current --json` output.
 const MAX_MISE_JSON_BYTES: usize = 512 * 1024;
@@ -60,69 +61,37 @@ impl Default for PlanInputs<'_> {
 
 /// Primary CLI binary name for `agent`.
 pub fn binary_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Antigravity => "agy",
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
-        Agent::Copilot => "copilot",
-        Agent::Gemini => "gemini",
-        Agent::Kimi => "kimi",
-        Agent::Muse => "muse",
-        Agent::Opencode => "opencode",
-        Agent::Pi => "pi",
-    }
+    agent.identity().program()
 }
 
 /// Canonical npm package name for agents distributed through npm.
 pub fn npm_package(agent: Agent) -> Option<&'static str> {
-    match agent {
-        Agent::Claude => Some("@anthropic-ai/claude-code"),
-        Agent::Codex => Some("@openai/codex"),
-        Agent::Copilot => Some("@github/copilot"),
-        Agent::Gemini => Some("@google/gemini-cli"),
-        Agent::Opencode => Some("opencode-ai"),
-        Agent::Pi => Some("@mariozechner/pi-coding-agent"),
-        Agent::Antigravity | Agent::Kimi | Agent::Muse => None,
+    // Legacy npm installations of Claude predate the native installer.
+    if agent == Agent::Claude {
+        return Some("@anthropic-ai/claude-code");
     }
+    if agent == Agent::Omp {
+        return Some("@oh-my-pi/pi-coding-agent");
+    }
+    let moonkit_agents::Recipe::Npm { packages, .. } = agent.entry()?.windows_recipe()? else {
+        return None;
+    };
+    packages.first().map(|package| package.name)
 }
 
 /// Built-in self-update arguments when the CLI binary supports updating itself.
 fn self_update_args(agent: Agent) -> Option<&'static [&'static str]> {
     match agent {
-        Agent::Antigravity | Agent::Claude | Agent::Codex | Agent::Copilot | Agent::Muse => {
-            Some(&["update"])
-        }
+        Agent::Antigravity
+        | Agent::Claude
+        | Agent::Codex
+        | Agent::Copilot
+        | Agent::Muse
+        | Agent::Omp => Some(&["update"]),
         Agent::Opencode => Some(&["upgrade"]),
         Agent::Pi => Some(&["update", "--self"]),
         Agent::Gemini | Agent::Kimi => None,
     }
-}
-
-/// Standalone Antigravity CLI directories preferred over an IDE launcher named
-/// `agy` elsewhere on `PATH` (matching `sheprd-acp`'s binary lookup).
-fn antigravity_preferred_dirs(home: Option<&Path>) -> Vec<PathBuf> {
-    let mut preferred = Vec::new();
-    #[cfg(windows)]
-    {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-        {
-            preferred.push(local.join("agy").join("bin"));
-        } else if let Some(home) = home {
-            preferred.push(home.join("AppData").join("Local").join("agy").join("bin"));
-        }
-    }
-    #[cfg(not(windows))]
-    if let Some(home) = home {
-        preferred.push(home.join(".local/bin"));
-    }
-    #[cfg(target_os = "macos")]
-    preferred.extend([
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ]);
-    preferred
 }
 
 /// Locates the executable for `agent` in `path`.
@@ -131,25 +100,9 @@ pub fn find_agent_binary(
     path: Option<&OsStr>,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
-    let path = path?;
-    if agent == Agent::Antigravity {
-        let directories: Vec<PathBuf> = std::env::split_paths(path).collect();
-        let preferred = antigravity_preferred_dirs(home);
-        let ordered: Vec<PathBuf> = preferred
-            .iter()
-            .filter(|dir| directories.contains(dir))
-            .cloned()
-            .chain(
-                directories
-                    .iter()
-                    .filter(|dir| !preferred.contains(dir))
-                    .cloned(),
-            )
-            .collect();
-        let joined = std::env::join_paths(ordered).ok()?;
-        return find_program("agy", Some(joined.as_os_str()));
-    }
-    find_program(binary_name(agent), Some(path))
+    environment(path, home)
+        .exact(Policy::SheprdClient)
+        .resolve(binary_name(agent))
 }
 
 /// Builds the local `PATH` used to discover and run CLI updaters, starting from
@@ -175,30 +128,10 @@ pub(super) fn merge_search_paths(
     process_path: Option<&OsStr>,
     home: Option<&Path>,
 ) -> std::ffi::OsString {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut push_unique = |dir: PathBuf| {
-        if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    };
-    if let Some(path) = login_path {
-        for dir in std::env::split_paths(path) {
-            push_unique(dir);
-        }
-    }
-    if let Some(path) = process_path {
-        for dir in std::env::split_paths(path) {
-            push_unique(dir);
-        }
-    }
-    for dir in std::env::split_paths(&search_path(None, home)) {
-        push_unique(dir);
-    }
-    #[cfg(windows)]
-    for dir in antigravity_preferred_dirs(home) {
-        push_unique(dir);
-    }
-    std::env::join_paths(dirs).unwrap_or_default()
+    environment(process_path, home)
+        .sheprd_update(login_path)
+        .join()
+        .unwrap_or_default()
 }
 
 /// Returns every built-in agent whose CLI binary is currently installed on this

@@ -4,6 +4,39 @@ Sheprd renders Markdown, equations, code and native interactive cards in ACP
 chats. It can also show existing Codex and Claude CLI conversations above their
 original terminal input, without restarting, resuming or replacing the agent.
 
+## First launch
+
+On a computer where Sheprd has never run, the window opens on one question,
+**What should we work on?**, with no sidebar, status bar or terminal. Type a
+task and press Enter. The screen is drawn at once, and the rest fills in as it
+is found, without moving the text box or replacing something you picked:
+
+- **Agent**: one that is installed and already signed in. If there is none,
+  the screen offers agents to install or sign in to.
+- **Folder**: the Git repository you last used with a coding agent, then
+  `zoxide`'s folders, then those in your zsh, bash or fish history. A worktree
+  counts as its main repository. Sheprd reads these files on your computer and
+  keeps only the folder paths. If it finds no repository, choose a folder.
+- **Run on**: this computer, those already connected, and servers from your SSH
+  config and Tailscale. Listing a server does not connect to it. Picking one
+  that is not set up yet opens **Add Device** with its address filled in.
+- **Add a computer**: over Bluetooth, for a nearby computer whose Sheprd shows
+  **Remote control > Pair device**, or over SSH. After Bluetooth pairing, the
+  two connect through the other computer's relays, on any network. Bluetooth is
+  not used until you choose it.
+- **Follow your agents from your phone**: opens the pairing window for the iPhone
+  and Android apps. The agents still run on your computers.
+
+If you send before the folder or agent is known, Sheprd keeps the prompt and
+sends it once both are.
+
+The first chat also has no sidebar. It appears with your second task, along
+with a card that explains it once. The sidebar button opens it at any time.
+**Open a terminal instead** leaves the first screen for the usual window.
+
+Later new chats in a Git repository show the computer and the folder above the
+text box. Click the folder for your recent projects.
+
 ## Enable and configure
 
 **ACP chats** are on by default; Settings > General turns them off. Configure
@@ -100,7 +133,7 @@ to its prompt. The accent follows your reading position. Hover over the timeline
 to spread nearby ticks and see green dots on turns with linked worktree changes.
 Ticks sit closer together as a conversation grows, so the timeline never takes
 more than about 60% of the height; past that, scroll over it to browse the rest. Only prompts you
-sent get a tick. Hover over one to read what you typed, then use
+sent get a tick. Hover over one to read what you typed, up to 240 characters, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -124,7 +157,7 @@ plan has hit a limit, is 80% used, or is half used and on
 pace to run out before it resets, the button starts the installed agent with
 the most room instead, and its tooltip says why. Usage comes from the status
 bar's last reading of the selected host, matched by name (Claude, Codex,
-Copilot, Gemini, Kimi Code, Muse Code, OpenCode, Pi); every window counts, so a weekly limit
+Copilot, Gemini, Kimi Code, Muse Code, OMP, OpenCode, Pi); every window counts, so a weekly limit
 running out matters even when a session window is fuller. An agent without
 a reading, or whose limits have reset since, counts as having room, and one
 tight plan never replaces another. With usage turned off
@@ -305,11 +338,88 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Edit and rewind a prompt
+
+On iOS or Android, press and hold one of your prompts, including in the
+prompts-only view. Choose **Edit and rewind**, review the earlier messages
+and choose **Open draft in new chat**. On desktop, hover a prompt in a
+local native chat and click the pencil beside Copy. Edit the text in the
+new chat's composer and send when ready. Reattach any files or pictures.
+
+The new session starts just before the selected prompt. Its first ordinary
+send includes a bounded quote of earlier visible conversation text. Editing
+the first prompt starts with no quote. The original chat keeps its replies,
+later messages, drafts and pending work. A running agent keeps working.
+Switching agents or closing the new chat before sending can lose the quote.
+You can edit your own prompts. Agent briefs are excluded. A missing saved
+prompt, a gap in earlier history or a guest conversation can prevent
+reconstruction. If desktop asks you to update `sheprd-acp`, update it on
+the computer running the chat.
+
+Both chats use the current files in the original chat's working directory
+by default. On mobile, when a unique
+checkpoint is available, choose **New worktree before this prompt** to
+start from those files on a separate branch. If the checkpoint changes or
+expires, creation stops. If Sheprd cannot confirm the new chat opened,
+it keeps the worktree and tells you which branch to check before retrying.
+External actions such as pushes stay in effect.
+See [Rewind a stopped chat](acp-rewind.md) for restoring files in place.
+
+## Copy a chat link
+
+On desktop, choose **Copy chat link** beside **Share** in the ACP chat header.
+On iOS and Android, tap the context ring to open **Session**, then choose
+**Copy chat link**. From the chat list, press and hold a chat and choose
+**Copy chat link** to copy it without opening it or marking it as read.
+
+Paste the link into another chat and add your question, such as “Does this
+fix the issue in [Sheprd chat]?”
+
+The clipboard holds a Markdown link labeled **Sheprd chat**. Its address
+includes the pane ID, a desktop host ID or the first 16 hex digits of a
+paired computer’s certificate fingerprint, and the thread UUID when known.
+It omits the display title because that can contain your first prompt.
+Copying a link shares no transcript or access grant.
+
+A link like `sheprd://chat-thread/core:t7?on=local&thread=UUID` follows the
+conversation even when the receiving device calls that computer `ssh:studio`.
+It requires a unique matching thread. Phones verify the current conversation
+against the live transcript before displaying it. Older apps that do not
+recognize `chat-thread` cannot open it. A connected legacy chat without a
+thread uses `sheprd://chat/PANE?on=HOST` and depends on the original pane
+address. Wait for a chat to connect before copying its link.
+
+The receiving agent can look up the chat’s host and session with
+`sheprd chat link --thread UUID --json` where the desktop CLI is available.
+The SSH shim does not provide this lookup. Use **Share** to give a guest
+read access.
+
 ## Copy a prompt on a phone
 
 On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
 view and choose **Copy prompt**. Paste the text into the composer to edit or
 send it again. Attach any pictures separately.
+
+## Fork from a prompt
+
+Hover over a sent prompt on desktop and click the branch icon beside Copy.
+On iOS or Android, tap the prompt’s ••• menu or hold the prompt, then
+choose **Fork from this prompt**.
+Review the text and agent on the phone and tap **Create new chat**.
+
+A new ACP tab opens in the source chat’s folder with the agent that held
+the conversation at that prompt. You can fork while an answer is streaming,
+including at a follow-up sent during a turn. The quoted text includes the
+selected prompt and ends there. The original chat keeps running with its
+drafts and queued prompts. Nothing is replayed or rolled back.
+
+Review the quote in the new tab. Send an ordinary message to give the
+agent the quoted text before switching agents. Slash commands leave the
+quote pending. The same text limits as for a
+response fork apply. This requires a saved, connected chat on the computer
+running Sheprd. Guest conversations and missing history cannot be forked.
+Sheprd also declines a fork if it cannot verify a restored prompt or
+identify its agent after older agent switches have been compacted.
 
 ## Fork from this response on a phone
 
@@ -340,8 +450,10 @@ chat never retries a tool or moves a draft or pending send. From the session men
 the source turn when it is still loaded.
 
 Open **Agent history** in a workspace or type `/resume` in a chat for
-recent indexed Claude and Codex sessions on that computer across the
-project's worktrees. An open session takes you to its chat. Resume a closed
+saved sessions from every built-in chat agent on that computer across the
+project's worktrees. Search matches titles, folders, branches, prompts and
+replies across the index before returning up to 200 sessions. An older host
+only supports filtering the most recent page. An open session takes you to its chat. Resume a closed
 one in its original folder, or hand off its last recorded reply or indexed
 conversation in a new chat in the current workspace. History can lag behind
 the agent. Check partial edits before asking it to continue. On a lost
@@ -425,12 +537,62 @@ session as a restored chat does.
 
 ## Resuming an earlier session
 
+On iPhone, iPad and Android, confirming **Close Chat** starts a ten-second
+countdown. Tap **Undo** or open the chat again to keep the same agent running.
+**Undo all** cancels all chat closes still counting down. A lost connection
+can cancel a pending close. Closing an ordinary terminal tab does not wait.
+
+On desktop, click **Undo** in the **Chat closed** notification, or use
+**Reopen Closed Tab** in the same workspace.
+With **Undo closing a tab** enabled, this can bring back the still-running tab
+during the undo window (10 seconds by default). This includes the last
+Herdr 2 chat tab in a space. After the timer expires, or with undo disabled,
+**Reopen Closed Tab** can still resume a supported local chat on its original
+backend in its original folder. Closing one chat pane of a split ends the
+pane immediately. Reopening its saved chat creates a separate tab.
+
+### Recently Closed Chats
+
+On desktop, open **Agent → Chat History → Recently Closed Chats**. On iPhone,
+iPad or Android, open a workspace, choose **Agent history** and turn on
+**Recently Closed Chats**. Desktop covers all local projects. A paired phone
+shows the current project and its worktrees on the selected computer. Select
+a conversation to resume it. The search field also works in this list.
+
+The computer remembers the latest close of up to 256 distinct chats in its
+local Traces database. These timestamps stay on that computer. The list
+survives restarts, skips open chats and uses close time, even if the last
+reply was much earlier. A chat can appear after its next index scan. For
+chats closed before the feature was installed, search the full history.
+On mobile the paired computer needs the update too.
+
+Run `sheprd chat resume --closed --all` to list recent closes across projects.
+Add `--search TEXT` to narrow the list, then use `sheprd chat resume SESSION`
+with the session ID to restore it.
+
+### Search all saved chats
+
+On desktop, **Agent → Chat History** and the **Chat History** button on
+**Traces** search this computer's persistent session index across projects,
+even with no chat open. The first 100 results are shown. Search looks through
+indexed titles, agents, folders, branches, models, session IDs and redacted
+prompts and replies, including sessions older than the recent list. A matched
+message shows an excerpt. Tool output and thinking are excluded. Choose
+**Resume** to open the original session, or **Open** to return to a live chat.
+
+Antigravity's top-level conversations come from its local summary catalog and
+JSONL transcripts. A periodic scan picks up new messages without watching
+the whole Antigravity folder. The index survives a restart and follows
+[Traces indexing and sharing settings](traces.md#controlling-indexing-and-sharing).
+Restoring a chat requires the original provider session and working directory. It never
+replays a prompt or restores pending approvals.
+
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
 from the palette with a chat focused, to list the earlier agent sessions of
 the chat's project: its folder's Git repository and every worktree of it.
 The list comes from this computer's traces index, newest first, with each
 session's title, agent, branch, message count, and age; type to filter it by
-title, branch, agent, folder, or id. Enter or a click continues the session
+title, branch, agent, folder, ID or message text. Enter or a click continues the session
 in a new chat tab beside this one, running `sheprd-acp --resume` in the
 session's own folder, so the current chat keeps running.
 
@@ -438,15 +600,25 @@ A session a chat already runs is marked **Open**, and picking it shows that
 chat, in this window or another, rather than starting a second one on the same
 session; a chat just started for a session holds it until it shows.
 
-The list includes Claude, Codex, and Pi sessions. Pi continues with the
-session's context, but the new chat doesn't display earlier Pi messages.
+Every built-in chat agent uses the same history, including agents added later.
+Sheprd indexes its own saved threads even when the agent has no readable
+session logs. It keeps up to 64 KiB of recent visible prompt and reply text
+per chat for local search, redacted and excluded from Traces replication.
+Older threads appear in batches. Only an actual close adds a timestamp to
+Recently Closed Chats. Imported agent logs can supply additional matches.
+
+Sheprd prefers ACP `session/load` to replay history and also supports
+agents that advertise only `session/resume`. The agent must retain the
+original session and support one of these operations. If it cannot load,
+Sheprd reports the failure and leaves the saved chat in history. Some agents continue with
+context but do not replay earlier messages.
 Sheprd searches the whole index for the project's sessions, however many
 newer sessions other projects have.
 Only sessions on this computer are listed, so a chat on an SSH host or
 another machine's Herdr 2 does not offer it.
 
 ```sh
-sheprd chat resume [--pane ID] [--cwd PATH | --all]   # list
+sheprd chat resume [--pane ID] [--cwd PATH | --all] [--closed] [--search TEXT]
 sheprd chat resume [--pane ID] SESSION                # continue one
 ```
 
@@ -466,6 +638,7 @@ and the chat opens with the conversation so far and its context window use.
 
 | Agent | Moves | Earlier messages come from |
 | --- | --- | --- |
+| Antigravity | Herdr 2 only, after a completed turn with the session integration | The agent, through ACP's `session/load` |
 | Claude | Yes, with its command line's flags, such as `--model` | Its session log, read by `sheprd-acp` |
 | Codex | Yes | Its rollout log, read by `sheprd-acp` |
 | Copilot | Yes | The agent, through ACP's `session/load` |
@@ -473,7 +646,14 @@ and the chat opens with the conversation so far and its context window use.
 | Gemini | No: Herdr reports no session for it | |
 | Pi | No: nothing shows its earlier messages yet | |
 
-Herdr must know the agent's session, which takes its integration: run
+For **Antigravity** on Herdr 2, run `sheprd-acp session-install agy` once on the
+agent host. Start `agy --no-server` or `agy --no-server --resume ID` in a shell.
+After a turn finishes, right-click the terminal tab and choose **Move Agent
+into Chat**. If the terminal was already running without the integration,
+exit agy and run `sheprd-acp --resume ID antigravity` in the same directory
+to continue directly in chat.
+
+On **Herdr 1**, install the integration for a supported agent with
 `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then
 restart the agent. Without it the move is refused and the agent keeps running.
 
@@ -570,11 +750,11 @@ Turn on **Automatically rename spaces** in Settings > Chat, or run
 the background once an attached agent chat completes a round trip with enough
 context. It is off by default.
 
-- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`)
-  over a bounded excerpt of the space's chat transcripts: Codex for a Codex
-  chat (no shell, no user configuration or MCP servers, falling back to Claude
-  when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
-  its conversation.
+- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`).
+  The first chat with a nonempty excerpt selects the naming agent. Only
+  excerpts from chats with that same agent go into the naming prompt. If the
+  agent cannot answer, Sheprd does not forward the prompt to another provider.
+  Nothing is added to the ACP conversation.
 - A new worktree's space is named from its first prompt as it is sent, and
   then by [its own agent](#space-titles). The first prompt's name stands in
   until an agent answers, so the space is still renamed then; a name the
@@ -705,7 +885,7 @@ Limitations:
   folder could be handed the old chat.
 - A chat whose shell folder differs from the chat's own (started with
   `--cwd`) is not continued.
-- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`,
+- Only the built-in agents (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`,
   `opencode`, `pi`) started without extra agent arguments. Custom commands
   are not continued.
 - `[chat.env]` variables are not set again: typing their values into a shell
@@ -805,7 +985,9 @@ remain required; unit tests alone do not establish full parity.
 
 ## What the agent is doing
 
-While a turn runs, the row above the composer says what the agent is doing.
+While the agent thinks, three dots appear after the latest message where
+the reply will land. Hover for elapsed time or click for details. When the
+agent starts writing or runs a step, the row above the composer shows it.
 A step that names a file says what it does to it (`Editing server/purpose.ts`);
 any other step shows its title, usually the command. After it come how long
 that step has run and how many others run beside it, and the turn's own time
@@ -813,8 +995,7 @@ stays at the far right, as in `Editing server/purpose.ts… · 42s +1 more 11m 1
 Click the row to list the running steps in full, each with its own time; click
 again to close the list. It keeps the newest 16 and says how many more run. A chat from an older `sheprd-acp` has no step times.
 
-The row's dot pulses in a color for what the agent does: thinking, writing, or
-running a step. When the agent stops on your answer, the dot gives way to a
+The row's dot pulses while the agent writes or runs a step. When the agent stops on your answer, the dot gives way to a
 still mark and the row says where to answer. The header gives the same state in
 a word and a mark: **Working**, **Needs input**, and once the agent is idle how
 its last turn ended, **Completed**, **Stopped** (cancelled, refused, or out of
@@ -826,9 +1007,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
-During a turn, the tool activity pane above the composer shows up to five rows.
-Its header counts the turn's calls and how many are running, waiting, failed,
-and done. Click the tool count to collapse or expand the list.
+During a turn, the tool activity pane above the composer counts the turn's calls
+and how many are running, waiting, failed, and done. Its list starts collapsed:
+click the tool count to expand it, up to five rows at a time, or collapse it again.
 The chat keeps this choice for later turns in the same session.
 By default, **Timeline** shows calls in the order they started; scroll
 up to read earlier calls and click **Latest** to follow new calls again.
@@ -868,6 +1049,13 @@ what streamed, and other ACP agents show whatever updates they send. A chat
 following an existing CLI session can only show what that CLI saves to its log.
 
 ## Sub-agents, background shells, and monitors
+
+**Sub-agents** in the desktop Context rail and in Activity on iOS and
+Android also lists the chats this chat started, across workspaces on the
+same computer. Select a chat to open it and steer its agent. It stays
+listed while open, including after it reports back or you prompt it
+yourself. A worker's own chats appear in that worker's rail. On desktop,
+the Board tab gives more detail about requests and checks.
 
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
@@ -911,7 +1099,9 @@ in this chat, newest first.
 
 Under the branch's own pull request are the first lines of its description.
 Click them, **Read more**, or its title to read all of it over the chat, with
-its tables and screenshots; Escape closes it. The tab with its number beside
+its tables and screenshots; Escape closes it. It is set as a page, not as a
+message: text runs across the sheet, sections have ruled headings, and only
+links are colored. The tab with its number beside
 **Context** shows the same text in the pane, to read next to the conversation,
 and **Expand** opens it over the chat. To go to GitHub, click the number,
 Cmd-click (Ctrl-click) the title, or use **Open on GitHub**. A mentioned one's
@@ -922,7 +1112,8 @@ background when a pull request is opened or changes, and keeps it, with its
 GitHub-hosted pictures, in the app's private data folder
 (`pr-descriptions.json` and `pr-media-v1`), never in your checkout. A picture
 hosted anywhere but GitHub shows as a link, because fetching one would tell
-that site your address.
+that site your address. For the same reason of trust, its text links only to web
+pages: a link to a file or to a screen of the app shows its target as text.
 
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
@@ -1187,22 +1378,45 @@ ones. Longer reusable Markdown prompts live in `~/.config/sheprd/prompts/`
 (seeded with `review.md` and `security-review.md` without overwriting your
 edits); the default **Review agent** and **Security review** shortcuts start a chat
 that reads those files, and Settings > Text Shortcuts lets you open the folder,
-edit any file, or draft a shortcut for any `.md` prompt you add there. They are one list: each
+edit a top-level file, or draft a shortcut for it. Shortcuts sync as one list. Each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
 reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
 
+#### Review prompts by language
+
+Keep shared checks in `review.md`. On the computer running the review agent,
+create a `review/` folder beside it and add one Markdown file per language.
+For example, a change to both `Cargo.toml` and a Swift file calls for
+`review/rust.md` and `review/swift.md`. A Swift-only change skips Rust even
+in a Rust workspace. The agent chooses which files to read from the changes
+under review. Missing files are fine. These files stay on that host and
+do not appear as separate shortcuts.
+
+Sheprd preserves existing prompts. To enable this in an older or customized
+`review.md`, add this instruction after gathering the diff.
+
+> Identify languages only from files changed in this review, including build
+> files. For each language, read and apply the matching `review/<language>.md`
+> beside this prompt in Sheprd's prompts folder, never from the worktree. Use
+> lowercase names like `review/rust.md` for Rust or Cargo changes and
+> `review/swift.md` for Swift. Skip missing files and always apply the shared
+> checklist.
+
 #### Shortcuts that run something
 
-A shortcut can act on its own instead of prompting the agent, which takes no
-turn and no tokens. Choose what it does under **When picked** in
+A shortcut can act on its own instead of prompting the chat's agent, which
+then takes no turn. Choose what it does under **When picked** in
 Settings > Text Shortcuts:
 
 - **Start a new chat** opens a background tab beside the chat, in its
   workspace and folder, on whichever host that is. Name an agent and a model,
   or leave them to start one like the chat. They are for that chat alone: the
   agent and model your other new chats start with stay as they were.
+- **Send to chat**, with **Answered by** set to **Another, once**, has another
+  agent or model answer that prompt alone (see
+  [One prompt for another agent](#one-prompt-for-another-agent)).
 - **Run a command** runs one line with `sh` in the chat's folder, like a
   [suggestion that ends in a command](#suggested-next-message), and shows its
   output in the chat.
@@ -1214,6 +1428,7 @@ a phone can write one too. **Send to chat** refuses text that starts that way:
 ```text
 $ just test
 $ sheprd chat new claude --model sonnet --prompt 'Review the code in this worktree'
+$ sheprd chat once --model sonnet --prompt 'Update the changelog'
 ```
 
 A suggestion that names such a shortcut has a terminal icon, and hovering it
@@ -1226,16 +1441,58 @@ you saved in this computer's Settings, or about a starter shortcut as it came.
 One too long for the question has to be opened and saved in Settings, and one
 with hidden characters neither runs nor reaches the agent.
 
-Sheprd starts a plain `sheprd chat new` itself. One with `--pane`,
+Sheprd acts on a plain `sheprd chat new` or `sheprd chat once` itself. One with `--pane`,
 `--new-space`, `--prompt-file`, or anything a shell must read, such as a
-variable or `&&`, runs as a command. Phones, computers with an older Sheprd,
-and, for commands, chats on Windows send the text to the agent. Auto never
-runs one.
+variable or `&&`, runs as a command. Auto never runs one.
+
+On desktop you can also type `$ ` followed by one command in the chat and
+confirm it before it runs. The command must fit on one line and contain at
+most 600 characters so the confirmation can show it in full. Command drafts
+stay in the composer until the runner accepts them. A refusal leaves the
+command editable. Sheprd skips saving and syncing command drafts. When you
+clear one, the latest shared draft returns. Auto leaves command shortcuts
+for you to run. Personal commands do not start automatic pull request watches.
+If the runner predates private commands, start a new chat with an updated
+runner. The desktop refuses to run the command and keeps a typed draft in
+place. Older clients and phones may send the text to the agent.
+
+Old transcripts lack a reliable author for some shell commands. Sheprd
+withholds the command and output of those entries from agents and guests.
+They cannot prove that an agent ran a successful check.
 
 The starter **Review agent** and **Security review** shortcuts work this way.
 If yours still have their original wording, which asked the agent to start the
 chat, Sheprd upgrades them and keeps their titles, pins, and use counts. It
 leaves one whose text you changed as it is.
+
+#### One prompt for another agent
+
+A quick job in a chat on a large model can go to a faster one: a shortcut set
+to **Another, once** sends its prompt to the agent and model it names, and the
+chat then goes back to its own. The chat's agent keeps its session, and only
+hears a short account of the result with your next message. That still
+happens if the chat closes or the computer restarts in between.
+
+**What it sees** decides most of the cost, as the other model reads all of it
+for the first time:
+
+- **Prompt only**: the prompt alone, for tasks that need no background.
+- **Short handoff** (default): the shortened conversation any agent that takes
+  over a chat gets.
+- **Full conversation**: the newest 128,000 tokens or so, and always the first
+  prompt. Messages go whole; only one longer than about 32,000 tokens is cut.
+  In a long chat this often costs more than not switching.
+
+A line above the prompt names who answers it, and another marks where the chat
+went back. The line under every reply names the model that wrote it, wherever
+the agent says which one it runs. Phones show both lines as notices.
+
+The prompt waits its turn like any other, and its row says who it is for. It
+is held, with the reason, when the agent or model is not available, when the
+chat's agent could not continue its session afterwards, or while that agent
+has work running in the background, which would stop. What the other agent
+leaves running stops when it is done. An agent can do the same in its own chat
+with [`sheprd chat once`](cli.md); that prompt shows as the agent's, not yours.
 
 On iOS and Android, tap **+** to browse Commands, Shortcuts, Skills and,
 in a chat, [Suggestions](#suggested-next-message).
@@ -1273,6 +1530,13 @@ repository: its checkout, or one of the worktrees Herdr makes for it.
 
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
+
+Click the pencil to edit a queued or held message. **Enter** saves, **Shift+Enter**
+adds a line and **Escape** cancels. Saving keeps the message’s place, attachments
+and held status. Your composer draft stays separate. Editing doesn’t pause
+delivery. If the message leaves the queue or changes on another device, you
+can still copy your edits. If the connection drops while saving, **Copy**
+keeps the revised text available while the chat waits for confirmation.
 
 When the agent supports steering, each queued row has a curved arrow. Hover
 over it for **Steer the current turn with this message**. Click it to send
@@ -1502,7 +1766,9 @@ agent has no chat), or `sheprd://term/PANE`, with Herdr's ids
 it names another with `?on=ID`, as the list a [finder](#asking-an-agent-to-find-something)
 is given does: a host's id in the desktop app, or on a phone the first 16 hex
 digits (or more) of a paired computer's certificate fingerprint. One that
-names a computer not known there opens nothing. A Herdr 2 pane goes by the id the desktop and `sheprd chat
+names a computer not known there opens nothing. [Copied chat links](#copy-a-chat-link)
+use `sheprd://chat-thread/PANE?on=ID&thread=UUID` when available.
+This lets a phone resolve a desktop link and vice versa. A Herdr 2 pane goes by the id the desktop and `sheprd chat
 list` give it, `core:t7`; the phone matches it to its own `core:TAG-HEX`
 (`ScreenLink.pane(_:isNamed:)`), and the desktop opens its herdr-core tab.
 For tmux, the phone matches the desktop's `core:tmux-UUID` to its own
@@ -1519,13 +1785,45 @@ other non-web link in agent text stays plain text. `phone-app.md` and
 `remote.md` places do not open them. On the desktop
 (`chat/screen_link.rs`), a click focuses the pane or workspace in the Herdr
 the window shows the chat from, as an agents-list row does, and a changes
-link goes to its workspace; links in an SSH chat stay inert, as its ids are
-its host's.
+link goes to its workspace. In desktop replies, screen links appear as
+inline buttons. Use a descriptive label and keep the ID in the destination.
+Standalone pane IDs like `core:t6kxx` and generated space IDs like
+`space-0123456789abcdef` also become buttons, even inside inline backticks.
+Commands and fenced code stay literal. In SSH chats, links without an
+explicit host stay inert because those IDs belong to the remote computer.
+Standalone IDs and URLs then stay visible and selectable as written.
 
 The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
+
+### Desktop reactions
+
+Click 👍 Proceed on the latest completed reply to send “👍 I agree.
+Proceed with the proposed next step.” The prompt goes through normal chat
+delivery and stays in the conversation. The reply keeps a 👍 badge when
+you reopen the chat. Your draft stays in the composer.
+For a choice between alternatives, use a specific suggested answer instead.
+The button cannot answer a permission request or run a suggested command.
+
+An agent can begin a message with a standalone `::react 👀`, `::react 👍`,
+`::react ❤️` or `::react 🎉` line. Desktop shows the emoji on the latest
+personal prompt in that turn. A later reaction replaces it. The rest of
+the reply follows on the next line and may be empty. Other clients may
+show the original text.
+
+| Chat layout | On your prompt | On the agent’s reply |
+| --- | --- | --- |
+| Timeline | Below the text | Below the text |
+| iMessage | Lower right by the tail | Lower left by the tail |
+| Bubbles | Lower right on the bubble | Below the reply |
+| Cards and Terminal | Right edge | Right edge |
+| Document | Beside your name | Above the closing rule on the right |
+| iA | After the last word | After the last word |
+| OpenCode | Lower left on the prompt block | Below the reply |
+
+In iA, the badge moves to the next line when it won't fit or the message ends in a non-text block.
 
 ### Suggested next message
 
@@ -1585,6 +1883,25 @@ To combine suggestions, hold one with your finger or mouse, or Alt-click
 inserts all remaining choices in display order. You can edit the message
 before pressing Send. ✕ hides the remaining suggestions and keeps the draft.
 
+On desktop, iPhone, iPad and Android, **Stop** cancels the running turn.
+With the composer empty, choose **Edit prompt** to restore the last prompt’s
+text as a draft. Reattach any files you need and press
+**Send** when ready. Choose × to dismiss the choices and leave the turn
+cancelled. You can dismiss an attachment-only turn or a guest’s request,
+but only your own text can become an editable draft. Queued follow-ups stay on hold.
+
+Once the agent confirms the stop, Sheprd tells it with the next ordinary
+prompt to leave the cancelled request and its edits out of future commits
+unless you explicitly resume it. Sheprd marks withdrawn prompts when handing
+the conversation to another agent or moving it to another computer.
+If those edits overlap other work and the agent cannot separate them safely,
+it should ask before committing. The original turn stays in the transcript.
+Stop leaves files and Git’s staging
+area untouched, so review the diff before committing manually.
+
+**Continue where you left off** resumes the task. After an agent switch, that
+prompt hands the new agent the conversation. It goes away once you send a message.
+
 The suggestion lines stay hidden in desktop chat, the terminal chat view,
 the phone web app, voice reading, list excerpts, and push notifications.
 The rule for a line
@@ -1612,8 +1929,11 @@ A suggestion that ends in a command as a shell shows it, in backticks after
 The button shows only the label and a terminal icon, in a chat, the desktop
 inbox, and on a phone. On desktop, hovering it shows the whole command. One
 click runs it with `sh` in the chat's folder, without asking again, without a
-prompt, and without tokens. It shows in the chat as a tool call with its output, which fails with its exit code. The
-command cannot ask questions, stops after 30 minutes or when the chat
+prompt, and without tokens. On desktop, each command gets its own `$` row
+in the chat, even when agent tool calls are folded. It shows **running**,
+then **done** for exit code zero or **failed** for an error. Expand the row
+for output and any nonzero exit code. These rows stay out of agent handoffs,
+thread searches and shared chats. The command cannot ask questions, stops after 30 minutes or when the chat
 closes, and four run at once. The agent is not told. Holding the button
 puts the whole line in the composer instead. Auto never runs one, guests
 cannot, and notifications leave them out. A chat started by an older Sheprd,
@@ -1706,6 +2026,64 @@ chat. A script that turns Auto on keeps its step count and any stop; only
 your Resume or your own prompt starts it over. A guest's prompt never does. Phones show the
 prompts Auto sent but have no switch yet.
 
+#### Time limit
+
+To let a chat work for an hour and no longer, with or without Auto, click the
+clock beside the composer and pick a time. You can also send `/timer 1h`, or
+`/timer 1h PROMPT` to set the time and send the prompt together. The slash
+command works from a phone too. A band over the composer counts down to when
+Sheprd stops the chat, with **+15 min** and **Turn off**.
+
+The chat's own program (`sheprd-acp`) keeps the limit and does the stopping. It
+needs no open window and no cooperation from the agent. When the time is up:
+
+1. The running turn is cancelled, open questions are declined, and waiting
+   prompts are held.
+2. The agent's process ends as soon as the turn does, or after 5 seconds if it
+   ignores the cancel. The tools it started end with it, also those in a
+   process group of their own.
+3. The chat stays stopped. Auto, automations, pull request news, other agents'
+   messages, and scripts cannot start it. News that would wake it waits as a
+   held prompt. A message you send, **Send Now** on a held prompt, or restarting
+   the agent lifts the limit and continues the same agent session.
+
+The limit is a time on the clock: waiting for an answer counts, and so does
+the time the computer sleeps. It survives a restart of the chat's program, and
+one that passed meanwhile stops the chat as it returns. An agent started while
+the time is up, as when the program starts again, only opens its session and is
+then ended. Where the chat cannot start its agent again, as one run with
+`--headless` or without `--choose`, the agent gets no prompt and waits for your
+message instead. Setting the computer's clock back
+while the program runs gives no extra time. An agent or a script
+can set or shorten it with [`sheprd chat timer`](cli.md), never extend or
+remove it. The agent also knows the address of the chat's program, which
+therefore asks the system who connects: a process it started itself, or on
+Linux one that carries the chat's address in its environment, never counts as
+you, whatever it says.
+
+What it does not cover:
+
+- Chats the agent started go on, with their own limits if they have one.
+- A tool whose own parent ended before the time was up, as a daemon's does, is
+  no longer known as the agent's and keeps running. So do commands you ran
+  yourself with `$`.
+- The agent runs as your user, so this is no sandbox against one that
+  deliberately attacks Sheprd's processes or files, or hides which process it
+  is. On Windows the chat's program does not check who connects, and ends the
+  agent's process only, not the tools it leaves.
+- A chat moved to another computer leaves its limit behind.
+- A custom agent command, which Sheprd cannot start again, stays ended.
+
+On a phone, tap **+**, then **Timer**, and pick a length. The time left then
+counts down in the line above the message field. Tap it to add 15 minutes,
+change the time or turn the limit off. The phone follows the clock of the
+chat's computer, so a phone whose own clock is off shows the time off by as
+much; the chat still stops when the computer says so, and added time counts
+from the end the computer keeps.
+
+Unlike [`/budget seconds=`](acp-budgets.md), which counts working time and lets
+the running turn finish, this stops the turn itself.
+
 #### Suggesting a text shortcut
 
 A suggestion may name one of the person's [text shortcuts](#messages-and-controls)
@@ -1759,6 +2137,18 @@ works with `[chat] auto_rename_spaces` on or off and starts no other agent.
   A chat's title that matches the name does not make it an agent's, since
   the agent is told the name. A computer that did not see the agent name the
   space therefore offers its titles, as for a name the person gave.
+- The remote control daemon renames it too (`hub/space_title.rs`), by the
+  same rules, for a space kept in herdr-core's shared document or by Sheprd's
+  own daemon. One started from a phone so has its name with the desktop app
+  closed, or before a window shows it. The shared document marks a name an
+  agent gave (`titled`) or taken from the first prompt (`prompted`), so every
+  client knows a later title may replace it (`NamedBy`). Typing that same
+  name, on any client, makes it the person's. A typed name that only looks
+  made up, such as `release-notes-2026`, stays: one is the worktree's own
+  only when its folder is called the same.
+- A title is written with the name it replaces, and changes nothing once the
+  space is called something else. A name the person types on another device at
+  the same moment so stays.
 - A name the person gave, before or after, is never replaced on its own. The
   title is offered over the message box instead (`chat/view/space_offer.rs`).
   **Rename** takes it, and the space then has an agent's title like any
@@ -1996,13 +2386,16 @@ next starts.
 Sheprd never infers a parent from the brief text or the focused tab.
 
 On iOS and Android, Home lists a chat another chat's agent started with a
-brief as a line under that chat, with a connector, its title, and a short
-status. **Reported** means it finished and its caller has the answer. These
-lines have no unread mark and count for nothing in the unread badge or the
-section's count, nor on the app's badge unless they need an answer. Mark All
-Read skips nested replies. Account groups chats within each inbox folder, so
-an active worker still counts when its caller is snoozed or settled.
-Past three they fold into **2 more**. A chat at rest while
+brief as a line under that chat. A column of connected status icons leaves
+the rest of each line for the title. **Reported** means it finished and its
+caller has the answer. These lines have no unread mark and do not add to the
+unread badge or the section count. They add to the app badge only when they
+need an answer. Mark All Read skips nested replies. Account groups chats
+within each inbox folder, so an active worker still counts when its caller
+is snoozed or settled.
+
+Only agents that have reported fold under a count showing the latest report
+time when known. Tap the count to show or hide their chats. A chat at rest while
 its agents work says **Waiting on 2 agents**. An agent's question still shows
 in full under its caller, which moves to Needs you with it and stays listed
 under Unread Only. Tap a line to open that chat. On Android, long-press it

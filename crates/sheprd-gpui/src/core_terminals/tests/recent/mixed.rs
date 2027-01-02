@@ -2,8 +2,11 @@ use super::*;
 use crate::{SheprdWindow, window::MockPeer};
 use gpui::{Entity, VisualTestContext};
 use serde_json::json;
+use sheprd_client::protocol::AgentStatus;
 use sheprd_client::protocol::{FrameData, PaneSurfaceFrame};
 use std::sync::Arc;
+
+const TMUX: &str = "tmux-00000000-0000-4000-8000-000000000001";
 
 fn mixed(
     cx: &mut TestAppContext,
@@ -75,6 +78,27 @@ fn request(peer: &mut MockPeer) -> serde_json::Value {
     let id = request["id"].as_str().unwrap();
     peer.respond("boot-v1", id, &json!({"id": id, "result": {"type":"ok"}}));
     request
+}
+
+#[gpui::test]
+fn a_focused_core_shell_does_not_link_to_the_background_herdr_pane(cx: &mut TestAppContext) {
+    let (view, cx, _, _peer) = mixed(cx);
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.live
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .focused_pane_id
+                .as_deref(),
+            Some("w1:p1")
+        );
+        assert_eq!(
+            view.focused_link_pane(window, cx).as_deref(),
+            Some("core:t1")
+        );
+    });
 }
 
 #[gpui::test]
@@ -168,6 +192,53 @@ fn pane_link_waits_for_the_workspace_and_restores_the_named_split(cx: &mut TestA
                 Shown::Page(tab)
             );
             assert_eq!(view.core_command_pane(window, cx), Some((tab, id("t2"))));
+        })
+    });
+}
+
+#[gpui::test]
+fn a_finished_alert_opens_the_split_of_a_tab_not_loaded_yet(cx: &mut TestAppContext) {
+    use crate::finish_alerts::FinishAlerts;
+    use sheprd_session::{Agent, Session};
+    let (view, cx, tab) = window_with_split(cx, &["t1", TMUX]);
+    second_workspace(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let local = crate::browser::scope(&view.endpoints[0]);
+            let session = |status| Session {
+                focused: None,
+                workspaces: Vec::new(),
+                agents: vec![Agent {
+                    focused: false,
+                    identity: Some("claude".into()),
+                    name: "Claude".into(),
+                    pane: TMUX.into(),
+                    status,
+                    tab: tab.number().to_string(),
+                    workspace: "w1".into(),
+                }],
+            };
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.core_terminals.infos.set_tmux_available_for_test(true);
+            let listed = vec![super::super::reported_names::shell(TMUX)];
+            view.core_terminals.infos.list_for_test(listed);
+            view.set_core_session(local.clone(), session(AgentStatus::Working));
+            let target = view.terminal_target(tab, &id(TMUX)).unwrap();
+            view.set_finish_alert(target.clone(), true, cx);
+            view.set_core_session(local, session(AgentStatus::Idle));
+            let now = std::time::Instant::now();
+            for step in 0..8 {
+                let at = now + std::time::Duration::from_millis(500) * step;
+                view.see_finish_alerts(at, cx);
+            }
+            assert!(FinishAlerts::holds(cx, &target) && !FinishAlerts::waits(cx, &target));
+
+            // Only the saved layout knows this tab, with t1 active by default.
+            view.core_terminals.tabs.remove(&tab);
+            view.open_finish_alert(&target, window, cx);
+            let link = view.core_terminals.pending_link.as_ref();
+            assert!(link.is_some(), "the split waits for its workspace");
+            assert!(!FinishAlerts::holds(cx, &target));
         })
     });
 }

@@ -16,6 +16,7 @@ use crate::{Error, Result};
 
 #[cfg(target_os = "linux")]
 mod idle;
+pub(crate) mod tree;
 mod vault;
 
 /// Lines of the agent's standard error kept to explain a failure.
@@ -77,6 +78,9 @@ pub(crate) fn spawn(
     }
     command
         .args(args)
+        // Never inherit a parent Pi chat's MCP servers; this chat sets its own
+        // below when it launches Pi with servers.
+        .env_remove(crate::pi::MCP_SERVERS_ENV)
         .envs(env.iter().copied())
         // Meant for this program alone: a chat the agent starts gets its own.
         .env_remove(sheprd_chat_protocol::SETTINGS_ENV)
@@ -132,6 +136,11 @@ pub(crate) fn spawn(
 impl AgentProcess {
     pub(crate) fn id(&self) -> u32 {
         self.pid
+    }
+
+    /// Whether it ended and its number may be another process's.
+    fn ended(&self) -> bool {
+        matches!(&*self.lock(), Leader::Reaped(_))
     }
 
     pub(crate) fn owned(&self) -> OwnedAgent {

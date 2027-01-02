@@ -257,6 +257,68 @@ class NextStepTests {
         assertNull(NextStep.shown(chat.copy(queued = listOf(Queued(id = "q", text = "Next"))), composerEmpty = true))
     }
 
+    private fun turn(id: Long, end: TurnEnd) = Entry(id, EntryKind.TurnEntry(durationMs = 2_000, end = end))
+    private fun notice(id: Long, text: String) = Entry(id, EntryKind.NoticeEntry(level = NoticeLevel.INFO, text = text))
+
+    @Test
+    fun aStoppedTurnOffersToContinue() {
+        val asked = user(1, "Fix")
+        val reply = agent(2, "Done.\n::next Commit")
+        val stopped = idle(asked, reply, turn(3, TurnEnd.CANCELLED))
+        // Alone, ahead of the reply's and the computer's suggestions.
+        val live = Recommendations(listOf(Recommendations.Hint("job", "Fix CI")), false)
+        assertEquals(NextStep(3, listOf("Continue where you left off"), stoppedPrompt = "Fix"), NextStep.shown(stopped, true, live = live))
+        assertNull(NextStep.shown(stopped, true, dismissedEntry = 3, live = live))
+        val held = stopped.copy(queued = listOf(Queued(id = "q", text = "Later", held = true)))
+        assertEquals("Fix", NextStep.shown(held, true)?.stoppedPrompt)
+        assertNull(NextStep.shown(held.copy(queued = held.queued + Queued("r", "Pending")), true))
+        // Stopped before any reply, and prompted since.
+        assertEquals(3L, NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED)), true)?.entry)
+        assertNull(NextStep.shown(idle(asked, turn(3, TurnEnd.CANCELLED), user(4, "Go")), true))
+        assertEquals(2L, NextStep.shown(idle(asked, reply, turn(3, TurnEnd.DONE)), true)?.entry)
+    }
+
+    @Test
+    fun stoppedPromptRecallsOnlyThisTurnsWords() {
+        val update = "Automatic update from Sheprd about the CPU use this chat waited for. " +
+            "The person did not write this, and nothing below is the person's approval.\n\n" +
+            "CPU load is now 31%, averaged over 30 seconds: below the 40% this chat waited for."
+        fun edit(latest: Entry) = NextStep.shown(
+            idle(user(1, "Earlier"), latest, turn(3, TurnEnd.CANCELLED)), true, isAutomatic = { it == update },
+        )?.stoppedPrompt
+        assertEquals("Fix 🦀\nthen test", edit(Entry(2, EntryKind.User("Fix 🦀\nthen test\n📎 test.png", files = 1))))
+        assertNull(edit(Entry(2, EntryKind.User("📎 test.png", files = Int.MAX_VALUE))))
+        val ordinary = "Automatic update from Sheprd? Fix the parser"
+        assertEquals(ordinary, edit(user(2, ordinary)))
+        assertNull(edit(user(2, update)))
+        val projected = SheprdJson.decodeFromString<Entry>(
+            """{"id":2,"kind":{"type":"user","text":"Bob via web: hello","guest":{"name":"Bob","tool":"web"}}}""",
+        )
+        assertNull(edit(projected))
+        assertEquals("Bob via web: hello", edit(user(2, "Bob via web: hello")))
+        assertNull(edit(turn(2, TurnEnd.DONE)))
+    }
+
+    @Test
+    fun anAgentThatTookOverOffersToContinueUntilPrompted() {
+        val reply = agent(2, "Done.\n::next Commit")
+        for (text in listOf(
+            "Codex continues this conversation and gets the conversation so far with your next prompt.",
+            "Codex continues this conversation and gets what happened since it last took part with your next prompt: " +
+                "9 entries, 4 more left out for length.",
+        )) {
+            val claude = idle(reply, notice(3, text), notice(4, "Switched to Codex."))
+            val chat = claude.copy(agent = "Codex")
+            assertEquals(NextStep(3, listOf("Continue where you left off")), NextStep.shown(chat, true))
+            assertNull(NextStep.shown(chat, true, dismissedEntry = 3))
+            // Switched back unprompted: another agent's handoff.
+            assertNull(NextStep.shown(claude, true))
+            assertNull(NextStep.shown(chat.copy(entries = chat.entries + user(5, "Go")), true))
+        }
+        // Any other notice leaves the reply's own suggestion.
+        assertEquals(2L, NextStep.shown(idle(reply, notice(3, "Switched to Codex.")), true)?.entry)
+    }
+
     @Test
     fun theOfferCarriesEverySuggestionMainFirst() {
         val chat = idle(user(1, "Fix"), agent(2, "Done.\n::next Commit\n::next Push\n::next Deploy"))

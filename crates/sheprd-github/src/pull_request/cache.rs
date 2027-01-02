@@ -64,6 +64,7 @@ pub struct Cache {
     pub(super) queue: std::collections::VecDeque<Input>,
     /// The checkouts of the batch in flight.
     pub(super) active: Vec<Input>,
+    active_since: Option<Instant>,
     pub(super) scope: Option<(u64, u64, String)>,
     pub(super) token: Option<crate::Tokens>,
     /// Whose lookups run.
@@ -425,6 +426,7 @@ impl Cache {
     /// Request fresh details without discarding the visible value or interrupting
     /// an in-flight lookup. The poll task still owns dispatch and account backoff.
     pub fn refresh(&mut self, input: Input, now: Instant) {
+        super::shared::invalidate_checkout(&self.view.origin, &input);
         if self.active.contains(&input) {
             return;
         }
@@ -473,7 +475,7 @@ impl Cache {
     /// Collects and dispatches lookups. Whether anything this window shows
     /// changed, including answers another window recorded.
     pub fn poll(&mut self, now: Instant) -> bool {
-        let changed = self.dispatch(now);
+        let changed = self.dispatch(now, super::shared::enabled());
         let countdown_changed = self.poll_countdown(now);
         let Ok(store) = self.store.try_borrow() else {
             return changed || countdown_changed;
@@ -503,7 +505,7 @@ impl Cache {
         })
     }
 
-    fn dispatch(&mut self, now: Instant) -> bool {
+    pub(super) fn dispatch(&mut self, now: Instant, saved_reads: bool) -> bool {
         let mut changed = self.collect(now);
         let Some(token) = self.token.clone().filter(|_| self.active.is_empty()) else {
             return changed;
@@ -511,21 +513,33 @@ impl Cache {
         let Ok(mut store) = self.store.try_borrow_mut() else {
             return changed;
         };
-        // A paused account's checkouts are held by the worker, which alone
-        // learns whose they are; with every account paused there is nothing
-        // to ask.
-        if pause(&store, &token, now).is_some() {
+        // With no live readers, only missing views can benefit from a
+        // disk lookup. An authentication pause never permits restoration.
+        let paused: Vec<_> = token
+            .logins()
+            .filter_map(|login| {
+                store
+                    .pauses
+                    .iter()
+                    .find(|p| p.login == login && now < p.until)
+                    .cloned()
+            })
+            .collect();
+        let all_paused = paused.len() == token.logins().count();
+        if all_paused && (!saved_reads || !paused.iter().any(|p| p.rate_limited)) {
             return changed;
         }
-        let paused: Vec<String> = token
-            .logins()
-            .filter(|login| store.pause(login, now).is_some())
-            .map(str::to_owned)
-            .collect();
         let mut batch = Vec::new();
-        while batch.len() < self.batch.0.max(1)
+        let mut remaining = self.queue.len();
+        while remaining > 0
+            && batch.len() < self.batch.0.max(1)
             && let Some(input) = self.queue.pop_front()
         {
+            remaining -= 1;
+            if all_paused && store.entry(&self.view, &input).is_some() {
+                self.queue.push_back(input);
+                continue;
+            }
             if self.reported(&store, &input) {
                 continue;
             }
@@ -559,6 +573,7 @@ impl Cache {
         self.prefetch
             .request(batch.clone(), self.view.origin.clone(), token, paused);
         self.active = batch;
+        self.active_since = Some(now);
         // Send it now; only a worker that cannot start answers here.
         self.collect(now);
         true
@@ -573,8 +588,10 @@ impl Cache {
         let Some(finished) = self.prefetch.poll() else {
             return false;
         };
+        let started = self.active_since.take().unwrap_or(now);
         let active = std::mem::take(&mut self.active);
         store.release(&self.view, &active);
+        let mut cached = Vec::new();
         let (found, failed, routes) = match finished {
             Finished::Answered(batch) => {
                 // Rate/auth failures pause the account that hit them, never
@@ -595,7 +612,16 @@ impl Cache {
                                 .filter(|_| paused.inputs.contains(input))
                         }))
                         .max_by_key(|error| matches!(error, crate::Error::RateLimit { .. }));
-                    store.set_pause(&paused.login, now + paused.cooldown, reason);
+                    let shared = batch
+                        .cached
+                        .iter()
+                        .any(|c| c.paused.is_some() && paused.inputs.contains(&c.input))
+                        .then(|| super::shared::rate_error(paused.cooldown));
+                    store.set_pause(
+                        &paused.login,
+                        now + paused.cooldown,
+                        reason.or(shared.as_ref()),
+                    );
                 }
                 // A paused account's checkouts wait for it, saying why.
                 for (input, login) in batch.held {
@@ -609,6 +635,7 @@ impl Cache {
                 }
                 // Checkouts the batch had no time to prepare stay due and are
                 // asked in a later one.
+                cached = batch.cached;
                 let Batch {
                     found,
                     failed,
@@ -632,9 +659,32 @@ impl Cache {
                 continue;
             }
             match result {
-                Ok(value) => {
-                    let due = now + freshness(value.as_ref());
-                    store.record(&self.view, input, Some(value), None, (now, due));
+                Ok(mut value) => {
+                    let hit = cached.iter().find(|hit| hit.input == input);
+                    let age = hit.map_or(Duration::ZERO, |h| h.age);
+                    let observed = now.checked_sub(age).unwrap_or(started);
+                    let started = observed.min(started);
+                    if let Some(pr) = &mut value {
+                        store.reconcile_draft(pr, started);
+                    }
+                    let (message, due) = match hit.and_then(|h| h.paused) {
+                        Some(wait) => (
+                            Some(paused(
+                                wait,
+                                Some("GitHub rate limit reached."),
+                                Local::now(),
+                            )),
+                            now + wait,
+                        ),
+                        None => (None, now + freshness(value.as_ref()).saturating_sub(age)),
+                    };
+                    store.record_at(
+                        &self.view,
+                        input,
+                        Some(value),
+                        message,
+                        (started, observed, due),
+                    );
                 }
                 Err(error) => {
                     let message = error.to_string();
@@ -734,13 +784,20 @@ impl Cache {
             .map_or_else(|_| Vec::new(), |store| store.listed())
     }
 
+    /// Retain the shared answers while a write outlives its window.
+    pub fn shared_store(&self) -> Rc<RefCell<Store>> {
+        self.store.clone()
+    }
+
     /// Keeps `pr`, read from GitHub by its address because no lookup here
     /// refreshes it, as the one answer [`Self::by_url`] and every checkout
     /// at that address give until something fresher comes.
-    pub fn record_read(&self, pr: PullRequest, now: Instant) {
-        if let Ok(mut store) = self.store.try_borrow_mut() {
-            store.record_read(pr, now);
-        }
+    /// Returns false if the read could not be stored or raced a draft change.
+    pub fn record_read(&self, pr: PullRequest, started: Instant, now: Instant) -> bool {
+        let Ok(mut store) = self.store.try_borrow_mut() else {
+            return false;
+        };
+        store.record_read(pr, started, now)
     }
 
     /// Whether a checkout's lookup here, which refreshes on its own, holds

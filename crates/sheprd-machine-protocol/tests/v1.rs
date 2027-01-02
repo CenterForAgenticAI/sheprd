@@ -99,6 +99,11 @@ fn requests_are_spelled_as_the_agent_reads_them() {
     ];
     for (request, wire) in cases {
         assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<Request>(wire.clone()).unwrap(),
+            request
+        );
+        exchange_json(&request, None, wire);
     }
 }
 
@@ -421,4 +426,61 @@ fn scroll_drag_and_move_serialize_their_wire_ops() {
     );
     let mv = serde_json::to_value(Request::Move { x: 42, y: 84 }).unwrap();
     assert_eq!(mv, serde_json::json!({ "op": "move", "x": 42, "y": 84 }));
+}
+
+#[test]
+fn oversized_authenticated_requests_never_reach_the_guest() {
+    let mut stream = Cursor::new(Vec::new());
+    let token = "a".repeat(1 << 20);
+    assert!(matches!(
+        exchange_with_auth(&mut stream, &Request::Hello, Some(&token)),
+        Err(Error::TooLarge(_))
+    ));
+    assert!(stream.into_inner().is_empty());
+}
+
+#[test]
+fn screenshot_decoder_rejects_noncanonical_base64_before_png_validation() {
+    for png in ["YQ", "YR==", "YQ==\n", "_w==", "YQ==="] {
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            png: png.into(),
+        };
+        let Err(Error::Picture(source)) = picture.decode_png() else {
+            panic!("{png:?}")
+        };
+        assert!(source.is::<base64::DecodeError>());
+    }
+}
+
+#[test]
+fn v1_optional_fields_and_watcher_policy_round_trip() {
+    for (json, read_only) in [
+        (
+            r#"{"op":"exec","argv":["printf","π"],"cwd":"/tmp","timeout_ms":20}"#,
+            false,
+        ),
+        (
+            r#"{"op":"frame","width":320,"quality":90,"since":"last"}"#,
+            true,
+        ),
+        (
+            r#"{"op":"stream","width":320,"quality":90,"max_fps":10}"#,
+            false,
+        ),
+        (r#"{"op":"type","text":"é🦀"}"#, false),
+    ] {
+        let request: Request = serde_json::from_str(json).unwrap();
+        assert_eq!(request.is_read_only(), read_only);
+        if let Request::Type { .. } = request {
+            assert_eq!(
+                request.posting_time(),
+                std::time::Duration::from_millis(33_016)
+            );
+        }
+        let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
+        wire["auth"] = "test-token".into();
+        exchange_json(&request, Some("test-token"), wire);
+    }
 }

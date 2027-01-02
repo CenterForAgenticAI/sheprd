@@ -125,6 +125,13 @@ class StableOrder(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
+    def test_packaged_archives_skip_recompression(self):
+        uploads = re.findall(r"^      - uses: actions/upload-artifact@.*\n((?:        .*\n)+)", RELEASE, re.M)
+        stored = [re.search(r"^          name: (.+)$", step, re.M)[1] for step in uploads
+                  if "compression-level: 0\n" in step]
+        self.assertCountEqual(stored, ["linux-package-${{ matrix.target }}", "windows-package-${{ matrix.target }}",
+                                       "windows-signed-${{ matrix.target }}", "macos-signed"])
+
     def test_a_merge_never_cancels_the_running_beta(self):
         self.assertIn("  group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}\n"
                       "  cancel-in-progress: false\n", RELEASE)
@@ -135,18 +142,51 @@ class Runs(unittest.TestCase):
 
 
 class FailedGate(unittest.TestCase):
-    def test_a_beta_whose_ci_failed_cancels_itself(self):
-        # Its builds would hold up newer betas, waiting for macOS runners. A
-        # dispatched release keeps them, to rerun only its gate.
+    def test_a_beta_cancels_itself_when_any_pre_signing_job_fails(self):
+        # Its remaining builds would hold up newer betas, waiting for macOS
+        # runners. Each parallel branch needs its own cancel job so it fires
+        # immediately rather than waiting for the other branches to finish. A
+        # dispatched release keeps its builds, to rerun only the failed job.
         jobs = dict(re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n|  #.*\n)+)", RELEASE.split("\njobs:\n", 1)[1], re.M))
-        stop = jobs["stop-failed-beta"]
-        self.assertIn("    needs: ci-gate\n", stop)
-        self.assertIn("!cancelled() && needs.ci-gate.result == 'failure' &&", stop)
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", stop)
-        self.assertIn('actions/runs/$GITHUB_RUN_ID/cancel"', stop)
-        # Only that job may cancel a run.
-        self.assertEqual([name for name, job in jobs.items() if "actions: write # cancel" in job],
-                         ["stop-failed-beta"])
+        watchers = {
+            "stop-failed-beta": "ci-gate",
+            "stop-failed-beta-nix": "nix",
+            "stop-failed-beta-macos": "macos-build",
+            "stop-failed-beta-linux": "linux",
+            "stop-failed-beta-linux-host": "linux-host",
+            "stop-failed-beta-windows": "windows",
+            "stop-failed-beta-changelog": "changelog",
+            "stop-failed-beta-metadata": "metadata",
+        }
+        for name, upstream in watchers.items():
+            with self.subTest(job=name):
+                stop = jobs[name]
+                self.assertIn(f"    needs: {upstream}\n", stop)
+                self.assertIn("!cancelled() &&", stop)
+                self.assertIn(
+                    f"(needs.{upstream}.result == 'failure' || needs.{upstream}.result == 'cancelled') &&",
+                    stop,
+                )
+                self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' &&", stop)
+                self.assertIn("github.actor == 'penso' && github.triggering_actor == 'penso'", stop)
+                self.assertIn('actions/runs/$GITHUB_RUN_ID/cancel"', stop)
+                self.assertNotIn("actions/checkout", stop)
+                self.assertNotIn("secrets.", stop)
+        # Only those jobs may cancel a run (website uses actions: write only to dispatch site.yml).
+        self.assertEqual(
+            sorted(name for name, job in jobs.items() if "actions: write # cancel" in job),
+            sorted(watchers),
+        )
+        self.assertEqual(
+            sorted(name for name, job in jobs.items() if "actions: write" in job),
+            sorted([*watchers, "website"]),
+        )
+        # Matrix build jobs fail fast on main betas so a sibling leg does not
+        # delay cancellation, while dispatched releases keep all legs running.
+        for name in ("macos-build", "linux", "linux-host", "windows", "windows-sign", "windows-smoke"):
+            with self.subTest(matrix_job=name):
+                self.assertIn("      fail-fast: ${{ github.event_name == 'push' }}\n", jobs[name])
+        self.assertIn("      ref: ${{ needs.validate.outputs.sha }}\n", jobs["nix"])
 
 
 class Notes(unittest.TestCase):

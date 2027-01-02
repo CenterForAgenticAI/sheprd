@@ -108,6 +108,8 @@ impl SheprdWindow {
             let needs_hud = !s.hud_open && !s.global_hud_items(now).is_empty();
             if any_changed || needs_hud {
                 sync_hud_deferred(cx);
+            }
+            if any_changed {
                 cx.notify();
             }
         });
@@ -226,11 +228,14 @@ impl SheprdWindow {
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             let origin = Some(pane.target.origin(cx));
-            let _ = pane.send(Command::Prompt {
-                attachments: Vec::new(),
-                origin,
-                text: text.to_owned(),
-            });
+            let _ = crate::day_journal::send_chat(
+                pane,
+                Command::Prompt {
+                    attachments: Vec::new(),
+                    origin,
+                    text: text.to_owned(),
+                },
+            );
             cx.notify();
         }
     }

@@ -10,6 +10,10 @@ pub enum PrCommand {
     Description,
     Open,
     Create,
+    Draft {
+        draft: bool,
+        url: Option<String>,
+    },
     Quota,
     /// What this computer's programs asked of GitHub in the last hours.
     Calls {
@@ -145,6 +149,10 @@ pub(super) fn pr(args: &mut Args) -> Result<PrCommand, CliError> {
         Some("quota") => PrCommand::Quota,
         Some("calls") => PrCommand::Calls {
             hours: args.number("--hours", 1..=168)?.unwrap_or(1),
+        },
+        Some(verb @ ("draft" | "ready")) => PrCommand::Draft {
+            draft: verb == "draft",
+            url: args.optional_text()?,
         },
         Some("merge") => PrCommand::Merge,
         Some("queue") => {

@@ -48,6 +48,14 @@ fn a_created_pull_request_is_read_from_the_address_gh_prints() {
 }
 
 #[test]
+fn user_commands_do_not_report_pull_requests() {
+    let mut tool = call("`gh pr create --fill`", "https://github.com/o/r/pull/7");
+    assert_eq!(found(&tool, None).len(), 1);
+    tool.kind = ToolKind::UserCommand;
+    assert!(found(&tool, None).is_empty());
+}
+
+#[test]
 fn each_changing_gh_pr_command_names_what_it_did() {
     for (command, output, action) in [
         (
@@ -207,6 +215,34 @@ fn a_call_names_a_bounded_number_of_pull_requests() {
         .map(|number| format!("https://github.com/o/r/pull/{number}\n"))
         .collect();
     assert_eq!(read("gh pr edit --fill", &output).len(), MAX_FOUND);
+}
+
+#[test]
+fn worktree_removals_keep_windows_drive_paths() {
+    let command = r#"git worktree remove D:\work\fix-relay &&
+        git worktree remove "c:\my trees\fix relay" &&
+        git worktree remove D:/work/fix\ relay"#;
+    let mut paths = Vec::new();
+    visit_commands(command, &["git"], 0, &mut |_, args| {
+        if let ["worktree", "remove", path] = args {
+            paths.push((*path).to_owned());
+        }
+    });
+    assert_eq!(
+        paths,
+        [
+            r"D:\work\fix-relay",
+            r"c:\my trees\fix relay",
+            "D:/work/fix relay"
+        ]
+    );
+    assert_eq!(
+        words(r"D:/work\;archive fix\ relay".into()),
+        [
+            Word::Text("D:/work;archive".into()),
+            Word::Text("fix relay".into())
+        ]
+    );
 }
 
 #[test]

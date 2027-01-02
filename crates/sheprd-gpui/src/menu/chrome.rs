@@ -540,6 +540,7 @@ impl SheprdWindow {
                         | Page::LockInspect
                         | Page::LockUnlock
                         | Page::PortSignal
+                        | Page::PrDraft
                         | Page::RemoteUpdate
                 ) || self.cloud_batch_open()
                     || self.remote_dialog_open(),
@@ -680,6 +681,8 @@ impl SheprdWindow {
             panel = panel.child(self.render_pr_review(cx));
         } else if page == Page::PrComment {
             panel = panel.child(self.render_pr_comment(cx));
+        } else if page == Page::PrDraft {
+            panel = panel.child(self.render_pr_draft(cx));
         } else if page == Page::PrMerge {
             panel = panel.child(self.render_pr_merge(cx));
         } else if page == Page::PrQueue {

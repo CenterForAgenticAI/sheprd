@@ -132,3 +132,16 @@ pub fn valid_host(host: &str) -> bool {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         })
 }
+
+/// Connect blocking PR readers to this profile's local daemon. A missing or
+/// older daemon leaves the SQLite cache and the normal GitHub path available.
+pub fn install_cache(state: std::path::PathBuf) {
+    use sheprd_github::pull_request::shared::{install, wire::Reply};
+    let address = super::address(&state);
+    install(state, move |exchange| {
+        match super::request(&address, &super::Request::GitHubCache { exchange }) {
+            Ok(super::Response::GitHubCache { answer }) => answer,
+            _ => Reply::Unavailable,
+        }
+    });
+}

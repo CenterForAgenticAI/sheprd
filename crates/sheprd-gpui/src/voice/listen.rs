@@ -11,7 +11,6 @@ use rodio::cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use std::{
-    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -20,29 +19,18 @@ use std::{
     time::Duration,
 };
 
-/// The rate transcription receives.
-pub(crate) const RATE: u32 = 16_000;
-const FRAME: usize = RATE as usize / 50;
-/// Frames, of 20 ms each, for the times below.
-const PREROLL_FRAMES: usize = 15;
-const MIN_SPEECH_FRAMES: usize = 15;
-const PAUSE_FRAMES: usize = 65;
-/// How long a start that never reached speech may stay quiet before it is
-/// taken for a click or a cough and forgotten.
-const FALSE_START_FRAMES: usize = 25;
-const TAIL_FRAMES: usize = 15;
-const MAX_FRAMES: usize = 120 * 50;
+pub(crate) use moonkit_voice::vad::RATE;
+use moonkit_voice::vad::{FRAME, Resampler, Vad, VadStep as Step, loudness, rms};
+
 /// A level report every other frame: 25 a second.
 const LEVEL_EVERY: usize = 2;
-/// How far above the noise floor a frame counts as speech, and the quietest
-/// level that ever does.
-const OVER_FLOOR: f32 = 3.0;
-const MIN_SPEECH_LEVEL: f32 = 0.004;
 /// Device callbacks waiting for the worker; about two seconds at 10 ms.
 const BACKLOG: usize = 200;
 
 #[derive(Debug, thiserror::Error)]
 enum Error {
+    #[error(transparent)]
+    Processing(#[from] moonkit_voice::Error),
     #[error("No microphone is available.")]
     NoDevice,
     #[error("Could not read the microphone's settings: {0}")]
@@ -204,7 +192,7 @@ impl Recorder {
             return Err(super::Error::Microphone(problem));
         }
         let samples = std::mem::take(&mut guard.samples);
-        Ok(Wav::new(RATE, to_i16(&samples)))
+        Ok(Wav::from_f32(RATE, &samples))
     }
 }
 
@@ -220,6 +208,7 @@ fn record(stop: &AtomicBool, state: &Mutex<Recorded>, max_samples: usize) -> Res
         .ok_or(Error::NoDevice)?;
     let supported = device.default_input_config()?;
     let config = supported.config();
+    let mut resampler = Resampler::new(config.sample_rate, RATE)?;
     let (sender, input) = sync_channel(BACKLOG);
     let stream = match supported.sample_format() {
         SampleFormat::F32 => open::<f32>(&device, &config, sender)?,
@@ -233,7 +222,6 @@ fn record(stop: &AtomicBool, state: &Mutex<Recorded>, max_samples: usize) -> Res
         other => return Err(Error::Format(other)),
     };
     stream.play()?;
-    let mut resampler = Resampler::new(config.sample_rate, RATE);
     let mut chunk = Vec::new();
     let mut result = Ok(());
     while !stop.load(Ordering::Acquire) {
@@ -337,12 +325,12 @@ fn run(
     rate: u32,
     report: &dyn Fn(Heard),
 ) -> Result<(), Error> {
-    let mut resampler = Resampler::new(rate, RATE);
-    let mut vad = Vad::default();
+    let mut resampler = Resampler::new(rate, RATE)?;
+    let mut vad = Vad::immediate();
     let mut pending: Vec<f32> = Vec::new();
     let mut frames = 0usize;
     let mut level = 0f32;
-    let send = |samples: Vec<f32>| report(Heard::Utterance(Wav::new(RATE, to_i16(&samples))));
+    let send = |samples: Vec<f32>| report(Heard::Utterance(Wav::from_f32(RATE, &samples)));
     while !control.stop.load(Ordering::Acquire) {
         if control.send_now.swap(false, Ordering::AcqRel)
             && let Some(samples) = vad.end_now()
@@ -376,175 +364,19 @@ fn run(
     Ok(())
 }
 
-fn rms(frame: &[f32]) -> f32 {
-    if frame.is_empty() {
-        return 0.0;
-    }
-    (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt()
-}
-
-/// An RMS level on a 60 dB scale: -60 dBFS and below is 0, full scale is 1.
-fn loudness(rms: f32) -> f32 {
-    if rms <= 0.0 {
-        return 0.0;
-    }
-    ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
-}
-
-fn to_i16(samples: &[f32]) -> Vec<i16> {
-    samples
-        .iter()
-        .map(|s| (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
-        .collect()
-}
-
-/// A streaming linear resampler. When it lowers the rate it first averages
-/// over one output period, so speech above the new Nyquist rate folds back
-/// much less.
-struct Resampler {
-    /// Input samples per output sample.
-    step: f64,
-    /// Where the next output falls, counted in input samples.
-    next: f64,
-    /// Input samples filtered so far.
-    count: f64,
-    previous: f32,
-    window: VecDeque<f32>,
-    taps: usize,
-}
-
-impl Resampler {
-    fn new(from: u32, to: u32) -> Self {
-        let step = f64::from(from.max(1)) / f64::from(to.max(1));
-        Self {
-            step,
-            next: 0.0,
-            count: 0.0,
-            previous: 0.0,
-            window: VecDeque::new(),
-            taps: (step.round() as usize).max(1),
-        }
-    }
-
-    fn push(&mut self, input: &[f32], output: &mut Vec<f32>) {
-        for &sample in input {
-            if self.window.len() == self.taps {
-                self.window.pop_front();
-            }
-            self.window.push_back(sample);
-            let filtered = self.window.iter().sum::<f32>() / self.window.len() as f32;
-            while self.next <= self.count {
-                let between = (self.next - (self.count - 1.0)) as f32;
-                output.push(self.previous + (filtered - self.previous) * between);
-                self.next += self.step;
-            }
-            self.previous = filtered;
-            self.count += 1.0;
-            // Keep both counters small so they stay exact over hours.
-            if self.count >= 1_048_576.0 {
-                self.count -= 1_048_576.0;
-                self.next -= 1_048_576.0;
-            }
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-enum Step {
-    Speaking,
-    Ended(Vec<f32>),
-}
-
-/// Finds utterances in a run of 20 ms frames: speech is a frame well above
-/// the noise floor, which follows the room while nobody speaks.
-#[derive(Default)]
-struct Vad {
-    floor: Option<f32>,
-    /// The last moments before speech, so its first syllable is kept.
-    preroll: VecDeque<f32>,
-    utterance: Vec<f32>,
-    /// Whether an utterance has started, and whether it reached speech.
-    started: bool,
-    speaking: bool,
-    voiced: usize,
-    quiet: usize,
-    /// Where the last speech frame ended in `utterance`.
-    voiced_end: usize,
-}
-
-impl Vad {
-    fn frame(&mut self, frame: &[f32], rms: f32) -> Option<Step> {
-        let floor = *self.floor.get_or_insert(rms);
-        let loud = rms > (floor * OVER_FLOOR).max(MIN_SPEECH_LEVEL);
-        // Fall quickly when the room gets quieter and rise slowly with it;
-        // during speech rise slower still, so the pauses between words keep
-        // the floor down while a new steady hum stops counting in seconds.
-        let weight = match (rms < floor, loud) {
-            (true, _) => 0.1,
-            (false, false) => 0.005,
-            (false, true) => 0.001,
-        };
-        self.floor = Some((floor + (rms - floor) * weight).max(1e-5));
-        if !self.started {
-            if loud {
-                self.started = true;
-                self.utterance.extend(self.preroll.drain(..));
-            } else {
-                self.preroll.extend(frame);
-                let excess = self.preroll.len().saturating_sub(PREROLL_FRAMES * FRAME);
-                self.preroll.drain(..excess);
-                return None;
-            }
-        }
-        self.utterance.extend_from_slice(frame);
-        if loud {
-            self.voiced += 1;
-            self.quiet = 0;
-            self.voiced_end = self.utterance.len();
-        } else {
-            self.quiet += 1;
-        }
-        if !self.speaking {
-            if self.voiced >= MIN_SPEECH_FRAMES {
-                self.speaking = true;
-                return Some(Step::Speaking);
-            }
-            if self.quiet >= FALSE_START_FRAMES {
-                self.reset();
-            }
-            return None;
-        }
-        if self.quiet >= PAUSE_FRAMES || self.utterance.len() >= MAX_FRAMES * FRAME {
-            return self.end_now().map(Step::Ended);
-        }
-        None
-    }
-
-    /// The utterance so far, if any of it was speech, with the pause after
-    /// it cut short.
-    fn end_now(&mut self) -> Option<Vec<f32>> {
-        if self.voiced == 0 {
-            return None;
-        }
-        let mut samples = std::mem::take(&mut self.utterance);
-        samples.truncate(self.voiced_end + TAIL_FRAMES * FRAME);
-        self.reset();
-        Some(samples)
-    }
-
-    fn reset(&mut self) {
-        self.utterance.clear();
-        self.started = false;
-        self.speaking = false;
-        self.voiced = 0;
-        self.quiet = 0;
-        self.voiced_end = 0;
-    }
-}
-
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use moonkit_voice::vad::{MAX_FRAMES, MIN_SPEECH_FRAMES, PREROLL_FRAMES, TAIL_FRAMES};
+
+    #[test]
+    fn speech_is_reported_before_the_default_warmup_would_end() {
+        let mut vad = Vad::immediate();
+        let mut samples = vec![0.0; FRAME];
+        samples.extend(vec![0.2; FRAME * MIN_SPEECH_FRAMES]);
+        assert_eq!(steps(&mut vad, &samples), [Step::Speaking]);
+    }
 
     const SECOND: usize = RATE as usize;
 
@@ -573,7 +405,9 @@ mod tests {
             (8_000, 8_000),
         ] {
             let mut out = Vec::new();
-            Resampler::new(from, RATE).push(&vec![0.5; input], &mut out);
+            Resampler::new(from, RATE)
+                .unwrap()
+                .push(&vec![0.5; input], &mut out);
             let expected = input as f64 * f64::from(RATE) / f64::from(from);
             assert!(
                 (out.len() as f64 - expected).abs() <= 1.0,
@@ -588,9 +422,11 @@ mod tests {
     fn resampling_in_blocks_matches_one_pass() {
         let input = tone(0.5, 440.0, 48_000, 4_800);
         let mut whole = Vec::new();
-        Resampler::new(48_000, RATE).push(&input, &mut whole);
+        Resampler::new(48_000, RATE)
+            .unwrap()
+            .push(&input, &mut whole);
         let mut blocks = Vec::new();
-        let mut resampler = Resampler::new(48_000, RATE);
+        let mut resampler = Resampler::new(48_000, RATE).unwrap();
         for block in input.chunks(437) {
             resampler.push(block, &mut blocks);
         }
@@ -600,12 +436,16 @@ mod tests {
     #[test]
     fn resampling_keeps_speech_and_softens_what_cannot_be_kept() {
         let mut speech = Vec::new();
-        Resampler::new(48_000, RATE).push(&tone(0.5, 440.0, 48_000, 48_000), &mut speech);
+        Resampler::new(48_000, RATE)
+            .unwrap()
+            .push(&tone(0.5, 440.0, 48_000, 48_000), &mut speech);
         let peak = speech.iter().fold(0f32, |a, s| a.max(s.abs()));
         assert!(peak > 0.45, "{peak}");
         // 15 kHz cannot exist at 16 kHz; averaging keeps most of it out.
         let mut high = Vec::new();
-        Resampler::new(48_000, RATE).push(&tone(0.5, 15_000.0, 48_000, 48_000), &mut high);
+        Resampler::new(48_000, RATE)
+            .unwrap()
+            .push(&tone(0.5, 15_000.0, 48_000, 48_000), &mut high);
         assert!(rms(&high[100..]) < 0.2, "{}", rms(&high[100..]));
     }
 
@@ -621,12 +461,15 @@ mod tests {
         assert_eq!(loudness(1.0), 1.0);
         assert!((loudness(0.001) - 0.0).abs() < 1e-4);
         assert!((loudness(0.0316) - 0.5).abs() < 0.01);
-        assert_eq!(to_i16(&[2.0, -2.0, 0.0]), [i16::MAX, -i16::MAX, 0]);
+        assert_eq!(
+            Wav::from_f32(RATE, &[2.0, -2.0, 0.0]).samples,
+            [i16::MAX, -i16::MAX, 0]
+        );
     }
 
     #[test]
     fn a_pause_after_speech_ends_the_utterance_with_its_preroll() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         audio.extend(tone(0.2, 300.0, SECOND, SECOND));
         audio.extend(tone(0.001, 100.0, SECOND, SECOND * 2));
@@ -643,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_shorter_pause_does_not_end_it() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         audio.extend(tone(0.2, 300.0, SECOND, SECOND));
         audio.extend(tone(0.001, 100.0, SECOND, SECOND));
@@ -656,7 +499,7 @@ mod tests {
 
     #[test]
     fn a_click_is_not_speech() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         audio.extend(tone(0.5, 300.0, SECOND, SECOND / 10));
         audio.extend(tone(0.001, 100.0, SECOND, SECOND * 2));
@@ -666,7 +509,7 @@ mod tests {
 
     #[test]
     fn sending_now_takes_even_a_short_word() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         audio.extend(tone(0.2, 300.0, SECOND, SECOND / 10));
         assert!(steps(&mut vad, &audio).is_empty());
@@ -675,7 +518,7 @@ mod tests {
 
     #[test]
     fn an_utterance_stops_at_two_minutes() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         // Words of 400 ms with 200 ms between them, after a quiet second.
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         for _ in 0..250 {
@@ -693,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_steady_hum_stops_counting_as_speech() {
-        let mut vad = Vad::default();
+        let mut vad = Vad::immediate();
         let mut audio = tone(0.001, 100.0, SECOND, SECOND);
         audio.extend(tone(0.02, 120.0, SECOND, SECOND * 30));
         let steps = steps(&mut vad, &audio);

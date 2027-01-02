@@ -37,6 +37,7 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let summary = self.projector.turn(TurnSummary {
+            model: self.transcript.model_label(),
             duration_ms: ended.duration_ms,
             end: ended.stop_reason.map_or(TurnEnd::Failed, turn_end),
             ended_ms: Some(now_ms()),

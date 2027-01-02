@@ -543,6 +543,9 @@ impl Auth {
         self.message = Some("GitHub sign-in cancelled.".into());
     }
     pub fn sign_out(&mut self) {
+        if let Some(profile) = &self.profile {
+            crate::pull_request::shared::sign_out(profile);
+        }
         self.credential_cleanup = true;
         self.stopping_github_cli = self.github_cli
             || self

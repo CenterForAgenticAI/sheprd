@@ -129,8 +129,17 @@ fn bounded_to(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// `text` within [`MAX_TEXT_BYTES`], cut at a character boundary.
+/// Recognize even incomplete or invalid commands so they never become
+/// messages, persisted drafts, or edits sent to other devices.
+pub(super) fn command_line(text: &str) -> Option<&str> {
+    text.trim_start().strip_prefix("$ ")
+}
+
+/// The part of a draft that can be saved on disk.
 fn bounded(text: &str) -> &str {
+    if command_line(text).is_some() {
+        return "";
+    }
     bounded_to(text, MAX_TEXT_BYTES)
 }
 
@@ -374,6 +383,9 @@ impl Drafts {
     /// Where the draft `text` stands on disk: still being written, kept,
     /// kept only in part for its length, or not kept at all.
     pub(crate) fn kept(cx: &App, text: &str) -> Kept {
+        if command_line(text).is_some() {
+            return Kept::Not;
+        }
         let Some(drafts) = cx.try_global::<Self>() else {
             return Kept::Not;
         };

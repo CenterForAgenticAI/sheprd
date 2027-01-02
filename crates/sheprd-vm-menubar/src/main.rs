@@ -1,17 +1,29 @@
-//! `sheprd-vm-menubar`: the Sheprd VM app, a window and a menu bar item for
-//! this Mac's virtual machines and the agents that use them.
+//! `sheprd-vm-menubar`: the Sheprd VM app, for this computer's virtual
+//! machines and the agents that use them. A window, and on a Mac a menu bar
+//! item.
+
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
 
 use sheprd_machine_broker_client::{Client, paths};
 use sheprd_vm_menubar::{
     controller::ControllerConfig,
     model::{BrokerSnapshot, format_cli_summary},
+    remote_install,
 };
 use std::{net::SocketAddr, path::PathBuf, process::ExitCode};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod app;
 
 fn main() -> ExitCode {
+    // This version, started a second time to put the new one in its place once
+    // the first has quit.
+    let raw: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(code) = sheprd_updater::run_helper_for(sheprd_updater::Product::Vm, &raw) {
+        return code;
+    }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_target(false)
@@ -30,12 +42,26 @@ fn main() -> ExitCode {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
+  sheprd-vm-menubar --install-host HOST --yes\n\
+    Install Sheprd VM over SSH for that user. Starts the app on macOS or enables the user broker service on Linux when available.\n\
   sheprd-vm-menubar [--socket PATH] [--tokens PATH] [--mcp-http ADDR] [--no-mcp-http] [--no-embedded-broker] [--broker-bin PATH] [--background] [--status-once]\n\n\
-  --background  Start with only the menu bar item, as at login"
+  --background  Start with only the menu bar item, as at login (macOS)"
     );
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|arg| arg == "--install-host") {
+        let [_, host, yes] = args else {
+            return Err("usage: sheprd-vm-menubar --install-host HOST --yes".into());
+        };
+        if yes != "--yes" {
+            return Err("remote installation requires --yes".into());
+        }
+        let outcome = remote_install::run(host, |step| eprintln!("{step}"))
+            .map_err(|error| error.to_string())?;
+        println!("{outcome}");
+        return Ok(());
+    }
     let mut socket: Option<PathBuf> = None;
     let mut tokens: Option<PathBuf> = None;
     let mut broker_bin: Option<String> = None;
@@ -121,24 +147,30 @@ fn run(args: &[String]) -> Result<(), String> {
         broker_bin_path,
         embed_broker_if_offline: embed_broker,
         mcp_http_bind: mcp_http,
+        machines_end_with_app: cfg!(target_os = "linux"),
+        // Linux has no menu bar item for the app to wait in.
         login: std::env::current_exe()
             .ok()
+            .filter(|_| cfg!(target_os = "macos"))
             .zip(std::env::var_os("HOME"))
             .map(|(exe, home)| {
                 sheprd_vm_menubar::prefs::LoginItem::new(std::path::Path::new(&home), &exe)
             }),
     };
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
+        if background && !cfg!(target_os = "macos") {
+            return Err("--background needs the menu bar item, which only macOS has".into());
+        }
         app::run(config, !background);
         Ok(())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (config, background);
-        Err("sheprd-vm-menubar UI is only available on macOS (use --status-once or `sheprd-machine-broker` on other platforms)".into())
+        Err("sheprd-vm-menubar UI is only available on macOS and Linux (use --status-once or `sheprd-machine-broker` on other platforms)".into())
     }
 }
 

@@ -150,11 +150,12 @@ fn settled_stream_filters_agents_by_host() {
     ] {
         assert!(shows(&menu, expected), "missing `{expected}` in {menu:?}");
     }
-    // The menu's texts come before the sort button; the rows after it name
-    // their project too.
+    // The menu ends with its projects, before the first group of rows, which
+    // name their project too.
     assert_eq!(
         menu.iter()
-            .take_while(|text| *text != "Priority")
+            .skip_while(|text| *text != "Projects")
+            .take_while(|text| *text != "Working")
             .filter(|text| *text == "sheprd")
             .count(),
         1,

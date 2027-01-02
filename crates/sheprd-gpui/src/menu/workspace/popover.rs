@@ -17,7 +17,9 @@ pub(crate) struct Label(&'static str);
 
 impl Label {
     // keep-sorted start
+    pub(crate) const ALERT: Self = Self::new("finish-alerts-add");
     pub(crate) const ALLOW_CLEANUP: Self = Self::new("worktree-popover-allow-cleanup");
+    pub(crate) const CANCEL_ALERT: Self = Self::new("finish-alerts-cancel");
     pub(crate) const CHECKPOINTS: Self = Self::new("worktree-popover-checkpoints");
     pub(crate) const CLEAR_TELEPORTED: Self = Self::new("worktree-popover-clear-teleported");
     pub(crate) const CLOSE: Self = Self::new("worktree-popover-close");
@@ -180,9 +182,10 @@ pub(in crate::menu) fn layout(
     rest.sort_by_key(|(action, _)| match action {
         WorkspaceMenuAction::NewChat => 0,
         WorkspaceMenuAction::Favorite(_) => 1,
-        WorkspaceMenuAction::FanOut => 2,
-        WorkspaceMenuAction::RevealFolder => 3,
-        _ => 4,
+        WorkspaceMenuAction::Alert(_) => 2,
+        WorkspaceMenuAction::FanOut => 3,
+        WorkspaceMenuAction::RevealFolder => 4,
+        _ => 5,
     });
     (tiles, rest)
 }

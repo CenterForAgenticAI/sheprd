@@ -12,6 +12,9 @@ pub(crate) struct Shared(pub(crate) Rc<RefCell<Store>>);
 
 impl gpui::Global for Shared {}
 
+/// The rail, Git menu and pull request page all dispatch writes to GitHub.
+pub(crate) type Writes = crate::shared_reads::Shared<crate::pr_actions::Writes>;
+
 /// The digits a search for a pull request by number gives: `2206`, `#2206`,
 /// or `PR 2206`; `None` for any other search.
 pub(crate) fn number_query(query: &str) -> Option<&str> {

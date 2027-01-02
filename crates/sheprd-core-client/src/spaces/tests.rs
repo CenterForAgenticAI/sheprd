@@ -6,7 +6,7 @@ fn workspace(id: &str) -> Workspace {
     Workspace {
         id: id.to_owned(),
         label: id.to_owned(),
-        custom: false,
+        named: sheprd_session::NamedBy::Nobody,
         cwd: String::new(),
     }
 }

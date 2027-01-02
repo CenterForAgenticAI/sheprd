@@ -53,6 +53,7 @@ pub(super) struct StoredPullRequest {
     pub(super) branch: String,
     pub(super) url: String,
     pub(super) value: PullRequest,
+    started: Instant,
     pub(super) checked: Instant,
     /// Another device reported it rather than a lookup here reading GitHub:
     /// it carries no checks or reviews (see [`super::reported`]).
@@ -108,6 +109,7 @@ pub(super) struct HiddenRepository {
 }
 
 /// An account GitHub refused, until when, and the failure that paused it.
+#[derive(Clone)]
 pub(super) struct Pause {
     pub(super) login: String,
     pub(super) until: Instant,
@@ -119,6 +121,9 @@ pub(super) struct Pause {
 pub struct Store {
     confirmed: std::collections::VecDeque<String>,
     merge_revision: u64,
+    /// Unlike a merge, draft status is reversible. Only reads that were
+    /// already in flight when the write succeeded need correcting.
+    draft_writes: std::collections::VecDeque<DraftWrite>,
     pub(super) entries: Vec<Entry>,
     /// The view this computer's own lookups answer under, by the reported
     /// view they fill in for: a device's report may leave checkouts out
@@ -154,7 +159,71 @@ pub struct Store {
     pub(super) revision: u64,
 }
 
+struct DraftWrite {
+    url: String,
+    number: u64,
+    at: Instant,
+    draft: bool,
+    head: String,
+    status: MergeState,
+}
+
+impl DraftWrite {
+    // A stack repeats the status of each PR, including the PR being viewed.
+    // Draft status follows the PR, but mergeability belongs to one commit.
+    fn apply(&self, pr: &mut PullRequest, current: Option<&PullRequest>) -> bool {
+        let Some((repo, _)) = self.url.rsplit_once('/') else {
+            return false;
+        };
+        if !pr
+            .url
+            .rsplit_once('/')
+            .is_some_and(|(other, _)| repo.eq_ignore_ascii_case(other))
+        {
+            return false;
+        }
+        let (draft, head, status) = match current {
+            Some(latest) => (
+                latest.is_draft,
+                latest.head_ref_oid.as_str(),
+                latest.merge_state_status,
+            ),
+            None => (self.draft, self.head.as_str(), self.status),
+        };
+        let mut touched = false;
+        if pr.number == self.number && pr.state == State::Open {
+            pr.is_draft = draft;
+            if pr.head_ref_oid == head {
+                pr.merge_state_status = status;
+            }
+            touched = true;
+        }
+        if let Some(stack) = &mut pr.stack
+            && let Some(layer) = stack
+                .layers
+                .iter_mut()
+                .find(|layer| layer.number == self.number && layer.state == State::Open)
+        {
+            layer.is_draft = draft;
+            if layer.head_oid == head {
+                layer.merge = status;
+            }
+            touched = true;
+        }
+        touched
+    }
+}
+
 impl Store {
+    fn at_url_mut<'a>(&'a mut self, key: &'a str) -> impl Iterator<Item = &'a mut PullRequest> {
+        self.pull_requests
+            .iter_mut()
+            .chain(&mut self.recent)
+            .chain(&mut self.read)
+            .filter(move |stored| stored.url == key)
+            .map(|stored| &mut stored.value)
+    }
+
     /// Confirmed writes also cover PRs opened by URL without a checkout.
     pub fn mark_merged(&mut self, url: &str) {
         let Some(key) = canonical_url(url) else {
@@ -163,23 +232,82 @@ impl Store {
         if self.confirmed.contains(&key) {
             return;
         }
+        super::shared::invalidate_pull(url);
         if self.confirmed.len() == CACHE_LIMIT {
             self.confirmed.pop_front();
         }
+        for pr in self.at_url_mut(&key) {
+            pr.state = State::Merged;
+            pr.is_in_merge_queue = false;
+        }
+        self.confirmed.push_back(key);
+        self.merge_revision = self.merge_revision.wrapping_add(1);
+        self.changed();
+    }
+
+    /// Change the shared answers in place, without renewing the freshness
+    /// of unrelated fields or bringing an evicted pull request back.
+    pub fn mark_draft(
+        &mut self,
+        target: &crate::pr_actions::Target,
+        draft: bool,
+        status: MergeState,
+        now: Instant,
+    ) {
+        super::shared::invalidate_pull(&target.url);
+        let write = DraftWrite {
+            url: target.url.to_ascii_lowercase(),
+            number: target.number,
+            at: now,
+            draft,
+            head: target.head().to_owned(),
+            status,
+        };
+        let mut found = false;
         for stored in self
             .pull_requests
             .iter_mut()
             .chain(&mut self.recent)
             .chain(&mut self.read)
         {
-            if stored.url == key {
-                stored.value.state = State::Merged;
-                stored.value.is_in_merge_queue = false;
-            }
+            found |= write.apply(&mut stored.value, None);
         }
-        self.confirmed.push_back(key);
-        self.merge_revision = self.merge_revision.wrapping_add(1);
+        if !found {
+            return;
+        }
+        self.draft_writes.retain(|old| old.url != write.url);
+        if self.draft_writes.len() == CACHE_LIMIT {
+            self.draft_writes.pop_front();
+        }
+        self.draft_writes.push_back(write);
         self.changed();
+    }
+
+    /// Compare dispatch times, not completion times. Device reports have no
+    /// checks and must never displace an authoritative read this way.
+    fn newer_read(&self, url: &str, started: Instant) -> Option<&StoredPullRequest> {
+        self.pull_requests
+            .iter()
+            .chain(&self.read)
+            .chain(&self.recent)
+            .filter(|s| !s.reported && s.started > started && s.url.eq_ignore_ascii_case(url))
+            .max_by_key(|s| s.started)
+    }
+
+    /// A preflight racing a draft change cannot authorize a merge, even
+    /// when the changed PR appears only as a lower layer of this stack.
+    pub(super) fn reconcile_draft(&self, pr: &mut PullRequest, started: Instant) -> bool {
+        let mut clean = true;
+        for write in self
+            .draft_writes
+            .iter()
+            .rev()
+            .take_while(|write| write.at >= started)
+        {
+            let current = self.by_url(&write.url).filter(|pr| pr.state == State::Open);
+            clean &= !write.apply(pr, current);
+        }
+        clean
     }
 
     /// Something changed at GitHub, which nudge number `seq` says: the
@@ -210,6 +338,7 @@ impl Store {
             let Some(entry) = self.entries.get_mut(index) else {
                 continue;
             };
+            super::shared::invalidate_checkout(&entry.view.origin, &entry.input);
             let key = (entry.view.clone(), entry.input.clone());
             if self.asking.contains(&key) {
                 if !self.again.contains(&key) {
@@ -246,19 +375,29 @@ impl Store {
     }
 
     /// The pull requests held now, once each, as [`Self::by_url`] gives them.
-    pub(super) fn listed(&self) -> Vec<super::Listed> {
+    pub fn each(&self) -> impl Iterator<Item = &PullRequest> {
         let mut seen = std::collections::HashSet::new();
         self.pull_requests
             .iter()
             .chain(&self.read)
-            .filter(|stored| seen.insert(stored.url.as_str()))
+            .filter(move |stored| seen.insert(stored.url.as_str()))
             .filter_map(|stored| self.by_url(&stored.url))
+    }
+
+    /// [`Self::each`] as a reader of their descriptions needs them.
+    pub(super) fn listed(&self) -> Vec<super::Listed> {
+        self.each()
             .map(|pr| super::Listed {
                 url: pr.url.clone(),
                 updated_at: pr.updated_at.clone(),
                 open: pr.state == State::Open,
             })
             .collect()
+    }
+
+    /// Changes with every change a window could show.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn merge_revision(&self) -> u64 {
@@ -390,13 +529,23 @@ impl Store {
 
     /// Keeps what a read of `pr` by its address found, for
     /// [`Self::by_url`] and the checkouts at that address.
-    pub(super) fn record_read(&mut self, mut pr: PullRequest, now: Instant) {
+    pub(super) fn record_read(
+        &mut self,
+        mut pr: PullRequest,
+        started: Instant,
+        now: Instant,
+    ) -> bool {
+        if self.newer_read(&pr.url, started).is_some() {
+            return false;
+        }
+        let current = self.reconcile_draft(&mut pr, started);
         let Some(url) = canonical_url(&pr.url) else {
-            return;
+            return false;
         };
         self.settle(&url, &mut pr);
         if let Some(stored) = self.read.iter_mut().find(|stored| stored.url == url) {
             stored.value = pr;
+            stored.started = started;
             stored.checked = now;
         } else {
             if self.read.len() >= READ_LIMIT
@@ -414,11 +563,13 @@ impl Store {
                 branch: pr.head_ref_name.clone(),
                 url,
                 value: pr,
+                started,
                 checked: now,
                 reported: false,
             });
         }
         self.changed();
+        current
     }
 
     /// A read started before a merge can arrive afterwards. A merged PR
@@ -472,6 +623,7 @@ impl Store {
         view: &View,
         branch: &str,
         pr: Option<PullRequest>,
+        started: Instant,
         now: Instant,
     ) -> EntryValue {
         let Some(mut pr) = pr else {
@@ -479,6 +631,15 @@ impl Store {
         };
         let Some(url) = canonical_url(&pr.url) else {
             return EntryValue::Inline(Box::new(pr));
+        };
+        // Keep the checkout pointing at the PR even if its first lookup
+        // lost a race to a read by address. Preserve the winner's timestamps.
+        let (started, checked) = match self.newer_read(&url, started) {
+            Some(newer) => {
+                pr = newer.value.clone();
+                (newer.started, newer.checked)
+            }
+            None => (started, now),
         };
         self.settle(&url, &mut pr);
         self.recent.retain(|recent| recent.url != url);
@@ -489,7 +650,8 @@ impl Store {
         {
             pr.keep_layers(&stored.value);
             stored.value = pr;
-            stored.checked = now;
+            stored.started = started;
+            stored.checked = checked;
             stored.reported = false;
         } else {
             self.pull_requests.push(StoredPullRequest {
@@ -497,7 +659,8 @@ impl Store {
                 branch: branch.to_owned(),
                 url: url.clone(),
                 value: pr,
-                checked: now,
+                started,
+                checked,
                 reported: false,
             });
         }
@@ -597,6 +760,7 @@ impl Store {
         // forgets them all; the rail reads what it still shows again.
         if !login.is_empty() {
             self.read.clear();
+            self.draft_writes.clear();
         }
         self.entries.retain(|entry| entry.view.login != login);
         self.prune_pull_requests();
@@ -630,6 +794,17 @@ impl Store {
         message: Option<String>,
         (now, due): (Instant, Instant),
     ) {
+        self.record_at(view, input, value, message, (now, now, due));
+    }
+
+    pub(super) fn record_at(
+        &mut self,
+        view: &View,
+        input: Input,
+        value: Option<Option<PullRequest>>,
+        message: Option<String>,
+        (started, now, due): (Instant, Instant, Instant),
+    ) {
         self.changed();
         let waiting = self.again.len();
         self.again
@@ -637,7 +812,8 @@ impl Store {
         // After a failure its own wait stands.
         let again = waiting != self.again.len() && message.is_none();
         let due = if again { now + NUDGE_FLOOR } else { due };
-        let new_value = value.map(|value| self.store_value(view, &input.branch, value, now));
+        let new_value =
+            value.map(|value| self.store_value(view, &input.branch, value, started, now));
         if let Some(entry) = self.entry_mut(view, &input) {
             let replaced = new_value.is_some();
             if let Some(new_value) = new_value {

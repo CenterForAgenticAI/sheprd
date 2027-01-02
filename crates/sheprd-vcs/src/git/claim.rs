@@ -6,7 +6,7 @@
 //! own commits and pushes wait for it ([`wait`]). The desktop's restore
 //! script takes the lock itself. Remote control holds it around the script.
 
-use super::{Error, git};
+use crate::git::{Error, git};
 use std::{
     fs::{File, OpenOptions, TryLockError},
     path::{Path, PathBuf},
@@ -149,16 +149,23 @@ pub fn wait(folder: &str, deadline: Instant) -> crate::Result<Claim> {
         &|| false,
     )
     .map_err(|_| Error::NotCheckout)?;
-    let git_dir = PathBuf::from(git_dir);
+    wait_for_claim(Path::new(&git_dir), deadline, std::thread::sleep)
+}
+
+fn wait_for_claim(
+    git_dir: &Path,
+    deadline: Instant,
+    mut pause: impl FnMut(Duration),
+) -> crate::Result<Claim> {
     loop {
-        if let Some(claim) = try_claim(&git_dir)? {
+        if let Some(claim) = try_claim(git_dir)? {
             return Ok(claim);
         }
         let now = Instant::now();
         if now >= deadline {
             return Err(Error::Busy.into());
         }
-        std::thread::sleep(RETRY.min(deadline - now));
+        pause(RETRY.min(deadline - now));
     }
 }
 

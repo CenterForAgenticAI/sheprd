@@ -18,8 +18,38 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import agent  # noqa: E402
+import network  # noqa: E402
 import stream  # noqa: E402
 import wayland  # noqa: E402
+
+
+class NetworkRelayTests(unittest.TestCase):
+    def test_write_half_close_preserves_the_reply_in_either_direction(self):
+        for client_first in (True, False):
+            with self.subTest(client_first=client_first):
+                client, local = socket.socketpair()
+                remote, host = socket.socketpair()
+
+                def relay():
+                    with local, remote:
+                        network._relay(local, remote)
+
+                with client, host:
+                    client.settimeout(2)
+                    host.settimeout(2)
+                    worker = threading.Thread(target=relay, daemon=True)
+                    worker.start()
+                    sender, receiver = (client, host) if client_first else (host, client)
+                    sender.sendall(b"req")
+                    sender.shutdown(socket.SHUT_WR)
+                    with receiver.makefile("rb") as stream_in:
+                        self.assertEqual(stream_in.read(), b"req")
+                    receiver.sendall(b"response")
+                    receiver.shutdown(socket.SHUT_WR)
+                    with sender.makefile("rb") as stream_in:
+                        self.assertEqual(stream_in.read(), b"response")
+                    worker.join(timeout=2)
+                    self.assertFalse(worker.is_alive())
 
 
 def make_png(width: int, height: int) -> bytes:

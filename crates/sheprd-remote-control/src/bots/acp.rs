@@ -173,7 +173,9 @@ fn proxy_providers(agent: Agent) -> &'static [Backend] {
         Agent::Claude => &[Backend::Anthropic],
         Agent::Codex => &[Backend::Openai],
         Agent::Gemini | Agent::Antigravity => &[Backend::Gemini],
-        Agent::Opencode | Agent::Pi => &[Backend::Openai, Backend::Anthropic, Backend::Gemini],
+        Agent::Omp | Agent::Opencode | Agent::Pi => {
+            &[Backend::Openai, Backend::Anthropic, Backend::Gemini]
+        }
         Agent::Copilot | Agent::Kimi | Agent::Muse => &[],
     }
 }
@@ -260,6 +262,11 @@ pub(super) fn stage_agent_oauth(
     sandbox: &TurnSandbox,
     real_home: Option<&Path>,
 ) -> Result<Vec<(String, String)>> {
+    // OMP's database contains more than auth. Use only the key proxy, and
+    // refuse even when no home is found to stage from.
+    if agent == Agent::Omp {
+        return Err(Error::Credentials);
+    }
     let Some(home) = real_home else {
         return Ok(Vec::new());
     };
@@ -315,6 +322,7 @@ pub(super) fn stage_agent_oauth(
                 ));
             }
         }
+        Agent::Omp => return Err(Error::Credentials),
         Agent::Pi => {
             let _ = sandbox.stage_auth_file(
                 &home.join(".pi/agent/auth.json"),

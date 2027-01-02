@@ -99,6 +99,46 @@ fn closing_ends_the_streaming_entry() {
 }
 
 #[test]
+fn agent_call_ids_cannot_claim_a_user_command() {
+    let mut projector = Projector::default();
+    let mut transcript = Transcript::default();
+    let local = projector.component(EntryKind::Tool(Tool {
+        call_id: "sheprd-run-1".into(),
+        content: vec![],
+        kind: ToolKind::UserCommand,
+        locations: vec![],
+        parent: None,
+        started_ms: None,
+        status: ToolStatus::Completed,
+        title: "echo local".into(),
+    }));
+    transcript.apply(&local).unwrap();
+    apply(
+        &mut projector,
+        &mut transcript,
+        json!({"sessionUpdate": "tool_call", "toolCallId": "sheprd-run-1",
+        "kind": "execute", "title": "cargo test", "status": "pending"}),
+    );
+    apply(
+        &mut projector,
+        &mut transcript,
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "sheprd-run-1",
+        "status": "failed"}),
+    );
+    let [local, agent] = transcript.entries.as_slice() else {
+        panic!("separate local and agent calls expected");
+    };
+    let (EntryKind::Tool(local), EntryKind::Tool(tool)) = (&local.kind, &agent.kind) else {
+        panic!("tools expected");
+    };
+    assert!(local.is_user_command());
+    assert_eq!(local.status, ToolStatus::Completed);
+    assert_eq!(tool.status, ToolStatus::Failed);
+    assert_eq!(tool.kind, ToolKind::Execute);
+    assert!(!tool.is_user_command());
+}
+
+#[test]
 fn tool_updates_merge_into_the_call() {
     let mut projector = Projector::default();
     let mut transcript = Transcript::default();

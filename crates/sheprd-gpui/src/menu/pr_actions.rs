@@ -95,7 +95,16 @@ impl SheprdWindow {
         let result = self
             .pr_token()
             .ok_or(sheprd_github::Error::Authentication)
-            .and_then(|token| self.pr_actions.start(Action::Comment(body), &[], token));
+            .and_then(|token| {
+                let action = Action::Comment(body);
+                crate::day_journal::start_pull_action(
+                    &mut self.pr_actions,
+                    action,
+                    &[],
+                    token,
+                    &mut sheprd_github::pr_actions::Writes::default(),
+                )
+            });
         match result {
             Ok(()) => {
                 self.menu.error = None;
@@ -130,9 +139,13 @@ impl SheprdWindow {
             let token = self
                 .pr_token()
                 .ok_or(sheprd_github::Error::Authentication)?;
-            Ok(self
-                .pr_actions
-                .start(Action::Merge(method), &allowed, token)?)
+            Ok(crate::day_journal::start_pull_action(
+                &mut self.pr_actions,
+                Action::Merge(method),
+                &allowed,
+                token,
+                &mut crate::pull_request::Writes::of(cx).borrow_mut(),
+            )?)
         })();
         match result {
             Ok(()) => {

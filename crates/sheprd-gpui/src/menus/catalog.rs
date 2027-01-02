@@ -97,7 +97,7 @@ pub(super) fn desktop() -> Vec<Menu> {
     let mut agents = grouped(
         fl!("menus-agent"),
         &[
-            &[ResumeChat, ConvertToChat, AnnotateSelection],
+            &[ChatHistory, ResumeChat, ConvertToChat, AnnotateSelection],
             &[NextAgent, PreviousAgent],
         ],
     );
@@ -111,7 +111,8 @@ pub(super) fn desktop() -> Vec<Menu> {
             &[GitMenu, ReviewChanges, OpenOrchestrator, SplitEditor],
             &[ToggleAnnotate, InstallBrowserSkill],
             &[NotificationHistory, ClearAllNotifications],
-            &[RemotePair, ToggleAllHosts, TogglePauseRemoteHosts],
+            &[RemotePair, PairComputer],
+            &[ToggleAllHosts, TogglePauseRemoteHosts],
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             &[OpenMachine, NewMachine],
             &[Sessions, ResumePalette, ReloadConfig],

@@ -617,6 +617,7 @@ impl Chat {
             viewed: true,
             reports: true,
             roles: true,
+            time_limits: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())
@@ -801,8 +802,8 @@ fn write(
 /// would keep to guest prompts from then on: none go through it.
 pub(crate) fn relays_guest(command: &Command) -> bool {
     match command {
-        Command::GuestPrompt { .. } => true,
-        Command::Prompt { origin, .. } => {
+        Command::GuestPrompt { .. } | Command::SignCommit { .. } => true,
+        Command::Prompt { origin, .. } | Command::PromptOnce { origin, .. } => {
             origin.as_ref().is_some_and(|origin| origin.guest.is_some())
         }
         _ => false,
@@ -866,7 +867,7 @@ mod tests {
         let answer = request.await?;
         assert!(answer.has_more);
         assert!(
-            matches!(&answer.entries[0].kind, EntryKind::User { guest: None, text, .. } if text == "Bob via web: hello")
+            matches!(&answer.entries[0].kind, EntryKind::User { guest: Some(guest), text, .. } if guest == &Guest::new("Bob", "web") && text == "Bob via web: hello")
         );
         assert!(chat.base().0.entries.is_empty());
         assert!(events.try_recv().is_err());

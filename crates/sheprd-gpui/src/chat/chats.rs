@@ -33,7 +33,7 @@ pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use menu::Menu;
 #[cfg(test)]
-pub(in crate::chat) use retry::HEALTHY_AFTER;
+pub(in crate::chat) use retry::{HEALTHY_AFTER, STARTING};
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -90,6 +90,7 @@ pub(crate) struct ChatPane {
     pub(crate) next: super::next_steps::State,
     /// Auto: follows the Next suggestions until the pull request is ready.
     pub(crate) autopilot: sheprd_remote_control::control::autopilot::Autopilot,
+    pub(crate) timer: super::timer::Timer,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// Inputs to the localized placeholder already installed on the composer.
     pub(in crate::chat) composer_hint: Option<(bool, Option<String>)>,
@@ -113,9 +114,10 @@ pub(crate) struct ChatPane {
     pub(crate) error: Option<String>,
     /// Thoughts shown in full.
     pub(crate) expanded: HashSet<EntryId>,
+    pub(super) reactions: sheprd_chat_protocol::reaction::Reactions,
     pub(crate) updates: super::updates::Updates,
     /// The queued prompt opened above the composer.
-    pub(crate) queue_open: Option<super::view::QueueOpen>,
+    pub(crate) queue: crate::chat::view::queue::QueueView,
     failures: u32,
     /// Prompts sent from this window, for Up and Down to recall.
     pub(crate) history: sheprd_chat_protocol::assist::History,
@@ -155,14 +157,15 @@ pub(crate) struct ChatPane {
     /// Trying again cannot help: the program speaks another version.
     permanent: bool,
     pub(crate) prepared: Prepared,
-    #[cfg(feature = "integration-test")]
+    /// Connected without a program, for fixtures.
+    #[cfg(any(test, feature = "integration-test"))]
     preview: bool,
     /// Whether the rail shows beside the entries.
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
     pub(crate) rail_state: super::rail_state::RailPanelState,
-    /// Only a global launcher can choose a destination. Pane chats are already there.
+    /// Where the first prompt goes; `None` where it can only stay here.
     pub(super) place: Option<super::home::Place>,
     pub(super) home_sent: Option<Instant>,
     /// The `/resume` picker's project folders, found when it opens.
@@ -197,6 +200,7 @@ pub(crate) struct ChatPane {
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,
+    pub(super) pending_command: Option<crate::chat::window::submit::PendingCommand>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
     /// Multiplexed stream scheduling priority for this chat.
@@ -261,6 +265,7 @@ impl ChatPane {
         self.composer
             .iter()
             .map(|input| input.read(cx).focus.clone())
+            .chain(self.queue.focus(cx))
             .chain(self.read_only_focus.iter().cloned())
             .chain(self.text_focus.iter().cloned())
             .chain(self.long_form.preview_focus.iter().cloned())
@@ -314,6 +319,7 @@ impl ChatPane {
             palette: Default::default(),
             next: Default::default(),
             autopilot: Default::default(),
+            timer: Default::default(),
             composer: None,
             composer_hint: None,
             long_form: Default::default(),
@@ -325,8 +331,9 @@ impl ChatPane {
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
+            reactions: Default::default(),
             updates: Default::default(),
-            queue_open: None,
+            queue: Default::default(),
             failures: 0,
             thumb: Default::default(),
             generation: 0,
@@ -347,7 +354,7 @@ impl ChatPane {
             pending_agent: None,
             permanent: false,
             prepared,
-            #[cfg(feature = "integration-test")]
+            #[cfg(any(test, feature = "integration-test"))]
             preview: false,
             rail: true,
             place: None,
@@ -369,6 +376,7 @@ impl ChatPane {
             shortcuts: Default::default(),
             drafts_menu: Default::default(),
             pending_shortcut_uses: Vec::new(),
+            pending_command: None,
             steps: Default::default(),
             stream_priority: sheprd_chat_protocol::mux::Priority::Background,
             syncing: false,
@@ -399,7 +407,7 @@ impl ChatPane {
     }
 
     pub(crate) fn attached(&self) -> bool {
-        #[cfg(feature = "integration-test")]
+        #[cfg(any(test, feature = "integration-test"))]
         if self.preview {
             return self.session.live();
         }
@@ -439,18 +447,10 @@ impl ChatPane {
     /// reconnecting goes out with the next connection.
     pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
         let command = self.with_space(command);
-        let message = self.session.submit(command)?;
-        let ClientMessage::Command { id, .. } = &message else {
-            return Err(Error::NotAttached);
-        };
-        let id = *id;
-        let Some((_, link)) = &self.link else {
-            return Ok(id);
-        };
-        match link.send(message) {
-            Err(Error::NotAttached) | Ok(()) => Ok(id),
-            Err(error) => Err(error),
-        }
+        self.session.submit_to(command, |message| match &self.link {
+            Some((_, link)) => link.send(message),
+            None => Err(Error::NotAttached),
+        })
     }
 
     pub(super) fn start(
@@ -586,6 +586,7 @@ impl ChatPane {
         changed &= !hidden_text_only;
         changed |= self.apply_received_media();
         changed |= self.follow_tab_ask();
+        changed |= self.follow_queue_edit();
         self.flush_media_requests();
         self.flush_tab_source();
         if shown {
@@ -604,17 +605,6 @@ impl ChatPane {
         self.loading_shown = now_loading;
         self.follow_arrival(now, shown) | changed | caught_up | loading_changed
     }
-
-    /// What takes the user's typing for this chat.
-    pub(crate) fn input(&self) -> ChatInput {
-        if self.target.existing.is_some() {
-            ChatInput::Terminal
-        } else if self.session.transcript().read_only {
-            ChatInput::ReadOnly
-        } else {
-            ChatInput::Composer
-        }
-    }
 }
 
 /// Every chat pane of the window's daemon, in its snapshot's order.
@@ -622,6 +612,7 @@ impl ChatPane {
 pub(crate) struct Chats {
     /// Scoped to the synchronous spawn, like the initial brief.
     pub(crate) creator: Option<sheprd_chat_protocol::EndpointId>,
+    pub(super) forking: bool,
     pub(super) home: super::home::Cache,
     pub(crate) audio: Option<crate::chat::audio::Playback>,
     pub(crate) opening_file: Option<crate::window::FileLink>,
@@ -711,6 +702,7 @@ pub(crate) struct Chats {
     pub(crate) program_choice: super::start::AgentChoice,
     /// Whether that program takes a brief (`--brief-file`).
     pub(crate) program_briefs: bool,
+    pub(crate) program_edits: bool,
     /// Whether that program looks for a search (`--find-file`).
     pub(crate) program_finds: bool,
     /// Exact pane/process/host targets the user turned back to their terminal.
@@ -936,7 +928,7 @@ impl Chats {
         self.panes.iter()
     }
 
-    pub(in crate::chat) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+    pub(crate) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
         self.panes.iter_mut()
     }
 

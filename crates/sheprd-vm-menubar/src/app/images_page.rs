@@ -38,7 +38,7 @@ impl AppView {
                     .py(px(10.))
                     .border_b_1()
                     .border_color(colors.line)
-                    .child(icon("icons/library.svg", colors.sub))
+                    .child(icon(if image.sandbox { "icons/terminal.svg" } else { "icons/library.svg" }, colors.sub))
                     .child(
                         div()
                             .flex_1()
@@ -53,7 +53,7 @@ impl AppView {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(colors.sub)
-                                    .child(system_name(image.guest_os)),
+                                    .child(if image.sandbox { "Sandbox template" } else { system_name(image.guest_os) }),
                             ),
                     )
                     .child(
@@ -72,9 +72,10 @@ impl AppView {
                         colors,
                     ));
                 }
-                let (new, rename, delete) = (name.clone(), name.clone(), name.clone());
+                let new = super::sheets::Source::from(image);
+                let (rename, delete) = (name.clone(), name.clone());
                 row.child(
-                    button(id("new"), None, "New machine", Weight::Plain, true, colors).on_click(
+                    button(id("new"), None, if image.sandbox { "New sandbox" } else { "New machine" }, Weight::Plain, true, colors).on_click(
                         cx.listener(move |view, _: &ClickEvent, window, cx| {
                             view.ask_new_machine(Some(new.clone()), window, cx);
                         }),

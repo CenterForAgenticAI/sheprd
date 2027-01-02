@@ -31,6 +31,55 @@ fn composer_text(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Opt
 }
 
 #[gpui::test]
+fn user_command_drafts_stay_local_even_when_invalid(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.runs_commands = true;
+    transcript.private_commands = true;
+    transcript.draft = Some(sheprd_chat_protocol::Draft::default());
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let mut stream = attach_with(&view, &program, snapshot, cx);
+    let typed = "  $ echo one";
+    cx.simulate_input(typed);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    poll(&view, &program, cx);
+    assert!(cx.update(|_, cx| Drafts::list(cx)).is_empty());
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("private");
+    cx.simulate_keystrokes("enter");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    poll(&view, &program, cx);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(
+        composer_text(&view, cx).unwrap(),
+        format!("{typed}\nprivate")
+    );
+    assert!(cx.update(|_, cx| Drafts::list(cx)).is_empty());
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        assert_eq!(pane.error, Some(crate::i18n::fl!("chat-run-invalid")));
+    });
+
+    // The first message to the program must be the next ordinary draft.
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_input("ordinary text");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
+        command: Command::SetDraft { text, .. }, ..
+    }) if text == "ordinary text"));
+}
+
+#[gpui::test]
 fn an_unsent_draft_comes_back_and_goes_once_sent(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -136,4 +185,14 @@ fn an_unsent_draft_comes_back_and_goes_once_sent(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     let marked = cx.update(|_, cx| Drafts::current(cx));
     assert!(!marked.contains(&place), "a sent draft is not kept");
+}
+
+#[test]
+fn command_bodies_keep_escaped_spaces_and_boundary_newlines() {
+    for line in ["echo a\\ ", "\necho b", "echo c\r", "echo d\n"] {
+        assert_eq!(
+            crate::chat::drafts::command_line(&format!("  $ {line}")),
+            Some(line)
+        );
+    }
 }

@@ -72,7 +72,11 @@ final class PendingCommands {
         items[index].state = .sent
         Task { [weak self] in
             try? await Task.sleep(for: Self.patience)
-            guard let self, items.contains(where: { $0.id == id && $0.state == .sent }) else { return }
+            guard let self, let index = items.firstIndex(where: { $0.id == id && $0.state == .sent }) else { return }
+            if items[index].expected?.answerSuffices == true {
+                items.remove(at: index)
+                return
+            }
             fail(id, "The chat did not show it within \(Self.patience.components.seconds) seconds.")
         }
     }
@@ -136,6 +140,7 @@ extension Expected {
         case .agent: "Switching agent"
         case .restart: "Restarting the agent"
         case .role: "Switching role"
+        case let .timeLimit(limit): limit == nil ? "Turning off the timer" : "Setting the timer"
         }
     }
 }

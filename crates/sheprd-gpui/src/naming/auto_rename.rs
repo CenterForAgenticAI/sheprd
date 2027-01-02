@@ -14,7 +14,7 @@
 //! [`AUTO_RENAME_MAX_ROUND_TRIPS`] attempts total.
 //!
 //! A new worktree's space is named from its first prompt as that is sent
-//! ([`SheprdWindow::note_prompt_name`]). That name only stands in until the
+//! ([`NamedBy::Prompt`]). That name only stands in until the
 //! agent has answered, so such a space still counts as unnamed.
 //!
 //! Spaces that already have a custom name, spaces that already had completed
@@ -34,12 +34,13 @@ use crate::{
 };
 use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
-    SpaceTitle, excerpt,
+    Agent, SpaceTitle, excerpt,
     naming::{
         AUTO_RENAME_MAX_ROUND_TRIPS, AUTO_RENAME_MIN_ROUND_TRIPS, SpaceName, completed_round_trips,
     },
 };
 use sheprd_client::Method;
+use sheprd_session::NamedBy;
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -85,8 +86,9 @@ pub(super) struct AutoRenameClaims {
     /// Spaces manually renamed in any window, even before Herdr 1's snapshot
     /// updates `custom_label`.
     pub(super) manual: HashSet<SpaceKey>,
-    /// Spaces Sheprd named from their first prompt, and that name. One
-    /// still holding it may be renamed; any other name is the person's.
+    /// Spaces named from their first prompt before their record said so
+    /// ([`NamedBy::Prompt`]), and that name. One still holding it may be
+    /// renamed; any other name is the person's.
     pub(super) from_prompt: HashMap<SpaceKey, String>,
     /// Spaces an agent named, and that name ([`super::agent_title`]).
     pub(super) titled: HashMap<SpaceKey, String>,
@@ -345,18 +347,6 @@ impl SheprdWindow {
         );
     }
 
-    /// Records that a kept space was just named `label` from its first
-    /// prompt, which automatic renaming may still replace.
-    pub(crate) fn note_prompt_name(scope: &Scope, id: &str, label: &str, cx: &mut App) {
-        cx.default_global::<AutoRenameClaims>().from_prompt.insert(
-            SpaceKey::Kept {
-                scope: scope.clone(),
-                workspace_id: id.to_owned(),
-            },
-            label.to_owned(),
-        );
-    }
-
     fn note_manual_space_rename(&mut self, key: SpaceKey, cx: &mut App) {
         if self
             .auto_rename
@@ -608,7 +598,7 @@ impl SheprdWindow {
                 scope: tab.scope.clone(),
                 workspace_id: kept.id.clone(),
             };
-            let unnamed = !kept.custom || named_from_prompt(&key, &kept.label, cx);
+            let unnamed = kept.named.stands_in() || named_from_prompt(&key, &kept.label, cx);
             return Some((key, unnamed));
         }
         // Core tab sitting inside a Herdr 1 workspace on the selected host.
@@ -639,7 +629,7 @@ impl SheprdWindow {
         key: SpaceKey,
         attempted_trips: usize,
         attempt: usize,
-        reading: work::Reading,
+        mut reading: work::Reading,
         cx: &mut Context<Self>,
     ) {
         let request = next_request();
@@ -657,10 +647,7 @@ impl SheprdWindow {
             request,
             cancelled: cancelled.clone(),
         });
-        let agent = reading
-            .chats
-            .first()
-            .and_then(|(agent, _)| sheprd_client::one_shot::naming_agent(agent));
+        let agent = restrict_naming_excerpts(&mut reading.chats);
         #[cfg(test)]
         let runner = self.auto_rename.runner.clone();
         let work = cx.background_executor().spawn(async move {
@@ -751,7 +738,7 @@ impl SheprdWindow {
             return;
         }
         let unnamed = self.shown_space(&key, cx).is_some_and(|shown| {
-            !shown.custom
+            shown.named.stands_in()
                 || matches!(key, SpaceKey::Kept { .. }) && named_from_prompt(&key, &shown.label, cx)
         });
         if unnamed && let Err(error) = self.rename_space(&key, label, cx) {
@@ -771,16 +758,13 @@ impl SheprdWindow {
                 scope,
                 workspace_id,
             } => {
-                if !Store::update(cx, |store| store.rename_kept(scope, workspace_id, label)) {
+                if !Store::update(cx, |store| {
+                    store.name_kept(scope, workspace_id, label, NamedBy::Agent)
+                }) {
                     return Ok(());
                 }
-                // As the store keeps it, which may have cleaned it.
-                let kept = self.shown_space(key, cx).map(|shown| shown.label);
                 self.refresh_core_session(cx);
                 cx.notify();
-                if let Some(kept) = kept {
-                    self.note_agent_name(key, kept, cx);
-                }
             }
             SpaceKey::Herdr {
                 endpoint_id,
@@ -814,4 +798,35 @@ fn named_from_prompt(key: &SpaceKey, label: &str, cx: &App) -> bool {
     cx.try_global::<AutoRenameClaims>()
         .and_then(|claims| claims.from_prompt.get(key))
         .is_some_and(|given| given == label)
+}
+
+/// Only the first chat's provider may see the automatic naming prompt.
+/// Discard excerpts from other providers before handing work to the runner.
+fn restrict_naming_excerpts(chats: &mut Vec<(String, String)>) -> Option<Agent> {
+    use sheprd_client::one_shot::naming_agent;
+
+    let agent = chats.first().and_then(|(name, _)| naming_agent(name));
+    chats.retain(|(name, _)| agent.is_some() && naming_agent(name) == agent);
+    agent
+}
+
+#[test]
+fn automatic_naming_only_sends_excerpts_from_the_selected_provider() {
+    let mut chats = vec![
+        ("Codex".into(), "first".into()),
+        ("Claude".into(), "another provider".into()),
+        ("unknown".into(), "private".into()),
+        ("codex".into(), "second".into()),
+    ];
+    assert_eq!(restrict_naming_excerpts(&mut chats), Some(Agent::Codex));
+    assert_eq!(
+        chats,
+        [
+            ("Codex".into(), "first".into()),
+            ("codex".into(), "second".into())
+        ]
+    );
+    chats[0].0 = "unknown".into();
+    assert_eq!(restrict_naming_excerpts(&mut chats), None);
+    assert!(chats.is_empty());
 }

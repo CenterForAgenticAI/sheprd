@@ -298,33 +298,48 @@ impl SheprdWindow {
                         .filter(|p| p.tab_id == close.tab && p.workspace_id == close.workspace)
                         .count()
                         <= 1;
-                    if close.pane.is_some() && !last_pane {
-                        return None;
+                    if let Some(pane) = &close.pane
+                        && !last_pane
+                    {
+                        return crate::browser::ClosedHerdrTab::capture_chat_pane(
+                            snapshot,
+                            &close.tab,
+                            pane,
+                            &self.chats,
+                        );
                     }
                     crate::browser::ClosedHerdrTab::capture(snapshot, &close.tab, &self.chats)
                 });
                 // With undo on, the tab hides and closes later instead.
                 let deferred = closing_tab
                     .as_ref()
-                    .is_some_and(|closed| self.defer_tab_close(closed, cx));
+                    .is_some_and(|closed| !closed.pane_only && self.defer_tab_close(closed, cx));
                 let sent = deferred
                     || self.request_focus_change(method.as_str(), None, |handle, boot| {
                         handle.request(boot, method, params)
                     });
-                if sent
-                    && !deferred
-                    && let Some(closed) = closing_tab
-                {
+                if sent && let Some(closed) = closing_tab {
                     let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
-                    crate::browser::Store::update(cx, |store| {
-                        store.unmark_archiving_herdr_tab(
-                            &scope,
-                            &boot,
-                            &closed.workspace_id,
-                            &closed.tab_id,
+                    if let Some(chat) = &closed.chat {
+                        self.offer_chat_undo(
+                            (scope.clone(), closed.workspace_id.clone()),
+                            chat.endpoint(),
+                            cx,
                         );
-                    });
-                    self.record_closed_herdr_tab(closed, cx);
+                    }
+                    if !deferred {
+                        if !closed.pane_only {
+                            crate::browser::Store::update(cx, |store| {
+                                store.unmark_archiving_herdr_tab(
+                                    &scope,
+                                    &boot,
+                                    &closed.workspace_id,
+                                    &closed.tab_id,
+                                );
+                            });
+                        }
+                        self.record_closed_herdr_tab(closed, cx);
+                    }
                 }
                 if let Some(tab) = tab {
                     self.close_sent(&tab);

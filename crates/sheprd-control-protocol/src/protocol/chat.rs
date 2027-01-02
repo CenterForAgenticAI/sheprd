@@ -11,6 +11,11 @@ pub enum ChatOp {
         until_ms: Option<u64>,
     },
     Status,
+    /// Print a reference for a pane, or locate an open thread across hosts.
+    Link {
+        pane: Option<String>,
+        thread: Option<String>,
+    },
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by
     /// name, or with none, the caller's own chat's agent and settings.
     New {
@@ -74,6 +79,12 @@ pub enum ChatOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
+    /// Open an independent chat through a saved user prompt.
+    Fork {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+        entry: u64,
+    },
     /// Lists the earlier agent sessions of a project on this computer that
     /// a chat can continue, newest first, or continues one in a new chat
     /// tab, as a chat's `/resume` does. A session a chat already runs is
@@ -89,9 +100,15 @@ pub enum ChatOp {
         /// The agent's session id to continue; none lists the sessions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
+        /// Match metadata and indexed conversation text when listing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
         /// List every project's sessions, not only this one's.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all: bool,
+        /// List only recently closed chats, ordered by closing time.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
     },
     /// Stars (`on`) or unstars (`off`) a pane's agent, which the agents
     /// panel and phones then list first. Any agent, not only a chat's.
@@ -109,9 +126,26 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Reads the time limit of a pane's chat, or with `seconds`, has the
+    /// chat stopped that long from now unless it already stops sooner.
+    Timer {
+        #[serde(default)]
+        seconds: Option<u32>,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
     /// Marks a pane's agent unread (`on`), as if it had replied since anyone
     /// read it, or read (`off`), on every device its host's daemon serves.
     Unread {
+        switch: Switch,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default)]
+        pane: Option<String>,
+    },
+    /// Asks for an alert that stays until dismissed once a pane's agent
+    /// finishes (`on`), or cancels or dismisses it (`off`).
+    Alert {
         switch: Switch,
         /// The pane, else the caller's own, else the focused one.
         #[serde(default)]
@@ -208,6 +242,7 @@ impl ChatOp {
                         0
                     }
             }
+            Self::Fork { .. } => 15,
             Self::Convert { .. } => CONVERT_WAIT_SECONDS,
             Self::Switch { agent: Some(_), .. } | Self::Switch { model: Some(_), .. } => {
                 SWITCH_WAIT_SECONDS
@@ -275,6 +310,7 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    Link(Box<LinkInfo>),
     Inbox {
         pane_id: String,
         state: sheprd_remote_control::control::inbox::State,
@@ -298,10 +334,20 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         status: Option<String>,
     },
+    /// When the pane's chat is stopped, or that it was.
+    Timer {
+        pane_id: String,
+        limit: Option<sheprd_remote_control::control::time_limit::TimeLimit>,
+    },
     /// Whether the pane's agent is unread now.
     Unread {
         pane_id: String,
         unread: bool,
+    },
+    /// Whether an alert waits for the pane's agent to finish now.
+    Alert {
+        pane_id: String,
+        alert: bool,
     },
     /// Whether voice mode is open over the pane's chat now.
     Voice {
@@ -374,6 +420,17 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scheduled: bool,
     },
+}
+
+/// A chat reference and its resolved address. Boxed in [`Reply::Link`] to
+/// keep the shared control response small.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkInfo {
+    pub reference: String,
+    pub host: String,
+    pub pane_id: String,
+    pub thread_id: Option<String>,
+    pub session_id: Option<String>,
 }
 
 /// One of the last 100 distinct suggestions, newest reply first. Shortcut
@@ -450,6 +507,9 @@ pub struct ResumableInfo {
     /// When it last changed, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub updated_ms: Option<i64>,
+    /// Present only in a recently closed listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_ms: Option<i64>,
     /// The pane of the chat that already runs it.
     #[serde(default)]
     pub open_in: Option<String>,

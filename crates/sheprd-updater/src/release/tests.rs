@@ -14,6 +14,7 @@ mod package_selection;
 mod packages;
 mod packed;
 mod rate_limit;
+mod vm;
 mod windows_installers;
 
 #[test]

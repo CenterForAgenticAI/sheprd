@@ -3,6 +3,7 @@
 mod auto_moves;
 mod browser;
 pub(in crate::settings_window) mod chat;
+pub(in crate::settings_window) mod commit_signing;
 mod configuration;
 pub(in crate::settings_window) mod fleet;
 mod fonts;
@@ -18,6 +19,7 @@ pub(in crate::settings_window) mod remote_control;
 pub(in crate::settings_window) mod roles;
 pub(in crate::settings_window) mod server_deploy;
 mod sidebar;
+pub(in crate::settings_window) mod skills;
 mod sound;
 mod status_bar;
 mod suggestions;

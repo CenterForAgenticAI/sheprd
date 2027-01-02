@@ -24,8 +24,12 @@ pub enum Error {
     )]
     NoArguments(Agent),
     #[error(
-        "no verified session is available for {}; install its Sheprd session integration and restart the agent",
-        .0.display_name()
+        "no verified session is available for {}. {}",
+        .0.display_name(),
+        match .0 {
+            Agent::Antigravity => "Run `sheprd-acp session-install agy`, restart with `agy --no-server` and finish a turn",
+            _ => "Install its Sheprd session integration and restart the agent",
+        }
     )]
     NoCoreSession(Agent),
     #[error(

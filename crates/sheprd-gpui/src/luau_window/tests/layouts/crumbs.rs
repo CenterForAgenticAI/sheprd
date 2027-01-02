@@ -117,6 +117,18 @@ fn mounted(workspace: &Workspace) -> Vec<&str> {
     found
 }
 
+fn crumb_row(node: &Node) -> Option<&moonframe::moonframe_core::Stack> {
+    let Node::Stack(stack) = node else {
+        return None;
+    };
+    if let Some(Node::Stack(names)) = stack.children.first()
+        && matches!(names.children.as_slice(), [Node::Mount(name)] if name == "crumbs")
+    {
+        return Some(stack);
+    }
+    stack.children.iter().find_map(crumb_row)
+}
+
 #[test]
 fn the_agent_view_shares_one_row_while_its_list_shows() {
     let (mut workspace, _fixture) = agent_view(vec![space("w1", "sheprd", "rail", "rail", true)]);
@@ -134,6 +146,11 @@ fn the_agent_view_shares_one_row_while_its_list_shows() {
             ("width", 1500_f64.into()),
         ])
     };
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("measured", "switcher".into()), ("width", 104_f64.into())]),
+    );
     for (left, full_header, one_row) in [
         (392., false, true),
         (48., false, false),
@@ -153,6 +170,36 @@ fn the_agent_view_shares_one_row_while_its_list_shows() {
             .filter(|name| **name == "crumbs")
             .count();
         assert_eq!(crumbs, 1, "left {left}, full header {full_header}");
+        let row = workspace
+            .shell()
+            .view()
+            .and_then(crumb_row)
+            .unwrap_or_else(|| panic!("missing breadcrumb row"));
+        let frame = &row.frame;
+        assert_eq!(frame.width, None, "the row spans the available width");
+        let edges = frame.float.unwrap_or_else(|| panic!("missing insets"));
+        let (start, end) = match (full_header, one_row) {
+            (true, _) => (8., 8.),
+            (false, true) => (120., 0.),
+            (false, false) => (120., 110.),
+        };
+        assert_eq!((edges.left, edges.right), (Some(start), Some(end)));
+
+        let Some(Node::Button(button)) = row.children.last() else {
+            panic!("missing New worktree button");
+        };
+        assert_eq!(button.label, if one_row { "" } else { "New worktree" });
+        assert_eq!(button.extras.tooltip.as_deref(), Some("New worktree"));
+        assert_eq!(button.icon.as_ref().map(|icon| icon.name()), Some("plus"));
+        let click = button
+            .action
+            .clone()
+            .unwrap_or_else(|| panic!("missing click"));
+        workspace.take_outbox();
+        workspace.dispatch("shell", &click);
+        assert!(workspace.take_outbox().iter().any(|(target, _, msg)| {
+            target == "sheprd" && msg.get("command").and_then(Data::as_str) == Some("new_worktree")
+        }));
     }
     workspace.send("shell", "shell", sizes(392., false));
     workspace.flush();
@@ -174,6 +221,20 @@ fn generated_names_lose_their_folder() {
         for expected in ["sheprd", "misty-marsh-d3d6", "#440"] {
             assert!(has(&found, expected), "{label}: {expected} in {found:?}");
         }
+    }
+}
+
+#[test]
+fn wide_headers_show_both_names_in_full_after_resizing() {
+    let project = "Desktop automation and agent controls";
+    let name = "Give the agent full control of the workspace during a handoff";
+    let (mut workspace, _fixture) = agent_view(vec![space("w1", project, name, name, true)]);
+    for (width, full) in [(1200., true), (480., false), (1200., true)] {
+        let found = crumbs(&mut workspace, width);
+        for label in [project, name] {
+            assert_eq!(has(&found, label), full, "{width}: {found:?}");
+        }
+        assert!(has(&found, "#440"), "{found:?}");
     }
 }
 

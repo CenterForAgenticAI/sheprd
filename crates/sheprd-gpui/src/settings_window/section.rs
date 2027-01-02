@@ -25,6 +25,7 @@ pub(super) enum Pane {
     Remote,
     Fleet,
     Vault,
+    CommitSigning,
     Labs,
     Configuration,
 }
@@ -52,6 +53,7 @@ impl Pane {
         Self::Remote,
         Self::Fleet,
         Self::Vault,
+        Self::CommitSigning,
         Self::Labs,
         Self::Configuration,
     ];
@@ -78,6 +80,7 @@ impl Pane {
             Self::Remote => Section::RemoteControl,
             Self::Fleet => Section::Fleet,
             Self::Vault => Section::Vault,
+            Self::CommitSigning => Section::CommitSigning,
             Self::Labs => Section::Labs,
             Self::Configuration => Section::Configuration,
         }
@@ -101,7 +104,7 @@ impl Pane {
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => 2,
-            Self::Remote | Self::Fleet | Self::Vault => 2,
+            Self::Remote | Self::Fleet | Self::Vault | Self::CommitSigning => 2,
             Self::Labs | Self::Configuration => 3,
         }
     }
@@ -131,6 +134,7 @@ impl Pane {
             Self::Remote => "settings-section-remote-control",
             Self::Fleet => "settings-fleet-section",
             Self::Vault => "settings-vault-section",
+            Self::CommitSigning => "settings-signing-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -157,6 +161,7 @@ impl Pane {
             Self::Remote => "icons/phone.svg",
             Self::Fleet => "icons/link.svg",
             Self::Vault => "icons/lock.svg",
+            Self::CommitSigning => "icons/signature.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }
@@ -184,6 +189,7 @@ impl Pane {
             Self::Remote => 0x16a34a,
             Self::Fleet => 0x7c3aed,
             Self::Vault => 0x8b6cf6,
+            Self::CommitSigning => 0x15803d,
             Self::Labs => 0xd97706,
             Self::Configuration => 0x475569,
         }
@@ -231,6 +237,7 @@ pub(super) enum Section {
     Chat,
     Roles,
     TextShortcuts,
+    Skills,
     Code,
     Browser,
     Integrations,
@@ -249,6 +256,7 @@ pub(super) enum Section {
     ServerDeploy,
     Fleet,
     Vault,
+    CommitSigning,
     Labs,
     Configuration,
 }
@@ -259,10 +267,12 @@ impl Section {
             Self::Browser => "browser",
             Self::Fleet => "fleet",
             Self::Vault => "vault",
+            Self::CommitSigning => "commit-signing",
             Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
             Self::Roles => "roles",
             Self::TextShortcuts => "text-shortcuts",
+            Self::Skills => "skills",
             _ => self
                 .message()
                 .strip_prefix("settings-section-")
@@ -282,6 +292,7 @@ impl Section {
         Self::Chat,
         Self::Roles,
         Self::TextShortcuts,
+        Self::Skills,
         Self::Code,
         Self::Browser,
         Self::Integrations,
@@ -300,6 +311,7 @@ impl Section {
         Self::ServerDeploy,
         Self::Fleet,
         Self::Vault,
+        Self::CommitSigning,
         Self::Labs,
         Self::Configuration,
     ];
@@ -310,7 +322,7 @@ impl Section {
             Self::General => Pane::General,
             Self::Theme | Self::Fonts => Pane::Appearance,
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
-            Self::Chat | Self::Roles | Self::TextShortcuts => Pane::Agents,
+            Self::Chat | Self::Roles | Self::TextShortcuts | Self::Skills => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
             Self::Browser => Pane::Browser,
             #[cfg(feature = "mcp")]
@@ -326,6 +338,7 @@ impl Section {
             Self::RemoteControl | Self::ServerDeploy => Pane::Remote,
             Self::Fleet => Pane::Fleet,
             Self::Vault => Pane::Vault,
+            Self::CommitSigning => Pane::CommitSigning,
             Self::Labs => Pane::Labs,
             Self::Configuration => Pane::Configuration,
         }
@@ -358,6 +371,7 @@ impl Section {
             Self::Voice => "settings-section-voice",
             Self::Roles => "settings-roles-section",
             Self::TextShortcuts => "settings-text-shortcuts-section",
+            Self::Skills => "settings-skills-section",
             Self::Integrations => "settings-section-integrations",
             Self::Plugins => "settings-section-plugins",
             #[cfg(feature = "mcp")]
@@ -371,6 +385,7 @@ impl Section {
             Self::ServerDeploy => "server-deploy-section",
             Self::Fleet => "settings-fleet-section",
             Self::Vault => "settings-vault-section",
+            Self::CommitSigning => "settings-signing-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -395,6 +410,7 @@ impl Section {
             Self::Voice => "settings-voice-lead",
             Self::Roles => "settings-roles-lead",
             Self::TextShortcuts => "settings-text-shortcuts-lead",
+            Self::Skills => "settings-skills-lead",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-lead-cloud-devices",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -403,6 +419,7 @@ impl Section {
             Self::ServerDeploy => "server-deploy-lead",
             Self::Fleet => "settings-fleet-lead",
             Self::Vault => "settings-vault-lead",
+            Self::CommitSigning => "settings-signing-lead",
             Self::Labs => "settings-lead-labs",
             Self::Configuration => "settings-lead-configuration",
             Self::Tabs | Self::Notifications => return None,
@@ -428,6 +445,7 @@ impl Section {
             Self::Voice => "icons/mic.svg",
             Self::Roles => "icons/hammer.svg",
             Self::TextShortcuts => "icons/note.svg",
+            Self::Skills => "icons/sparkles.svg",
             Self::Integrations => "icons/agent-generic.svg",
             Self::Plugins => "icons/plug.svg",
             #[cfg(feature = "mcp")]
@@ -441,6 +459,7 @@ impl Section {
             Self::ServerDeploy => "icons/globe.svg",
             Self::Fleet => "icons/link.svg",
             Self::Vault => "icons/lock.svg",
+            Self::CommitSigning => "icons/signature.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }

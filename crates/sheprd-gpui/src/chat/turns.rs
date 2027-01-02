@@ -1,7 +1,8 @@
 //! The turns of a chat for a host's layout, which draws them as a ruler in
-//! the chat's left gutter (Moonframe's revision timeline): one tick per
-//! personal prompt, what was typed on its card, and a click that scrolls the
-//! conversation back to that prompt.
+//! the chat's left gutter (Moonframe's revision timeline): one tick for the
+//! conversation's first prompt plus each personal prompt after it, what was
+//! typed on its card, and a click that scrolls the conversation back to that
+//! prompt.
 //!
 //! Where the gutter is comes from layout, not from the pane's place: each
 //! chat drawn while a host lays out the window records its entries' box and
@@ -24,8 +25,8 @@ use std::{
 };
 
 /// The least gutter a host's ruler gets: the reading column narrows to
-/// leave it, so the ruler always shows, its ticks smaller and without a
-/// card while the gutter is this narrow.
+/// leave it, so the ruler always shows, its ticks smaller while the gutter is
+/// this narrow.
 pub(crate) const MIN_GUTTER: f32 = 32.;
 /// The most characters of a prompt on the card.
 const MAX_CHARS: usize = 240;
@@ -47,6 +48,9 @@ const MARGINS: f32 = 40.;
 const MIN_HEIGHT: f32 = 96.;
 /// Lines of prompt on the card under the pointer.
 const CARD_LINES: u8 = 8;
+/// The card's width, over the conversation where the gutter is narrower: wide
+/// enough for [`MAX_CHARS`] of any script in [`CARD_LINES`].
+const CARD_WIDTH: u16 = 320;
 /// The height of the timeline's own box, at least: its card stays inside, and
 /// takes 34 points and 17 for each line, with 4 kept free above and below.
 const CARD_HEIGHT: f32 = 42. + 17. * CARD_LINES as f32;
@@ -80,8 +84,12 @@ pub(crate) struct Turn {
     /// its entry is not loaded.
     pub(crate) index: Option<usize>,
     pub(crate) label: String,
-    /// Its place among all the prompts, from 1.
+    /// Its place among the person's prompts, from 1 (0 for a non-personal
+    /// first prompt or a hidden-prompts marker).
     pub(crate) number: usize,
+    /// Whether the person sent this prompt. Only the conversation's first
+    /// prompt is kept when someone else or an automation sent it.
+    pub(crate) personal: bool,
     /// Not a prompt but the marker for those between the first and the next
     /// shown.
     pub(crate) hidden: Option<Hidden>,
@@ -113,10 +121,18 @@ pub(crate) struct TurnsStamp {
     width: u16,
 }
 
-/// `text` as a card shows it, within what the timeline takes.
+/// `text` as a card shows it, within what the timeline takes, ending with an
+/// ellipsis when some was left out.
 fn line(text: &str) -> String {
     let mut line = safe_text(text, MAX_CHARS);
-    line.truncate(line.floor_char_boundary(MAX_BYTES));
+    let long = text.chars().nth(MAX_CHARS).is_some();
+    if long || line.len() > MAX_BYTES {
+        if long {
+            line.pop();
+        }
+        line.truncate(line.floor_char_boundary(MAX_BYTES - '…'.len_utf8()));
+        line.push('…');
+    }
     line
 }
 
@@ -129,44 +145,59 @@ pub(crate) fn chat_turns(chat: &ChatPane) -> (Vec<Turn>, usize) {
         chat.session.older_prompts().chain(&loaded),
         entries,
         outline.gap(entries),
+        chat.session.prompts_known(),
     )
 }
 
-/// The ticks of the personal prompts among `prompts`, and how many there are
-/// in all.
+/// The ticks of the conversation's first prompt (once known) plus every
+/// personal prompt after it, and how many personal prompts there are in all.
 fn turns<'a>(
     prompts: impl Iterator<Item = &'a OutlineTurn>,
     entries: &[Entry],
     gap: Option<OutlineGap>,
+    first_known: bool,
 ) -> (Vec<Turn>, usize) {
-    let mut prompts: Vec<_> = prompts.collect();
-    // The gap belongs to the unfiltered history. If its anchor is hidden,
-    // the marker precedes every personal prompt, including the first.
-    let Some(first) = prompts.first().copied() else {
+    let mut prompts = prompts.peekable();
+    let Some(first) = prompts.next() else {
         return (Vec::new(), 0);
     };
     let gap = gap.filter(|gap| first.id == gap.after);
-    let prefix = usize::from(gap.is_none() || first.is_personal());
-    prompts.retain(|turn| turn.is_personal());
+    let first_personal = first.is_personal();
+    let keep_first = first_personal || first_known;
+    let mut kept = Vec::new();
+    if keep_first {
+        kept.push(first);
+    }
+    kept.extend(prompts.filter(|turn| turn.is_personal()));
     let missing = gap.map_or(0, |gap| gap.unnamed + gap.deleted.unwrap_or(0));
-    let skipped = prompts.len().saturating_sub(MAX_TURNS);
+    let skipped = kept.len().saturating_sub(MAX_TURNS);
     let row = |id: EntryId| entries.binary_search_by_key(&id, |entry| entry.id).ok();
-    let mut turns: Vec<Turn> = prompts
+    let prefix = usize::from(gap.is_none() || keep_first);
+    let personal_offset = usize::from(!keep_first || first_personal);
+    let mut turns: Vec<Turn> = kept
         .iter()
         .enumerate()
         .filter(|(at, _)| *at < prefix || *at >= prefix + skipped)
-        .map(|(at, turn)| Turn {
-            entry: turn.id,
-            index: row(turn.id),
-            label: line(&turn.label),
-            number: if at < prefix { 1 } else { at + 1 + missing },
-            hidden: None,
+        .map(|(at, turn)| {
+            let personal = first_personal || !keep_first || at > 0;
+            Turn {
+                entry: turn.id,
+                index: row(turn.id),
+                label: line(&turn.label),
+                number: if keep_first && at == 0 {
+                    usize::from(first_personal)
+                } else {
+                    at + personal_offset + missing
+                },
+                personal,
+                hidden: None,
+            }
         })
         .collect();
     if skipped > 0 || gap.is_some() {
         let (entry, index) = if skipped > 0 {
             // It goes to the newest left out, and is read from the oldest on.
-            (prompts[prefix + skipped - 1].id, row(prompts[prefix].id))
+            (kept[prefix + skipped - 1].id, row(kept[prefix].id))
         } else {
             // Nothing is left to read there once the first prompt is loaded.
             let first = first.id;
@@ -182,6 +213,7 @@ fn turns<'a>(
                 index,
                 label: String::new(),
                 number: 0,
+                personal: false,
                 hidden: Some(Hidden {
                     prompts: gap
                         .is_none_or(|gap| gap.deleted.is_some())
@@ -191,7 +223,32 @@ fn turns<'a>(
             },
         );
     }
-    (turns, prompts.len() + missing)
+    let non_personal_head = usize::from(keep_first && !first_personal);
+    (turns, kept.len() - non_personal_head + missing)
+}
+
+/// Whether the conversation's actual first prompt is known and was sent by
+/// someone else or an automation rather than the person.
+fn first_prompt_automated(chat: &ChatPane) -> bool {
+    if !chat.session.prompts_known() {
+        return false;
+    }
+    if let Some(first) = chat.session.older_prompts().next() {
+        return !first.is_personal();
+    }
+    let transcript = chat.session.transcript();
+    let Some(first) = transcript
+        .entries
+        .iter()
+        .find(|entry| matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. }))
+    else {
+        return false;
+    };
+    let turns = chat
+        .session
+        .outline()
+        .loaded(transcript, std::slice::from_ref(first));
+    turns.first().is_some_and(|turn| !turn.is_personal())
 }
 
 /// The marker's entry for the timeline: one with a `day`, so its tick is
@@ -235,11 +292,15 @@ pub(crate) struct Stack {
 }
 
 /// The stack of `count` ticks centered in a gutter `height` tall, never
-/// shorter than a card needs nor taller than [`MAX_SHARE`] of the gutter:
+/// shorter than [`MIN_HEIGHT`] nor taller than [`MAX_SHARE`] of the gutter:
 /// more ticks sit closer together, down to [`MIN_SPACING`], and past that
 /// the timeline scrolls.
 pub(crate) fn stack(count: usize, height: f32) -> Stack {
     let most = (height * MAX_SHARE).floor().max(MIN_HEIGHT).min(height);
+    centered_stack(count, height, most)
+}
+
+fn centered_stack(count: usize, height: f32, most: f32) -> Stack {
     // Quarter points are exact, so rounding never costs the last tick.
     let fitting = ((most - MARGINS) / count.max(1) as f32 * 4.).floor() / 4.;
     let spacing = fitting.clamp(MIN_SPACING, SPACING);
@@ -261,6 +322,26 @@ fn card_box(stack: Stack, available: f32) -> (f32, f32, f32) {
     let height = ticks.max(CARD_HEIGHT.min(available.floor()));
     let inset = (height - ticks + MARGINS) / 2.;
     (stack.top - (height - ticks) / 2., height, inset)
+}
+
+/// Moonframe spreads the remaining ticks over the whole box after the
+/// provider trims prompts. Recenter them inside the original box, which
+/// already accounts for the gutter's maximum share.
+#[cfg(feature = "moonframe")]
+pub(crate) fn refit_timeline(turns: &mut serde_json::Map<String, Value>, count: usize) {
+    let Some(top) = turns.get("top").and_then(Value::as_f64) else {
+        return;
+    };
+    let Some(height) = turns.get("height").and_then(Value::as_f64) else {
+        return;
+    };
+    let available = height as f32;
+    let stack = centered_stack(count, available, available);
+    let (offset, height, inset) = card_box(stack, available);
+    turns.insert("top".into(), (top + f64::from(offset)).into());
+    turns.insert("height".into(), height.into());
+    turns.insert("inset".into(), inset.into());
+    turns.insert("spacing".into(), stack.spacing.into());
 }
 
 /// The gutter left of a reading column at most `max_width` wide (0: no
@@ -374,11 +455,7 @@ impl SheprdWindow {
     pub(crate) fn hosted_chat_turns_stamp(&self) -> Option<TurnsStamp> {
         let (pane, spot, chat) = self.turns_pane()?;
         Some(TurnsStamp {
-            interactive: self
-                .chat_turns
-                .history
-                .as_ref()
-                .is_some_and(|h| h.stamp.pane == pane),
+            interactive: self.has_turn_history(chat) || first_prompt_automated(chat),
             area: spot.area,
             following: chat.glide.following(),
             origin: self.chat_turns.origin.get(),
@@ -422,7 +499,9 @@ impl SheprdWindow {
         // Not until the total is the conversation's own.
         let hidden = turns.iter().find_map(|turn| turn.hidden);
         let counted = hidden.is_none_or(|hidden| hidden.prompts.is_some());
-        let numbered = turns.len() > 1 && counted && chat.session.prompts_known();
+        let numbered = total > 1 && counted && chat.session.prompts_known();
+        let interactive =
+            self.has_turn_history(chat) || turns.first().is_some_and(|turn| !turn.personal);
         let origin = self.chat_turns.origin.get();
         let available = f32::from(spot.area.size.height);
         let stack = stack(turns.len(), available);
@@ -443,7 +522,9 @@ impl SheprdWindow {
                 };
                 json!({
                     "id": turn.entry.0.to_string(),
-                    "label": if numbered {
+                    "label": if !turn.personal {
+                        fl!("chat-first-prompt-automated")
+                    } else if numbered {
                         format!("{}/{total}", turn.number)
                     } else {
                         fl!("chat-you")
@@ -454,13 +535,14 @@ impl SheprdWindow {
             .collect();
         json!({
             "pane": pane,
-            "interactive": self.chat_turns.history.as_ref().is_some_and(|h| h.stamp.pane == pane),
+            "interactive": interactive,
             "left": f32::from(spot.area.origin.x - origin.x),
             "top": (f32::from(spot.area.origin.y - origin.y) + top).floor(),
             "width": width.floor(),
             "height": height,
             "inset": inset,
             "lines": CARD_LINES,
+            "card_width": CARD_WIDTH,
             "spacing": stack.spacing,
             "selected": selected.map(|entry| entry.0.to_string()),
             "total": counted.then_some(total),

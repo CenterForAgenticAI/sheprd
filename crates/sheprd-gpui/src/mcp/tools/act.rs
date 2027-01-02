@@ -120,7 +120,7 @@ pub(super) const TOOLS: &[Spec] = &[
         build: |arguments| {
             let agent = arguments.choice(
                 "agent",
-                "antigravity, claude, codex, copilot, gemini, kimi, muse, opencode, pi",
+                "antigravity, claude, codex, copilot, gemini, kimi, muse, omp, opencode, pi",
                 |name| name.to_ascii_lowercase().parse::<Agent>().ok(),
             )?;
             let model = arguments.text("model", crate::control::protocol::chat::MAX_MODEL_NAME)?;

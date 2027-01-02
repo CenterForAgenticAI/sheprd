@@ -5,7 +5,7 @@ mod roles;
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun, ChatWatchCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun, ChatWatchCommand, LinkSelector},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -90,16 +90,21 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
+        ChatCommand::Fork { pane, entry } => ChatOp::Fork { pane, entry },
         ChatCommand::Resume {
             pane,
             cwd,
             session,
+            search,
             all,
+            closed,
         } => ChatOp::Resume {
             cwd: resume_folder(cwd, pane.is_none() && session.is_none() && !all),
             pane,
             session,
+            search,
             all,
+            closed,
         },
         ChatCommand::View { switch, pane } => ChatOp::View { switch, pane },
         ChatCommand::Switch { agent, model, pane } => {
@@ -117,18 +122,29 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 pane,
             }
         }
+        ChatCommand::Link(selector) => {
+            let (pane, thread) = match selector {
+                LinkSelector::Current => (None, None),
+                LinkSelector::Pane(key) => (Some(key), None),
+                LinkSelector::Thread(id) => (None, Some(id.to_string())),
+            };
+            ChatOp::Link { pane, thread }
+        }
         ChatCommand::Commands { pane } => ChatOp::Commands { pane },
         ChatCommand::Role { pane, role } => ChatOp::Role { pane, role },
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Auto { switch, pane } => ChatOp::Auto { switch, pane },
+        ChatCommand::Alert { switch, pane } => ChatOp::Alert { switch, pane },
+        ChatCommand::Timer { seconds, pane } => ChatOp::Timer { seconds, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
         ChatCommand::Watch(command) => return chat_watch(command),
         ChatCommand::Message { pane, text } => return chat_message(&pane, text),
+        ChatCommand::Once { once, text } => return chat_once(once, text),
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     let failover = match &op {
@@ -138,7 +154,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         } => Some(*agent),
         _ => None,
     };
-    match context.call(Request::Chat, op)? {
+    let response = match op {
+        ChatOp::Fork { .. } => context.call(Request::Chat, op).map_err(fork_error)?,
+        _ => context.call(Request::Chat, op)?,
+    };
+    match response {
         Response::Chat {
             reply: Reply::Inbox { pane_id, state },
         } => {
@@ -171,6 +191,9 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             Output::data(text, &data)
         }
 
+        Response::Chat {
+            reply: ref reply @ Reply::Link(ref info),
+        } => Output::data(info.reference.clone(), reply),
         Response::Chat {
             reply: Reply::Chats { chats },
         } => {
@@ -266,6 +289,29 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             &serde_json::json!({ "pane_id": pane_id, "on": on, "status": status }),
         ),
         Response::Chat {
+            reply: Reply::Timer { pane_id, limit },
+        } => {
+            use sheprd_chat_protocol::time_limit::clock;
+            let left = limit.map(|limit| limit.left(crate::chat::now_ms()));
+            Output::data(
+                match (limit, left) {
+                    (Some(limit), _) if limit.reached => {
+                        format!("{pane_id}: time is up; Sheprd stopped this chat")
+                    }
+                    (_, Some(left)) => {
+                        format!("{pane_id}: Sheprd stops this chat in {}", clock(left))
+                    }
+                    _ => format!("{pane_id} has no time limit"),
+                },
+                &serde_json::json!({
+                    "pane_id": pane_id,
+                    "ends_ms": limit.map(|limit| limit.ends_ms),
+                    "seconds_left": left,
+                    "reached": limit.is_some_and(|limit| limit.reached),
+                }),
+            )
+        }
+        Response::Chat {
             reply: Reply::Favorite { pane_id, favorite },
         } => Output::data(
             if favorite {
@@ -284,6 +330,16 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
                 format!("{pane_id} is read")
             },
             &serde_json::json!({ "pane_id": pane_id, "unread": unread }),
+        ),
+        Response::Chat {
+            reply: Reply::Alert { pane_id, alert },
+        } => Output::data(
+            if alert {
+                format!("You will be alerted when {pane_id} finishes")
+            } else {
+                format!("No alert waits for {pane_id}")
+            },
+            &serde_json::json!({ "pane_id": pane_id, "alert": alert }),
         ),
         Response::Chat {
             reply: Reply::Voice { pane_id, on },
@@ -385,7 +441,13 @@ pub(super) fn describe_resumable(row: &ResumableInfo, now: i64) -> String {
         let _ = write!(line, "  {branch}");
     }
     let _ = write!(line, "  {} messages", row.messages);
-    if let Some(updated) = row.updated_ms {
+    if let Some(at) = row.closed_ms {
+        let _ = write!(
+            line,
+            "  closed {}",
+            crate::ago::english(crate::ago::since(at / 1000, now))
+        );
+    } else if let Some(updated) = row.updated_ms {
         let _ = write!(
             line,
             "  {}",
@@ -560,6 +622,27 @@ fn chat_message(pane: &str, text: crate::cli::control::BriefSource) -> crate::Re
     )
 }
 
+fn chat_once(
+    once: sheprd_chat_protocol::Once,
+    text: crate::cli::control::BriefSource,
+) -> crate::Result<Output> {
+    let text = crate::control::brief::read(text)?;
+    let own = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    crate::chat::message::send_once(own.as_deref(), once.clone(), text)?;
+    let who = match (&once.model, once.agent) {
+        (Some(model), _) => model.as_str(),
+        (None, Some(agent)) => agent.display_name(),
+        (None, None) => "Another agent",
+    };
+    Output::data(
+        format!(
+            "{who} answers it once this turn ends, and the chat then goes back to you. \
+             End your turn: do not wait or poll"
+        ),
+        &serde_json::json!({ "queued": true, "once": once }),
+    )
+}
+
 /// What `chat watch` lists.
 pub(super) fn watching(watching: &pull_requests::Watching) -> crate::Result<Output> {
     let pull_requests::Watching { pulls, loads, disk } = watching;
@@ -713,3 +796,23 @@ pub(super) fn describe_pull_requests(pulls: &[sheprd_chat_protocol::PullRequest]
         .collect();
     lines.join("\n")
 }
+
+/// A pre-46 server rejects the unknown operation before dispatch. The
+/// typed fork request has no optional syntax to correct on the caller.
+fn fork_error(error: crate::Error) -> crate::Error {
+    use crate::control::{Error::Rejected, protocol::ErrorCode};
+    match error {
+        crate::Error::Control(Rejected {
+            code: ErrorCode::InvalidRequest,
+            ..
+        }) => Rejected {
+            code: ErrorCode::Unsupported,
+            message: "Update Sheprd to fork a prompt (control protocol 46 or newer).".into(),
+        }
+        .into(),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests;

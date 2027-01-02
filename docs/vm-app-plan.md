@@ -1,6 +1,6 @@
 # Sheprd VM app
 
-**Status:** all nine steps are built.
+**Status:** all nine steps are built. The [agent log](cli.md#agent-log) came after them.
 
 Turn `SheprdVMMenuBar.app`, since renamed `Sheprd VM.app`, into an app with a window and settings, so a person
 can see who is using their virtual machines and manage them. The menu bar item
@@ -34,7 +34,7 @@ The broker itself is described in [machine-broker-plan.md](machine-broker-plan.m
 | Where rules live | In the broker. Agents reach it without the app, so a limit kept in the window would not hold |
 | Wire compatibility | New fields are optional and new requests are additions, so `PROTOCOL_VERSION` stays 1. An older broker ignores the fields and refuses the requests; the app then hides what needs them |
 | What a project name is | A label for the person, never an identity or a permission. The lease and the access key stay the identity |
-| What is stored | Folder names, never full paths. No typed text, commands, or command output, as in the audit log today |
+| What is stored | Folder names, never full paths. No typed text, commands, or command output, as in the audit log today. The [agent log](cli.md#agent-log) and optional [screen recordings](cli.md#agent-screen-recordings) have separate files. Recordings can contain anything visible in the guest |
 | One process or two | One. The window and the menu bar item share `MenuController` and the human leases it holds |
 | Bundle | Keep `so.pen.sheprd.vm-menubar`, which Sheprd uses to find a running copy. Show the name "Sheprd VM" |
 | UI toolkit | GPUI, once the check in step 5 passes. The controller, models, and viewer session are Rust already, so nothing crosses a language boundary. SwiftUI is the fallback |
@@ -197,6 +197,12 @@ As built:
 - An install ends if the broker that asked for it goes away.
 - Sheprd still installs macOS in its own process. Both take one lock, so they
   never share a half-finished download.
+
+### 10. Updating itself (built)
+
+- The standalone app checks its own signed releases, offers one in a line above
+  the footer, and explains it in a sheet before restarting. See
+  [the updater](updating.md#the-sheprd-vm-app).
 
 ## Order
 

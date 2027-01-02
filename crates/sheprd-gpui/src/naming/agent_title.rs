@@ -15,7 +15,11 @@ use super::{
 };
 use crate::{SheprdWindow, browser::Store, chat::first_prompt_label, i18n::Localize};
 use gpui::{App, Context};
-use sheprd_chat_protocol::{Space, SpaceTitle, naming::generated_workspace, space};
+use sheprd_chat_protocol::{
+    Space, SpaceTitle,
+    naming::{generated_workspace, made_up_for},
+};
+use sheprd_session::NamedBy;
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -61,7 +65,12 @@ impl Offer {
 /// A space as the sidebar shows it now.
 pub(super) struct Shown {
     pub(super) label: String,
-    pub(super) custom: bool,
+    /// Who gave the name, as its record says. Herdr 1 tells only whether it
+    /// was given, so an agent's reads as the person's there.
+    pub(super) named: NamedBy,
+    /// Whether it is the name made up for the worktree, though it reads as
+    /// given.
+    made_up: bool,
     /// Whether it is a linked worktree's; `None` until Git answered.
     linked: Option<bool>,
 }
@@ -79,29 +88,26 @@ impl AutoRenameClaims {
             return named;
         }
         let is = |given: &HashMap<SpaceKey, String>| given.get(key) == Some(&shown.label);
-        if !shown.custom || generated_workspace(&shown.label) || is(&self.from_prompt) {
-            return Space::Unnamed;
+        let titled = || Space::Titled {
+            title: shown.label.clone(),
+        };
+        match shown.named {
+            NamedBy::Nobody | NamedBy::Prompt => Space::Unnamed,
+            NamedBy::Agent => titled(),
+            NamedBy::Person if shown.made_up || is(&self.from_prompt) => Space::Unnamed,
+            NamedBy::Person if is(&self.titled) => titled(),
+            NamedBy::Person => named,
         }
-        if is(&self.titled) {
-            return Space::Titled {
-                title: shown.label.clone(),
-            };
-        }
-        named
     }
 
     /// Whether `given` should name the space `key` at `standing`, which it
     /// is asked once: two chats naming each other's title would not end.
     fn takes(&self, key: &SpaceKey, standing: &Space, given: &SpaceTitle) -> bool {
-        let fits = match standing {
-            Space::Unnamed => true,
-            Space::Titled { title } => *title != given.title && given.over.as_ref() == Some(title),
-            Space::Named { .. } | Space::Kept => false,
-        };
-        fits && self
-            .taken
-            .get(key)
-            .is_none_or(|taken| taken.len() < MAX_TITLES && !taken.contains(given))
+        standing.takes(given)
+            && self
+                .taken
+                .get(key)
+                .is_none_or(|taken| taken.len() < MAX_TITLES && !taken.contains(given))
     }
 
     /// Records that the space `key` was asked to take `given`.
@@ -157,12 +163,7 @@ impl SheprdWindow {
                 .thread
                 .as_ref()
                 .and_then(|thread| thread.space_title.as_ref())
-                .and_then(|given| {
-                    Some(SpaceTitle {
-                        title: space::title(&given.title)?,
-                        over: given.over.clone(),
-                    })
-                });
+                .and_then(SpaceTitle::cleaned);
             chats.push((pane.target.pane_id.clone(), key, shown, given));
         }
         // Its prompts say nothing of the name rather than that it stays.
@@ -326,7 +327,8 @@ impl SheprdWindow {
         Some(space)
     }
 
-    /// Remembers that an agent gave the space `key` the name `label`.
+    /// Remembers that an agent gave the Herdr 1 space `key` the name
+    /// `label`. For one the app keeps, its record says so.
     pub(super) fn note_agent_name(&self, key: &SpaceKey, label: String, cx: &mut App) {
         if let Some(space) = self.known_space(key, &label) {
             KnownNames::record(List::Titled, space, cx);
@@ -442,7 +444,20 @@ impl SheprdWindow {
         {
             return;
         }
-        if saved {
+        if saved
+            && let SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } = key
+        {
+            // Remembered before the shared document said who gave a name:
+            // moved there, once. From then on only the document tells, as
+            // the person may take the name for theirs from elsewhere.
+            Store::update(cx, |store| {
+                store.name_kept(scope, workspace_id, &shown.label, NamedBy::Agent)
+            });
+            self.forget_agent_name(key, cx);
+        } else if saved {
             claims.titled.insert(key.clone(), shown.label.clone());
         } else if first_prompt_label(transcript).as_ref() == Some(&shown.label) {
             claims.from_prompt.insert(key.clone(), shown.label.clone());
@@ -463,7 +478,8 @@ impl SheprdWindow {
                     .unwrap_or(&kept.cwd);
                 Some(Shown {
                     label: kept.label.clone(),
-                    custom: kept.custom,
+                    named: kept.named,
+                    made_up: made_up_for(&kept.label, &kept.cwd),
                     linked: self.core_terminals.linked_worktree(scope, cwd),
                 })
             }
@@ -490,7 +506,8 @@ impl SheprdWindow {
                     .find(|workspace| workspace.workspace_id == *workspace_id)?;
                 Some(Shown {
                     label: workspace.label.clone(),
-                    custom: workspace.custom_label,
+                    named: NamedBy::person_if(workspace.custom_label),
+                    made_up: generated_workspace(&workspace.label),
                     linked: Some(
                         workspace
                             .worktree

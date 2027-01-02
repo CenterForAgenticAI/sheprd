@@ -18,6 +18,7 @@ private final class TitledSidebarDataSource: UITableViewDiffableDataSource<Strin
 final class IPadSidebarController: UIViewController, UITableViewDelegate {
     struct Actions {
         var select: (Route) -> Void = { _ in }
+        var copyLink: (ScreenLink.ChatSelection) -> Void = { _ in }
         var openWindow: (Route) -> Void = { _ in }
         var refresh: () -> Void = {}
     }
@@ -210,13 +211,11 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 let workers = HomeRowContent.workers(
                     of: item, expanded: expanded.contains(row.id), pullRequest: GitHubDirect.shared.badge(for:), now: now, offline: offline.contains(row.device)
                 )
-                // Joined to their caller, so nothing parts them.
-                if let first = workers.first, first.face.nested != nil { nextUnseparated.insert(content.id) }
                 for worker in workers {
                     ids.append(worker.id)
                     nextWorkers.insert(worker.id)
                     nextItems[worker.id] = .agent(worker)
-                    if worker.face.nested?.continues == true { nextUnseparated.insert(worker.id) }
+                    if worker.face.nested?.joinedBelow == true { nextUnseparated.insert(worker.id) }
                 }
             }
             if let last = ids.last { nextUnseparated.insert(last) }
@@ -405,6 +404,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                         self.manageLabels(read.key, model: self.model)
                     })
                 }
+                if let copy = content.copyLinkAction(actions.copyLink) { menuItems.append(copy) }
                 if let fav = content.favorite {
                     menuItems.append(UIAction(
                         title: fav.favorite ? "Remove from Favorites" : "Add to Favorites",

@@ -169,6 +169,7 @@ impl SheprdWindow {
         let rule = Entry {
             id,
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 patch: None,
                 duration_ms: 0,
                 ended_ms: None,
@@ -196,6 +197,7 @@ impl SheprdWindow {
                 current: false,
                 expanded: fold.open,
                 tool: None,
+                reaction: None,
                 content: layout.turn(header.into_any_element(), &look),
             },
             &look,

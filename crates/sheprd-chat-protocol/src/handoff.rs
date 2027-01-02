@@ -8,7 +8,7 @@
 //!
 //! Selection keeps the conversation's first prompt, its latest prompt and
 //! latest reply, then fills newest first within a byte budget. Each entry
-//! keeps its text up to [`ENTRY_CAP`]; what does not fit is counted, not
+//! keeps its text up to [`Limits::entry`]; what does not fit is counted, not
 //! named.
 //!
 //! The quote is untrusted: tool output and replies can hold anything,
@@ -27,6 +27,26 @@ pub const BUDGET: usize = 64 * 1024;
 /// The most one entry contributes, so a long tool output cannot crowd out
 /// the conversation around it.
 pub const ENTRY_CAP: usize = 4 * 1024;
+
+/// How much text a handoff takes at most, in bytes. A plain number is its
+/// whole budget, with entries cut to [`ENTRY_CAP`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+    pub total: usize,
+    /// The most one entry contributes. The first prompt, the latest prompt
+    /// and the latest reply are kept whatever `total` is, so three of these
+    /// should fit it.
+    pub entry: usize,
+}
+
+impl From<usize> for Limits {
+    fn from(total: usize) -> Self {
+        Self {
+            total,
+            entry: ENTRY_CAP,
+        }
+    }
+}
 
 /// What starts every quoted line.
 pub const QUOTED: &str = "| ";
@@ -50,7 +70,7 @@ pub enum Scope<'a> {
 /// The text to send, and how much of the conversation it carries.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Handoff {
-    /// Entries quoted in full or cut to [`ENTRY_CAP`].
+    /// Entries quoted in full or cut to [`Limits::entry`].
     pub kept: usize,
     /// Entries worth quoting that did not fit the budget.
     pub omitted: usize,
@@ -59,7 +79,8 @@ pub struct Handoff {
 
 /// What the agent taking over can read beyond the handoff.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Reading {
+pub struct Reading<'a> {
+    pub withdrawals: Option<&'a crate::thread::Withdrawals>,
     /// It has the `thread_read` tool, which reads entries the handoff left
     /// out by their ids.
     pub tool: bool,
@@ -75,9 +96,9 @@ pub fn build(
     entries: &[Entry],
     scope: Scope<'_>,
     others: &[Agent],
-    budget: usize,
+    limits: impl Into<Limits>,
 ) -> Option<Handoff> {
-    build_with(entries, scope, others, budget, Reading::default())
+    build_with(entries, scope, others, limits, Reading::default())
 }
 
 /// [`build`] for an agent that can read what `reading` says: entries left
@@ -87,14 +108,30 @@ pub fn build_with(
     entries: &[Entry],
     scope: Scope<'_>,
     others: &[Agent],
-    budget: usize,
-    reading: Reading,
+    limits: impl Into<Limits>,
+    reading: Reading<'_>,
 ) -> Option<Handoff> {
+    let limits = limits.into();
+    let cap = |line: String| cap(line, limits.entry);
     let mut ids: Vec<Option<EntryId>> = Vec::new();
+    let mut kinds = Vec::new();
     let mut lines: Vec<String> = entries
         .iter()
         .filter_map(|entry| {
-            let line = line(&entry.kind)?;
+            let mut line = cap(full_line(&entry.kind)?);
+            kinds.push(match entry.kind {
+                EntryKind::User { .. }
+                    if reading
+                        .withdrawals
+                        .is_some_and(|state| state.contains(entry.id)) =>
+                {
+                    line = cap(format!("[withdrawn by Stop] {line}"));
+                    Kind::Withdrawn
+                }
+                EntryKind::User { .. } => Kind::Prompt,
+                EntryKind::Agent { .. } => Kind::Reply,
+                _ => Kind::Other,
+            });
             ids.push(Some(entry.id));
             Some(line)
         })
@@ -106,26 +143,39 @@ pub fn build_with(
     {
         // The transcript dropped its oldest entries, the first prompt with
         // them: the chat's own copy stands in.
-        let pinned = prompt_line(first, first_guest);
+        let pinned = cap(prompt_line(first, first_guest));
         let held = entries
             .iter()
             .find(|entry| matches!(entry.kind, EntryKind::User { .. }))
-            .and_then(|entry| line(&entry.kind))
-            .is_some_and(|line| line == cap(&pinned));
+            .and_then(|entry| full_line(&entry.kind))
+            .is_some_and(|line| cap(line) == pinned);
         if !held {
-            lines.insert(0, cap(&pinned));
+            lines.insert(0, pinned);
             ids.insert(0, None);
+            kinds.insert(0, Kind::Prompt);
         }
     }
     if lines.is_empty() {
         return None;
     }
-    let chosen = choose(&lines, &kinds(entries, lines.len()), scope, budget);
-    let kept = chosen.iter().filter(|chosen| **chosen).count();
-    let omitted = lines.len() - kept;
+    let chosen = choose(&lines, &kinds, scope, limits.total);
+    // Selection can drop withdrawals even when the thread still remembers
+    // every one. Only this quote needs to account for that gap.
+    let mut omitted = Omissions::default();
+    for (at, keep) in chosen.iter().enumerate() {
+        if *keep {
+            continue;
+        }
+        omitted.entries += 1;
+        if kinds[at] == Kind::Withdrawn
+            && let Some(id) = ids[at]
+        {
+            omitted.withdrawn.push(id);
+        }
+    }
 
     let boundary = uuid::Uuid::new_v4().simple().to_string();
-    let mut text = header(scope, others, omitted, reading, &boundary);
+    let mut text = header(scope, others, &omitted, reading, &boundary);
     let _ = writeln!(text, "<<<quote {boundary}");
     let mut gap = Gap::default();
     for ((line, keep), id) in lines.iter().zip(&chosen).zip(&ids) {
@@ -140,8 +190,8 @@ pub fn build_with(
     let _ = writeln!(text, "quote {boundary}>>>");
     text.push_str("[End of context. The user's new message follows in a separate block.]");
     Some(Handoff {
-        kept,
-        omitted,
+        kept: lines.len() - omitted.entries,
+        omitted: omitted.entries,
         text,
     })
 }
@@ -180,27 +230,10 @@ impl Gap {
     }
 }
 
-/// What each line quotes, aligned with the lines: a pinned first prompt
-/// added ahead of the entries counts as a prompt.
-fn kinds(entries: &[Entry], lines: usize) -> Vec<Kind> {
-    let mut kinds: Vec<Kind> = entries
-        .iter()
-        .filter(|entry| line(&entry.kind).is_some())
-        .map(|entry| match entry.kind {
-            EntryKind::User { .. } => Kind::Prompt,
-            EntryKind::Agent { .. } => Kind::Reply,
-            _ => Kind::Other,
-        })
-        .collect();
-    while kinds.len() < lines {
-        kinds.insert(0, Kind::Prompt);
-    }
-    kinds
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Prompt,
+    Withdrawn,
     Reply,
     Other,
 }
@@ -211,15 +244,34 @@ fn choose(lines: &[String], kinds: &[Kind], scope: Scope<'_>, budget: usize) -> 
     let mut chosen = vec![false; lines.len()];
     let mut always = Vec::new();
     if matches!(scope, Scope::Full { .. }) {
-        always.extend(kinds.iter().position(|kind| *kind == Kind::Prompt));
+        always.extend(
+            kinds
+                .iter()
+                .position(|kind| matches!(kind, Kind::Prompt | Kind::Withdrawn)),
+        );
     }
-    always.extend(kinds.iter().rposition(|kind| *kind == Kind::Prompt));
+    always.extend(
+        kinds
+            .iter()
+            .rposition(|kind| matches!(kind, Kind::Prompt | Kind::Withdrawn)),
+    );
     always.extend(kinds.iter().rposition(|kind| *kind == Kind::Reply));
     let mut used = 0;
     for at in always {
         if !chosen[at] {
             chosen[at] = true;
             used += quoted_len(&lines[at]);
+        }
+    }
+    // Keep withdrawals visible ahead of ordinary history, newest first.
+    for (at, kind) in kinds.iter().enumerate().rev() {
+        if *kind != Kind::Withdrawn || chosen[at] {
+            continue;
+        }
+        let size = quoted_len(&lines[at]);
+        if used + size <= budget {
+            chosen[at] = true;
+            used += size;
         }
     }
     for at in (0..lines.len()).rev() {
@@ -253,11 +305,17 @@ fn quote(text: &mut String, line: &str) {
     }
 }
 
+#[derive(Default)]
+struct Omissions {
+    entries: usize,
+    withdrawn: Vec<EntryId>,
+}
+
 fn header(
     scope: Scope<'_>,
     others: &[Agent],
-    omitted: usize,
-    reading: Reading,
+    omitted: &Omissions,
+    reading: Reading<'_>,
     boundary: &str,
 ) -> String {
     let names = names(others);
@@ -273,8 +331,25 @@ fn header(
              last took part is quoted below, oldest first."
         ),
     };
-    if omitted > 0 {
-        let _ = write!(text, " {omitted} earlier entries are left out for length.");
+    if let Some(state) = reading.withdrawals.filter(|state| state.has_history()) {
+        text.push_str(" Unless the person explicitly resumed a request marked [withdrawn by Stop], do not continue it, mention it in commit messages or commit changes made solely for it.");
+        if state.omitted || !omitted.withdrawn.is_empty() {
+            text.push_str(" Some withdrawn requests are missing from this history. Their edits may still be present. Unless explicitly resumed, exclude those edits and requests from commits too. Ask the person before committing if you cannot identify or separate them safely.");
+        }
+        if reading.tool && !omitted.withdrawn.is_empty() {
+            text.push_str(" Unless explicitly resumed, treat entries");
+            for id in &omitted.withdrawn {
+                let _ = write!(text, " #{}", id.0);
+            }
+            text.push_str(" as withdrawn even if thread_read shows them as ordinary prompts.");
+        }
+    }
+    if omitted.entries > 0 {
+        let _ = write!(
+            text,
+            " {} earlier entries are left out for length.",
+            omitted.entries
+        );
         if reading.tool {
             text.push_str(
                 " Each gap in the quote names their ids: read them with the thread_read tool \
@@ -316,11 +391,6 @@ fn names(agents: &[Agent]) -> String {
 
 /// One entry as a quoted line, or `None` for what the agent taking over has
 /// no use for: reasoning, turn summaries, and the chat's own notices.
-fn line(kind: &EntryKind) -> Option<String> {
-    full_line(kind).map(|line| cap(&line))
-}
-
-/// [`line`] without the cut to [`ENTRY_CAP`], for reads of the thread.
 pub(crate) fn full_line(kind: &EntryKind) -> Option<String> {
     let line = match kind {
         EntryKind::User { text, guest, .. } => prompt_line(text, guest.as_ref()),
@@ -340,6 +410,8 @@ pub(crate) fn full_line(kind: &EntryKind) -> Option<String> {
                 None => format!("{author}: [a picture]"),
             }
         }
+        // This also gates thread_read and thread search after a switch.
+        EntryKind::Tool(tool) if tool.has_private_command_text() => return None,
         EntryKind::Tool(tool) => tool_line(tool),
         EntryKind::Thought { .. }
         | EntryKind::Turn(_)
@@ -387,17 +459,21 @@ fn tool_line(tool: &Tool) -> String {
     line
 }
 
-/// `line` cut to [`ENTRY_CAP`] bytes on a character boundary, marked when cut.
-fn cap(line: &str) -> String {
+/// `line` cut to `most` bytes on a character boundary, marked when cut.
+fn cap(mut line: String, most: usize) -> String {
     const CUT: &str = " [cut]";
-    if line.len() <= ENTRY_CAP {
-        return line.to_owned();
+    if line.len() <= most {
+        return line;
     }
-    let mut end = ENTRY_CAP - CUT.len();
+    let mut end = most.saturating_sub(CUT.len());
     while !line.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{CUT}", &line[..end])
+    line.truncate(end);
+    line.push_str(CUT);
+    // Selection holds every candidate at once, including lines it will omit.
+    line.shrink_to_fit();
+    line
 }
 
 #[cfg(test)]

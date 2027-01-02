@@ -138,16 +138,53 @@ struct TerminalItem: Identifiable, Hashable {
     }
 }
 
+extension Home {
+    /// Sheprd still reports signing requests, accounts and host sharing
+    /// when Herdr cannot supply the workspace list.
+    var suppliesWorkspaces: Bool { connected || !workspaces.isEmpty }
+
+    func keepingWorkspaces(from previous: Home) -> Self {
+        var report = self
+        report.workspaces = previous.workspaces
+        report.waiting = previous.waiting
+        report.working = previous.working
+        return report
+    }
+}
+
 extension Fleet {
-    struct Machine: Identifiable {
+    /// State of the subscription on this connection. A failure does not
+    /// invalidate the last usable list of workspaces.
+    enum HomeState: Sendable {
+        case waiting, current, unreachable, refused
+
+        var failed: Bool { self == .unreachable || self == .refused }
+    }
+
+    struct Machine: Identifiable, Sendable {
+        /// A device id may be reused after a computer is forgotten and paired again.
+        let pairingID = UUID()
         var computer: Computer
         var status: LinkStatus = .connecting
         /// Changes even when a reconnect reaches the same address.
         var connectionID: UUID?
         var lastKnownStatus: LinkStatus?
-        var home: Home?
-        /// `home` came from the cache and the link has not refreshed it.
-        var stale = true
+        /// Distinguishes replacements and in-place edits without comparing every chat.
+        private(set) var homeRevision = UUID()
+        var home: Home? {
+            didSet { homeRevision = UUID() }
+        }
+        var homeState: HomeState = .waiting
+        var stale: Bool { homeState != .current }
+        /// Sheprd can answer Host Sharing requests even when Herdr's
+        /// workspace list is stale. A cached report alone is insufficient.
+        var canReviewHostSharing: Bool {
+            guard case .online = status else { return false }
+            return switch homeState {
+            case .current, .unreachable: true
+            case .waiting, .refused: false
+            }
+        }
         /// When the computer last sent `home`.
         var updated: Date?
         /// When `updated` was last persisted to `last-seen.json`.
@@ -157,9 +194,53 @@ extension Fleet {
         var answers = AnswerTimes()
         /// `home` came over the link now up, so the next one shows what
         /// changed in between as it happened.
-        var watching = false
+        var watching: Bool { homeState == .current }
         var id: String { computer.device }
         var presentedStatus: LinkStatus { status.presented(lastKnown: lastKnownStatus) }
+        /// A failed reconnect says nothing about whether access was restored.
+        var pairingRevoked: Bool {
+            if case .online = status { return false }
+            return status == .revoked || lastKnownStatus == .revoked
+        }
+        /// A live subscription can still report that Herdr is unreachable.
+        /// Until a report arrives, a cached Home says nothing about this link.
+        var workspaceState: HomeState {
+            guard watching else { return homeState }
+            guard let home else { return .waiting }
+            return home.connected ? .current : .unreachable
+        }
+        var hasCurrentHome: Bool { workspaceState == .current }
+        var hasWorkspaceSnapshot: Bool { home?.suppliesWorkspaces == true }
+
+        static func cached(_ computer: Computer, in cache: Cache) -> Self {
+            let lastSeen = cache.lastSeen(computer.device)
+            return Self(
+                computer: computer,
+                lastKnownStatus: cache.lastLinkStatus(computer.device),
+                home: cache.home(computer.device).flatMap { $0.suppliesWorkspaces ? $0 : nil },
+                updated: lastSeen,
+                lastSeenSaved: lastSeen,
+                answers: cache.answers(computer.device)
+            )
+        }
+
+        /// Keep live reports and link changes. A replacement pairing must
+        /// never inherit the old pairing’s snapshot or answer dates.
+        mutating func restore(_ snapshot: Self, for pairing: UUID) -> Bool {
+            guard pairingID == pairing, !pairingRevoked else { return false }
+            if let home, home.suppliesWorkspaces {
+                // The live list won the race. Older computers omit answer dates.
+                return answers.restoreMissing(from: snapshot.answers, in: home)
+            }
+            guard let saved = snapshot.home else { return false }
+            home = home?.keepingWorkspaces(from: saved) ?? saved
+            answers = snapshot.answers
+            updated = snapshot.updated
+            lastSeenSaved = snapshot.lastSeenSaved
+            if lastKnownStatus == nil { lastKnownStatus = snapshot.lastKnownStatus }
+            return true
+        }
+
         /// The computer answered and runs a Sheprd too old for this app. A
         /// cached `home` may predate an update, so only a fresh one counts.
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
@@ -263,4 +344,52 @@ extension Fleet {
             task.cancel()
         }
     }
+}
+
+extension Fleet {
+    // MARK: Lists
+
+    var chatItems: [ChatItem] {
+        machines.flatMap { machine in
+            (machine.home?.workspaces ?? []).flatMap { workspace in
+                workspace.chats.map { chat in
+                    let key = PaneKey(device: machine.computer.device, pane: chat.pane)
+                    var chat = chat
+                    chat.favorite = pendingFavorites.favorite(for: key, server: chat.favorite == true)
+                    let answered = chat.summary?.question.map { pending.answered(key, permission: $0.id) } ?? false
+                    let ended = chat.summary?.lastTurnEndedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                    return ChatItem(
+                        computer: machine.computer,
+                        workspace: workspace,
+                        chat: chat,
+                        answered: answered,
+                        restarting: chat.summary?.status.restarts == true && pending.restarting(key),
+                        lastAnswer: ended ?? machine.answers[chat.pane],
+                        drafted: draftedPanes.contains(key)
+                    )
+                }
+            }
+        }
+    }
+
+    var terminalItems: [TerminalItem] {
+        machines.flatMap { machine in
+            (machine.home?.workspaces ?? []).flatMap { workspace in
+                workspace.terminals.map { terminal in
+                    var terminal = terminal
+                    if let pane = terminal.agent?.pane {
+                        let key = PaneKey(device: machine.computer.device, pane: pane)
+                        let favorite = pendingFavorites.favorite(for: key, server: terminal.agent?.favorite == true)
+                        terminal.agent?.favorite = favorite
+                    }
+                    return TerminalItem(computer: machine.computer, workspace: workspace, terminal: terminal)
+                }
+            }
+        }
+    }
+
+    /// Terminal tabs with an agent in them, listed beside the chats.
+    var agentTerminals: [TerminalItem] { terminalItems.filter { $0.agent != nil } }
+
+    var waiting: Int { machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) } }
 }

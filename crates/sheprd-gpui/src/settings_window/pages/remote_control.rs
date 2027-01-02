@@ -13,10 +13,7 @@ use crate::{
         remote::{ActivityDetail, Bind, Certificate, Edit, Privacy},
     },
     i18n::{Localize, fl},
-    remote::{
-        Health, Supervisor,
-        supervisor::{Lease, Notice},
-    },
+    remote::{Health, Supervisor, supervisor::Lease},
     search_input::SearchInput,
     settings_window::{
         Section,
@@ -27,6 +24,7 @@ use gpui::{prelude::*, *};
 use sheprd_remote_control::control::{Device, DeviceId};
 use std::path::PathBuf;
 
+mod firewall;
 mod mobile_apps;
 mod push_relay;
 mod relays;
@@ -390,39 +388,8 @@ impl SettingsWindow {
                     fl!("settings-remote-firewalld-applying"),
                 ))
             })
-            .when(firewall_notice.is_some(), |card| {
-                // A failed change says what firewalld answered; a declined
-                // one says what is missing and how to ask again.
-                let row = match firewall_notice.as_ref() {
-                    Some(Notice::Failed(error)) => {
-                        let error = crate::notifications::safe_text(&error.to_string(), 300);
-                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
-                            .description(fl!(
-                                "settings-remote-firewalld-note",
-                                error = error,
-                                port = remote.port.to_string(),
-                            ))
-                    }
-                    Some(Notice::Declined) | None => {
-                        ui::row(theme, "remote-firewalld", fl!("settings-remote-firewalld"))
-                            .description(fl!("settings-remote-firewalld-declined"))
-                    }
-                };
-                card.child(
-                    row.control(
-                        ui::button(
-                            theme,
-                            "remote-firewalld-retry",
-                            fl!("settings-remote-retry"),
-                            !busy,
-                        )
-                        .when(!busy, |button| {
-                            button.on_click(cx.listener(|_, _, _, cx| {
-                                Supervisor::retry(cx);
-                            }))
-                        }),
-                    ),
-                )
+            .when_some(firewall_notice, |card, notice| {
+                card.child(firewall::row(theme, &notice, remote.port, busy, cx))
             })
             .child(
                 ui::row(
@@ -658,7 +625,10 @@ impl SettingsWindow {
         let theme = &self.theme;
         let connected = Supervisor::connected(cx);
         let note = match (enabled, connected) {
-            (false, _) => fl!("settings-remote-pair-off"),
+            (false, _) | (true, 0) if self.config.remote.relays_undecided() => {
+                fl!("remote-menu-pair-defaults")
+            }
+            (false, _) => fl!("settings-remote-pair-start"),
             (true, 0) => fl!("settings-remote-pair-ready"),
             (true, count) => fl!("settings-remote-pair-connected", count = count),
         };
@@ -667,8 +637,7 @@ impl SettingsWindow {
             .id("remote-pair-button")
             .debug_selector(|| "remote-pair-button".into())
             .role(Role::Button)
-            .aria_label(fl!("settings-remote-pair-card"));
-        let button = crate::accessibility::disabled(button, !enabled)
+            .aria_label(fl!("settings-remote-pair-card"))
             .flex_none()
             .whitespace_nowrap()
             .px(px(12.))
@@ -677,12 +646,8 @@ impl SettingsWindow {
             .bg(rgb(fill))
             .text_color(rgb(theme.text_on(fill)))
             .font_weight(FontWeight::MEDIUM)
-            .when(enabled, |button| {
-                button
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.pair_remote(cx)))
-            })
-            .when(!enabled, |button| button.opacity(0.5))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.pair_remote(cx)))
             .child(fl!("settings-remote-pair-button"));
         div()
             .id("remote-pair-card")

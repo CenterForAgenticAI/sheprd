@@ -1,0 +1,101 @@
+#!/bin/sh
+# First process of a Firecracker sandbox. The kernel command line unpacks this
+# folder from /dev/vdb into /run/sheprd and runs it, so the shared Ubuntu disk
+# (/dev/vda, read-only) is never changed. What the sandbox writes goes to its
+# own disk, /dev/vdc, layered over it.
+set -eu
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root LANG=C.UTF-8
+
+fail() {
+    echo "sheprd-sandbox: $1" >/dev/console
+    sync
+    echo b >/proc/sysrq-trigger
+}
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+modprobe -a overlay vmw_vsock_virtio_transport || fail "cannot load kernel modules"
+modprobe -q virtio_rng || true
+
+if [ "${1:-}" = template ]; then
+    # Only the template builder boots here. Neither disk belongs to a user.
+    # Drop the kernel's partition-probe and tar read-ahead pages before
+    # capture and again after Firecracker switches backing files.
+    blockdev --flushbufs /dev/vdb /dev/vdc || fail "cannot flush template disks"
+    python3 -I -B - <<'PY' || fail "cannot initialize restored sandbox"
+import fcntl
+import socket
+import time
+
+# There is no connected peer at capture. Each restore gets a private host
+# socket and exactly one connection, before starting any agent or user code.
+with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as listener:
+    listener.bind((socket.VMADDR_CID_ANY, 7472))
+    listener.listen(1)
+    print("\nsheprd-template-ready-v1", flush=True)
+    peer, (cid, _) = listener.accept()
+    with peer:
+        if cid != 2:
+            raise RuntimeError("expected the host")
+        data = peer.makefile("rb").read(40)
+        if len(data) != 40:
+            raise RuntimeError("incomplete restore")
+        # Mixing bytes alone doesn't force an immediate kernel CRNG reseed.
+        with open("/dev/random", "wb", buffering=0) as rng:
+            if rng.write(data[8:]) != 32:
+                raise RuntimeError("short seed")
+            fcntl.ioctl(rng, 0x5207)  # RNDRESEEDCRNG
+        time.clock_settime_ns(time.CLOCK_REALTIME, int.from_bytes(data[:8], "big"))
+        peer.sendall(b"OK")
+PY
+    blockdev --flushbufs /dev/vdb /dev/vdc || fail "cannot invalidate template disks"
+    mkdir /run/fresh
+    tar -xf /dev/vdb -C /run/fresh || fail "cannot load sandbox tools"
+    mv /run/sheprd /run/template
+    mv /run/fresh /run/sheprd
+    rm -rf /run/template
+fi
+
+layer=/run/sheprd/layer
+root=/run/sheprd/root
+mkdir -p "$layer" "$root"
+# Only a disk that has never been written is formatted: one that fails to
+# mount may hold someone's work.
+if cmp -s -n 1048576 /dev/vdc /dev/zero; then
+    mkfs.ext4 -q -F -m 0 -J size=32 -L sandbox /dev/vdc || fail "cannot format the sandbox disk"
+fi
+mount -t ext4 -o noatime /dev/vdc "$layer" || fail "cannot mount the sandbox disk"
+mkdir -p "$layer/upper" "$layer/work"
+mount -t overlay -o "lowerdir=/,upperdir=$layer/upper,workdir=$layer/work" overlay "$root" ||
+    fail "cannot layer the sandbox disk"
+
+mount -t proc proc "$root/proc"
+mount -t sysfs sysfs "$root/sys"
+mount -t devtmpfs devtmpfs "$root/dev"
+mkdir -p "$root/dev/pts" "$root/dev/shm"
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts "$root/dev/pts"
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$root/dev/shm"
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs "$root/run"
+mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs "$root/tmp"
+mkdir -p "$root/run/lock" "$root/run/sheprd"
+cp -R /run/sheprd/agent "$root/run/sheprd/agent"
+cp /run/sheprd/stop "$root/run/sheprd/stop"
+
+# Every sandbox has a name and machine ID of its own, kept across restarts.
+name=$(cat /run/sheprd/name)
+if [ "$(cat "$root/etc/hostname" 2>/dev/null)" != "$name" ]; then
+    echo "$name" >"$root/etc/hostname"
+    printf '127.0.0.1 localhost %s\n::1 localhost\n' "$name" >"$root/etc/hosts"
+fi
+cp /run/sheprd/machine-id "$root/etc/machine-id"
+hostname "$name"
+ip link set lo up || true
+
+# This shell stays the first process: it restarts the agent, and collects
+# processes whose parents have exited.
+cd "$root"
+while :; do
+    chroot "$root" /usr/bin/python3 /run/sheprd/agent/agent.py >/dev/null 2>&1 || true
+    sleep 0.2
+done

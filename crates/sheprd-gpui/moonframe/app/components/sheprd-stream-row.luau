@@ -1,7 +1,5 @@
--- One agent of the Agent View, as the iOS and Android apps draw it
--- on their Home: the title on up to two lines, the latest reply (or the
--- question it waits on) on up to three, its worktree with the pull request,
--- then the host with where the agent stands. Its data is `agent.row`, which
+-- One agent of the Agent View: space and pull request, title, latest
+-- reply or question, then host and status. Its data is `agent.row`, which
 -- the agent's own daemon sends phones too; the words here are the phones'
 -- (`ChatStatusLine.swift`, `ChatRowStatus.kt`): change them together.
 
@@ -141,7 +139,7 @@ return component {
 	title = "Sheprd Stream Row",
 	category = "Sheprd",
 	icon = "message-square-text",
-	description = "An agent as the phone apps list it: title and preview, its worktree with the pull request, and the host with the agent's status in the phones' words.",
+	description = "An agent in the Agent View: space and pull request, title and preview, and the host with the agent's status in the phones' words.",
 	when = "In the Agent View's list, inside the clickable row.",
 	props = {
 		["row"] = "the agent's `row`, as its daemon tells phones",
@@ -174,6 +172,12 @@ return component {
 		local theme = props.theme or {}
 		local row = props.row
 		local unread = props.unread == true
+		local selected = props.selected == true
+		local background = card_color(theme)
+		if selected then
+			-- The list item underneath is opaque in the sidebar color.
+			background = if theme.accent and #theme.accent == 7 then `{theme.accent}14` else theme.active
+		end
 		local pos = props.pos or "single"
 		local first = pos == "single" or pos == "first"
 		local last = pos == "single" or pos == "last"
@@ -181,8 +185,9 @@ return component {
 		local mark, words, color = status_line(row, theme)
 		local has_preview = type(row.preview) == "string" and row.preview ~= ""
 		local place = if props.grouped then nil else row.place
+		local host = if props.hide_host or row.computer == "" then nil else row.computer
 		local pr = row.pr
-		local merged = pr ~= nil and pr.tone == "merged"
+		local place_color = if selected then theme.foreground elseif pr and pr.tone == "merged" then pr.color else theme.muted
 		local badge: any = false
 		if pr then
 			badge = pill(`#{pr.number}`, pr.color, PR_ICONS[pr.tone] or "pencil")
@@ -217,13 +222,14 @@ return component {
 		end
 		return ui.row {
 			grow = true,
-			class = "mf-stream-row",
+			-- Keep the selection tint under the pointer.
+			class = if selected then "mf-stream-selected" else "mf-stream-row",
 			align = "stretch",
 			gap = "none",
 			style = {
 				margin = { x = 8, bottom = if last then 6 else 0 },
 				radius = { top, top, bottom, bottom },
-				background = if props.selected then theme.active else card_color(theme),
+				background = background,
 			},
 			-- The rail keeps its room when read, so titles align.
 			ui.row { width = 3, shrink = false, style = { radius = 2, margin = { left = 4, y = 10 }, background = if unread then rail_color(row, theme) else nil } },
@@ -241,10 +247,28 @@ return component {
 				ui.column {
 					grow = true,
 					style = { gap = 3 },
+					if place then ui.row {
+						align = "center",
+						height = 19,
+						style = { gap = 5 },
+						ui.icon { "layers", size = TITLE, style = { color = if selected then theme.accent else theme.muted } },
+						ui.row {
+							grow = true,
+							shrink = true,
+							ui.text {
+								place,
+								size = if selected then TITLE else TEXT,
+								weight = if selected then "bold" else "semibold",
+								truncate = true,
+								style = { color = place_color },
+							},
+						},
+						badge,
+					} else false,
 					ui.row {
 						align = "start",
 						gap = "small",
-						ui.row { grow = true, ui.text { row.title, size = TITLE, lines = props.title_lines or 2, weight = if unread then "semibold" else "normal", marks = row.title_code } },
+						ui.row { grow = true, ui.text { row.title, size = TITLE, lines = props.title_lines or 2, weight = if unread then "semibold" elseif selected then "medium" else "normal", marks = row.title_code } },
 						if props.drafted then ui.icon { name = "pencil", size = "small", tooltip = "Draft not sent", style = { color = theme.accent } } else false,
 						if row.terminal then false else time,
 					},
@@ -255,28 +279,43 @@ return component {
 							elseif row.summary == "summary" then ui.icon { "sparkles", size = PREVIEW, tone = "muted" }
 							elseif row.summary == "no_summary" then ui.icon { "triangle-alert", size = PREVIEW, tone = "muted" }
 							else false,
-						ui.row { grow = true, ui.text { row.preview, size = PREVIEW, tone = if unread then nil else "muted", lines = props.preview_lines or 3, marks = row.code } },
-					} else false,
-					if place or badge then ui.row {
-						align = "center",
-						gap = "small",
 						ui.row {
 							grow = true,
-							shrink = true,
-							if place then ui.text { place, size = TEXT, truncate = true, tone = if merged then nil else "muted", style = if merged and pr then { color = pr.color } else nil } else false,
+							ui.text {
+								row.preview,
+								size = PREVIEW,
+								tone = if unread or selected then nil else "muted",
+								style = if selected then { color = theme.subtext } else nil,
+								lines = props.preview_lines or 3,
+								marks = row.code,
+							},
 						},
-						badge,
 					} else false,
+					if not place and badge then ui.row { justify = "end", badge } else false,
 					ui.row {
 						align = "center",
 						justify = "between",
 						gap = "small",
-						ui.row { shrink = true, if props.hide_host or not row.computer then false else ui.text { row.computer, size = TEXT, weight = "semibold", tone = "muted", truncate = true } },
+						if host then ui.row {
+							class = "mf-stream-host",
+							align = "center",
+							shrink = true,
+							style = { gap = 4 },
+							ui.icon { "server", size = TEXT, style = { color = if selected then theme.subtext else theme.muted } },
+							ui.text {
+								host,
+								size = TEXT,
+								weight = if selected then "medium" else "semibold",
+								tone = if selected then nil else "muted",
+								style = if selected then { color = theme.subtext } else nil,
+								truncate = true,
+							},
+						} else ui.row {},
 						standing,
 					},
 					if #labels > 0 then ui.row { gap = "small", style = { clip = true }, table.unpack(labels) } else false,
 				},
-				ui.icon { "chevron-right", size = TEXT, tone = "muted", style = { opacity = 0.5 } },
+				ui.icon { "chevron-right", size = TEXT, tone = if selected then nil else "muted", style = if selected then { color = theme.accent } else { opacity = 0.5 } },
 			},
 		}
 	end,

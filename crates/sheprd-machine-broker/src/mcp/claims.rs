@@ -37,7 +37,9 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
         network: NetworkPolicy,
     ) -> Result<ToolResult, String> {
         if args.contains_key("network") {
-            return Err("use vm_claim_offline for offline guests, or vm_claim for host NAT".into());
+            return Err(
+                "use vm_claim_offline for offline desktops, or vm_claim for standard leases".into(),
+            );
         }
         if network == NetworkPolicy::Offline
             && args.keys().any(|key| {

@@ -4,6 +4,8 @@ mod context;
 mod parity;
 #[cfg(unix)]
 mod paused;
+#[cfg(unix)]
+mod reconnect;
 
 use super::{
     BrokerMcpHandler, InProcessTransport,
@@ -30,7 +32,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-struct MockBackend {
+pub(super) struct MockBackend {
     machines: Mutex<BTreeMap<String, BackendMachine>>,
     images: Mutex<BTreeMap<String, ImageInfo>>,
     agent_calls: Mutex<Vec<(String, AgentRequest)>>,
@@ -39,7 +41,7 @@ struct MockBackend {
 }
 
 impl MockBackend {
-    fn new(limit: u32) -> Self {
+    pub(super) fn new(limit: u32) -> Self {
         let mut img = image::RgbImage::new(2560, 1440);
         for (x, y, pixel) in img.enumerate_pixels_mut() {
             *pixel = image::Rgb([(x % 256) as u8, (y % 256) as u8, 64]);
@@ -57,6 +59,7 @@ impl MockBackend {
                 network: Default::default(),
                 name: "dev-mac".into(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 state: MachineState::Stopped,
                 saved: false,
                 ready: true,
@@ -69,6 +72,7 @@ impl MockBackend {
             ImageInfo {
                 name: "macos-base".into(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 15_000_000_000,
             },
         );
@@ -157,6 +161,7 @@ impl Backend for MockBackend {
             network: Default::default(),
             name: name.as_str().into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             state: MachineState::Stopped,
             saved: false,
             ready: true,
@@ -181,6 +186,7 @@ impl Backend for MockBackend {
         let info = ImageInfo {
             name: image.as_str().into(),
             guest_os: GuestOs::Macos,
+            sandbox: false,
             disk_bytes: 15_000_000_000,
         };
         self.images
@@ -375,7 +381,10 @@ fn stdio_mcp_claims_scales_clicks_and_releases_on_disconnect() {
     assert!(machines[0].driver.is_none());
 }
 
-fn send_http(addr: std::net::SocketAddr, raw: &str) -> (u16, Vec<(String, String)>, String) {
+pub(super) fn send_http(
+    addr: std::net::SocketAddr,
+    raw: &str,
+) -> (u16, Vec<(String, String)>, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.write_all(raw.as_bytes()).unwrap();
     let mut response = String::new();

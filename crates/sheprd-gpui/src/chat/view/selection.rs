@@ -485,12 +485,12 @@ impl Fragment {
                     },
                     move |_, target, window, _| {
                         if let (Some(layout), Some(backgrounds)) = (&target.layout, &backgrounds) {
-                            for background in backgrounds {
-                                for bounds in
-                                    background_rects(layout, target.align, &background.range)
-                                {
-                                    window.paint_quad(fill(bounds, background.color));
-                                }
+                            let ranges: Vec<_> =
+                                backgrounds.iter().map(|mark| mark.range.clone()).collect();
+                            for (mark, bounds) in
+                                background_rects(layout, target.align, &ranges, None)
+                            {
+                                window.paint_quad(fill(bounds, backgrounds[mark].color));
                             }
                         }
                         // List prepaint may be rolled back and retried. Only
@@ -512,23 +512,62 @@ impl Fragment {
     }
 }
 
+/// Rounded fills under `ranges` of the text `layout` shapes at `size`: one
+/// for each row a range wraps over. It goes before the text, in its box.
+pub(crate) fn chips(
+    layout: TextLayout,
+    ranges: Vec<Range<usize>>,
+    size: f32,
+    color: Rgba,
+    padding: f32,
+) -> impl IntoElement {
+    canvas(
+        |_, window, _| window.text_style().text_align,
+        move |_, align, window, _| {
+            let text = layout.text();
+            let clip = window.content_mask().bounds;
+            for (_, mut chip) in background_rects(&layout, align, &ranges, Some(&text)) {
+                if !chip.intersects(&clip) {
+                    continue;
+                }
+                // Rows of chips keep the page between them.
+                let height = px(size * 1.4).min(chip.size.height);
+                chip.origin.y += (chip.size.height - height) * 0.5;
+                chip.size.height = height;
+                chip.origin.x -= px(padding);
+                chip.size.width += px(2. * padding);
+                window.paint_quad(fill(chip, color).corner_radii(px(size * 0.3)));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 #[derive(Clone)]
 struct Background {
     range: Range<usize>,
     color: Hsla,
 }
 
-/// One rectangle per selected wrapped row, including a partial final row.
+/// One rectangle for each wrapped row a range of `ranges` is on, with that
+/// range's place in them. The ranges are in order and do not overlap.
 /// Glyph positions supply the widths, so Unicode, shaping and font overrides
 /// agree with the painted text. Alignment is applied separately on each row.
+/// Given the `text`, a row leaves out the spaces it wraps at.
+///
+/// Rows, glyphs, and ranges are walked together once: untrusted text can hold
+/// thousands of ranges, and this runs on every paint.
 fn background_rects(
     layout: &TextLayout,
     align: TextAlign,
-    range: &Range<usize>,
-) -> Vec<Bounds<Pixels>> {
+    ranges: &[Range<usize>],
+    text: Option<&str>,
+) -> Vec<(usize, Bounds<Pixels>)> {
     let bounds = layout.bounds();
     let line_height = layout.line_height();
     let mut result = Vec::new();
+    let mut next = 0;
     let mut line_start = 0;
     let mut y = bounds.top();
     for line in layout.line_layouts() {
@@ -538,29 +577,59 @@ fn background_rects(
             .iter()
             .map(|boundary| unwrapped.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index)
             .chain([line.len()]);
+        // `x_for_index` for indices that only grow, from where the last was.
+        let mut glyphs = unwrapped.runs.iter().flat_map(|run| &run.glyphs).peekable();
+        let mut x = |index: usize| {
+            while glyphs.next_if(|glyph| glyph.index < index).is_some() {}
+            glyphs
+                .peek()
+                .map_or(unwrapped.width, |glyph| glyph.position.x)
+        };
         let mut row_start = 0;
         for row_end in ends {
-            let from = range.start.saturating_sub(line_start).max(row_start);
-            let to = range.end.saturating_sub(line_start).min(row_end);
-            if from < to {
-                let row_x = unwrapped.x_for_index(row_start);
-                let row_width = unwrapped.x_for_index(row_end) - row_x;
-                let remaining = bounds.size.width - row_width;
-                let shift = match align {
-                    TextAlign::Left => px(0.),
-                    TextAlign::Center => remaining * 0.5,
-                    TextAlign::Right => remaining,
+            let row_x = x(row_start);
+            let first = result.len();
+            while let Some(range) = ranges.get(next) {
+                let from = range.start.saturating_sub(line_start).max(row_start);
+                let mut to = range.end.saturating_sub(line_start).min(row_end);
+                if let Some(row) =
+                    text.and_then(|text| text.get(line_start + from..line_start + to))
+                {
+                    to = if row.trim().is_empty() {
+                        from
+                    } else {
+                        from + row.trim_end_matches(' ').len()
+                    };
+                }
+                if from < to {
+                    let left = x(from);
+                    result.push((
+                        next,
+                        Bounds::new(
+                            point(bounds.left() + left - row_x, y),
+                            size(x(to) - left, line_height),
+                        ),
+                    ));
+                }
+                // The rest of it is on the rows below.
+                if range.end > line_start + row_end {
+                    break;
+                }
+                next += 1;
+            }
+            if align != TextAlign::Left && first < result.len() {
+                let remaining = bounds.size.width - (x(row_end) - row_x);
+                let shift = if align == TextAlign::Center {
+                    remaining * 0.5
+                } else {
+                    remaining
                 };
-                result.push(Bounds::new(
-                    point(
-                        bounds.left() + shift + unwrapped.x_for_index(from) - row_x,
-                        y,
-                    ),
-                    size(
-                        unwrapped.x_for_index(to) - unwrapped.x_for_index(from),
-                        line_height,
-                    ),
-                ));
+                for (_, rect) in &mut result[first..] {
+                    rect.origin.x += shift;
+                }
+            }
+            if next == ranges.len() {
+                return result;
             }
             row_start = row_end;
             y += line_height;

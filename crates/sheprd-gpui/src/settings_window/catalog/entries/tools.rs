@@ -371,6 +371,12 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-roles-folder-description",
     ),
     entry(
+        Section::Skills,
+        "skills-library",
+        "settings-skills-section",
+        "settings-skills-lead",
+    ),
+    entry(
         Section::TextShortcuts,
         "text-shortcuts-add",
         "settings-text-shortcuts-add",
@@ -415,6 +421,13 @@ pub(super) const TOOLS: &[Entry] = &[
         "machine-external-menubar",
         "settings-machines-external-menubar",
         "settings-machines-external-menubar-description",
+    ),
+    #[cfg(target_os = "macos")]
+    entry(
+        Section::Machines,
+        "machine-host-sharing",
+        "settings-machines-host-sharing",
+        "settings-machines-host-sharing-description",
     ),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     entry(
@@ -540,10 +553,10 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-vault-entries-search",
     ),
     entry(
-        Section::Vault,
-        "vault-commit-key",
-        "settings-vault-commit",
-        "settings-vault-commit-description",
+        Section::CommitSigning,
+        "signing-key",
+        "settings-signing-key",
+        "settings-signing-description",
     ),
     entry(
         Section::Vault,

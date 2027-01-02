@@ -60,6 +60,7 @@ fn transcript_with_answer(text: &str) -> Transcript {
 
 fn turn(end: TurnEnd) -> Change {
     push(EntryKind::Turn(TurnSummary {
+        model: None,
         patch: None,
         ended_ms: None,
         duration_ms: 12_000,
@@ -131,6 +132,21 @@ fn auto_accepted_permissions_stay_quiet() {
         permission: permission(1, "Edit"),
     };
     assert_eq!(decide(&CHAT, &before, &change, Privacy::Generic), None);
+}
+
+/// Accepting requests by itself leaves a commit waiting for the person.
+#[test]
+fn a_commit_to_sign_is_told_whatever_is_accepted() {
+    let mut before = Transcript::new("Claude");
+    before.auto_accept = true;
+    let mut commit = permission(1, "Sign this commit?");
+    commit.options.push(sheprd_chat_protocol::PermissionOption {
+        id: sheprd_chat_protocol::COMMIT_SIGN.to_owned(),
+        kind: sheprd_chat_protocol::PermissionKind::AllowOnce,
+        name: "Sign".to_owned(),
+    });
+    let change = Change::PermissionAsked { permission: commit };
+    assert!(decide(&CHAT, &before, &change, Privacy::Generic).is_some());
 }
 
 #[test]

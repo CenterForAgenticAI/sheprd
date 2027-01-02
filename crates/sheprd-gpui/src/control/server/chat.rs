@@ -4,7 +4,7 @@ use super::{MainWindow, Watches, in_window, not_found, socket, window_for, work:
 use crate::chat::brief::Brief;
 use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
-    chat::{ChatOp, MAX_BRIEF, Reply, valid_brief},
+    chat::{ChatOp, LinkInfo, MAX_BRIEF, Reply, valid_brief},
 };
 use gpui::App;
 use sheprd_chat_protocol::Settings;
@@ -68,16 +68,70 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             ErrorCode::Failed,
             "A brief is answered once its file is written",
         ),
-        // Parked by `serve_parked` while Git lists the project.
-        ChatOp::Resume { .. } => Response::error(
+        // Parked by `serve_parked` while reading the saved conversation or project.
+        ChatOp::Fork { .. } | ChatOp::Resume { .. } => Response::error(
             ErrorCode::Failed,
-            "A resume is answered by the parked server",
+            "The parked server handles conversation launches",
         ),
         // Parked by `serve_parked` until the agent has moved or stayed.
         ChatOp::Convert { .. } => {
             Response::error(ErrorCode::Failed, "A move is answered by the parked server")
         }
         ChatOp::Role { pane, role } => roles::serve(&caller, pane, role, cx),
+        ChatOp::Link { pane, thread } => in_window(&caller, cx, |view, window, cx| {
+            let chat = match (pane, thread) {
+                (Some(_), Some(_)) => {
+                    return Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Choose either --pane or --thread",
+                    );
+                }
+                (None, Some(thread)) => {
+                    let Ok(id) = thread.parse() else {
+                        return Response::error(ErrorCode::InvalidRequest, "Invalid thread ID");
+                    };
+                    view.chats.by_thread(id)
+                }
+                (pane, None) => {
+                    let key = pane
+                        .or_else(|| callers_pane(&caller))
+                        .or_else(|| view.focused_link_pane(window, cx));
+                    let Some(key) = key else {
+                        return not_found("No chat pane");
+                    };
+                    let index = if caller.workspace_id.is_some() || caller.daemon_socket.is_some() {
+                        let target = super::target(&caller);
+                        let Some((index, _)) = target
+                            .strictness()
+                            .iter()
+                            .find_map(|&strict| view.control_target(&target, strict))
+                        else {
+                            return not_found("The caller’s session is unavailable");
+                        };
+                        index
+                    } else {
+                        view.selected_endpoint
+                    };
+                    view.chat_for_link(&key, index)
+                }
+            };
+            let Some(chat) = chat else {
+                return not_found("No unique loaded ACP chat matches");
+            };
+            let Some((host, reference)) = view.chat_reference(chat) else {
+                return not_found("The ACP conversation is unavailable or still loading");
+            };
+            let transcript = chat.session.transcript();
+            Response::Chat {
+                reply: Reply::Link(Box::new(LinkInfo {
+                    reference,
+                    host,
+                    pane_id: chat.target.pane_id.clone(),
+                    thread_id: transcript.thread.as_ref().map(|t| t.id.to_string()),
+                    session_id: transcript.session.as_ref().map(|s| s.id.clone()),
+                })),
+            }
+        }),
         ChatOp::Commands { pane } => in_window(&caller, cx, |view, window, cx| {
             let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
                 return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
@@ -214,6 +268,15 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Timer {
+            seconds: None,
+            pane,
+        } => timer::read(&caller, pane, cx),
+        // Parked by `serve_parked` until the chat acknowledges it.
+        ChatOp::Timer { .. } => Response::error(
+            ErrorCode::Failed,
+            "A time limit is answered once the chat acknowledges it",
+        ),
         ChatOp::Unread { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -242,6 +305,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Alert { switch, pane } => alert::set(&caller, switch, pane, cx),
         ChatOp::View { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             // A herdr-core pane is nobody's Herdr pane: the one holding the
             // keyboard comes before Herdr's focused pane.
@@ -422,10 +486,14 @@ fn start_new(
     };
     let kept = brief.clone();
     let result = handle.update(cx, |view, window, cx| {
+        let caller_index = caller_endpoint(view, caller);
+        let caller_route = caller_index.and_then(|index| view.chat_route_for(index));
         // A chat's agent asking for another chat gets one like its
         // own: the same agent, unless it names another, and then
         // the same settings too.
-        let like = own.as_deref().and_then(|own| view.like_chat(own));
+        let like = own
+            .as_deref()
+            .and_then(|own| view.like_chat_on(own, caller_route.as_ref()));
         let Some(agent) = named.or(like.as_ref().map(|(agent, _)| *agent)) else {
             return Started::Answered(Response::error(
                 ErrorCode::InvalidRequest,
@@ -443,7 +511,7 @@ fn start_new(
         let carry = carry.as_ref();
         let creator = own
             .as_deref()
-            .and_then(|key| view.chats.launching_chat(key))
+            .and_then(|key| view.chats.launching_chat_on(key, caller_route.as_ref()))
             .map(|pane| pane.target.endpoint.clone());
         let beside = match destination {
             Destination::Tab(pane) => pane.or(own),
@@ -478,9 +546,10 @@ fn start_new(
                 }));
             }
         };
-        // A command outside a pane may use the core tab in the active group.
-        let core = beside
-            .is_none()
+        // A command outside any workspace or pane may use the core tab in the
+        // active group; a caller inside a Herdr workspace stays on its host.
+        let unaddressed = beside.is_none() && caller_index.is_none();
+        let core = unaddressed
             .then(|| view.core_chat_group_tab(None, cx))
             .flatten();
         view.chats.creator = creator;
@@ -493,10 +562,28 @@ fn start_new(
         } else {
             match core {
                 Some(tab) => view.start_core_chat(agent, tab, carry, cx),
-                None if beside.is_none() && view.kept_in_front().is_some() => {
+                None if unaddressed && view.kept_in_front().is_some() => {
                     view.start_kept_core_chat(agent, carry, None, false, cx)
                 }
-                None => view.start_chat_with_focus(agent, beside.as_deref(), carry, false),
+                None => {
+                    let target_index = caller_index.unwrap_or(view.selected_endpoint);
+                    match (beside.as_deref(), caller.workspace_id.as_deref()) {
+                        (None, Some(workspace)) => view.start_workspace_chat_on(
+                            target_index,
+                            agent,
+                            workspace,
+                            carry,
+                            false,
+                        ),
+                        _ => view.start_chat_on_with_focus(
+                            target_index,
+                            agent,
+                            beside.as_deref(),
+                            carry,
+                            false,
+                        ),
+                    }
+                }
             }
         };
         view.chats.creator = None;
@@ -548,18 +635,32 @@ pub(super) fn serve_parked(
     {
         return inbox::edit(&caller, pane, action, until_ms, incoming, watches, cx);
     }
+    if let ChatOp::Timer {
+        seconds: Some(seconds),
+        pane,
+    } = op
+    {
+        return timer::set(&caller, pane, seconds, incoming, watches, cx);
+    }
+    if let ChatOp::Fork { pane, entry } = op {
+        return resume::fork(caller, pane, entry, incoming, cx);
+    }
     if let ChatOp::Resume {
         cwd,
         pane,
         session,
+        search,
         all,
+        closed,
     } = op
     {
         let asked = resume::Asked {
             cwd,
             pane,
             session,
+            search,
             all,
+            closed,
         };
         return resume::serve(caller, asked, incoming, watches, cx);
     }
@@ -649,7 +750,9 @@ fn write_brief(caller: &Caller, prompt: String, no_push: bool, cx: &mut App) -> 
         let handle = window_for(caller, cx).ok()?;
         handle
             .read_with(cx, |view, _| {
-                let pane = view.chats.launching_chat(&key)?;
+                let route =
+                    caller_endpoint(view, caller).and_then(|index| view.chat_route_for(index));
+                let pane = view.chats.launching_chat_on(&key, route.as_ref())?;
                 let transcript = pane.session.transcript();
                 let turn = transcript.turn?;
                 Some(transcript.delegated_brief().map_or_else(
@@ -691,6 +794,28 @@ pub(super) fn callers_pane(caller: &Caller) -> Option<String> {
         .map(std::borrow::Cow::into_owned)
 }
 
+/// The endpoint holding the caller's own workspace or daemon, when the caller
+/// named one, so a command from a background host stays on that host rather
+/// than leaking onto the window's currently selected host.
+fn caller_endpoint(view: &crate::SheprdWindow, caller: &Caller) -> Option<usize> {
+    let target = super::target(caller);
+    if caller.workspace_id.is_none() && caller.terminal_id.is_some() {
+        return view.control_target(&target, false).map(|(index, _)| index);
+    }
+    if caller.workspace_id.is_some() {
+        for strict in target.strictness() {
+            if let Some((index, _)) = view.control_target(&target, *strict) {
+                return Some(index);
+            }
+        }
+    }
+    target.daemon.and_then(|daemon| {
+        view.endpoints.iter().position(|endpoint| {
+            endpoint.connection.target.socket_path().ok().as_deref() == Some(daemon)
+        })
+    })
+}
+
 /// How a chat that did not start is reported to the caller.
 fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     use crate::chat::StartError;
@@ -698,6 +823,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
         StartError::AgentMissing(_)
         | StartError::BriefHost(_)
         | StartError::BriefUnsupported
+        | StartError::EditUnsupported
         | StartError::FindUnsupported
         | StartError::ResumeRemote
         | StartError::Disabled
@@ -715,6 +841,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     }
 }
 
+mod alert;
 mod brief_copy;
 mod convert;
 mod inbox;
@@ -722,6 +849,7 @@ pub(super) mod remote;
 mod resume;
 mod roles;
 mod switch;
+mod timer;
 
 mod info {
     use crate::{

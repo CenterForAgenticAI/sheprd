@@ -16,6 +16,7 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
+use sheprd_machine_screen::rfb::keys;
 use std::collections::HashMap;
 
 struct TabDisplay {
@@ -151,7 +152,7 @@ impl SheprdWindow {
                     });
                 },
             ))
-            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
                 let mapped = {
                     let displays = cx.default_global::<LocalMachineDisplays>();
                     let Some(entry) = displays.tabs.get_mut(&id) else {
@@ -163,7 +164,7 @@ impl SheprdWindow {
                     }
                     sync_modifiers(
                         &mut entry.modifiers,
-                        event.keystroke.modifiers,
+                        down_with(&event.keystroke, window.modifiers()),
                         &mut |input| s_keydown.send_input(input),
                     );
                     let mapped = map_keystroke(&event.keystroke);
@@ -496,27 +497,20 @@ fn is_host_app_shortcut(key: &Keystroke) -> bool {
     key.modifiers.control && key.modifiers.shift
 }
 
+/// The modifiers down with a key. GPUI says that Shift is up for a key it took
+/// part in, as in `|`, but the guest makes that out of the two again.
+fn down_with(key: &Keystroke, window: Modifiers) -> Modifiers {
+    Modifiers {
+        shift: key.modifiers.shift || window.shift,
+        ..key.modifiers
+    }
+}
+
 /// Diffs modifier state and emits RFB key press/release events for Control,
 /// Shift, Alt, and Super/Platform so guest shortcuts and uppercase letters work.
 fn sync_modifiers(current: &mut Modifiers, target: Modifiers, emit: &mut impl FnMut(RfbInput)) {
-    type ModifierSpec = (fn(&Modifiers) -> bool, u32, u32);
-    const MODS: [ModifierSpec; 4] = [
-        (|m| m.control, 0xFFE3, 0x1D),    // Control_L
-        (|m| m.shift, 0xFFE1, 0x2A),      // Shift_L
-        (|m| m.alt, 0xFFE9, 0x38),        // Alt_L
-        (|m| m.platform, 0xFFEB, 0xE05B), // Super_L
-    ];
-    for (get, keysym, scancode) in MODS {
-        let was = get(current);
-        let now = get(&target);
-        if was != now {
-            emit(RfbInput::Key {
-                keysym,
-                xt_scancode: Some(scancode),
-                down: now,
-            });
-        }
-    }
+    let held = |of: &Modifiers| [of.control, of.shift, of.alt, of.platform];
+    keys::modifiers(held(current), held(&target)).for_each(emit);
     *current = target;
 }
 
@@ -535,108 +529,7 @@ fn release_all_keys(entry: &mut TabDisplay, emit: &mut impl FnMut(RfbInput)) {
 /// Maps a GPUI keystroke to an X11 keysym and optional XT Set-1 scancode for
 /// QEMU's Extended Key Event encoding.
 pub(crate) fn map_keystroke(key: &Keystroke) -> Option<(u32, Option<u32>)> {
-    let named = match key.key.as_str() {
-        "enter" => Some((0xFF0D, Some(0x1C))),
-        "tab" => Some((0xFF09, Some(0x0F))),
-        "backspace" => Some((0xFF08, Some(0x0E))),
-        "escape" => Some((0xFF1B, Some(0x01))),
-        "capslock" => Some((0xFFE5, Some(0x3A))),
-        "space" => Some((0x0020, Some(0x39))),
-        "delete" => Some((0xFFFF, Some(0xE053))),
-        "insert" => Some((0xFF63, Some(0xE052))),
-        "home" => Some((0xFF50, Some(0xE047))),
-        "end" => Some((0xFF57, Some(0xE04F))),
-        "pageup" => Some((0xFF55, Some(0xE049))),
-        "pagedown" => Some((0xFF56, Some(0xE051))),
-        "left" => Some((0xFF51, Some(0xE04B))),
-        "up" => Some((0xFF52, Some(0xE048))),
-        "right" => Some((0xFF53, Some(0xE04D))),
-        "down" => Some((0xFF54, Some(0xE050))),
-        "f1" => Some((0xFFBE, Some(0x3B))),
-        "f2" => Some((0xFFBF, Some(0x3C))),
-        "f3" => Some((0xFFC0, Some(0x3D))),
-        "f4" => Some((0xFFC1, Some(0x3E))),
-        "f5" => Some((0xFFC2, Some(0x3F))),
-        "f6" => Some((0xFFC3, Some(0x40))),
-        "f7" => Some((0xFFC4, Some(0x41))),
-        "f8" => Some((0xFFC5, Some(0x42))),
-        "f9" => Some((0xFFC6, Some(0x43))),
-        "f10" => Some((0xFFC7, Some(0x44))),
-        "f11" => Some((0xFFC8, Some(0x57))),
-        "f12" => Some((0xFFC9, Some(0x58))),
-        _ => None,
-    };
-    if named.is_some() {
-        return named;
-    }
-    let ch = key
-        .key_char
-        .as_deref()
-        .and_then(|s| s.chars().next())
-        .or_else(|| {
-            let mut chars = key.key.chars();
-            let first = chars.next()?;
-            chars.next().is_none().then_some(first)
-        })?;
-    let keysym = if (ch as u32) < 0x100 {
-        ch as u32
-    } else {
-        0x0100_0000 | (ch as u32)
-    };
-    Some((keysym, ascii_xt_scancode(ch.to_ascii_lowercase())))
-}
-
-fn ascii_xt_scancode(ch: char) -> Option<u32> {
-    Some(match ch {
-        '1' | '!' => 0x02,
-        '2' | '@' => 0x03,
-        '3' | '#' => 0x04,
-        '4' | '$' => 0x05,
-        '5' | '%' => 0x06,
-        '6' | '^' => 0x07,
-        '7' | '&' => 0x08,
-        '8' | '*' => 0x09,
-        '9' | '(' => 0x0A,
-        '0' | ')' => 0x0B,
-        '-' | '_' => 0x0C,
-        '=' | '+' => 0x0D,
-        'q' => 0x10,
-        'w' => 0x11,
-        'e' => 0x12,
-        'r' => 0x13,
-        't' => 0x14,
-        'y' => 0x15,
-        'u' => 0x16,
-        'i' => 0x17,
-        'o' => 0x18,
-        'p' => 0x19,
-        '[' | '{' => 0x1A,
-        ']' | '}' => 0x1B,
-        'a' => 0x1E,
-        's' => 0x1F,
-        'd' => 0x20,
-        'f' => 0x21,
-        'g' => 0x22,
-        'h' => 0x23,
-        'j' => 0x24,
-        'k' => 0x25,
-        'l' => 0x26,
-        ';' | ':' => 0x27,
-        '\'' | '"' => 0x28,
-        '`' | '~' => 0x29,
-        '\\' | '|' => 0x2B,
-        'z' => 0x2C,
-        'x' => 0x2D,
-        'c' => 0x2E,
-        'v' => 0x2F,
-        'b' => 0x30,
-        'n' => 0x31,
-        'm' => 0x32,
-        ',' | '<' => 0x33,
-        '.' | '>' => 0x34,
-        '/' | '?' => 0x35,
-        _ => return None,
-    })
+    keys::map(&key.key, key.key_char.as_deref())
 }
 
 #[cfg(test)]

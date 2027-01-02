@@ -2,10 +2,13 @@
 //! holds up the daemon: when remote control's hooks address comes up, and
 //! hourly while it stays up, each active hook with a repository webhook
 //! asks GitHub to deliver again what never reached this computer in the
-//! last day; hourly, a webhook someone deleted on GitHub is forgotten, so
-//! nothing says it is connected; every minute, the repositories whose changes
-//! reach this computer are published, so timers there slow down; and while a trigger takes only GitHub's addresses, their
-//! ranges are fetched, then refreshed daily.
+//! last day; every minute, a repository's own webhook asks again for the few
+//! deliveries a timer would be slow to make up for ([`MISSED`]); hourly, a
+//! webhook someone deleted on GitHub is forgotten, so nothing says it is
+//! connected; every minute, the repositories whose changes reach this
+//! computer are published, so timers there slow down; and while a trigger
+//! takes only GitHub's addresses, their ranges are fetched, then refreshed
+//! daily.
 
 use super::{Registry, address, forget_deleted, ranges};
 use crate::{
@@ -14,14 +17,17 @@ use crate::{
     paths::Paths,
     store::{
         Store,
-        hooks::{DeliveryRow, KEEP_SECONDS},
+        hooks::{DeliveryRow, HookRow, KEEP_SECONDS, REQUEST_SECONDS},
     },
 };
-use sheprd_chat_protocol::nudge::{self, coverage};
+use sheprd_chat_protocol::{
+    github_calls::{self, Pace},
+    nudge::{self, coverage},
+};
 use sheprd_core_client::agent::Until;
 use std::{
     cell::RefCell,
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -38,6 +44,33 @@ const RANGES_RETRY: i64 = 60;
 /// Pages of a hook's deliveries one catch-up reads, for a repository so busy
 /// that its last day would take many more.
 const MAX_PAGES: usize = 50;
+/// The events of a repository's own webhook asked for again: what people and
+/// reviewers such as Greptile did. Those about checks come in the hundreds,
+/// and the next one, or a timer, says the same.
+const MISSED: [&str; 5] = [
+    "issue_comment",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "pull_request_review_thread",
+];
+/// How far back they are looked for: past it the timers have read them.
+const MISSED_SECONDS: i64 = 180;
+/// How far back after looks that failed: the longest wait between two, and
+/// what a look covers anyway.
+const MISSED_LONGEST: i64 = CATCH_UP_EVERY + MISSED_SECONDS;
+/// Pages one such look reads at most, and deliveries it asks for. It ends with
+/// the page that goes back far enough, mostly the first; a burst of checks
+/// takes more. Past these the look still counts as through: a repository
+/// always this busy would otherwise go further back each minute, for good.
+const MISSED_PAGES: usize = 20;
+const MISSED_AT_ONCE: usize = 20;
+/// How long a resend has to arrive before it may be asked for again: less
+/// than a look apart.
+const RESEND_SECONDS: i64 = 45;
+/// How often one delivery is asked for. Each lost resend is itself recent, so
+/// while the relay is down nothing else would end it.
+const MOST_TRIES: u32 = 3;
 const GH_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// When GitHub's addresses are fetched: daily, and after a failure again
@@ -55,12 +88,17 @@ impl Fetches {
     }
 
     fn done(&mut self, fetched: bool, now: i64) {
+        self.done_until(fetched, now, RANGES_EVERY);
+    }
+
+    /// The same, for something read every `every` seconds.
+    fn done_until(&mut self, fetched: bool, now: i64, every: i64) {
         self.wait = if fetched {
             0
         } else {
             (self.wait * 2).clamp(RANGES_RETRY, CATCH_UP_EVERY)
         };
-        self.next = now + if fetched { RANGES_EVERY } else { self.wait };
+        self.next = now + if fetched { every } else { self.wait };
     }
 }
 
@@ -82,6 +120,166 @@ fn covered(store: &Store, now: i64) -> crate::Result<Vec<String>> {
         }
     }
     Ok(repos)
+}
+
+/// Which of a webhook's deliveries are looked through for lost ones.
+struct Look {
+    /// Seconds back.
+    back: i64,
+    pages: usize,
+    most: usize,
+    /// The only events looked for; every one when empty.
+    events: &'static [&'static str],
+    /// Seconds after which one asked for and still lost is asked for again.
+    again: i64,
+}
+
+/// What a script's webhook catches up on.
+const DAY: Look = Look {
+    back: webhooks::CATCH_UP_SECONDS,
+    pages: MAX_PAGES,
+    most: webhooks::MAX_REDELIVERIES,
+    events: &[],
+    again: REQUEST_SECONDS,
+};
+/// What a repository's own webhook does.
+const JUST_NOW: Look = Look {
+    back: MISSED_SECONDS,
+    pages: MISSED_PAGES,
+    most: MISSED_AT_ONCE,
+    events: &MISSED,
+    again: RESEND_SECONDS,
+};
+
+impl Look {
+    /// [`JUST_NOW`], or further back when nothing was read whole since `read`.
+    fn since(read: i64, now: i64) -> Self {
+        let back = now
+            .saturating_sub(read)
+            .saturating_add(LOOK_EVERY.as_secs().cast_signed())
+            .clamp(MISSED_SECONDS, MISSED_LONGEST);
+        Self { back, ..JUST_NOW }
+    }
+}
+
+/// How a look went, the worst last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Went {
+    /// All it goes back to was read, and asked for where lost.
+    Through,
+    /// GitHub answered, but some is left to ask for at the next look.
+    Partly,
+    /// GitHub could not be asked.
+    Failed,
+    /// GitHub refuses the account for now, whatever it asks.
+    Refused,
+}
+
+impl From<&crate::github::Error> for Went {
+    fn from(error: &crate::github::Error) -> Self {
+        if github_calls::is_refusal(&error.to_string()) {
+            Self::Refused
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+/// What a look found.
+struct Found {
+    /// The deliveries to ask for again: GitHub's id and GUID of each.
+    lost: Vec<(u64, String)>,
+    tally: Tally,
+    went: Went,
+}
+
+/// What the repositories' own webhooks missed.
+#[derive(Default)]
+struct Missed {
+    /// By each hook's token.
+    hooks: HashMap<String, Misses>,
+    /// When any may be asked about: later while GitHub refuses the account.
+    refused: Fetches,
+}
+
+/// What one repository's own webhook was asked for lately. In memory: the
+/// store keeps a hundred deliveries, which a busy repository gets in a minute.
+#[derive(Default)]
+struct Misses {
+    /// Its own, so one repository that cannot be read holds up no other.
+    fetches: Fetches,
+    /// When a look last went through, or the first one began.
+    read: i64,
+    /// The newest delivery in the log's last whole count: looks overlap.
+    counted: i64,
+    /// How often each delivery was asked for, and when last.
+    tries: HashMap<String, (u32, i64)>,
+}
+
+impl Misses {
+    fn tried(&mut self, guid: String, now: i64) {
+        let (count, last) = self.tries.entry(guid).or_default();
+        *count += 1;
+        *last = now;
+    }
+}
+
+/// Every delivery a look read, whatever its event, so the log shows when
+/// they get lost and with which answer.
+struct Tally {
+    /// Only deliveries later than this count.
+    after: i64,
+    newest: i64,
+    all: usize,
+    lost: BTreeMap<u16, usize>,
+    /// Every page back to `after` was read.
+    whole: bool,
+}
+
+impl Tally {
+    fn after(after: i64) -> Self {
+        Self {
+            after,
+            newest: after,
+            all: 0,
+            lost: BTreeMap::new(),
+            whole: false,
+        }
+    }
+
+    fn count(&mut self, page: &[webhooks::Sent]) {
+        for one in page.iter().filter(|one| one.delivered_at > self.after) {
+            self.all += 1;
+            self.newest = self.newest.max(one.delivered_at);
+            if webhooks::lost(one.status_code) {
+                *self.lost.entry(one.status_code).or_default() += 1;
+            }
+        }
+    }
+
+    /// `35 of 100 deliveries lost (502: 1, 503: 34) in 3 minutes`; nothing
+    /// when none was.
+    fn said(&self, now: i64) -> Option<String> {
+        let lost = self.lost.values().sum::<usize>();
+        let codes = self
+            .lost
+            .iter()
+            .map(|(code, count)| format!("{code}: {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let minutes = (now.saturating_sub(self.after) / 60).max(1);
+        let rest = if self.whole {
+            ""
+        } else {
+            "; not all were read"
+        };
+        (lost > 0).then(|| {
+            format!(
+                "{lost} of {} deliveries lost ({codes}) in {minutes} minutes{rest}",
+                self.all
+            )
+        })
+    }
 }
 
 /// Which hooks catch up when.
@@ -128,6 +326,7 @@ impl Keeper {
     fn run(&self) {
         let mut catch_ups = CatchUps::default();
         let mut fetches = Fetches::default();
+        let mut missed = Missed::default();
         let mut checked = 0;
         while !self.stop.load(Ordering::Relaxed) {
             let now = crate::runner::now();
@@ -146,6 +345,9 @@ impl Keeper {
             let due = catch_ups.due(ready, active, now);
             if !due.is_empty() {
                 self.catch_up(&due, now);
+            }
+            if ready {
+                self.fetch_missed(&mut missed, github_calls::pace(None), now);
             }
             if now.saturating_sub(checked) >= CATCH_UP_EVERY {
                 checked = now;
@@ -261,7 +463,8 @@ impl Keeper {
     }
 
     /// The deliveries of webhook `id` on `slug` to ask for again, read page by
-    /// page to a day ago, or until there are as many as one catch-up asks for.
+    /// page as far back as `look` goes, or until there are as many as it asks
+    /// for. Those later than `counted` go into the tally.
     /// A page that fails ends the reading: an attempt that got through is
     /// newer than the one it repeats, so the pages before it are enough to
     /// judge those they list.
@@ -269,9 +472,10 @@ impl Keeper {
         &self,
         name: &str,
         (slug, id): (&str, u64),
-        now: i64,
+        look: &Look,
+        (now, counted): (i64, i64),
         known: impl Fn(&str) -> bool,
-    ) -> Vec<(u64, String)> {
+    ) -> Found {
         // Each page judges the ones before it again: the store is read once.
         let seen = RefCell::new(HashMap::<String, bool>::new());
         let known = |guid: &str| {
@@ -283,9 +487,13 @@ impl Keeper {
             known
         };
         let mut sent = Vec::new();
-        let mut lost = Vec::new();
+        let mut found = Found {
+            lost: Vec::new(),
+            tally: Tally::after(counted.max(now - look.back - 1)),
+            went: Went::Through,
+        };
         let mut cursor: Option<String> = None;
-        for _ in 0..MAX_PAGES {
+        for _ in 0..look.pages {
             let page = webhooks::deliveries(
                 self.gh.as_deref(),
                 slug,
@@ -297,23 +505,171 @@ impl Keeper {
                 Ok(page) => page,
                 Err(error) => {
                     self.log.warn(format!("webhooks: {name}: {error}"));
-                    return lost;
+                    found.went = Went::from(&error);
+                    return found;
                 }
             };
             let past = page
                 .last()
-                .is_none_or(|oldest| oldest.delivered_at < now - webhooks::CATCH_UP_SECONDS);
-            sent.extend(page);
-            lost = webhooks::to_redeliver(&sent, now, known);
-            if past || next.is_none() || lost.len() >= webhooks::MAX_REDELIVERIES {
-                return lost;
+                .is_none_or(|oldest| oldest.delivered_at < now - look.back);
+            found.tally.count(&page);
+            // Every attempt at a delivery has its event, and one that got
+            // through is newer than those before it: none is missed here.
+            sent.extend(page.into_iter().filter(|one| {
+                one.delivered_at >= now - look.back
+                    && (look.events.is_empty() || look.events.contains(&one.event.as_str()))
+            }));
+            found.lost = webhooks::to_redeliver(&sent, now, known);
+            found.tally.whole = past || next.is_none();
+            if found.lost.len() >= look.most {
+                found.lost.truncate(look.most);
+                found.went = Went::Partly;
+                return found;
+            }
+            if found.tally.whole {
+                return found;
             }
             cursor = next;
         }
         self.log.warn(format!(
-            "webhooks: {name}: more than {MAX_PAGES} pages of deliveries in a day; older ones are not asked for again"
+            "webhooks: {name}: more than {} pages of deliveries in {} minutes; older ones are not asked for again",
+            look.pages,
+            look.back / 60
         ));
-        lost
+        found
+    }
+
+    /// Asks again for what a repository's own webhook just lost of
+    /// [`MISSED`], unless GitHub refuses the account at this `pace` or did so
+    /// here. What is skipped then, a later look makes up for.
+    fn fetch_missed(&self, missed: &mut Missed, pace: Pace, now: i64) {
+        if pace.refused.is_some() || !missed.refused.due(now) {
+            return;
+        }
+        let recorded = Store::open(&self.paths.database())
+            .and_then(|store| store.hooks().map(|hooks| (store, hooks)));
+        let (store, hooks) = match recorded {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                self.log.warn(format!("webhooks: {error}"));
+                return;
+            }
+        };
+        missed
+            .hooks
+            .retain(|token, _| hooks.iter().any(|hook| hook.token == *token));
+        for hook in &hooks {
+            if hook.repository().is_none()
+                || hook.github_pending
+                || self.stop.load(Ordering::Relaxed)
+            {
+                continue;
+            }
+            let misses = missed
+                .hooks
+                .entry(hook.token.clone())
+                .or_insert_with(|| Misses {
+                    read: now,
+                    ..Misses::default()
+                });
+            if !misses.fetches.due(now) {
+                continue;
+            }
+            misses
+                .tries
+                .retain(|_, (_, last)| now.saturating_sub(*last) <= MISSED_LONGEST);
+            let look = Look::since(misses.read, now);
+            let went = self.ask_again(&store, hook, &look, misses, now);
+            if went == Went::Refused {
+                missed.refused.done_until(false, now, 0);
+                return;
+            }
+            if went == Went::Through {
+                misses.read = now;
+            }
+            let answered = went < Went::Failed;
+            misses.fetches.done_until(answered, now, 0);
+            if answered {
+                missed.refused = Fetches::default();
+            }
+        }
+    }
+
+    /// Asks GitHub to deliver again what `hook` lost, as far as `look` goes.
+    /// One that GitHub refuses to send again holds up no other.
+    fn ask_again(
+        &self,
+        store: &Store,
+        hook: &HookRow,
+        look: &Look,
+        misses: &mut Misses,
+        now: i64,
+    ) -> Went {
+        let Some((slug, id)) = &hook.github else {
+            return Went::Through;
+        };
+        let known = |guid: &str| {
+            misses
+                .tries
+                .get(guid)
+                .is_some_and(|(count, _)| *count >= MOST_TRIES)
+                || store
+                    .delivery_known(&hook.path, &hook.name, guid, now - look.again)
+                    .unwrap_or(true)
+        };
+        let Found {
+            lost,
+            tally,
+            mut went,
+        } = self.lost(&hook.name, (slug, *id), look, (now, misses.counted), known);
+        // A partial count is said again rather than leave out what it missed.
+        if tally.whole {
+            misses.counted = tally.newest;
+        }
+        if let Some(said) = tally.said(now) {
+            self.log.info(format!("webhooks: {}: {said}", hook.name));
+        }
+        let mut asked = 0;
+        for (delivery, guid) in &lost {
+            let guid = guid.chars().take(64).collect::<String>();
+            // Written first: GitHub may deliver before it answers, and
+            // that run must know it comes late.
+            let row = DeliveryRow {
+                about: Default::default(),
+                delivery: guid.clone(),
+                event: String::new(),
+                size: 0,
+                received_at: now,
+                status: 0,
+                outcome: "requested".to_owned(),
+            };
+            if let Err(error) = store.record_delivery(&hook.path, &hook.name, &row) {
+                self.log.warn(format!("webhooks: {}: {error}", hook.name));
+                went = went.max(Went::Failed);
+                break;
+            }
+            if let Err(error) =
+                webhooks::redeliver(self.gh.as_deref(), slug, *id, *delivery, self.until())
+            {
+                self.log.warn(format!("webhooks: {}: {error}", hook.name));
+                let _ = store.forget_requested(&hook.path, &hook.name, &guid);
+                if !webhooks::refused_alone(&error) {
+                    went = went.max(Went::from(&error));
+                    break;
+                }
+                went = went.max(Went::Partly);
+            } else {
+                asked += 1;
+            }
+            misses.tried(guid, now);
+        }
+        if asked > 0 {
+            self.log.info(format!(
+                "webhooks: {}: asked GitHub for {asked} missed deliveries",
+                hook.name
+            ));
+        }
+        went
     }
 
     fn catch_up(&self, due: &HashSet<String>, now: i64) {
@@ -328,55 +684,23 @@ impl Keeper {
             return;
         };
         for hook in hooks {
-            let Some((slug, id)) = &hook.github else {
-                continue;
-            };
-            // A repository's own hook is never due here: a nudge it missed
-            // is of no use later, when the timers have read what it was about.
+            // A repository's own hook is never due here: a nudge it missed is
+            // of no use hours later, when the timers have read what it was
+            // about. `fetch_missed` asks for those at once.
             if !due.contains(&hook.token) || self.stop.load(Ordering::Relaxed) {
                 continue;
             }
-            let known = |guid: &str| {
-                store
-                    .delivery_known(&hook.path, &hook.name, guid, now)
-                    .unwrap_or(true)
-            };
-            let lost = self.lost(&hook.name, (slug, *id), now, known);
-            for (delivery, guid) in &lost {
-                let guid = guid.chars().take(64).collect::<String>();
-                // Written first: GitHub may deliver before it answers, and
-                // that run must know it comes late.
-                let row = DeliveryRow {
-                    about: Default::default(),
-                    delivery: guid.clone(),
-                    event: String::new(),
-                    size: 0,
-                    received_at: now,
-                    status: 0,
-                    outcome: "requested".to_owned(),
-                };
-                if let Err(error) = store.record_delivery(&hook.path, &hook.name, &row) {
-                    self.log.warn(format!("webhooks: {}: {error}", hook.name));
-                    break;
-                }
-                if let Err(error) =
-                    webhooks::redeliver(self.gh.as_deref(), slug, *id, *delivery, self.until())
-                {
-                    self.log.warn(format!("webhooks: {}: {error}", hook.name));
-                    let _ = store.forget_requested(&hook.path, &hook.name, &guid);
-                    break;
-                }
-            }
-            if !lost.is_empty() {
-                self.log.info(format!(
-                    "webhooks: {}: asked GitHub for {} missed deliveries",
-                    hook.name,
-                    lost.len()
-                ));
+            let went = self.ask_again(&store, &hook, &DAY, &mut Misses::default(), now);
+            if went == Went::Refused {
+                return;
             }
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod missed_tests;
 
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]

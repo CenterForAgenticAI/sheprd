@@ -48,10 +48,15 @@ final class ChatScreenObserver {
     private(set) var missingFirstPrompt: UUID?
     private(set) var hasEarlierMessages = false
     private(set) var runningActivities = 0
+    private(set) var workers: [Home.ChatRow] = []
+    @ObservationIgnored private var workerRevision: UUID?
+    @ObservationIgnored private var runningWorkers = 0
     private(set) var usagePercent: Int?
     private(set) var isWorking = false
     private(set) var workingTools: [Tool] = []
     private(set) var turnStartedMs: UInt64?
+    /// When Sheprd stops the agent, this phone's own change included.
+    private(set) var timeLimit: TimeLimit?
     private(set) var activeQuestion: Permission?
     private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
@@ -121,6 +126,7 @@ final class ChatScreenObserver {
     }
 
     private struct Snapshot {
+        var machine: Fleet.Machine?
         var workspacePill: WorkspacePill?
         var recommendations: NextStep.Recommendations?
         var branchPullRequest: Home.PullRequest?
@@ -140,6 +146,20 @@ final class ChatScreenObserver {
         var pushGen: Int
         var reopenedQuestion: PermissionId?
         var pushedAnswered: Bool
+    }
+
+    /// Transcript changes alone never change worker membership, order or status.
+    func updateActivities(native: Int, machine: Fleet.Machine?) {
+        if workerRevision != machine?.homeRevision {
+            workerRevision = machine?.homeRevision
+            let rows = machine?.home?.workers(of: key.pane) ?? []
+            if workers != rows {
+                workers = rows
+                runningWorkers = rows.count(where: \.workerRunning)
+            }
+        }
+        let total = native + runningWorkers
+        if runningActivities != total { runningActivities = total }
     }
 
     private func refresh() {
@@ -180,6 +200,7 @@ final class ChatScreenObserver {
                 nil
             }
             return Snapshot(
+                machine: fleet.machines.first { $0.id == key.device },
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
                 recommendations: item?.chat.recommendations,
                 branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest,
@@ -247,10 +268,13 @@ final class ChatScreenObserver {
         }
         if activeQuestion?.id != nextQuestion?.id { activeQuestion = nextQuestion }
 
+        updateActivities(native: snap.raw?.runningActivities ?? 0, machine: snap.machine)
+
         guard let raw = snap.raw, let live = snap.live else {
             if hasTranscript { hasTranscript = false }
             if auth != nil { auth = nil }
             if role != nil { role = nil }
+            if timeLimit != nil { timeLimit = nil }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
             return
         }
@@ -259,6 +283,7 @@ final class ChatScreenObserver {
         if auth != live.auth { auth = live.auth }
         let nextRole = live.roles.map { HeldRole(role: $0.current, canPick: !live.readOnly) }
         if role != nextRole { role = nextRole }
+        if timeLimit != live.timeLimit { timeLimit = live.timeLimit }
         if reading { model.followAnswer(in: live, of: key) }
 
         let offered = StartChoice.offered(in: raw)
@@ -272,9 +297,6 @@ final class ChatScreenObserver {
 
         let nextPrompts = snap.olderPrompts + ChatTurns.promptCount(in: raw.entries)
         if promptCount != nextPrompts { promptCount = nextPrompts }
-
-        let nextRunning = raw.runningActivities
-        if runningActivities != nextRunning { runningActivities = nextRunning }
 
         let nextUsage = raw.usage?.percent
         if usagePercent != nextUsage { usagePercent = nextUsage }

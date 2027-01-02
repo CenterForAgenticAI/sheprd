@@ -28,7 +28,7 @@ pub(super) fn sandbox() -> Tool {
         "Boot a disposable Linux image with this checkout at /mnt/project (read-only by default). Use vm_exec with the returned machine and cwd, then vm_release. Writes require local permission and persist on the host.",
         Effect::Destructive,
         json!({
-            "image": name_prop("Provisioned Linux image with Sheprd Agent."),
+            "image": name_prop("Linux desktop image with Sheprd Agent. Headless sandbox templates cannot mount projects."),
             "ttl_seconds": int_prop("Lease duration in seconds, subject to broker limits. Allow more than the longest command timeout.", crate::mcp::sandbox::MIN_SANDBOX_TTL, MAX_LEASE_TTL_SECONDS),
             "writable": {"type":"boolean","description":"Allow edits to the host checkout for this boot (default false)."}
         }),
@@ -69,7 +69,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_claim",
             "Claim a VM or spawn a disposable clone",
-            "Uses host NAT. For offline use vm_claim_offline. Acquires an exclusive driver lease on an existing named VM (`name`) OR clones a golden image (`image`) into a fresh VM. Only one driver may control a VM at a time; human take_over preempts agents. Leases are released automatically when this MCP session closes.",
+            "Desktop VMs use host NAT. Headless sandbox templates have no NIC and use a separate proxy policy. For a guaranteed offline desktop use vm_claim_offline. Acquires an exclusive driver lease on an existing named VM (`name`) OR clones a golden image (`image`) into a fresh VM. Only one driver may control a VM at a time; human take_over preempts agents. Leases are released automatically when this MCP session closes.",
             Effect::Write,
             json!({
                 "name": name_prop("Existing VM name to claim (mutually exclusive with image)."),
@@ -86,10 +86,10 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_claim_offline",
             "Claim an offline Linux clone",
-            "Create a disposable Linux VM with no NIC. Call vm_start next. If this tool is unavailable, do not fall back to vm_claim, which uses NAT.",
+            "Create a disposable Linux VM with no NIC. Call vm_start next. If this tool is unavailable, do not fall back to vm_claim, which allows networking.",
             Effect::Write,
             json!({
-                "image": name_prop("Linux image to clone without a network card."),
+                "image": name_prop("Linux desktop image to clone without a network card. Excludes headless sandbox templates."),
                 "name_prefix": name_prop("Optional clone name prefix."),
                 "project": label_prop("Project label, never a path."),
                 "worktree": label_prop("Worktree label, given with project."),
@@ -229,7 +229,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_images",
             "List golden VM images",
-            "Lists reusable golden VM images available for copy-on-write cloning via vm_claim.",
+            "Lists images for vm_claim. Images marked sandbox are headless templates. Claim a disposable clone, use vm_start and vm_exec, then vm_release to delete it.",
             Effect::Read,
             json!({}),
             &[],
@@ -383,13 +383,13 @@ pub(super) fn catalog() -> Vec<Tool> {
 }
 
 #[derive(Clone, Copy)]
-enum Effect {
+pub(super) enum Effect {
     Read,
     Write,
     Destructive,
 }
 
-fn tool(
+pub(super) fn tool(
     name: &'static str,
     title: &'static str,
     description: &'static str,
@@ -436,11 +436,11 @@ fn name_prop(description: &'static str) -> Value {
 }
 
 /// A name shown to the person, as long as the broker's owner fields allow.
-fn label_prop(description: &'static str) -> Value {
+pub(super) fn label_prop(description: &'static str) -> Value {
     str_prop(description, MAX_OWNER_BYTES)
 }
 
-fn str_prop(description: &'static str, max_len: usize) -> Value {
+pub(super) fn str_prop(description: &'static str, max_len: usize) -> Value {
     json!({
         "type": "string",
         "maxLength": max_len,
@@ -448,7 +448,7 @@ fn str_prop(description: &'static str, max_len: usize) -> Value {
     })
 }
 
-fn int_prop(description: &'static str, min: u64, max: u64) -> Value {
+pub(super) fn int_prop(description: &'static str, min: u64, max: u64) -> Value {
     json!({
         "type": "integer",
         "minimum": min,

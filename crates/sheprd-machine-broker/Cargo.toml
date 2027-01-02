@@ -19,15 +19,18 @@ base64.workspace = true
 getrandom.workspace = true
 httparse.workspace = true
 image.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sheprd-client.workspace = true
 sheprd-machine-broker-client.workspace = true
 sheprd-machine-host.workspace = true
 sheprd-machine-protocol.workspace = true
 sheprd-machine-screen.workspace = true
 sheprd-mcp.workspace = true
+sheprd-remote-control.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -42,9 +45,7 @@ dispatch2.workspace = true
 objc2-foundation = { features = ["NSRunLoop"], workspace = true }
 rcgen.workspace = true
 rustls.workspace = true
-sheprd-remote-control.workspace = true
 sheprd-vm.workspace = true
 
 [dev-dependencies]
-sheprd-client.workspace = true
 tempfile.workspace = true

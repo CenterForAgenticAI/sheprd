@@ -80,12 +80,16 @@ import org.sheprd.remote.ui.chat.PinnedPromptCard
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.model.AgentRole
 import org.sheprd.model.PromptRole
+import org.sheprd.model.TimeLimit
 import org.sheprd.remote.ui.chat.ChatTitleRibbon
 import org.sheprd.remote.ui.chat.RibbonRole
 import org.sheprd.remote.ui.chat.RoleSheetContent
 import org.sheprd.remote.ui.chat.RolesOffered
 import org.sheprd.remote.ui.design.RoleBadge
 import org.sheprd.remote.ui.design.RoleByline
+import org.sheprd.remote.ui.design.RunningLine
+import org.sheprd.remote.ui.design.RunningWork
+import org.sheprd.remote.ui.design.TimeLimitSheetContent
 import org.sheprd.remote.ui.design.RoleSwitchLine
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -144,7 +148,10 @@ import org.sheprd.remote.ui.design.settingsItemShape
 import org.sheprd.remote.ui.design.WorkerFoldRow
 import org.sheprd.remote.ui.design.WorkerRow
 import org.sheprd.remote.ui.design.settingsPositionFor
+import org.sheprd.remote.ui.home.HomeEntry
 import org.sheprd.remote.ui.home.HomeIndex
+import org.sheprd.remote.ui.home.groupRowShape
+import org.sheprd.remote.ui.home.homeEntries
 import org.sheprd.remote.ui.home.sectionHeaderKey
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -214,6 +221,16 @@ internal fun StatusPage() {
             Home.PullRequest.Tone.entries.forEach { PullRequestPill(Home.PullRequest(400L + it.ordinal, "", it)) }
         }
     }
+    CatalogSection("Running line") {
+        // Above the composer while a time limit is set: red in the last minute, alone between turns.
+        val opened = remember { System.currentTimeMillis() }
+        val working = RunningWork(null, opened - 1_081_000)
+        RunningLine(working, TimeLimit(opened + 2_519_000), onAction = {})
+        RunningLine(working, TimeLimit(opened + 48_000), onAction = {})
+        RunningLine(null, TimeLimit(opened + 2_519_000), onAction = {})
+        RunningLine(null, TimeLimit(0, reached = true))
+    }
+    CatalogSection("Time limit sheet") { TimeLimitSheetContent(running = false) {} }
     CatalogSection("Role badges") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.CenterVertically) {
             CatalogSamples.roles.forEach { RoleBadge(it.role) }
@@ -282,13 +299,22 @@ internal fun ListsPage() {
         }
     }
     CatalogSection("Managed agents") {
-        val caller = rows.last()
-        val workers = remember { CatalogSamples.statusRows() }
+        val caller = remember { HomeRow.Chat(rows.last().copy(workers = CatalogSamples.statusRows())) }
+        var expanded by remember { mutableStateOf(true) }
+        val entries = homeEntries(listOf(caller), if (expanded) setOf(caller.id) else emptySet())
         Column {
-            workers.forEachIndexed { i, item -> WorkerRow(item, caller.chat.title, continues = true, onClick = {}, arrives = i == 0) }
-            WorkerFoldRow(hidden = 2, onClick = {})
+            entries.forEachIndexed { i, entry ->
+                val shape = groupRowShape(entries, i).shape
+                when (entry) {
+                    is HomeEntry.Worker -> WorkerRow(
+                        entry.item, caller.item.chat.title, entry.first, entry.continues, onClick = {}, arrives = i == 1, shape = shape,
+                    )
+                    is HomeEntry.Fold -> WorkerFoldRow(entry.count, entry.latest, expanded, onClick = { expanded = !expanded }, shape = shape)
+                    is HomeEntry.Row -> Unit
+                }
+            }
         }
-        CatalogCaption("Lines under the row of the chat whose agent runs them. The connector draws itself in when one is started.")
+        CatalogCaption("Status icons connect each group. Tap the report count to fold or show finished agents.")
     }
     CatalogSection("Section headers") {
         var folded by remember { mutableStateOf(false) }
@@ -544,6 +570,7 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepPill(org.sheprd.model.NextStep.CONTINUING, onSend = {}, onEdit = {}, onDismiss = {}, onEditPrompt = {})
         NextStepPill("Run the tests", onSend = {}, onEdit = {}, onDismiss = {}, command = "just test", runs = true)
         NextStepSuggestions(
             listOf(

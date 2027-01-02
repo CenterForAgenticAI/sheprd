@@ -127,6 +127,7 @@ fn the_agent_taking_over_gets_the_conversation_with_the_next_prompt_only() {
     assert_eq!(
         harness.handoffs(),
         [HandedOver {
+            once: None,
             from: Some(Agent::Claude),
             kept: 2,
             omitted: 0,
@@ -178,6 +179,7 @@ fn an_agent_switched_back_to_resumes_its_session_and_hears_only_what_followed() 
     assert_eq!(
         harness.handoffs().last(),
         Some(&HandedOver {
+            once: None,
             from: Some(Agent::Codex),
             kept: 2,
             omitted: 0,
@@ -350,4 +352,76 @@ fn a_returning_agent_hears_that_its_role_ended_while_it_was_away() {
     respond_as(&mut h, 2, open["id"].as_i64().unwrap(), json!({}));
     let (_, blocks) = sent_prompt(&mut h, &claude, "back");
     assert!(blocks.iter().any(|block| block.contains("ended your role")));
+}
+
+#[test]
+fn a_new_agent_learns_which_request_was_withdrawn_even_after_a_successful_turn() {
+    use sheprd_chat_protocol::Automatic;
+    let update = format!(
+        "{}\n\nacme/app#1 (https://github.com/acme/app/pull/1):\n- A check failed.",
+        Automatic::PullRequests.header()
+    );
+    assert_eq!(Automatic::of(&update), Some(Automatic::PullRequests));
+    for next in ["What time is it?", &update, "Resume the badge request"] {
+        let mut h = choosing();
+        let turn = prompt(&mut h, 1, "add a badge");
+        h.agent_says("I edited the toolbar");
+        h.command(1, Command::Cancel);
+        h.respond(turn, json!({"stopReason":"cancelled"}));
+        let turn = prompt(&mut h, 1, next);
+        h.respond(turn, json!({"stopReason":"end_turn"}));
+        set_agent(&mut h, Agent::Codex);
+        let (codex, open) = start(&mut h, 1, json!({}));
+        respond_as(
+            &mut h,
+            1,
+            open["id"].as_i64().unwrap(),
+            json!({"sessionId": "c1"}),
+        );
+        let (_, blocks) = sent_prompt(&mut h, &codex, "Commit");
+        let quote = blocks
+            .iter()
+            .find(|text| text.contains("<<<quote"))
+            .unwrap();
+        assert!(quote.contains("[withdrawn by Stop] User: add a badge"));
+        assert!(quote.contains("Unless the person explicitly resumed"));
+        assert!(quote.contains(&format!("| User: {}", next.replace('\n', "\n| "))));
+        assert_eq!(blocks.last().unwrap(), "Commit");
+    }
+}
+
+#[test]
+fn a_returning_agent_still_hears_stop_after_a_provider_command_and_a_switch() {
+    let mut h = choosing();
+    h.update(json!({"sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": "review", "description": "Review"}]}));
+    let turn = prompt(&mut h, 1, "replace the logo");
+    h.agent_says("I changed the toolbar");
+    h.command(1, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
+    let agent = h.agent.clone();
+    let (review, blocks) = sent_prompt(&mut h, &agent, "/review");
+    assert_eq!(blocks, ["/review"]);
+    h.respond(review, json!({"stopReason":"end_turn"}));
+
+    set_agent(&mut h, Agent::Codex);
+    let (codex, open) = start(&mut h, 1, json!({}));
+    respond_as(
+        &mut h,
+        1,
+        open["id"].as_i64().unwrap(),
+        json!({"sessionId":"c1"}),
+    );
+    let (turn, blocks) = sent_prompt(&mut h, &codex, "What time is it?");
+    assert!(blocks[0].contains("cancelled request"));
+    respond_as(&mut h, 1, turn, json!({"stopReason":"end_turn"}));
+
+    set_agent(&mut h, Agent::Claude);
+    let (claude, open) = start(&mut h, 2, json!({"loadSession":true}));
+    assert_eq!(open["method"], "session/load");
+    respond_as(&mut h, 2, open["id"].as_i64().unwrap(), json!({}));
+    let (_, blocks) = sent_prompt(&mut h, &claude, "Commit");
+    assert!(blocks[0].contains("[withdrawn by Stop] User: replace the logo"));
+    assert!(blocks[0].contains("commit changes made solely for it"));
+    assert_eq!(blocks[1], "Commit");
 }

@@ -110,7 +110,9 @@ pub(crate) fn decide(
                 && (state.plan_done, state.plan_total) == plan_counts(&before.plan);
             (!unchanged).then(|| update(chat, state, None))
         }
-        Change::PermissionAsked { permission } if running && !before.auto_accept => {
+        Change::PermissionAsked { permission }
+            if running && (!before.auto_accept || permission.waits_for_person()) =>
+        {
             let mut state = state(before, Phase::Question, now(before, &before.plan));
             state.question = Some(excerpt(&permission.title));
             asking(&mut state, permission);
@@ -160,7 +162,7 @@ fn turn_ended(chat: &Chat<'_>, before: &Transcript, summary: &TurnSummary, now_s
 /// already the step shown.
 fn tool_step(chat: &Chat<'_>, before: &Transcript, tool: &Tool) -> Option<Live> {
     let running = matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress);
-    if !running || tool.title.trim().is_empty() {
+    if !running || tool.has_private_command_text() || tool.title.trim().is_empty() {
         return None;
     }
     let step = Step::of(tool);
@@ -293,7 +295,11 @@ fn turn_tools(transcript: &Transcript) -> impl Iterator<Item = &Tool> {
         .rev()
         .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }))
         .filter_map(|entry| match &entry.kind {
-            EntryKind::Tool(tool) if !tool.title.trim().is_empty() => Some(tool),
+            EntryKind::Tool(tool)
+                if !tool.has_private_command_text() && !tool.title.trim().is_empty() =>
+            {
+                Some(tool)
+            }
             _ => None,
         })
 }

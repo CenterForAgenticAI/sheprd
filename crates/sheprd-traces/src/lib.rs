@@ -1,5 +1,5 @@
 //! Traces: an index of the agent sessions a host keeps (Claude Code, Codex,
-//! Pi, omp), so Sheprd can list, chart, and search them across machines.
+//! Pi, omp, OpenCode, Antigravity), so Sheprd can list, chart, and search them across machines.
 //!
 //! The index is one private SQLite file in the state directory
 //! (`location`). [`index`] scans the agents' native session files (`scan`),
@@ -16,6 +16,7 @@
 #[cfg(feature = "card")]
 mod card;
 pub mod credit;
+pub mod day;
 mod error;
 pub mod habits;
 mod host;
@@ -44,9 +45,9 @@ pub use roots::{configured_roots, default_roots};
 pub use scan::{Report, Root, index, index_paths, index_paths_with_writer, index_with_writer};
 pub use settings::Settings;
 pub use store::{
-    FileActivityQuery, FileTouch, FoundRuns, MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, Run,
-    RunsQuery, SCHEMA_VERSION, SearchQuery, SessionFileActivity, SessionMatch, SessionRuns, Store,
-    WalCheckpoint,
+    ChatClose, FileActivityQuery, FileTouch, FoundRuns, MAX_LIMIT, Overlap, OverlapCache,
+    OverlapPoint, Run, RunsQuery, SCHEMA_VERSION, SavedChat, SearchQuery, SessionFileActivity,
+    SessionMatch, SessionRuns, Store, WalCheckpoint,
 };
 pub use watch::{RESCAN, SETTLE, Tick, WatchControl, watch, watch_with_writer};
 pub use writer::{StoreWriter, StoreWriterHandle};

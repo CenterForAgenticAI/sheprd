@@ -106,7 +106,7 @@ impl SheprdWindow {
             .gap_y(px(2.))
             .overflow_hidden();
         let open = if live {
-            !chat.tool_pane.live_collapsed
+            chat.tool_pane.live_open
         } else {
             view.open
         };
@@ -390,7 +390,7 @@ impl SheprdWindow {
             };
             match action {
                 Action::Fold(open) if chat.tool_pane.live == Some(key) => {
-                    chat.tool_pane.live_collapsed = open;
+                    chat.tool_pane.live_open = !open;
                 }
                 Action::Fold(open) => view.open = !open,
                 Action::Timeline(timeline) => {

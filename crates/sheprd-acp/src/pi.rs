@@ -36,14 +36,13 @@ pub(crate) fn selection_from(value: Option<&std::ffi::OsStr>) -> Option<PiProgra
 /// it names one, then the rest in table order, `pi` first. The first one
 /// found on the search path starts.
 pub(crate) fn programs(selection: Option<PiProgram>) -> Vec<&'static str> {
-    let mut programs: Vec<&'static str> = selection
-        .map(|program| program.name())
-        .into_iter()
-        .collect();
-    for name in PiProgram::ALL.iter().map(|program| program.name()) {
-        if !programs.contains(&name) {
-            programs.push(name);
-        }
+    let mut programs = sheprd_chat_protocol::Agent::Pi
+        .entry()
+        .map(|entry| entry.native_programs().to_vec())
+        .unwrap_or_default();
+    if let Some(selected) = selection {
+        programs.retain(|name| *name != selected.name());
+        programs.insert(0, selected.name());
     }
     programs
 }
@@ -59,16 +58,27 @@ pub(crate) fn installed(
         .and_then(PiProgram::from_name)
 }
 
-/// Writes the extension Sheprd's chats load into pi, returning its path.
+/// Carries the chat's stdio MCP servers to `sheprd-mcp.js`, which removes it
+/// from `process.env` as soon as it loads.
+pub(crate) const MCP_SERVERS_ENV: &str = "SHEPRD_PI_MCP_SERVERS";
+
+/// Writes the image-pruning extension Sheprd's chats load into pi, returning
+/// its path.
 pub(crate) fn extension() -> Option<std::path::PathBuf> {
     extension::install()
 }
 
+/// Writes the MCP-server extension Sheprd's chats load into pi, returning its
+/// path.
+pub(crate) fn mcp_extension() -> Option<std::path::PathBuf> {
+    extension::install_mcp()
+}
+
 /// The arguments that start a pi-family program's RPC mode with Sheprd's
-/// `extension`, continuing session `load` when set.
-pub(crate) fn args(load: Option<&str>, extension: Option<&Path>) -> Vec<OsString> {
+/// `extensions`, continuing session `load` when set.
+pub(crate) fn args(load: Option<&str>, extensions: &[&Path]) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["--mode".into(), "rpc".into()];
-    if let Some(extension) = extension {
+    for extension in extensions {
         args.push("--extension".into());
         args.push(extension.into());
     }
@@ -77,6 +87,29 @@ pub(crate) fn args(load: Option<&str>, extension: Option<&Path>) -> Vec<OsString
         args.push(session.into());
     }
     args
+}
+
+/// Arguments, environment, and whether `servers` were attached for a pi-family
+/// program's RPC mode, continuing session `load` when set.
+pub(crate) fn launch(
+    load: Option<&str>,
+    servers: &[crate::mcp::Server],
+) -> (Vec<OsString>, Vec<(&'static str, String)>, bool) {
+    let images = extension();
+    let mcp = (!servers.is_empty()).then(mcp_extension).flatten();
+    let mut extensions = Vec::new();
+    if let Some(path) = images.as_deref() {
+        extensions.push(path);
+    }
+    let mut env = Vec::new();
+    let given = if let Some(path) = mcp.as_deref() {
+        extensions.push(path);
+        env.push((MCP_SERVERS_ENV, crate::mcp::pi_config(servers)));
+        true
+    } else {
+        false
+    };
+    (args(load, &extensions), env, given)
 }
 
 /// How the session reaches `pi --mode rpc`.

@@ -56,6 +56,12 @@ const ASLEEP: u32 = 20;
 const REPORTS_TO: u32 = 21;
 /// The revision that added roles: `Transcript::roles` and `Change::Roles`.
 const ROLES: u32 = 22;
+/// The revision that added dividers around a prompt another agent answered
+/// once, which an earlier client reads as the chat changing agents.
+const ONCE: u32 = 23;
+/// The revision that added time limits: `Transcript::time_limit` and
+/// `Change::TimeLimit`.
+const TIME_LIMIT: u32 = 24;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -71,6 +77,7 @@ pub(crate) struct Downgrade {
     /// The client asked for `Change::ReportsTo` whatever its revision.
     pub(super) reports: bool,
     pub(super) roles: bool,
+    pub(super) time_limits: bool,
     revision: u32,
     /// The client asked for pull requests only read whatever its revision.
     viewed: bool,
@@ -86,6 +93,7 @@ impl Downgrade {
             lazy_media: false,
             reports: false,
             roles: false,
+            time_limits: false,
             revision,
             viewed: viewed || revision >= VIEWED,
         }
@@ -125,8 +133,14 @@ impl Downgrade {
                 if !self.inbox {
                     transcript.inbox = None;
                 }
+                if self.revision < TIME_LIMIT && !self.time_limits {
+                    transcript.time_limit = None;
+                }
                 if self.revision < THREADS {
                     before_threads(&mut transcript);
+                }
+                if self.revision < ONCE {
+                    transcript.entries.iter_mut().for_each(before_once);
                 }
                 if self.revision < GUESTS {
                     before_guests(&mut transcript);
@@ -184,6 +198,7 @@ impl Downgrade {
                     change @ Change::Auth { .. } if self.auth => change,
                     change @ Change::ReportsTo { .. } if self.reports => change,
                     change @ Change::Roles { .. } if self.roles => change,
+                    change @ Change::TimeLimit { .. } if self.time_limits => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -205,6 +220,13 @@ impl Downgrade {
                     }
                     change => change,
                 };
+                let change = match change {
+                    Change::Push { mut entry } if self.revision < ONCE => {
+                        before_once(&mut entry);
+                        Change::Push { entry }
+                    }
+                    change => change,
+                };
                 let change = if self.revision < GUESTS {
                     change_before_guests(change)
                 } else {
@@ -214,6 +236,24 @@ impl Downgrade {
             }
             ServerMessage::DeltaSnapshot(_) if self.revision < DELTA_SNAPSHOT => None,
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::DeltaSnapshot(mut delta) if self.revision < ONCE => {
+                delta.entries.iter_mut().for_each(before_once);
+                Some(ServerMessage::DeltaSnapshot(delta))
+            }
+            ServerMessage::History {
+                id,
+                mut entries,
+                has_more,
+                trimmed,
+            } if self.revision < ONCE => {
+                entries.iter_mut().for_each(before_once);
+                Some(ServerMessage::History {
+                    id,
+                    entries,
+                    has_more,
+                    trimmed,
+                })
+            }
             ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }
@@ -240,6 +280,7 @@ fn since(change: &Change) -> u32 {
         Change::Asleep { .. } | Change::IdleSleep { .. } => ASLEEP,
         Change::ReportsTo { .. } => REPORTS_TO,
         Change::Roles { .. } => ROLES,
+        Change::TimeLimit { .. } => TIME_LIMIT,
         _ => 0,
     }
 }
@@ -270,6 +311,15 @@ fn entry_before_threads(entry: Entry) -> Entry {
             kind: handoff.as_notice(),
         },
         _ => entry,
+    }
+}
+
+/// A divider around a prompt answered once, as the notice it stands for.
+fn before_once(entry: &mut Entry) {
+    if let EntryKind::Handoff(handoff) = &entry.kind
+        && handoff.once.is_some()
+    {
+        entry.kind = handoff.as_notice();
     }
 }
 

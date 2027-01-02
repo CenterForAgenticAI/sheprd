@@ -83,7 +83,7 @@ fn accents_color_emphasis_and_links_and_leave_plain_text_alone(cx: &mut TestAppC
         view.update(cx, |view, _| {
             view.theme = theme(name);
             let accents = Accents::on(&view.theme, view.theme.background);
-            let color = |style: &Style| view.rich_style(style, Some(accents)).color;
+            let color = |style: &Style| view.rich_style(style, Some(accents), false).color;
             let emphasis = Some(rgb(accents.emphasis).into());
             assert_eq!(color(&Style::default()), None, "{name}: plain text");
             for style in [
@@ -102,7 +102,7 @@ fn accents_color_emphasis_and_links_and_leave_plain_text_alone(cx: &mut TestAppC
                 bold: true,
                 ..link()
             };
-            let shown = view.rich_style(&bold_link, Some(accents));
+            let shown = view.rich_style(&bold_link, Some(accents), false);
             assert_eq!(shown.color, Some(rgb(accents.link).into()));
             assert!(shown.underline.is_some(), "{name}: a link stays underlined");
         });
@@ -126,7 +126,7 @@ fn a_colored_fill_keeps_its_ink_but_inline_code_keeps_its_own(cx: &mut TestAppCo
                 },
                 link(),
             ] {
-                assert_eq!(view.rich_style(&style, None).color, None, "{name}");
+                assert_eq!(view.rich_style(&style, None, false).color, None, "{name}");
             }
             let ink = code_ink(&view.theme);
             assert!(crate::contrast::ratio(ink, view.theme.active) >= 4.5);
@@ -138,6 +138,7 @@ fn a_colored_fill_keeps_its_ink_but_inline_code_keeps_its_own(cx: &mut TestAppCo
                         ..link()
                     },
                     accents,
+                    false,
                 );
                 assert_eq!(code.color, Some(rgb(ink).into()), "{name}");
                 assert_eq!(code.background_color, Some(rgb(view.theme.active).into()));
@@ -170,6 +171,8 @@ fn headings_take_the_accent_and_quotes_own_a_readable_surface(cx: &mut TestAppCo
             let on_ground = Accents::on(&view.theme, view.theme.background);
             for accents in [None, Some(on_ground)] {
                 let mut context = RichContext {
+                    tail: None,
+                    voice: Voice::message(Side::Agent, 14.),
                     pane_id: "fixture",
                     accents,
                     visuals: &visuals,

@@ -77,11 +77,23 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "a27247c0efb8c86b9abf482aef887d49eaf478db";
+          moonframeHashRev = "0607acfd394a8d6a8408741654961e01d8e26dfa";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-sg4kCZRDlk59nMhKDSZi+xlISobB88bod0P8rFt9LYM=";
+            "sha256-WYo9RdFlySZbgTgz7xSS8XZOq1pWZw8nVyeEwz52hvM=";
+          # Cargo.toml names Moonkit's branch, as Moonframe does, so that both
+          # share one copy. Name the commit here, so that `cargo update` alone
+          # cannot move it: change both with the revision.
+          moonkitPackage = lib.findFirst (crate: crate.name == "moonkit-luau") null (
+            lib.importTOML ./Cargo.lock
+          ).package;
+          moonkitRev = lib.last (lib.splitString "#" moonkitPackage.source);
+          moonkitHashRev = "18d00dea5b4ede13ed58e3003fc2f20e075ef25c";
+          moonkitHash =
+            assert lib.assertMsg (moonkitRev == moonkitHashRev)
+              "flake.nix moonkitHash is for ${moonkitHashRev}, but Cargo.lock pins ${moonkitRev}";
+            "sha256-hmVzgCJ0nGWGyrybHF/IVrDLyBy8zfiqNiwULq3a69Y=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -95,6 +107,7 @@
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
+              ./.cargo/test-built-cli.sh
               ./Cargo.toml
               ./Cargo.lock
               ./rust-toolchain.toml
@@ -105,12 +118,17 @@
               ./LICENSE
               ./NOTICE
               ./scripts/release/org.sheprd.Sheprd.desktop
+              ./scripts/release/org.sheprd.SheprdVM.desktop
               # The herdr-core release a remote install pins is compiled in.
               ./scripts/release/herdr-core.json
               # The Linux guest agent a virtual machine seed installs is compiled in.
               ./linux/sheprd-machine-agent/agent.py
+              ./linux/sheprd-machine-agent/forward.py
+              ./linux/sheprd-machine-agent/network.py
               ./linux/sheprd-machine-agent/stream.py
               ./linux/sheprd-machine-agent/wayland.py
+              ./linux/sheprd-machine-agent/sandbox/init
+              ./linux/sheprd-machine-agent/sandbox/stop
             ];
           };
           cargoLock = {
@@ -118,8 +136,7 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
-            # Moonkit, pinned in Cargo.toml: change this with its revision.
-            outputHashes."moonkit-luau-0.1.0" = "sha256-tGnQqFf0lQuGIVe3OcHcEHTNO5whaAFi5G0TRZJ0lnY=";
+            outputHashes."moonkit-luau-${moonkitPackage.version}" = moonkitHash;
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -136,7 +153,7 @@
               [ -e "$vendorDir/gpui" ] || ln -s "$(basename "$gpui")" "$vendorDir/gpui"
             done
             moonframeRoot="$(dirname "$vendorDir")"
-            for entry in .claude app assets examples patterns rust-toolchain.toml types wit; do
+            for entry in .claude app apps assets examples patterns rust-toolchain.toml types wit; do
               if [ -e "${moonframeSrc}/$entry" ]; then
                 cp -R --no-preserve=mode "${moonframeSrc}/$entry" "$moonframeRoot/$entry"
               fi
@@ -162,15 +179,17 @@
           ++ lib.optionals isLinux [
             "-p"
             "sheprd-nearby"
-          ];
-          # The optimized CLI suite CI's main-branch build runs; the rest of
-          # the workspace suite needs a desktop or a live daemon.
-          cargoTestFlags = [
             "-p"
-            "sheprd-gpui"
-            "--test"
-            "cli"
+            "sheprd-machine-broker"
+            "-p"
+            "sheprd-vm-menubar"
           ];
+          # Test the optimized executable without rebuilding it with dev features.
+          checkPhase = ''
+            runHook preCheck
+            bash .cargo/test-built-cli.sh "$(rustc --print host-tuple)"
+            runHook postCheck
+          '';
           nativeBuildInputs = [
             pkgs.pkg-config
             rustPlatform.bindgenHook
@@ -196,9 +215,19 @@
               pkgs.libiconv
             ];
 
-          env = lib.optionalAttrs isDarwin {
-            MACOSX_DEPLOYMENT_TARGET = "14.2";
-          };
+          env =
+            if isDarwin then
+              {
+                MACOSX_DEPLOYMENT_TARGET = "14.2";
+              }
+            else
+              {
+                # Host tools only. The Ubuntu guest uses its own paths.
+                SHEPRD_SANDBOX_HOST_PYTHON = "${pkgs.python3}/bin/python3";
+                SHEPRD_SANDBOX_HOST_GIT = "${pkgs.gitMinimal}/bin/git";
+                # Nixpkgs splits getent out of glibc's bin output.
+                SHEPRD_SANDBOX_HOST_GETENT = "${pkgs.glibc.getent}/bin/getent";
+              };
 
           # No updater key is embedded, so this build never replaces itself;
           # Nix owns the store path and upgrades come from the flake.
@@ -244,17 +273,23 @@
               ''
             else
               ''
+                # Exercise the broker's exact paths and report the failing tool.
+                "$SHEPRD_SANDBOX_HOST_PYTHON" -ISB -c "import gzip, subprocess, tempfile"
+                "$SHEPRD_SANDBOX_HOST_GIT" --version
+                "$SHEPRD_SANDBOX_HOST_GETENT" --version >/dev/null
                 ln -s ${herdrCore}/bin/herdr-core "$out/bin/herdr-core"
                 install -Dm644 ${herdrCore}/share/herdr-core-licenses.txt \
                   "$out/share/licenses/sheprd/HERDR-CORE-LICENSES.txt"
                 install -Dm644 scripts/release/org.sheprd.Sheprd.desktop \
                   $out/share/applications/org.sheprd.Sheprd.desktop
+                install -Dm644 scripts/release/org.sheprd.SheprdVM.desktop \
+                  $out/share/applications/org.sheprd.SheprdVM.desktop
                 install -Dm644 assets/icons/sheprd-linux.svg \
                   $out/share/icons/hicolor/scalable/apps/sheprd.svg
               '';
 
           postFixup = lib.optionalString isLinux ''
-            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd
+            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/sheprd $out/bin/sheprd-vm-menubar
             wrapProgram $out/bin/sheprd \
               --prefix PATH : ${
                 lib.makeBinPath [
@@ -276,13 +311,76 @@
             platforms = systems;
           };
         };
+
+      packagesFor =
+        pkgs:
+        let
+          base = package pkgs;
+          # Third-party crates use these local patches (and their transitive
+          # path dependencies). They need real implementations in both builds.
+          patches = [ "embed-resource" "sheprd-chat-protocol" "sheprd-machine-screen" ];
+          stubs = builtins.filter (
+            name: builtins.pathExists (./crates + "/${name}/Cargo.toml") && !(builtins.elem name patches)
+          ) (builtins.attrNames (builtins.readDir ./crates));
+          manifest = name: lib.importTOML (./crates + "/${name}/Cargo.toml");
+          # Keep target discovery and feature resolution identical. Only the
+          # existence of each entry point matters, never its contents.
+          stubTargets =
+            name:
+            let
+              crate = manifest name;
+              targets = builtins.filter (file: builtins.pathExists (./crates + "/${name}/${file}")) [
+                "src/lib.rs"
+                "src/main.rs"
+                "build.rs"
+              ] ++ map (t: t.path or "tests/${t.name}.rs") (crate.test or [ ])
+                ++ map (t: t.path or "examples/${t.name}.rs") (crate.example or [ ]);
+            in
+            lib.concatMapStringsSep "\n" (file: ''
+              mkdir -p ${lib.escapeShellArg "crates/${name}/${dirOf file}"}
+              echo 'fn main() {}' > ${lib.escapeShellArg "crates/${name}/${file}"}
+            '') targets;
+          cleanFlags = lib.concatMap (name: [ "-p" (manifest name).package.name ]) stubs;
+          # Inherit the exact build flags, vendoring, native libraries and
+          # toolchain. Keep the date and application sources out of the key.
+          deps = base.overrideAttrs (old: {
+            name = "sheprd-dependencies";
+            pname = "sheprd-dependencies";
+            version = "1";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions (
+                [ ./Cargo.toml ./Cargo.lock ./rust-toolchain.toml ]
+                ++ map (name: ./crates + "/${name}") patches
+                ++ map (name: ./crates + "/${name}/Cargo.toml") stubs
+              );
+            };
+            postPatch = (old.postPatch or "") + lib.concatMapStringsSep "\n" stubTargets stubs;
+            doCheck = false;
+            dontFixup = true;
+            postFixup = "";
+            postInstall = "";
+            installPhase = ''
+              cargo clean --offline --release --target "$(rustc --print host-tuple)" ${lib.escapeShellArgs cleanFlags}
+              mkdir -p "$out"
+              tar -cf - target | ${pkgs.zstd}/bin/zstd -1 -T0 -o "$out/target.tar.zst"
+            '';
+          });
+          app = base.overrideAttrs (old: {
+            preBuild = old.preBuild + ''
+              ${pkgs.zstd}/bin/zstd -dc ${deps}/target.tar.zst | tar -xf -
+            '';
+          });
+        in
+        {
+          default = app;
+          sheprd = app;
+          herdr-gpui = app;
+          sheprd-deps = deps;
+        };
     in
     {
-      packages = forAllSystems (pkgs: {
-        default = package pkgs;
-        sheprd = package pkgs;
-        herdr-gpui = package pkgs;
-      });
+      packages = forAllSystems packagesFor;
       overlays.default = final: _prev: {
         sheprd = self.packages.${final.stdenv.hostPlatform.system}.default;
         herdr-gpui = self.packages.${final.stdenv.hostPlatform.system}.default;

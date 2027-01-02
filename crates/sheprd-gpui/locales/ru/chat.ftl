@@ -76,6 +76,7 @@ chat-jump-to-end = Перейти к последнему сообщению
 chat-jump-waiting = Новый вывод ниже
 chat-pinned-prompt = Перейти к этому запросу
 chat-first-prompt = Первый запрос
+chat-first-prompt-automated = Автоматически
 chat-first-prompt-go = Перейти к первому запросу
 chat-first-prompt-copied = Первый запрос скопирован
 
@@ -502,3 +503,6 @@ chat-text-edit-limit = Редактирование пропущено. Текс
 chat-text-close = Отменить несохранённые изменения?
 chat-text-cancel = Продолжить редактирование
 chat-text-discard = Отменить
+
+chat-copy-link = Копировать ссылку на чат
+chat-copy-link-done = Ссылка на чат скопирована

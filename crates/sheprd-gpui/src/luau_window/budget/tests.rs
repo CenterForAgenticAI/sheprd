@@ -251,6 +251,62 @@ fn focused_agents_keep_title_and_activity_while_null_activity_is_stripped() {
 }
 
 #[test]
+fn chat_timeline_keeps_its_endpoints_when_the_sidebar_alone_is_over_budget() {
+    for total in [1, 2, 3, 30] {
+        let mut payload = fleet_payload(1, 650, 2);
+        let turns: Vec<_> = (1..=total)
+            .map(|id| json!({"id": id.to_string(), "label": "You", "summary": "Prompt"}))
+            .collect();
+        payload["chat_turns"] = json!({"total": total, "entries": turns});
+        fit(&mut payload);
+        assert!(within_limits(&payload));
+        let entries = payload["chat_turns"]["entries"].as_array().unwrap();
+        assert_eq!(entries.first(), turns.first());
+        assert_eq!(entries.last(), turns.last());
+        if total <= 3 {
+            assert_eq!(entries, &turns);
+        } else {
+            assert!(entries[1].get("day").is_some());
+        }
+    }
+}
+
+#[test]
+fn trimmed_timeline_centers_the_remaining_ticks_and_preserves_preview_room() {
+    let entries: Vec<_> = (1..=46)
+        .map(|id| json!({"id": id.to_string(), "label": format!("{id}/46"), "summary": "Prompt"}))
+        .collect();
+    let mut payload = fleet_payload(1, 650, 2);
+    payload["chat_turns"] = json!({
+        "total": 46, "entries": entries, "selected": "46",
+        "top": 100., "height": 592., "inset": 20., "spacing": 12.,
+    });
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+    let turns = &payload["chat_turns"];
+    // First prompt, gap, and the last two prompts, centered at y = 396.
+    assert_eq!(turns["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(turns["entries"][1]["day"], "…");
+    assert_eq!(turns["entries"][2]["label"], "45/46");
+    assert_eq!(turns["top"], 307.);
+    assert_eq!(turns["height"], 178.);
+    assert_eq!(turns["inset"], 61.);
+    assert_eq!(turns["spacing"], 14.);
+}
+
+#[test]
+fn chat_timeline_too_large_by_itself_leaves_no_empty_ruler() {
+    let mut payload = json!({
+        "chat_turns": {"entries": [{"id": "1", "label": "x".repeat(MAX_JSON)}]},
+        "connected": true,
+    });
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+    assert!(payload.get("chat_turns").is_none());
+    assert_eq!(payload["connected"], true);
+}
+
+#[test]
 fn trimmed_chat_turns_keep_the_first_and_count_the_rest_in_a_marker() {
     let turn = |id: usize| json!({"id": id.to_string(), "label": "x".repeat(400)});
     let mut entries: Vec<Value> = (1..=4000).map(turn).collect();

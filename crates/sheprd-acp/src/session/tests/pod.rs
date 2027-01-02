@@ -103,7 +103,10 @@ fn pod_questions_go_to_the_existing_agent_and_survive_command_refresh() {
         .iter()
         .map(|c| c.name.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(names, ["help", "pod"]);
+    assert_eq!(names, ["help", "pod", "timer"]);
+    let turn = prompt(&mut h, 0, "withdraw this");
+    h.command(0, Command::Cancel);
+    h.respond(turn, json!({"stopReason":"cancelled"}));
     h.command(
         0,
         Command::Prompt {
@@ -114,6 +117,12 @@ fn pod_questions_go_to_the_existing_agent_and_survive_command_refresh() {
     );
     let sent = h.last_request("session/prompt");
     let blocks = sent["params"]["prompt"].as_array().unwrap();
+    assert!(
+        blocks[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled request")
+    );
     assert!(
         blocks[0]["text"]
             .as_str()

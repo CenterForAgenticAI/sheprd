@@ -161,6 +161,7 @@ fn entries() -> Vector {
             entry: entry(
                 6,
                 EntryKind::Turn(TurnSummary {
+                    model: None,
                     patch: None,
                     ended_ms: None,
                     duration_ms: 6000,
@@ -299,6 +300,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                once: None,
                 edit_token: None,
                 guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
@@ -355,6 +357,20 @@ fn roles() -> Vector {
     vector(base(), vec![picked, Change::Roles { roles }], false)
 }
 
+/// A limit set, reached, and lifted before another is set.
+fn time_limit() -> Vector {
+    let limit = |ends_ms, reached| Change::TimeLimit {
+        limit: Some(sheprd_chat_protocol::time_limit::TimeLimit { ends_ms, reached }),
+    };
+    let changes = vec![
+        limit(1_761_670_000_000, false),
+        limit(1_761_670_000_000, true),
+        Change::TimeLimit { limit: None },
+        limit(1_761_673_600_000, false),
+    ];
+    vector(base(), changes, false)
+}
+
 fn base() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.entries = vec![
@@ -371,6 +387,7 @@ fn reducer_vectors_match_the_swift_fixtures() {
     check("reducer/permissions", &permissions());
     check("reducer/session", &session());
     check("reducer/roles", &roles());
+    check("reducer/time_limit", &time_limit());
     let rejected = [
         (
             "unknown_entry",

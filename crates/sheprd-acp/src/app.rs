@@ -18,7 +18,10 @@ use crate::{
 };
 
 mod auth_method;
+mod native;
 mod resume_lock;
+
+use native::{native, native_history};
 
 /// Inputs waiting for the session thread.
 const INPUTS: usize = 1024;
@@ -42,7 +45,7 @@ struct Start {
     args: Vec<std::ffi::OsString>,
     builtin: Option<crate::agents::Agent>,
     /// Added to what the agent inherits.
-    env: Vec<(&'static str, &'static str)>,
+    env: Vec<(&'static str, String)>,
     program: std::ffi::OsString,
     reach: Box<dyn Reach>,
 }
@@ -127,8 +130,8 @@ fn builtin(
     let (program, args, reach): (_, _, Box<dyn Reach>) =
         match crate::agents::launch(agent, Some(&path), adapter, selected) {
             Launch::Native(program) => {
-                let (args, reach, launched) = native(agent, load, servers);
-                if launched {
+                let launched = native(agent, load, servers);
+                if launched.given {
                     given = Given::Launched {
                         reads: servers
                             .iter()
@@ -136,11 +139,16 @@ fn builtin(
                     };
                 }
                 history = history_dir.and_then(|cwd| native_history(agent, load, cwd));
+                env = launched.env;
                 if matches!(agent, crate::agents::Agent::Claude) {
                     let set = std::env::var_os(crate::claude::TODO_TOOLS);
-                    env = crate::claude::env(set.as_deref());
+                    env.extend(
+                        crate::claude::env(set.as_deref())
+                            .into_iter()
+                            .map(|(k, v)| (k, v.to_owned())),
+                    );
                 }
-                (program.into_os_string(), args, reach)
+                (program.into_os_string(), launched.args, launched.reach)
             }
             // An ACP agent replays its own history on `session/load`.
             Launch::Acp(program, args) => {
@@ -206,7 +214,11 @@ fn start(
         .builtin
         .map(crate::agent_auth::saved_env)
         .unwrap_or_default();
-    let mut env = start.env.clone();
+    let mut env: Vec<(&str, &str)> = start
+        .env
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
     }
@@ -305,54 +317,6 @@ fn adapter(options: &Options) -> bool {
     options.adapter || std::env::var_os(ADAPTER_VARIABLE).is_some_and(|value| value == "1")
 }
 
-/// The arguments that start `agent`'s own program, and the translator that
-/// reaches it, continuing session `load` when set; `true` when they give it
-/// `servers`, which Pi takes no way to.
-fn native(
-    agent: crate::agents::Agent,
-    load: Option<&str>,
-    servers: &[crate::mcp::Server],
-) -> (Vec<std::ffi::OsString>, Box<dyn Reach>, bool) {
-    use crate::agents::Agent;
-    let given = !servers.is_empty();
-    match agent {
-        Agent::Codex => {
-            let mut args: Vec<std::ffi::OsString> = crate::mcp::codex_overrides(servers)
-                .into_iter()
-                .map(Into::into)
-                .collect();
-            args.extend(crate::codex::args());
-            (args, crate::codex::reach(), given)
-        }
-        Agent::Pi => {
-            let extension = crate::pi::extension();
-            let args = crate::pi::args(load, extension.as_deref());
-            (args, crate::pi::reach(), false)
-        }
-        // `launch` reaches no other agent natively; Claude is the default.
-        _ => {
-            let session = load.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-            let mut args = crate::claude::args(&session, load.is_some());
-            if given {
-                let config = crate::mcp::claude_config(servers);
-                args.extend(["--mcp-config".into(), config.into()]);
-            }
-            (args, crate::claude::reach(session), given)
-        }
-    }
-}
-
-/// What a natively reached agent's log says of session `load`, for an agent
-/// whose log this program can read.
-fn native_history(
-    agent: crate::agents::Agent,
-    load: Option<&str>,
-    cwd: &std::path::Path,
-) -> Option<crate::history::Result<sheprd_chat_protocol::Transcript>> {
-    let agent = crate::mirror::transcript::TranscriptAgent::try_from(agent).ok()?;
-    Some(crate::history::load(agent, load?, cwd))
-}
-
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     let _pane = crate::restore::tmux_guard(&options)?;
     let handed = std::env::var_os(successor::HANDOVER_ENV).is_some();
@@ -376,7 +340,15 @@ pub(crate) fn run_owned(
     let cwd = cwd
         .canonicalize()
         .with_context(|| format!("no directory {}", cwd.display()))?;
-    let continuation = if let Some(id) = options.continuation {
+    let continuation = if let Some((source, prompt)) = options.edit_prompt {
+        let dir = sheprd_chat_protocol::thread::threads_dir().context("no thread directory")?;
+        let launch = crate::rewind::edit(&dir, &cwd, source, prompt)?;
+        anyhow::ensure!(
+            matches!(options.agent, AgentChoice::Builtin {agent,..} if agent == launch.agent),
+            "the prompt belongs to a different agent"
+        );
+        Some(launch)
+    } else if let Some(id) = options.continuation {
         let dir = sheprd_chat_protocol::thread::threads_dir().context("no thread directory")?;
         let launch = sheprd_chat_protocol::thread::continuation::Launch::take(&dir, id)?;
         anyhow::ensure!(
@@ -492,6 +464,14 @@ pub(crate) fn run_owned(
                 }
             }
         });
+    if options.continuation.is_some() {
+        anyhow::ensure!(
+            thread
+                .as_ref()
+                .is_some_and(crate::session::ThreadStart::fresh),
+            "continuation requires a fresh destination thread"
+        );
+    }
     if options.thread.is_some() && thread.is_none() {
         anyhow::bail!("The continued conversation cannot acquire its private thread lock");
     }
@@ -596,8 +576,8 @@ pub(crate) fn run_owned(
     });
     let settings_dir = crate::known::dir();
     let picks_dir = settings_dir.clone();
-    let mut program = successor::Program::running();
     let launch = successor::Launch::of(&options, adapter, &cwd, chat.as_ref(), thread_id);
+    let mut update = successor::Watch::start(launch);
     let settings = carried_settings(harness, options.load.is_some(), &mut notices);
     let config = Config {
         antigravity_auth_method: Some(auth_method::antigravity_auth_method()),
@@ -752,12 +732,13 @@ pub(crate) fn run_owned(
             }
             let mut current = process;
             let mut stopping = Vec::new();
+            let mut time_up = process::tree::TimeUp::default();
             let mut retiring = resume_lock::Retirements::default();
             let mut ready = crossbeam_channel::never::<()>();
             let mut deferred = Flow::Continue;
             loop {
-                let update = program.as_ref().map(successor::Program::deadline);
-                let timer = match session.next_tick().into_iter().chain(update).min() {
+                let look = update.as_ref().map(successor::Watch::deadline);
+                let timer = match session.next_tick().into_iter().chain(look).min() {
                     Some(deadline) => crossbeam_channel::at(deadline),
                     None => crossbeam_channel::never(),
                 };
@@ -766,27 +747,30 @@ pub(crate) fn run_owned(
                     recv(ready) -> _ => {
                         resuming = true;
                         ready = crossbeam_channel::never();
-                        (false, std::mem::replace(&mut deferred, Flow::Continue))
+                        let flow = std::mem::replace(&mut deferred, Flow::Continue);
+                        (false, if session.awaits(&flow) { flow } else { Flow::Continue })
                     },
                     recv(receiver) -> input => match input {
                         Ok(input) => {
                             let expected = crate::restore::expected_end(&input);
-                            (expected, session.handle(input))
+                            let flow = session.handle(input);
+                            stopping.extend(time_up.settle(&session));
+                            (expected, flow)
                         }
                         Err(_) => break,
                     },
                     recv(timer) -> _ => {
                         let now = std::time::Instant::now();
-                        session.tick(now);
-                        if let Some((program, launch)) = program.as_mut().zip(launch.as_ref())
-                            && program.replaced(now)
+                        stopping.extend(time_up.tick(&mut session, current.as_ref(), now));
+                        if let Some(update) = &mut update
+                            && update.replaced(now)
                         {
                             session.update_waits(now);
                             if receiver.is_empty()
                                 && !crate::tui::TYPING.load(std::sync::atomic::Ordering::Relaxed)
                                 && let Some(handover) = session.hand_off()
                             {
-                                match launch.prepare(program, &handover) {
+                                match update.prepare(&handover) {
                                     Ok(next) => {
                                         session.leave();
                                         return (false, current, stopping, resume_lock, Some(next));

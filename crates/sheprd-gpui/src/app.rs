@@ -210,6 +210,10 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo {
             crate::habits::install(cx);
         }
+        // One app records the day: two would write each entry twice.
+        if !demo && primary {
+            crate::day_journal::install(cx);
+        }
         crate::library::service::Service::install(cx);
         crate::roles::Store::install(cx);
         crate::text_shortcuts::Store::install(cx);
@@ -436,6 +440,10 @@ pub(crate) fn run_helpers(args: &mut Vec<std::ffi::OsString>) -> Option<std::pro
     if let Some(exit) = crate::window::system_notifications::run_post_helper(args) {
         return Some(exit);
     }
+    #[cfg(feature = "moonframe")]
+    if let Some(exit) = crate::luau_window::run_helper(args) {
+        return Some(exit);
+    }
     #[cfg(target_os = "macos")]
     if let Some(exit) = crate::window::run_clipboard_helper(args) {
         return Some(exit);
@@ -486,6 +494,9 @@ pub(crate) fn run() -> std::process::ExitCode {
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
     sheprd_client::github_calls::install("app");
+    if let Some(state) = sheprd_remote_control::app::enroll::default_state_dir() {
+        sheprd_remote_control::control::github::install_cache(state);
+    }
     // Read behind, so the first timers know what other programs spent.
     let _ = sheprd_client::github_calls::glance(None);
     // A build with the `moonframe` feature opens the Luau window on a plain

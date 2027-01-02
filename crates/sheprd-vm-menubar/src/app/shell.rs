@@ -3,32 +3,35 @@
 
 use super::{
     ExitExpanded,
-    machine_page::LiveScreen,
+    agent_log_page::LogPage,
+    live_screen::LiveScreen,
     screens::{HasScreens, Screens},
     settings_page::Pane,
     sheets::Sheet,
     theme::Palette,
-    widgets::{Weight, button, icon, icon_button, state_dot},
+    toast::Toast,
+    widgets::{Weight, WindowButtons, button, icon_button},
     windows,
 };
 use chrono::Local;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, Render, Role, SharedString, Stateful, Task, Window, div, prelude::*, px,
+    MouseButton, Render, SharedString, Stateful, Task, Window, div, prelude::*, px,
 };
 use sheprd_machine_broker_client::protocol::History;
 use sheprd_vm_menubar::{
+    agent_log::Shown,
     clock::{Clock, now_ms},
     controller::{MenuController, Ticket},
-    model::{BrokerSnapshot, MenuAction, install},
-    overview::{self, Driving, MachineView, timeline::GroupBy},
+    model::{BrokerSnapshot, CAN_SUSPEND, MenuAction},
+    overview::{self, MachineView, timeline::GroupBy},
+    updates::Status,
 };
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// How often the window looks for what the worker published.
@@ -37,11 +40,6 @@ const TICK: Duration = Duration::from_millis(150);
 const NOW_STEP_MS: u64 = 5_000;
 /// What a change of settings is pending as.
 const SETTINGS: &str = "settings/";
-const TOAST: Duration = Duration::from_secs(4);
-/// A capture toast offers a Finder button, so it stays a little longer.
-const CAPTURE_TOAST: Duration = Duration::from_secs(6);
-/// A failure takes longer to read.
-const FAILED_TOAST: Duration = Duration::from_secs(9);
 
 /// How the open running machine's screen fills the window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,13 +54,18 @@ pub(crate) enum ScreenLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Overview,
+    Hosts,
     Machine(String),
     Images,
     Agents,
     Activity,
+    Recordings,
+    /// What agents say they ran.
+    AgentLog,
     /// A window of its own.
     Settings(Pane),
     /// The panel under the menu bar item.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Panel,
 }
 
@@ -71,6 +74,7 @@ pub(crate) enum Page {
 pub(crate) struct Data {
     pub(crate) snapshot: BrokerSnapshot,
     pub(crate) history: Option<Arc<History>>,
+    pub(crate) agent_log: Option<Arc<Shown>>,
     pub(crate) now_ms: u64,
 }
 
@@ -80,21 +84,14 @@ pub(crate) struct Pending {
     pub(crate) label: &'static str,
     ticket: Ticket,
     /// The machine to open once it exists.
-    makes: Option<String>,
+    pub(super) makes: Option<String>,
 }
 
 /// A live screen's status line and size.
 type LiveShown = (Option<&'static str>, Option<(u32, u32)>);
 
-struct Toast {
-    text: SharedString,
-    failed: bool,
-    reveal: Option<PathBuf>,
-    until: Instant,
-}
-
 pub(crate) struct AppView {
-    controller: Option<Rc<MenuController>>,
+    pub(super) controller: Option<Rc<MenuController>>,
     pub(crate) data: Data,
     pub(crate) clock: Clock<Local>,
     pub(crate) page: Page,
@@ -110,14 +107,19 @@ pub(crate) struct AppView {
     pub(crate) group_by: GroupBy,
     /// The timeline bar whose details show.
     pub(crate) selected_bar: Option<i64>,
+    pub(crate) hosts: crate::app::hosts_page::HostsPage,
+    pub(crate) log: LogPage,
+    pub(crate) recordings: super::recordings::Library,
     pub(crate) screens: Screens,
     /// The open machine page's screen.
     pub(crate) live: Option<LiveScreen>,
     /// What the page last drew of it, to draw again when it changes.
     live_shown: Option<LiveShown>,
     /// By machine, or empty for actions about all of them.
-    pending: HashMap<String, Pending>,
-    toast: Option<Toast>,
+    pub(super) pending: HashMap<String, Pending>,
+    pub(super) toast: Option<Toast>,
+    /// What the updater is doing.
+    pub(crate) update: Status,
     /// What is open over the page.
     pub(crate) sheet: Option<Sheet>,
     /// Holds the keyboard while a sheet has no field of its own.
@@ -158,6 +160,7 @@ impl AppView {
         let data = Data {
             snapshot: controller.snapshot(),
             history: controller.history(),
+            agent_log: controller.agent_log(),
             now_ms: now_ms(),
         };
         let mut view = Self::with_data(data, clock, cx);
@@ -192,11 +195,15 @@ impl AppView {
             capture_task: None,
             group_by: GroupBy::default(),
             selected_bar: None,
+            hosts: Default::default(),
+            log: LogPage::default(),
+            recordings: Default::default(),
             screens: Screens::default(),
             live: None,
             live_shown: None,
             pending: HashMap::new(),
             toast: None,
+            update: Status::Bundled,
             sheet: None,
             sheet_focus: cx.focus_handle(),
             asked: HashSet::new(),
@@ -224,6 +231,10 @@ impl AppView {
             self.data.snapshot = snapshot;
             cx.notify();
         }
+        self.follow_update(cx);
+        if self.page == Page::Hosts && window.is_visible() {
+            self.follow_hosts(cx);
+        }
         let history = controller.history();
         let same = match (&history, &self.data.history) {
             (Some(new), Some(old)) => Arc::ptr_eq(new, old) || new == old,
@@ -234,6 +245,8 @@ impl AppView {
             self.data.history = history;
             cx.notify();
         }
+        self.follow_log(&controller, cx);
+        self.follow_recordings(&controller, window, cx);
         let now = now_ms();
         if now.abs_diff(self.data.now_ms) >= NOW_STEP_MS {
             self.data.now_ms = now;
@@ -264,19 +277,10 @@ impl AppView {
         {
             self.say(said.text, said.failed, cx);
         }
-        if controller.is_finishing() && !self.told_quitting {
-            self.told_quitting = true;
-            self.say(
-                "Finishing work on your machines before quitting. Quit again to leave now.",
-                false,
-                cx,
-            );
+        if controller.is_finishing() {
+            self.tell_quitting(cx);
         }
-        if self
-            .toast
-            .as_ref()
-            .is_some_and(|toast| toast.until <= Instant::now())
-        {
+        if self.toast.as_ref().is_some_and(Toast::is_over) {
             self.toast = None;
             cx.notify();
         }
@@ -305,7 +309,7 @@ impl AppView {
         let shown: Vec<String> = overview::machines(&self.data.snapshot)
             .into_iter()
             .filter(|machine| {
-                matches!(self.page, Page::Overview | Page::Panel) && machine.is_running()
+                matches!(self.page, Page::Overview | Page::Panel) && machine.has_live_screen()
             })
             .map(|machine| machine.name)
             .collect();
@@ -323,7 +327,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let wanted = match &self.page {
-            Page::Machine(name) => self.machine(name).filter(MachineView::is_running),
+            Page::Machine(name) => self.machine(name).filter(MachineView::has_live_screen),
             _ => None,
         };
         let current = match (&self.live, &wanted) {
@@ -393,35 +397,20 @@ impl AppView {
         cx.notify();
     }
 
-    pub(crate) fn say(
-        &mut self,
-        text: impl Into<SharedString>,
-        failed: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let lasts = if failed { FAILED_TOAST } else { TOAST };
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed,
-            reveal: None,
-            until: Instant::now() + lasts,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn say_capture(
-        &mut self,
-        text: impl Into<SharedString>,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        self.toast = Some(Toast {
-            text: text.into(),
-            failed: false,
-            reveal: Some(path),
-            until: Instant::now() + CAPTURE_TOAST,
-        });
-        cx.notify();
+    /// Says once what quitting waits for.
+    pub(crate) fn tell_quitting(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.told_quitting, true) {
+            return;
+        }
+        self.say(
+            if self.data.snapshot.machines_end_with_app {
+                "Shutting down your machines before quitting. Quit again to cut their power."
+            } else {
+                "Finishing work on your machines before quitting. Quit again to leave now."
+            },
+            false,
+            cx,
+        );
     }
 
     /// Shows `page`. The panel has none of its own: the main window opens.
@@ -449,6 +438,19 @@ impl AppView {
         if let Some(pending) = self.pending(&machine.name) {
             return Some(
                 button(id, None, pending.label, Weight::Plain, false, colors).into_any_element(),
+            );
+        }
+        if machine.sandbox && machine.is_running() {
+            if matches!(self.page, Page::Machine(_)) {
+                return None;
+            }
+            let page = Page::Machine(machine.name.clone());
+            return Some(
+                button(id, None, "Manage", Weight::Plain, true, colors)
+                    .on_click(
+                        cx.listener(move |view, _: &ClickEvent, _, cx| view.open(page.clone(), cx)),
+                    )
+                    .into_any_element(),
             );
         }
         let primary = machine.primary()?;
@@ -480,235 +482,6 @@ impl AppView {
         )
     }
 
-    fn sidebar(&self, colors: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = |title: &'static str| {
-            div()
-                .px(px(8.))
-                .pt(px(14.))
-                .pb(px(4.))
-                .text_size(px(11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.faint)
-                .child(title)
-        };
-        let machines = overview::machines(&self.data.snapshot);
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(226.))
-            .h_full()
-            .bg(colors.side)
-            .border_r_1()
-            .border_color(colors.line)
-            .child(title_strip("sidebar-title"))
-            .child(
-                div()
-                    .id("sidebar")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(9.))
-                    .child(
-                        self.nav_row("nav-overview", Page::Overview, colors, cx)
-                            .child(icon("icons/computer.svg", colors.sub))
-                            .child("Overview"),
-                    )
-                    .child(heading("Machines"))
-                    .children(
-                        machines
-                            .iter()
-                            .map(|machine| self.machine_row(machine, colors, cx)),
-                    )
-                    .children(self.making(&machines, colors))
-                    .when(machines.is_empty(), |list| {
-                        list.child(div().px(px(8.)).py(px(6.)).text_color(colors.faint).child(
-                            if self.data.snapshot.connected {
-                                "None yet"
-                            } else {
-                                "Not connected"
-                            },
-                        ))
-                    })
-                    .child(
-                        self.row("nav-new", false, colors)
-                            .text_color(colors.sub)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                                view.ask_new_machine(None, window, cx);
-                            }))
-                            .child(icon("icons/plus.svg", colors.sub))
-                            .child("New machine"),
-                    )
-                    .child(heading("Manage"))
-                    .children(
-                        [
-                            ("nav-images", Page::Images, "icons/library.svg", "Images"),
-                            ("nav-agents", Page::Agents, "icons/plug.svg", "Agents"),
-                            (
-                                "nav-activity",
-                                Page::Activity,
-                                "icons/pulse.svg",
-                                "Activity",
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, page, path, label)| {
-                            self.nav_row(id, page, colors, cx)
-                                .child(icon(path, colors.sub))
-                                .child(label)
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pl(px(16.))
-                    .pr(px(10.))
-                    .py(px(8.))
-                    .border_t_1()
-                    .border_color(colors.line)
-                    .text_size(px(12.))
-                    .text_color(colors.sub)
-                    .child(overview::slots_label(&self.data.snapshot))
-                    .child(
-                        icon_button(
-                            "settings",
-                            "icons/settings.svg",
-                            "Settings",
-                            Weight::Plain,
-                            colors,
-                        )
-                        .on_click(cx.listener(
-                            |_, _: &ClickEvent, _, cx| {
-                                cx.defer(windows::open_settings);
-                            },
-                        )),
-                    ),
-            )
-    }
-
-    pub(crate) fn nav_row(
-        &self,
-        id: impl Into<SharedString>,
-        page: Page,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        self.row(id, self.page == page, colors)
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| view.open(page.clone(), cx)))
-    }
-
-    /// Machines on their way, which the broker does not list yet.
-    fn making(&self, machines: &[MachineView], colors: &Palette) -> Vec<Div> {
-        let known = |name: &str| machines.iter().any(|machine| machine.name == name);
-        let mut coming: Vec<(String, String)> = self
-            .pending
-            .values()
-            .filter_map(|pending| Some((pending.makes.clone()?, pending.label.to_owned())))
-            .collect();
-        if let Some(install) = self.data.snapshot.install.as_ref().filter(|i| i.running()) {
-            let label = match install::share(install) {
-                Some(share) if install.percent.is_some() => {
-                    format!("Installing, {:.0}%", share * 100.)
-                }
-                Some(share) => format!("Downloading, {:.0}%", share * 100.),
-                None => "Installing…".to_owned(),
-            };
-            coming.push((install.machine.clone(), label));
-        }
-        coming.sort();
-        coming
-            .into_iter()
-            .filter(|(name, _)| !known(name))
-            .map(|(name, label)| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .px(px(9.))
-                    .py(px(7.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(colors.need),
-                    )
-                    .child(
-                        div().min_w_0().child(div().truncate().child(name)).child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.))
-                                .text_color(colors.sub)
-                                .child(label),
-                        ),
-                    )
-            })
-            .collect()
-    }
-
-    fn row(&self, id: impl Into<SharedString>, on: bool, colors: &Palette) -> Stateful<Div> {
-        let (hover, ring) = (colors.hover, colors.agent);
-        div()
-            .id(id.into())
-            .role(Role::Button)
-            .aria_selected(on)
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(super::theme::RADIUS)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |style| style.border_color(ring))
-            .cursor_pointer()
-            .when(on, |row| row.bg(colors.selected))
-            .when(!on, |row| row.hover(move |style| style.bg(hover)))
-    }
-
-    fn machine_row(
-        &self,
-        machine: &MachineView,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let place = machine.who.as_ref().and_then(|who| who.place_label());
-        let mark = machine.who.as_ref().map(|who| {
-            let path = if who.kind == Driving::NeedsYou {
-                "icons/hand.svg"
-            } else {
-                who.icon
-            };
-            icon(path, colors.driving(who.kind).0)
-        });
-        self.nav_row(
-            format!("nav-machine-{}", machine.name),
-            Page::Machine(machine.name.clone()),
-            colors,
-            cx,
-        )
-        .aria_label(format!("{}, {}", machine.name, machine.who_label()))
-        .child(state_dot(machine, colors))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().truncate().child(machine.name.clone()))
-                .children(place.map(|place| {
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(colors.sub)
-                        .child(place)
-                })),
-        )
-        .children(mark)
-    }
-
     fn main_window(
         &mut self,
         page: Page,
@@ -723,9 +496,12 @@ impl AppView {
         }
         let content = match page {
             Page::Machine(name) => self.machine_page(&name, colors, cx),
+            Page::Hosts => self.hosts_page(colors, cx).into_any_element(),
             Page::Images => self.images_page(colors, cx),
-            Page::Agents => self.agents_list(colors, cx).into_any_element(),
+            Page::Agents => self.agents_page(colors, cx).into_any_element(),
             Page::Activity => self.activity(None, 200, colors).into_any_element(),
+            Page::Recordings => self.recordings_page(colors, cx).into_any_element(),
+            Page::AgentLog => self.agent_log_page(colors, cx),
             Page::Overview | Page::Settings(_) | Page::Panel => self.overview_page(colors, cx),
         };
         div()
@@ -763,9 +539,12 @@ impl AppView {
         let title = match &self.page {
             Page::Overview => "Overview".to_owned(),
             Page::Machine(name) => name.clone(),
+            Page::Hosts => "All hosts".to_owned(),
             Page::Images => "Images".to_owned(),
             Page::Agents => "Agents".to_owned(),
             Page::Activity => "Activity".to_owned(),
+            Page::AgentLog => "Agent log".to_owned(),
+            Page::Recordings => "Recordings".to_owned(),
             Page::Settings(_) | Page::Panel => String::new(),
         };
         let machine = match &self.page {
@@ -774,9 +553,15 @@ impl AppView {
         };
         let buttons = match &self.page {
             Page::Overview => vec![self.new_button(colors, cx), self.kill_button(colors, cx)],
+            Page::Hosts => self.host_buttons(colors, cx),
             Page::Images => vec![self.new_button(colors, cx)],
             Page::Agents => vec![self.kill_button(colors, cx)],
-            Page::Machine(_) | Page::Activity | Page::Settings(_) | Page::Panel => Vec::new(),
+            Page::Machine(_)
+            | Page::Activity
+            | Page::Recordings
+            | Page::AgentLog
+            | Page::Settings(_)
+            | Page::Panel => Vec::new(),
         };
         title_strip("page-title")
             .px(px(20.))
@@ -797,6 +582,10 @@ impl AppView {
                     .collect::<Vec<_>>()
             }))
             .children(buttons)
+            .when(self.page == Page::AgentLog, |strip| {
+                strip.children(self.log_header(colors, cx))
+            })
+            .child(WindowButtons(*colors))
     }
 
     fn new_button(&self, colors: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -843,6 +632,28 @@ impl AppView {
             return Vec::new();
         }
         let name = machine.name.clone();
+        if machine.sandbox {
+            return vec![
+                button(
+                    "shut-down",
+                    Some("icons/stop.svg"),
+                    "Shut down",
+                    Weight::Plain,
+                    true,
+                    colors,
+                )
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.act(
+                        MenuAction::StopVm {
+                            name: name.clone(),
+                            force: false,
+                        },
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            ];
+        }
         [
             (
                 "suspend",
@@ -858,6 +669,7 @@ impl AppView {
             ),
         ]
         .into_iter()
+        .filter(|(.., action)| CAN_SUSPEND || !matches!(action, MenuAction::SuspendVm(_)))
         .map(|(id, path, label, action)| {
             icon_button(id, path, label, Weight::Plain, colors)
                 .on_click(
@@ -866,67 +678,6 @@ impl AppView {
                 .into_any_element()
         })
         .collect()
-    }
-
-    fn toast(&self, colors: &Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let toast = self.toast.as_ref()?;
-        let reveal = toast.reveal.clone();
-        Some(
-            div()
-                .absolute()
-                .bottom(px(20.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("toast")
-                        .role(Role::Status)
-                        .aria_label(toast.text.clone())
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .max_w(px(640.))
-                        .px(px(14.))
-                        .py(px(9.))
-                        .rounded(px(8.))
-                        .shadow_lg()
-                        .bg(if toast.failed {
-                            colors.danger
-                        } else {
-                            colors.ink
-                        })
-                        .text_color(colors.window)
-                        .cursor_pointer()
-                        .child(toast.text.clone())
-                        .children(reveal.map(|path| {
-                            div()
-                                .id("toast-reveal")
-                                .role(Role::Button)
-                                .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(5.))
-                                .bg(colors.window.opacity(0.16))
-                                .hover(|style| style.bg(colors.window.opacity(0.26)))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .whitespace_nowrap()
-                                .child("Show in Finder")
-                                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.reveal_path(&path);
-                                    view.toast = None;
-                                    cx.notify();
-                                }))
-                        }))
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toast = None;
-                            cx.notify();
-                        })),
-                ),
-        )
     }
 }
 
@@ -940,7 +691,9 @@ pub(crate) fn title_strip(id: &'static str) -> Stateful<Div> {
         .gap(px(10.))
         .h(px(50.))
         .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
+            if event.click_count == 2 && !cfg!(target_os = "macos") {
+                window.zoom_window();
+            } else if event.click_count == 2 {
                 window.titlebar_double_click();
             } else {
                 window.start_window_move();
@@ -953,6 +706,9 @@ impl Render for AppView {
         // Apply any native fullscreen transition before laying out this frame,
         // without calling `cx.notify()` from inside `render`.
         self.sync_fullscreen(window);
+        if self.page == Page::AgentLog {
+            self.ready_log_search(window, cx);
+        }
         let colors = self.dark.map_or_else(|| Palette::of(window), Palette::new);
         let panel = self.is_panel();
         let content = match self.page.clone() {

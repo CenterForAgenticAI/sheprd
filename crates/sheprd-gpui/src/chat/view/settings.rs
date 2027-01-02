@@ -206,6 +206,7 @@ impl SheprdWindow {
                 }),
             Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
+            | Menu::HomeFolders
             | Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Modes
@@ -251,7 +252,11 @@ impl SheprdWindow {
             let key = pane_id.to_owned();
             let redraw = cx.subscribe(
                 &input,
-                move |this, _, _: &crate::search_input::Changed, cx| {
+                move |this, input, _: &crate::search_input::Changed, cx| {
+                    if resume {
+                        let query = input.read(cx).text().to_owned();
+                        this.search_project_chats(&key, &query, cx);
+                    }
                     if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
                         pane.palette.submenu_active = true;
                         pane.reset_palette_selection();
@@ -717,7 +722,8 @@ impl SheprdWindow {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
             Menu::Role => rows.extend(self.chat_role_rows(chat, row, cx)),
             // These have their own popovers over the composer.
-            Menu::HomeHosts
+            Menu::HomeFolders
+            | Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Shortcuts
             | Menu::Drafts

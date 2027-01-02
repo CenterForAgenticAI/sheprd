@@ -28,7 +28,10 @@ use sheprd_daemon::{
     paths::DaemonPaths,
     protocol::{BootPolicy, ChatRecord, StateSnapshot, TerminalRecord},
 };
-use sheprd_session::spaces::{Edit, TabEdit, Workspace as SpaceWorkspace};
+use sheprd_session::{
+    NamedBy,
+    spaces::{Edit, TabEdit, Workspace as SpaceWorkspace},
+};
 use tokio::sync::watch;
 
 use super::{
@@ -585,7 +588,7 @@ pub(super) fn parse_terminal_pane(pane: &str) -> Result<TerminalId> {
         .ok_or(Error::UnknownChat)
 }
 
-fn parse_chat_pane(pane: &str) -> Option<ThreadId> {
+pub(crate) fn parse_chat_pane(pane: &str) -> Option<ThreadId> {
     pane.strip_prefix(CHAT_PANE_PREFIX)
         .and_then(|raw| raw.parse::<ThreadId>().ok())
 }
@@ -595,7 +598,7 @@ fn parse_chat_tab(tab: &str) -> Option<ThreadId> {
         .and_then(|raw| raw.parse::<ThreadId>().ok())
 }
 
-fn raw_workspace_id(workspace: &str) -> Option<String> {
+pub(super) fn raw_workspace_id(workspace: &str) -> Option<String> {
     if workspace == SHEPRD_UNLISTED {
         None
     } else {
@@ -688,7 +691,7 @@ pub(super) fn create_workspace_sync(
     if let Err(err) = client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
         id: ws_id.clone(),
         label,
-        custom: new.title.is_some(),
+        named: NamedBy::person_if(new.title.is_some()),
         cwd: target_cwd.clone(),
     })]) {
         if let Some((repo, added, branch)) = &added_worktree {
@@ -823,6 +826,8 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
             client.spaces_edit(&[Edit::RenameWorkspace {
                 id: raw.to_owned(),
                 label,
+                by: NamedBy::Person,
+                over: None,
             }])?;
             Ok(json!({}))
         }

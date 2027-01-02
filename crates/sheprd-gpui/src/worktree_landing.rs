@@ -90,6 +90,7 @@ fn terminal_agent(agent: Agent) -> Option<AgentKind> {
         Agent::Copilot => Some(AgentKind::Copilot),
         Agent::Gemini | Agent::Muse => None,
         Agent::Kimi => Some(AgentKind::Kimi),
+        Agent::Omp => Some(AgentKind::Omp),
         Agent::Opencode => Some(AgentKind::Opencode),
         Agent::Pi => Some(AgentKind::Pi),
     }
@@ -103,6 +104,7 @@ pub(crate) fn chat_agent(kind: AgentKind) -> Option<Agent> {
         AgentKind::Codex => Some(Agent::Codex),
         AgentKind::Copilot => Some(Agent::Copilot),
         AgentKind::Kimi => Some(Agent::Kimi),
+        AgentKind::Omp => Some(Agent::Omp),
         AgentKind::Opencode => Some(Agent::Opencode),
         AgentKind::Pi => Some(Agent::Pi),
         _ => None,
@@ -769,7 +771,8 @@ impl SheprdWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = started.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            // The window that made the checkout, as for a prompted chat.
+            let _ = cx.update(|window, cx| this.update(cx, |this, cx| {
                 if !this.select_worktree_host(&endpoint, &target, cx) {
                     this.local_error = Some(crate::Error::StaleWorkspace.localize());
                     return;
@@ -799,7 +802,7 @@ impl SheprdWindow {
                     // The checkout is there; its shell still opens.
                     this.new_kept_workspace(Some(&label), Some(checkout), cx);
                 }
-            }});
+            }}));
         })
         .detach();
     }

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Automatic, Entry, EntryId, EntryKind, WorkerMessage, assist::typed};
+use crate::{Automatic, Entry, EntryId, EntryKind, Relayed, assist::typed};
 
 /// The most prompts one outline names: the first, then the newest.
 pub const MAX_OUTLINE_TURNS: usize = 5_000;
@@ -47,7 +47,8 @@ impl OutlineTurn {
                     Automatic::Workers.header(),
                     Automatic::Cpu.header(),
                     Automatic::Move.header(),
-                    WorkerMessage::HEADER,
+                    Relayed::Creator.header(),
+                    Relayed::Own.header(),
                 ]
                 .iter()
                 .any(|header| header.starts_with(&self.label))
@@ -83,18 +84,30 @@ impl OutlineGap {
     }
 }
 
-/// The start of `text` on one running line, at most `max` characters.
+/// The start of `text` on one running line, at most `max` characters, the
+/// last an ellipsis when any were left out.
 fn line(text: &str, max: usize) -> String {
     let text = text.trim_start();
-    let start = &text[..text.floor_char_boundary(READ)];
-    start
+    let (start, rest) = text.split_at(text.floor_char_boundary(READ));
+    // Whitespace alone leaves nothing out, but only as much is read again.
+    let more = rest.len() > READ || !rest.trim_start().is_empty();
+    let mut line: String = start
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
         .filter(|character| !character.is_control())
-        .take(max)
-        .collect()
+        .take(max + 1)
+        .collect();
+    if more || line.chars().count() > max {
+        let kept = line
+            .char_indices()
+            .nth(max.saturating_sub(1))
+            .map_or(line.len(), |(end, _)| end);
+        line.truncate(line[..kept].trim_end().len());
+        line.push('…');
+    }
+    line
 }
 
 /// Every prompt of `entries`, which are in order, with the start of the
@@ -122,7 +135,7 @@ pub fn turns_with_briefs<'a>(
                     id: entry.id,
                     personal: Some(
                         guest.is_none()
-                            && !text.starts_with(WorkerMessage::HEADER)
+                            && Relayed::of(text).is_none()
                             && Automatic::of(text).is_none()
                             && !is_brief(entry.id, text),
                     ),

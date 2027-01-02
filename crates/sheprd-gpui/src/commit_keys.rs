@@ -1,6 +1,6 @@
 //! The key the person's agents sign commits with
 //! (`sheprd_remote_control::control::commit_key`,
-//! `docs/remote-signing-plan.md`), made in Settings > Vault. This app keeps
+//! `docs/remote-signing-plan.md`), made in Settings > Commit signing. This app keeps
 //! the original, and gives a copy to this computer's agents and to every
 //! fleet host that protects it as well, one that joins later included.
 //!
@@ -14,10 +14,12 @@
 //! as one that may have it. Files, keychains, and SSH run on the background
 //! executor.
 
+mod helpers;
 mod ledger;
+mod mode;
 mod plan;
 
-pub(crate) use crate::control::protocol::signing::{Computer, State};
+pub(crate) use crate::control::protocol::signing::{Computer, Device, State};
 
 use crate::relay_sharing::FleetHosts;
 use gpui::{App, BorrowAppContext, Global, Task};
@@ -28,10 +30,17 @@ use sheprd_client::{
     ConnectTarget, commit_key,
     link::{
         self, LinkExt as _, ShellLink,
-        ops::{CommitKeyHeld, CommitKeyOffer, CommitKeyStanding, CommitKeyStatus},
+        ops::{
+            Approval, CommitKeyHeld, CommitKeyMode, CommitKeyOffer, CommitKeyStanding,
+            CommitKeyStatus, HeldKey,
+        },
     },
 };
-use sheprd_remote_control::control::commit_key::{Error, Keeper, Store, System};
+use sheprd_remote_control::control::{
+    self,
+    commit_key::{Error, Keeper, Store, System},
+    signing::{Answer, Ask, Signer, sshsig},
+};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -57,12 +66,16 @@ pub(crate) trait Carrier: Send + Sync {
         to: Option<&ConnectTarget>,
         offer: &CommitKeyOffer,
     ) -> Result<CommitKeyHeld, link::Error>;
+    /// The devices that sign for this computer; none without its daemon.
+    fn devices(&self) -> Vec<Device>;
 }
 
 type Original = Store<Arc<dyn Keeper + Send + Sync>>;
 
 #[derive(Clone, Debug, Default)]
 struct Link {
+    /// The route that answered the last signing probe, for helper installs.
+    answered_by: Option<ConnectTarget>,
     state: Option<State>,
     last: Option<Instant>,
     running: bool,
@@ -84,19 +97,32 @@ pub(crate) enum Busy {
 pub(crate) enum NotFirst {
     /// There is one.
     Exists,
+    /// The person's phone signs, so computers keep none.
+    Phone,
     /// It is being read, made, or removed.
     Busy,
     /// Whether there is one could not be read.
     Unread,
 }
 
+/// The exact fleet destination reviewed in Settings.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Helper {
+    id: String,
+    pub(crate) name: String,
+    target: ConnectTarget,
+}
+
 pub(crate) struct CommitKeys {
+    helper_batch: helpers::Batch,
     original: Option<Arc<Original>>,
     /// The folder of this computer's copy, which another computer's Sheprd
     /// may have sent.
     agents: Option<PathBuf>,
     carrier: Arc<dyn Carrier>,
     held: Option<CommitKeyHeld>,
+    /// Those that sign for this computer, as last heard.
+    devices: Vec<Device>,
     /// The key could not be read, so there may be one.
     unread: bool,
     /// `None` until read: nothing is sent before.
@@ -108,6 +134,8 @@ pub(crate) struct CommitKeys {
     hosts: Option<BTreeMap<String, (String, Option<ConnectTarget>)>>,
     links: HashMap<String, Link>,
     busy: Option<Busy>,
+    /// A choice of how commits are signed is on its way to the disk.
+    saving: bool,
     error: Option<String>,
 }
 
@@ -134,7 +162,10 @@ impl CommitKeys {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
-                cx.update(Self::tick);
+                cx.update(|cx| {
+                    Self::follow_here(cx);
+                    Self::tick(cx);
+                });
             }
         })
         .detach();
@@ -150,10 +181,12 @@ impl CommitKeys {
             .as_ref()
             .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
+            helper_batch: helpers::Batch::default(),
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
             agents,
             carrier,
             held: None,
+            devices: Vec::new(),
             unread: false,
             ledger: None,
             book,
@@ -161,6 +194,7 @@ impl CommitKeys {
             hosts: None,
             links: HashMap::new(),
             busy: None,
+            saving: false,
             error: None,
         }
     }
@@ -189,7 +223,7 @@ impl CommitKeys {
                     }
                     this.ledger = Some(ledger.unwrap_or_else(|error| {
                         tracing::warn!(%error, "Could not read where signing keys are");
-                        this.error = Some(crate::i18n::fl!("settings-vault-commit-lost"));
+                        this.error = Some(crate::i18n::fl!("settings-signing-lost"));
                         Ledger::new()
                     }));
                 });
@@ -207,7 +241,9 @@ impl CommitKeys {
 
     /// The public key in use, for a person to register.
     pub(crate) fn public(cx: &App) -> Option<String> {
-        cx.try_global::<Self>()?.held.as_ref()?.public.clone()
+        let held = cx.try_global::<Self>()?.held.as_ref()?;
+        let used = held.mode.approval != Approval::Phone;
+        held.key.public().filter(|_| used).map(str::to_owned)
     }
 
     pub(crate) fn busy(cx: &App) -> Option<Busy> {
@@ -235,13 +271,15 @@ impl CommitKeys {
     }
 
     /// Every computer the key concerns: this one, the fleet's, then those
-    /// that left it with a copy. Without a key, those that may still have one.
+    /// that left it with a copy. Without a key, those that may still have one,
+    /// or all while the phone signs.
     pub(crate) fn computers(cx: &App) -> Vec<Computer> {
         let Some(this) = cx.try_global::<Self>() else {
             return Vec::new();
         };
         let empty = Ledger::new();
         let ledger = this.ledger.as_ref().unwrap_or(&empty);
+        let ours = this.held.as_ref().map(|held| held.mode).unwrap_or_default();
         let computer = |id: &str, name: String, state: State| {
             let entry = ledger.get(id);
             Computer {
@@ -250,6 +288,7 @@ impl CommitKeys {
                 state,
                 kept: entry.is_some_and(Entry::kept),
                 protection: entry.and_then(|entry| entry.protection),
+                unasked: entry.is_some_and(|entry| entry.unasked(ours)),
             }
         };
         let asked = |id: &str| this.links.get(id).and_then(|link| link.state);
@@ -277,8 +316,12 @@ impl CommitKeys {
                 out.push(computer(id, entry.name.clone(), state));
             }
         }
-        let made = this.held.as_ref().is_some_and(|held| held.public.is_some());
-        out.retain(|computer| made || computer.kept);
+        let made = this
+            .held
+            .as_ref()
+            .is_some_and(|held| held.key.public().is_some());
+        let on_phone = ours.approval == Approval::Phone;
+        out.retain(|computer| made || on_phone || computer.kept);
         out
     }
 
@@ -297,6 +340,9 @@ impl CommitKeys {
             let now = this.hosts.as_ref();
             this.links.retain(|id, link| {
                 let same = now.and_then(|now| now.get(id)) == before.get(id);
+                if !same {
+                    link.answered_by = None;
+                }
                 link.due |= link.running && !same;
                 link.running || id == HERE || (same && before.contains_key(id))
             });
@@ -322,9 +368,14 @@ impl CommitKeys {
         let agents = cx.global::<Self>().agents.clone();
         let copy = cx.background_executor().spawn(async move {
             match agents.map_or(Ok(None), |dir| commit_key::held(&dir)) {
-                Ok(held) if held.as_ref().is_some_and(|held| held.public.is_some()) => {
+                Ok(held)
+                    if held
+                        .as_ref()
+                        .is_some_and(|held| held.key.public().is_some()) =>
+                {
                     Err(NotFirst::Exists)
                 }
+                Ok(Some(held)) if held.mode.approval == Approval::Phone => Err(NotFirst::Phone),
                 Ok(_) => Ok(()),
                 Err(error) => {
                     tracing::warn!(%error, "Could not read this computer's signing key");
@@ -344,7 +395,8 @@ impl CommitKeys {
             return Err(NotFirst::Busy);
         }
         match &this.held {
-            Some(held) if held.public.is_some() => return Err(NotFirst::Exists),
+            Some(held) if held.key.public().is_some() => return Err(NotFirst::Exists),
+            Some(held) if held.mode.approval == Approval::Phone => return Err(NotFirst::Phone),
             None if this.unread || this.original.is_none() => return Err(NotFirst::Unread),
             _ => {}
         }
@@ -427,6 +479,7 @@ impl CommitKeys {
     pub(crate) fn check(cx: &mut App) {
         if cx.has_global::<Self>() {
             cx.update_global::<Self, _>(|this, _| this.error = None);
+            Self::follow_here(cx);
             Self::ask_all(cx);
         }
     }
@@ -553,27 +606,47 @@ impl CommitKeys {
             link.last = Some(now);
             this.carrier.clone()
         });
-        let target = Arc::new(target);
         let task = {
-            let (carrier, target) = (carrier.clone(), target.clone());
-            cx.background_executor()
-                .spawn(async move { carrier.standing(target.as_ref().as_ref()) })
+            let carrier = carrier.clone();
+            let first = target.clone();
+            cx.background_executor().spawn(async move {
+                let result = carrier.standing(first.as_ref());
+                if matches!(result, Err(link::Error::Transport(_)))
+                    && let Some(relay) = first.as_ref().and_then(relay_fallback)
+                {
+                    let result = carrier.standing(Some(&relay));
+                    return (Some(relay), result);
+                }
+                (first, result)
+            })
         };
         cx.spawn(async move |cx| {
-            let standing = match task.await {
+            // Only the status read can fall back. An offer is sent once,
+            // through the same authenticated route that answered it.
+            let (route, result) = task.await;
+            cx.update(|cx| {
+                cx.update_global::<Self, _>(|this, _| {
+                    if let Some(link) = this.links.get_mut(&id)
+                        && !link.due
+                    {
+                        link.answered_by = route.clone();
+                    }
+                })
+            });
+            let standing = match result {
                 Ok(standing) => standing,
                 Err(error) => {
                     cx.update(|cx| Self::settle(cx, &id, failed(&id, &error)));
                     return;
                 }
             };
-            let can = standing.can;
+            let asked = standing.clone();
             // While it answered, the fleet may have withdrawn it, it may have
             // moved, or a button may have removed or replaced the key.
             let gone = |cx: &mut App| {
                 let this = cx.global::<Self>();
                 let changed = this.busy.is_some() || this.links.get(&id).is_none_or(|l| l.due);
-                let still = !changed && this.reachable().get(&id) == Some(&*target);
+                let still = !changed && this.reachable().get(&id) == Some(&target);
                 if !still {
                     Self::settle(cx, &id, State::Unreachable);
                 }
@@ -601,7 +674,7 @@ impl CommitKeys {
                     let (book, number, ledger) = page.ok_or_else(String::new)?;
                     book.write(number, &ledger).map_err(|error| {
                         tracing::warn!(%error, "Could not save where a signing key goes");
-                        crate::i18n::fl!("settings-vault-commit-unsaved")
+                        crate::i18n::fl!("settings-signing-unsaved")
                     })?;
                     Ok::<_, String>(seed)
                 });
@@ -622,14 +695,14 @@ impl CommitKeys {
             }
             let task = cx
                 .background_executor()
-                .spawn(async move { carrier.offer(target.as_ref().as_ref(), &offer) });
+                .spawn(async move { carrier.offer(route.as_ref(), &offer) });
             let answer = task.await;
             cx.update(|cx| {
                 let state = match answer {
                     Ok(held) => {
                         let standing = CommitKeyStanding {
                             held: Some(held),
-                            can,
+                            ..asked
                         };
                         match Self::next(cx, &id, &standing).0 {
                             Next::Stay(state) => state,
@@ -648,6 +721,9 @@ impl CommitKeys {
     /// Notes what `id` answered, and what it may be about to hold. Also
     /// what was known before, for [`Self::unsend`].
     fn next(cx: &mut App, id: &str, standing: &CommitKeyStanding) -> (Next, Entry) {
+        if let Some(held) = &standing.held {
+            Self::hear(cx, id, held.mode);
+        }
         cx.update_global::<Self, _>(|this, cx| {
             let name = this.name(id);
             let force = this.links.get(id).and_then(|link| link.force);
@@ -726,6 +802,16 @@ impl Link {
     }
 }
 
+fn relay_fallback(first: &ConnectTarget) -> Option<ConnectTarget> {
+    let ConnectTarget::Ssh { target, session } = first else {
+        return None;
+    };
+    Some(ConnectTarget::Ssh {
+        target: sheprd_client::relay_host::relay_target_for_direct(target)?,
+        session: session.clone(),
+    })
+}
+
 fn failed(id: &str, error: &link::Error) -> State {
     if error.unsupported() {
         return State::Old;
@@ -762,6 +848,28 @@ impl Carrier for Shell {
         offer: &CommitKeyOffer,
     ) -> Result<CommitKeyHeld, link::Error> {
         Self::link(to)?.call(offer)
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        let Some(address) = commit_key::dir().and_then(|dir| Some(control::address(dir.parent()?)))
+        else {
+            return Vec::new();
+        };
+        let ask = control::Request::Signing(Ask::Status);
+        match control::request(&address, &ask) {
+            Ok(control::Response::Signing(Answer::Status { devices })) => {
+                devices.into_iter().map(device).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn device(signer: Signer) -> Device {
+    Device {
+        fingerprint: sshsig::fingerprint(&signer.key),
+        name: signer.name,
+        public: signer.key,
     }
 }
 

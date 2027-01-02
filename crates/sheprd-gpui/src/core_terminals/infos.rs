@@ -20,6 +20,26 @@ const TMUX_FAILURE_TTL: Duration = Duration::from_secs(30);
 
 type Inventory = Result<Vec<TerminalInfo>, super::Error>;
 
+/// Which backend lists a terminal, as its ID tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Core,
+    Tmux,
+    Sheprd,
+    Rex,
+}
+
+impl Source {
+    fn of(id: &TerminalId) -> Self {
+        match id {
+            id if id.is_tmux() => Self::Tmux,
+            id if id.is_sheprd() => Self::Sheprd,
+            id if id.is_rex() => Self::Rex,
+            _ => Self::Core,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Listed {
     core: Option<Inventory>,
@@ -46,13 +66,18 @@ pub(super) struct Infos {
     /// Terminals started since the last list was asked for, which a list
     /// already on its way may not name yet.
     fresh: HashSet<TerminalId>,
+    /// Terminals this window started whose foreground no backend has named
+    /// yet, so their labels still say what they run.
+    starting: HashSet<TerminalId>,
     known: HashMap<TerminalId, TerminalInfo>,
     last: Option<Instant>,
     /// When the list known was asked for.
     read: Option<Instant>,
     /// Lists read so far.
     lists: u64,
-    core_read: Option<Instant>,
+    /// When each backend's last list was asked for; none for one that has
+    /// not listed its terminals yet.
+    sources: HashMap<Source, Instant>,
     #[cfg(feature = "rex")]
     rex_available: bool,
     #[cfg(feature = "rex")]
@@ -124,7 +149,12 @@ impl Infos {
     }
 
     pub(super) fn core_read_at(&self) -> Option<Instant> {
-        self.core_read
+        self.sources.get(&Source::Core).copied()
+    }
+
+    /// Whether the backend `id` runs in has listed its terminals.
+    pub(super) fn has_listed(&self, id: &TerminalId) -> bool {
+        self.sources.contains_key(&Source::of(id))
     }
 
     pub(super) fn tmux_available(&self) -> bool {
@@ -157,6 +187,7 @@ impl Infos {
     #[cfg(feature = "rex")]
     pub(super) fn clear_rex_available(&mut self) -> bool {
         let mut changed = std::mem::replace(&mut self.rex_available, false);
+        self.sources.remove(&Source::Rex);
         let before = self.known.len();
         self.known.retain(|id, _| !id.is_rex());
         changed |= self.known.len() != before;
@@ -202,6 +233,7 @@ impl Infos {
             changed = true;
         }
         self.fresh.retain(|id| !id.is_rex());
+        self.sources.insert(Source::Rex, asked);
         self.read = Some(asked);
         self.lists += 1;
         changed
@@ -231,7 +263,7 @@ impl Infos {
     /// `asked`, matching [`Self::poll`]'s replacement semantics.
     pub(super) fn apply_core_list(&mut self, list: Vec<TerminalInfo>, asked: Instant) -> bool {
         let mut changed = false;
-        self.core_read = Some(asked);
+        self.sources.insert(Source::Core, asked);
         let mut missing: HashSet<_> = self
             .known
             .keys()
@@ -249,6 +281,7 @@ impl Infos {
         }
         self.fresh
             .retain(|id| id.is_tmux() || id.is_rex() || id.is_sheprd());
+        self.settle_starting();
         self.read = Some(asked);
         self.lists += 1;
         changed
@@ -261,9 +294,13 @@ impl Infos {
             .into_iter()
             .map(|info| (info.id.clone(), info))
             .collect();
-        self.read = Some(Instant::now());
-        self.core_read = self.read;
+        let now = Instant::now();
+        self.read = Some(now);
+        self.sources = [Source::Core, Source::Tmux, Source::Sheprd, Source::Rex]
+            .map(|source| (source, now))
+            .into();
         self.lists += 1;
+        self.settle_starting();
     }
 
     /// Marks tmux as available or unavailable on this host for tests.
@@ -290,6 +327,28 @@ impl Infos {
         self.fresh.insert(info.id.clone());
         self.known.insert(info.id.clone(), info.clone());
         info
+    }
+
+    /// [`Self::insert`] for a terminal this window started itself, which
+    /// [`Self::is_starting`] until its foreground is known.
+    pub(super) fn insert_started(&mut self, info: TerminalInfo) -> TerminalInfo {
+        if info.foreground.is_none() {
+            self.starting.insert(info.id.clone());
+        }
+        self.insert(info)
+    }
+
+    /// Whether this window started `id` and no backend has said yet what
+    /// runs in front there.
+    pub(super) fn is_starting(&self, id: &TerminalId) -> bool {
+        self.starting.contains(id)
+    }
+
+    /// Forgets the starts whose foreground a list named, or that are gone.
+    fn settle_starting(&mut self) {
+        let known = &self.known;
+        self.starting
+            .retain(|id| known.get(id).is_some_and(|info| info.foreground.is_none()));
     }
 
     pub(super) fn needs_poll(&self, now: Instant) -> bool {
@@ -320,43 +379,29 @@ impl Infos {
             match pending.try_recv() {
                 Ok(listed) => {
                     let mut succeeded = false;
-                    #[derive(Clone, Copy, PartialEq, Eq)]
-                    enum Bucket {
-                        Core,
-                        Tmux,
-                        Sheprd,
-                    }
-                    let belongs = |id: &TerminalId, bucket: Bucket| match bucket {
-                        Bucket::Core => !id.is_rex() && !id.is_tmux() && !id.is_sheprd(),
-                        Bucket::Tmux => id.is_tmux(),
-                        Bucket::Sheprd => id.is_sheprd(),
-                    };
-                    for (bucket, result) in [
-                        (Bucket::Core, listed.core),
-                        (Bucket::Tmux, listed.tmux),
-                        (Bucket::Sheprd, listed.sheprd),
+                    for (source, result) in [
+                        (Source::Core, listed.core),
+                        (Source::Tmux, listed.tmux),
+                        (Source::Sheprd, listed.sheprd),
                     ] {
-                        if bucket == Bucket::Tmux {
-                            if let Some(outcome) = result.as_ref() {
-                                let next = if outcome.is_ok() {
-                                    TmuxState::Available
-                                } else {
-                                    TmuxState::Unavailable
-                                };
-                                changed |= self.set_tmux_state(next);
-                            }
-                        } else if bucket == Bucket::Core
-                            && result.as_ref().is_some_and(Result::is_ok)
+                        if source == Source::Tmux
+                            && let Some(outcome) = result.as_ref()
                         {
-                            self.core_read = Some(asked);
+                            let next = if outcome.is_ok() {
+                                TmuxState::Available
+                            } else {
+                                TmuxState::Unavailable
+                            };
+                            changed |= self.set_tmux_state(next);
                         }
                         match result {
                             Some(Ok(list)) => {
                                 succeeded = true;
+                                self.sources.insert(source, asked);
                                 let mut missing: HashSet<_> = self
                                     .known
                                     .keys()
-                                    .filter(|id| belongs(id, bucket))
+                                    .filter(|id| Source::of(id) == source)
                                     .cloned()
                                     .collect();
                                 for info in list {
@@ -368,13 +413,14 @@ impl Infos {
                                     self.known.remove(id);
                                     changed = true;
                                 }
-                                self.fresh.retain(|id| !belongs(id, bucket));
+                                self.fresh.retain(|id| Source::of(id) != source);
                             }
                             Some(Err(error)) => tracing::debug!(%error, "Could not list terminals"),
                             None => {}
                         }
                     }
                     if succeeded {
+                        self.settle_starting();
                         self.read = Some(asked);
                         self.lists += 1;
                     }

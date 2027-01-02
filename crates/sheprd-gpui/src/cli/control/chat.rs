@@ -1,10 +1,17 @@
 //! `chat`: the native views of `herdr-acp` chats over their panes.
 use super::{Args, ChatRailCommand, CliError, Switch, duration, unknown};
 use sheprd_chat_protocol::{
-    disk_watch,
+    Once, OnceContext, disk_watch,
     load_watch::{self, Metric},
 };
 use std::ffi::OsString;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkSelector {
+    Current,
+    Pane(String),
+    Thread(sheprd_chat_protocol::thread::ThreadId),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
@@ -15,6 +22,7 @@ pub enum ChatCommand {
     },
     /// The window's chat panes and how each shows.
     Status,
+    Link(LinkSelector),
     /// Open a tab running a chat with `agent`, else the caller's own
     /// chat's agent with that chat's settings.
     New {
@@ -44,6 +52,16 @@ pub enum ChatCommand {
         pane: String,
         text: BriefSource,
     },
+    /// Send the caller's own chat a prompt another agent or model answers,
+    /// after which the chat goes back to its own.
+    Once {
+        once: Once,
+        text: BriefSource,
+    },
+    Fork {
+        pane: Option<String>,
+        entry: u64,
+    },
     /// List the earlier sessions of a project a chat can continue, or
     /// continue one, by its session id, in a new chat tab.
     Resume {
@@ -54,8 +72,10 @@ pub enum ChatCommand {
         cwd: Option<String>,
         /// The session to continue; none lists them.
         session: Option<String>,
+        search: Option<String>,
         /// List every project's sessions.
         all: bool,
+        closed: bool,
     },
     /// Move a pane's terminal agent into a chat there.
     Convert {
@@ -86,6 +106,18 @@ pub enum ChatCommand {
     /// Turn Auto on or off in a pane's chat.
     Auto {
         switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
+    /// Alert once a pane's agent finishes, or cancel that.
+    Alert {
+        switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
+    /// Read the time limit of a pane's chat, or set or shorten it.
+    Timer {
+        seconds: Option<u32>,
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
@@ -252,6 +284,18 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             });
         }
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
+        Some("link") => {
+            let pane = args.text_option("--pane")?;
+            let thread = args.text_option("--thread")?;
+            return Ok(ChatCommand::Link(match (pane, thread) {
+                (Some(_), Some(_)) => return Err(CliError::Conflicting("--pane", "--thread")),
+                (None, Some(id)) => LinkSelector::Thread(
+                    id.parse().map_err(|_| CliError::InvalidValue("--thread"))?,
+                ),
+                (Some(pane), None) => LinkSelector::Pane(pane),
+                (None, None) => LinkSelector::Current,
+            }));
+        }
         Some("commands") => {
             return Ok(ChatCommand::Commands {
                 pane: args.text_option("--pane")?,
@@ -326,11 +370,37 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             let text = brief(args)?.ok_or(missing("--prompt or --prompt-file"))?;
             return Ok(ChatCommand::Message { pane, text });
         }
+        Some("once") => return once(args),
+        Some("fork") => {
+            let pane = args.text_option("--pane")?;
+            let entry = args
+                .optional_text()?
+                .ok_or(CliError::MissingArgument {
+                    command: "chat fork",
+                    what: "PROMPT_ENTRY",
+                })?
+                .parse()
+                .map_err(|_| CliError::InvalidValue("PROMPT_ENTRY"))?;
+            return Ok(ChatCommand::Fork { pane, entry });
+        }
         Some("resume") => {
             let pane = args.text_option("--pane")?;
             let cwd = args.text_option("--cwd")?;
             let all = args.flag("--all");
+            let closed = args.flag("--closed");
+            let search = args.text_option("--search")?;
             let session = args.optional_text()?;
+            if let Some(text) = &search {
+                if text.trim().is_empty() || text.len() > 1024 {
+                    return Err(CliError::InvalidValue("--search"));
+                }
+                if session.is_some() {
+                    return Err(CliError::Conflicting("--search", "SESSION"));
+                }
+            }
+            if closed && session.is_some() {
+                return Err(CliError::Conflicting("--closed", "SESSION"));
+            }
             if all && (cwd.is_some() || session.is_some()) {
                 return Err(CliError::Conflicting(
                     "--all",
@@ -341,7 +411,9 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 pane,
                 cwd,
                 session,
+                search,
                 all,
+                closed,
             });
         }
         Some("favorite") => {
@@ -351,6 +423,21 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("auto") => {
             let (switch, pane) = pane_switch(args, "chat auto")?;
             return Ok(ChatCommand::Auto { switch, pane });
+        }
+        Some("alert") => {
+            let (switch, pane) = pane_switch(args, "chat alert")?;
+            return Ok(ChatCommand::Alert { switch, pane });
+        }
+        Some("timer") => {
+            // The pane first, as it may come before the time.
+            let pane = args.text_option("--pane")?;
+            let time = |word: OsString| {
+                word.to_str()
+                    .and_then(sheprd_chat_protocol::time_limit::parse)
+                    .ok_or(CliError::InvalidValue("TIME"))
+            };
+            let seconds = args.verb().map(time).transpose()?;
+            return Ok(ChatCommand::Timer { seconds, pane });
         }
         Some("unread") => {
             let (switch, pane) = pane_switch(args, "chat unread")?;
@@ -389,6 +476,39 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         switch,
         pane: args.text_option("--pane")?,
     })
+}
+
+/// `chat once [AGENT] [--model MODEL] [--context prompt|short|full]`, with the
+/// prompt. It names an agent, a model, or both.
+fn once(args: &mut Args) -> Result<ChatCommand, CliError> {
+    let missing = |what| CliError::MissingArgument {
+        command: "chat once",
+        what,
+    };
+    let model = args.text_option("--model")?;
+    let context = args
+        .text_option("--context")?
+        .map(|word| OnceContext::parse(&word).ok_or(CliError::InvalidValue("--context")))
+        .transpose()?
+        .unwrap_or_default();
+    let text = brief(args)?.ok_or(missing("--prompt or --prompt-file"))?;
+    let agent = args
+        .optional_text()?
+        .map(|agent| agent.to_ascii_lowercase().parse())
+        .transpose()
+        .map_err(|_| CliError::InvalidValue("AGENT"))?;
+    let once = Once {
+        agent,
+        model: model.map(|model| model.trim().to_owned()),
+        context,
+    };
+    if once.agent.is_none() && once.model.is_none() {
+        return Err(missing("AGENT or --model MODEL"));
+    }
+    if !once.is_valid() {
+        return Err(CliError::InvalidValue("MODEL"));
+    }
+    Ok(ChatCommand::Once { once, text })
 }
 
 /// `[on|off|toggle] [--pane ID]`, in either order, toggling unless told.

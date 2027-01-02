@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::super::{
     chats::{ChatPane, Menu},
-    resume::{Listed, Resumable, matching},
+    resume::{Listed, Resumable},
 };
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
@@ -136,13 +136,11 @@ impl SheprdWindow {
         if !self.config.traces.enabled {
             return Some(fl!("traces-disabled"));
         }
-        match self.chat_resumable(chat) {
+        match self.chat_resumable(chat, query) {
             Listed::Loading => Some(fl!("chat-resume-loading")),
             Listed::Failed(why) => Some(fl!("chat-resume-failed", error = why)),
             Listed::Rows(found) => {
-                let mut any = false;
-                for (index, row) in matching(found, query).enumerate() {
-                    any = true;
+                for (index, row) in found.iter().enumerate() {
                     let open = self.chat_running(&row.session).is_some();
                     let title = row.title.as_deref().map_or_else(
                         || fl!("chat-resume-untitled"),
@@ -185,6 +183,9 @@ impl SheprdWindow {
                                         )
                                     }),
                             )
+                            .when_some(row.snippet.clone(), |line, snippet| {
+                                line.child(div().truncate().text_size(small).child(snippet))
+                            })
                             .child(
                                 div()
                                     .truncate()
@@ -199,11 +200,13 @@ impl SheprdWindow {
                             .into_any_element(),
                     );
                 }
-                match (any, found.is_empty()) {
-                    (true, _) => None,
-                    (false, true) => Some(fl!("chat-resume-empty")),
-                    (false, false) => Some(fl!("chat-resume-no-match")),
-                }
+                found.is_empty().then(|| {
+                    if query.trim().is_empty() {
+                        fl!("chat-resume-empty")
+                    } else {
+                        fl!("chat-resume-no-match")
+                    }
+                })
             }
         }
     }

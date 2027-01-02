@@ -47,6 +47,64 @@ fn ticking_resumes_after_a_tick_lands_on_a_busy_window(cx: &mut gpui::TestAppCon
     );
 }
 
+/// Draws the main window's state in a window of its own, as the New worktree
+/// dialog does.
+struct Drawn(gpui::Entity<SheprdWindow>);
+
+impl gpui::Render for Drawn {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::ParentElement as _;
+        gpui::div().child(self.0.read(cx).selected_endpoint.to_string())
+    }
+}
+
+/// GPUI takes the window that drew a view last for the view's own, and none
+/// once that one closes. A window that ticks in it stops when a dialog over
+/// it closes, until something redraws it: a new worktree then never opens.
+#[gpui::test]
+fn ticking_outlives_a_dialog_that_drew_the_same_view(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let start = |view: &mut SheprdWindow| {
+        view.core_terminals.start_for_test(
+            Purpose::Tab {
+                focus: false,
+                group: None,
+                scope: crate::browser::scope(&view.endpoints[0]),
+                workspace: "workspace".into(),
+            },
+            Host::Local,
+            Err(sheprd_core_client::Error::Lost),
+        );
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view._poll = SheprdWindow::tick_every_frame(window, cx, crate::wake::pair().1);
+        });
+    });
+    let drawn = view.clone();
+    let (_, dialog) = cx.cx.add_window_view(|_, _| Drawn(drawn));
+    dialog.run_until_parked();
+    dialog.update(|window, _| window.remove_window());
+    // Nothing redraws the main window after the dialog closes.
+    assert!(
+        view.downgrade()
+            .update_in(&mut cx.to_async(), |_, _, _| ())
+            .is_err(),
+        "the view has no current window, or this test proves nothing"
+    );
+    view.update(cx, |view, _| start(view));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    assert!(
+        !view.read_with(cx, |view, _| view.core_terminals.is_starting()),
+        "the window stopped ticking with its dialog"
+    );
+}
+
 #[test]
 fn quiet_windows_poll_less_and_typing_restores_frame_rate() {
     use crate::window::construct::poll_interval;

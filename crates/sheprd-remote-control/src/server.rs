@@ -8,6 +8,8 @@ mod control;
 pub(crate) use control::version;
 mod listener;
 pub(crate) mod live;
+mod local_reached;
+pub(crate) use local_reached::LocalReached;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
@@ -297,6 +299,7 @@ pub async fn run(options: Options) -> Result<()> {
         live_activities: options.live_activities,
         load,
         load_history,
+        local_reached: LocalReached::load(&options.state_dir, options.port),
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),
@@ -387,6 +390,7 @@ pub async fn run(options: Options) -> Result<()> {
     // pictures.
     state.uploads.remove_leftovers();
     if !options.demo {
+        crate::control::github::install_cache(options.state_dir.clone());
         crate::fleet::spread::mcp::start(state.fleet.clone());
     }
     tokio::spawn(notifier::run(state.clone()));
@@ -461,8 +465,14 @@ pub async fn run(options: Options) -> Result<()> {
             state.port_held.clone(),
         )),
     };
-    let https_listener =
-        listener::TlsListener::new(ready, local, config, resolver, direct(&state, bind));
+    let https_listener = listener::TlsListener::new(
+        ready,
+        local,
+        config,
+        resolver,
+        state.local_reached.clone(),
+        direct(&state, bind),
+    );
     let https_alive = https_listener.alive();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(

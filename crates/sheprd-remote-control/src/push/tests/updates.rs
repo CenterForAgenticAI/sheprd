@@ -79,6 +79,7 @@ fn alert_in(
         entry: Entry {
             id: EntryId(99),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 patch: None,
                 ended_ms: None,
                 duration_ms: 1_000,
@@ -205,6 +206,7 @@ fn a_turn_a_workers_report_woke_alerts_once_no_more_come() {
         entry: Entry {
             id: EntryId(99),
             kind: EntryKind::Turn(TurnSummary {
+                model: None,
                 patch: None,
                 ended_ms: None,
                 duration_ms: 1_000,

@@ -44,12 +44,14 @@ public struct TermMeasurements: Sendable {
         case screen = "term_screen"
         /// Recorded output in the Renderer Demo, which no computer sends.
         case demo
+        case flood
 
         var title: String {
             switch self {
             case .bytes: "New renderer (term_bytes)"
             case .screen: "Current view (term_screen)"
             case .demo: "Renderer Demo (recorded output)"
+            case .flood: "Renderer Demo (Flood)"
             }
         }
     }
@@ -62,8 +64,12 @@ public struct TermMeasurements: Sendable {
         /// time each took.
         var frames = TermHistogram()
         var work = TermHistogram()
+        var wait = TermHistogram()
+        var skipped = 0
         var refreshes = 0
+        var targets120 = 0
         var missed = 0
+        var missedAfterDraw = 0
         /// The shortest refresh seen, in milliseconds: the display's rate.
         var refresh: Double?
         var echoes = TermHistogram()
@@ -84,7 +90,22 @@ public struct TermMeasurements: Sendable {
     /// the terminal was followed then.
     private var keys: [String: (path: Path, pressed: Double)] = [:]
     public private(set) var started: Double
-    private var footprint: (start: Int, last: Int, most: Int)?
+
+    /// These overlap. For example, part of the heap can be compressed.
+    public struct Memory: Sendable {
+        public let footprint, heap, graphics, media, compressed: Int
+
+        public init(footprint: Int, heap: Int, graphics: Int, media: Int, compressed: Int) {
+            self.footprint = footprint
+            self.heap = heap
+            self.graphics = graphics
+            self.media = media
+            self.compressed = compressed
+        }
+    }
+
+    private var footprint: (start: Memory, last: Memory, most: Memory)?
+    private var chats: (count: Int, text: Int, images: Int)?
     /// What the memory test measured: panes open at once, and bytes each.
     private var panes: [(count: Int, each: Int)] = []
 
@@ -120,18 +141,27 @@ public struct TermMeasurements: Sendable {
     }
 
     /// A display refresh of `interval` seconds, `missed` ones before it.
-    public mutating func refreshed(_ path: Path, interval: Double, missed: Int) {
+    public mutating func refreshed(_ path: Path, interval: Double, missed: Int, afterDraw: Bool = false) {
         guard interval > 0 else { return }
         run(path) {
+            if (1 / interval).rounded() == 120 { $0.targets120 += 1 }
+            if afterDraw { $0.missedAfterDraw += missed }
             $0.refreshes += 1 + missed
             $0.missed += missed
             $0.refresh = min($0.refresh ?? .infinity, interval * 1000)
         }
     }
 
-    /// A frame took `work` CPU milliseconds.
-    public mutating func drew(_ path: Path, work: Double) {
-        run(path) { $0.work.record(work) }
+    /// CPU milliseconds and time acquiring Metal resources, separately.
+    public mutating func drew(_ path: Path, work: Double, wait: Double) {
+        run(path) {
+            $0.work.record(work)
+            $0.wait.record(wait)
+        }
+    }
+
+    public mutating func skipped(_ path: Path) {
+        run(path) { $0.skipped += 1 }
     }
 
     /// Two frames, asked for on refreshes in a row, showed this many
@@ -184,8 +214,14 @@ public struct TermMeasurements: Sendable {
     }
 
     /// The app's memory now, in bytes.
-    public mutating func memory(_ bytes: Int) {
-        footprint = (footprint?.start ?? bytes, bytes, max(footprint?.most ?? bytes, bytes))
+    public mutating func memory(_ sample: Memory) {
+        let peak = footprint?.most ?? sample
+        footprint = (footprint?.start ?? sample, sample, sample.footprint > peak.footprint ? sample : peak)
+    }
+
+    /// Payload lengths only, collected once per memory test.
+    public mutating func chatPayload(count: Int, text: Int, images: Int) {
+        chats = (count, text, images)
     }
 
     /// The memory test: `count` panes with full scrollback took `each` bytes.
@@ -208,22 +244,39 @@ public struct TermMeasurements: Sendable {
             lines += ["", path.title]
             lines.append("  Open: \(Self.duration(seconds)), at most \(run.mostOpen) at once")
             if let refresh = run.refresh {
-                lines.append(String(format: "  Display: %.0f Hz (%.2f ms)", 1000 / refresh, refresh))
-                lines.append(String(format: "  Missed refreshes: %d of %d (%.2f%%)", run.missed, run.refreshes,
+                lines.append(String(format: "  Fastest display target: %.0f Hz (%.2f ms)", 1000 / refresh, refresh))
+                lines.append("  120 Hz targets: \(run.targets120) of \(run.refreshes - run.missed) ticks")
+                lines.append(String(format: "  Estimated missed refreshes: %d of %d (%.2f%%)", run.missed, run.refreshes,
                                     100 * Double(run.missed) / Double(max(1, run.refreshes))))
+                if path != .screen, run.missed > 0 {
+                    lines.append("  Of those, after a draw: \(run.missedAfterDraw), after no draw: \(run.missed - run.missedAfterDraw)")
+                }
             }
             if run.frames.count > 0 { lines.append("  Frame to frame: \(Self.spread(run.frames))") }
             if run.work.count > 0 { lines.append("  CPU per frame: \(Self.spread(run.work))") }
+            if run.wait.count > 0 { lines.append("  Metal wait: \(Self.spread(run.wait))") }
+            if run.skipped > 0 { lines.append("  Draw attempts without a frame: \(run.skipped)") }
             if run.echoes.count + run.silent > 0 {
                 lines.append("  Key to glyph: \(Self.spread(run.echoes)); \(run.silent) without an echo")
             }
-            guard path != .demo else { continue }
+            guard path == .bytes || path == .screen else { continue }
             let rate = seconds > 0 ? Double(run.received) / 1024 / (seconds / 60) : 0
             lines.append(String(format: "  Received: %.1f KB in %d messages, %.1f KB a minute", Double(run.received) / 1024, run.messages, rate))
         }
-        if footprint != nil || !panes.isEmpty { lines += ["", "Memory"] }
+        if footprint != nil || chats != nil || !panes.isEmpty { lines += ["", "Memory"] }
         if let footprint {
-            lines.append("  App: \(Self.megabytes(footprint.start)) at the start, \(Self.megabytes(footprint.last)) now, \(Self.megabytes(footprint.most)) at most")
+            func sizes(_ field: KeyPath<Memory, Int>) -> String {
+                [footprint.start, footprint.last, footprint.most].map { Self.megabytes($0[keyPath: field]) }.joined(separator: " / ")
+            }
+            lines.append("  Start / latest / at app peak (overlapping)")
+            lines.append("  App: \(sizes(\.footprint))")
+            lines.append("  Heap in use: \(sizes(\.heap))")
+            lines.append("  Graphics: \(sizes(\.graphics))")
+            lines.append("  Media: \(sizes(\.media))")
+            lines.append("  Compressed: \(sizes(\.compressed))")
+        }
+        if let chats {
+            lines.append("  Payload in \(chats.count) chats at test: \(Self.megabytes(chats.text)) text, \(Self.megabytes(chats.images)) encoded images")
         }
         for (count, each) in panes.sorted(by: { $0.count < $1.count }) {
             lines.append("  Test with \(count) \(count == 1 ? "pane" : "panes"): \(Self.megabytes(each)) each")

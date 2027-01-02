@@ -58,6 +58,7 @@ fn busy() -> View {
         title: "Run cargo test -p parser".to_owned(),
     }];
     transcript.queued = vec![Queued {
+        once: None,
         edit_token: None,
         guest: None,
         attachments: Vec::new(),
@@ -181,4 +182,27 @@ fn the_composer_marks_where_the_prompt_goes() {
     view.transcript.permissions.clear();
     let screen = screen(&mut view, 60, 16);
     assert!(screen.contains("❯ Type to queue a prompt…"), "{screen}");
+}
+
+#[test]
+fn the_countdown_turns_red_in_its_last_minute() {
+    let color = |left: u64| {
+        let mut view = busy();
+        view.transcript.time_limit = Some(sheprd_chat_protocol::time_limit::TimeLimit {
+            ends_ms: crate::session::now_ms() + left * 1000,
+            reached: false,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut view, 0)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let cells = buffer.content();
+        let words: Vec<_> = "stops in".chars().map(String::from).collect();
+        let at = cells
+            .windows(words.len())
+            .position(|row| row.iter().map(|cell| cell.symbol()).eq(words.iter()))
+            .expect("the countdown shows");
+        cells[at].fg
+    };
+    assert_eq!(color(600), Color::Yellow);
+    assert_eq!(color(30), Color::Red);
 }

@@ -573,13 +573,13 @@ impl Watches {
     }
 
     /// Takes back `update`, which the chat could not take, for a later try:
-    /// a watch stopped meanwhile drops its part.
+    /// a watch stopped meanwhile drops its part. What [`Self::flush`] left out
+    /// waits with it: due at once, it would be refused again without a pause.
     pub(crate) fn hold(&mut self, update: Update, now: Instant) {
         let mut events = update.events;
         events.append(&mut self.pending);
         self.pending = events;
-        let retry = now + RETRY;
-        self.due = Some(self.due.map_or(retry, |due| due.min(retry)));
+        self.due = Some(now + RETRY);
     }
 
     /// Where the watched pull requests stand, in the order they were added.

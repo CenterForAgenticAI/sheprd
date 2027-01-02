@@ -318,7 +318,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 append("archive/\(entry.id)", .prompt(
                     turnId: entry.id, text: text, isLatest: false, collapsedMeta: nil,
                     spoken: entry.spoken, brief: nil, peeked: false
-                ), signature: text.hashValue)
+                ), signature: [text.hashValue, transcript.readOnly.hashValue, transcript.session?.id.hashValue ?? 0].hashValue)
                 append("archive-divider/\(entry.id)", .divider, signature: 1)
             }
         }
@@ -357,8 +357,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 }
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
+                h.combine(transcript.session?.id); h.combine(transcript.readOnly)
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
                 h.combine(config.filter.promptsOnly); h.combine(peeked); h.combine(brief != nil)
+                h.combine(transcript.readOnly); h.combine(transcript.session?.id)
                 h.combine(openings[id])
                 append(id, .prompt(turnId: turnId, text: text, isLatest: isLatest, collapsedMeta: collapsedMeta, spoken: spoken, brief: brief, peeked: peeked), signature: h.finalize())
             case let .update(turnId, text, line):
@@ -564,19 +566,21 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             (cell as? ChatDividerCell)?.show()
             return cell
 
-        case let .prompt(_, text, _, collapsedMeta, spoken, brief, peeked):
+        case let .prompt(turnId, text, _, collapsedMeta, spoken, brief, peeked):
             if let brief {
                 return hostedCell(table, indexPath, id: id) {
                     BriefCard(text: text, brief: brief)
                 }
             }
             let cell = table.dequeueReusableCell(withIdentifier: ChatPromptCell.reuseID, for: indexPath)
+            (cell as? ChatPromptCell)?.fork = promptAction(turnId)
             (cell as? ChatPromptCell)?.show(
                 text: text,
                 spoken: spoken,
                 promptsOnly: config.filter.promptsOnly,
                 peeked: peeked,
                 canPeek: !id.hasPrefix("archive/"),
+                edit: promptEditor(turnId),
                 collapsedMeta: collapsedMeta,
                 bottomPadding: gap,
                 style: style

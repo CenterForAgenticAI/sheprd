@@ -28,10 +28,33 @@ fn a_terminal_event_passes_through() {
 
 #[test]
 fn frame_interval_slows_down_while_a_native_client_is_attached() {
-    assert_eq!(frame_interval("idle", 0), None);
-    assert_eq!(frame_interval("idle", 1), None);
-    assert_eq!(frame_interval("working", 0), Some(FRAME));
-    assert_eq!(frame_interval("working", 1), Some(ATTACHED_FRAME));
+    assert_eq!(frame_interval("idle", 0, false), None);
+    assert_eq!(frame_interval("idle", 1, false), None);
+    assert_eq!(frame_interval("working", 0, false), Some(FRAME));
+    assert_eq!(frame_interval("working", 1, false), Some(ATTACHED_FRAME));
+}
+
+/// The time left passes with the agent idle or waiting for an answer.
+#[test]
+fn a_countdown_moves_while_nothing_else_happens() {
+    let mut view = View::default();
+    assert!(!counting(&view));
+    let mut limit = sheprd_chat_protocol::time_limit::TimeLimit {
+        ends_ms: u64::MAX,
+        reached: false,
+    };
+    view.transcript.time_limit = Some(limit);
+    assert!(counting(&view));
+    assert_eq!(rest_after(&view, "idle"), None);
+    for status in ["idle", "blocked"] {
+        assert_eq!(frame_interval(status, 0, true), Some(COUNTDOWN));
+        assert_eq!(frame_interval(status, 1, true), Some(ATTACHED_FRAME));
+    }
+    assert_eq!(frame_interval("working", 0, true), Some(FRAME));
+    limit.reached = true;
+    view.transcript.time_limit = Some(limit);
+    assert!(!counting(&view));
+    assert!(rest_after(&view, "idle").is_some());
 }
 
 #[test]

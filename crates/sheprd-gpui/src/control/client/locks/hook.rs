@@ -5,12 +5,14 @@
 //! stale-content protection so an agent never silently clobbers edits made by
 //! another tab while it was waiting.
 
-use super::{bash_git::classify_bash_git_write, claim_with_wait, resolve_absolute};
+use crate::control::client::locks::{
+    bash_git::classify_bash_git_write, claim_with_wait, resolve_absolute,
+};
 use crate::{
     cli::control::LockHookCommand,
     config::{Config, LocksConfig},
     control::{
-        client::{Context, env_id, exit, status},
+        client::{Context, env_id},
         protocol::{
             ErrorCode, Request, Response,
             locks::{LockOp, LockProvenance, Reply},
@@ -189,13 +191,14 @@ fn run_pre_tool_use(wait_override: Option<u64>, context: &Context) -> ExitCode {
         .map(|target| (target.path.clone(), FileFingerprint::capture(&target.path)))
         .collect();
 
-    let paths: Vec<String> = targets
+    let paths = match targets
         .iter()
-        .filter_map(|target| resolve_absolute(&target.path, &cwd).ok())
-        .collect();
-    if paths.is_empty() {
-        return ExitCode::SUCCESS;
-    }
+        .map(|target| resolve_absolute(&target.path, &cwd))
+        .collect::<crate::Result<Vec<_>>>()
+    {
+        Ok(paths) => paths,
+        Err(error) => return unconfirmed(error),
+    };
 
     let tool_name = payload
         .get("tool_name")
@@ -204,61 +207,70 @@ fn run_pre_tool_use(wait_override: Option<u64>, context: &Context) -> ExitCode {
         .unwrap_or("tool");
     let wait_seconds = wait_override.unwrap_or_else(configured_hook_wait);
 
-    match claim_with_wait(
+    let result = claim_with_wait(
         context,
         paths,
         wait_seconds,
         Some(format!("hook:{tool_name}")),
         LockProvenance::Hook,
         false,
-    ) {
+    );
+    match result {
+        Ok(response) => claim_exit(Ok(response), &pre_fingerprints),
+        Err(crate::Error::Control(error)) => claim_exit(Err(error), &pre_fingerprints),
+        Err(error) => unconfirmed(error),
+    }
+}
+
+fn unconfirmed(error: impl std::fmt::Display) -> ExitCode {
+    eprintln!(
+        "Blocked: could not confirm the Sheprd file lock ({error}). Check lock ownership before retrying."
+    );
+    ExitCode::from(HOOK_BLOCK_EXIT)
+}
+
+pub(super) fn claim_exit(
+    result: Result<Response, crate::control::Error>,
+    pre_fingerprints: &[(PathBuf, FileFingerprint)],
+) -> ExitCode {
+    match result {
         Ok(Response::Lock {
-            reply: Reply::Claimed { waited, .. },
+            reply: Reply::Claimed { .. },
         }) => {
-            if waited {
-                let stale = find_stale_files(&pre_fingerprints);
-                if !stale.is_empty() {
-                    let listed = stale
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    eprintln!(
-                        "Sheprd file lock acquired after waiting, but the target file changed while another tab held it: {listed}. Your tab now holds the lock — please re-read the file before retrying your edit."
-                    );
-                    return ExitCode::from(HOOK_BLOCK_EXIT);
-                }
-            }
-            ExitCode::SUCCESS
-        }
-        Ok(_) => ExitCode::SUCCESS,
-        Err(error) => {
-            // Fail-open if Sheprd is not running so external sessions are never disrupted.
-            if status(&error) == exit::NOT_RUNNING {
+            // A slow UI or filesystem can hide an intervening edit even if
+            // the server never needed to park behind another holder.
+            let stale = find_stale_files(pre_fingerprints);
+            if stale.is_empty() {
                 return ExitCode::SUCCESS;
             }
-            match &error {
-                crate::Error::Control(crate::control::Error::Rejected {
-                    code: ErrorCode::Deadlock,
-                    message,
-                }) => {
-                    eprintln!(
-                        "Blocked to prevent deadlock: {message}. Release locks or coordinate with the other tab before retrying."
-                    );
-                    ExitCode::from(HOOK_BLOCK_EXIT)
-                }
-                crate::Error::Control(crate::control::Error::Rejected {
-                    code: ErrorCode::Busy,
-                    message,
-                }) => {
-                    eprintln!(
-                        "Blocked: file lock unavailable after waiting {wait_seconds}s ({message}). Retry once the other tab finishes or ask the user."
-                    );
-                    ExitCode::from(HOOK_BLOCK_EXIT)
-                }
-                _ => ExitCode::SUCCESS,
-            }
+            let listed = stale
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            eprintln!(
+                "Files changed during lock acquisition: {listed}. Your tab holds the lock. Re-read the files before retrying the edit."
+            );
+            ExitCode::from(HOOK_BLOCK_EXIT)
         }
+        // On macOS a full accept queue can return ConnectionRefused even
+        // while the listener is running and another pane owns the file.
+        Err(crate::control::Error::Unavailable { source, .. })
+            if source.kind() == std::io::ErrorKind::NotFound =>
+        {
+            ExitCode::SUCCESS
+        }
+        Err(crate::control::Error::Rejected {
+            code: ErrorCode::Deadlock,
+            message,
+        }) => {
+            eprintln!(
+                "Blocked to prevent deadlock: {message}. Release locks or coordinate with the other tab before retrying."
+            );
+            ExitCode::from(HOOK_BLOCK_EXIT)
+        }
+        Err(error) => unconfirmed(error),
+        Ok(_) => unconfirmed("unexpected response"),
     }
 }
 

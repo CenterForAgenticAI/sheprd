@@ -289,6 +289,8 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 | `relay_web_bytes_total` | counter | `direction`: `from_dialer`, `from_listener` | bytes | Bytes of web shares, by direction: from_dialer is from the browser. Also in relay_bytes_total. |
 | `relay_web_sessions` | gauge |  |  | Browsers' connections to web shares open now, also in relay_sessions. |
 | `relay_webhooks_forwarded_total` | counter |  |  | Webhooks forwarded to a listening computer. |
+| `relay_webhooks_total` | counter | `outcome`: `accepted`, `bad_answer`, `busy`, `malformed`, `offline`, `queue_full`, `rate_limited`, `refused`, `timeout` |  | Webhooks sent to the relay's own name, by what became of them. |
+| `relay_webhooks_waited_total` | counter |  |  | Webhooks that waited for the relay to have room for a session, whatever became of them. |
 | `relay_webhook_hosts` | gauge |  |  | Distinct hosts webhooks were forwarded to since the relay started. |
 | `relay_webhook_active_hosts` | gauge | `window`: `24h`, `7d` |  | Distinct hosts webhooks were forwarded to within the window, since the relay started. |
 | `relay_webhook_repositories` | gauge |  |  | Distinct repositories webhooks were forwarded for since the relay started. |
@@ -297,11 +299,12 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 | `relay_web_hosts` | gauge |  |  | Listeners with web shares on. |
 | `relay_web_blocked_hosts` | gauge |  |  | Hosts whose web shares the operator turned off. |
 | `relay_web_certificate_hosts` | gauge |  |  | Distinct hosts that set a DNS-01 value in the last 7 days. |
+| `relay_buffer_refusals_total` | counter | `scope`: `address`, `block`, `total` | | QUIC admissions refused by the first exhausted buffer budget. A breakdown of `buffer_full` that excludes failed attempts to grow existing streams. |
 | `relay_buffered_bytes` | gauge |  | bytes | Bytes reserved for QUIC peers' windows now: the most the relay may be holding for them, not what it holds. |
 | `relay_snapshots` | gauge |  |  | Static session snapshots held. |
 | `relay_snapshot_bytes` | gauge |  | bytes | Bytes held for static session snapshots and uploads under way. |
 | `relay_queue_depth` | gauge | `queue`: `accept`, `notify` |  | Dials waiting: accept, for their listener to accept; notify, for it to read of them. |
-| `relay_capacity` | gauge | `resource`: `bandwidth_bytes_per_second`, `buffered_bytes`, `connections`, `listeners`, `session_bandwidth_bytes_per_second`, `sessions`, `snapshot_bytes`, `web_certificate_hosts`, `web_hosts` |  | The most the relay is set to hold or carry, by resource; an unlimited one is absent. |
+| `relay_capacity` | gauge | `resource`: `bandwidth_bytes_per_second`, `buffered_bytes`, `buffered_bytes_per_address`, `buffered_bytes_per_block`, `connections`, `listeners`, `session_bandwidth_bytes_per_second`, `sessions`, `snapshot_bytes`, `web_certificate_hosts`, `web_hosts` |  | The most the relay is set to hold or carry, by resource. An unlimited one is absent. |
 
 - `relay_connections` counts sockets, not people: a session has a `dial` and an
   `accept`, and QUIC connections carry many.
@@ -319,6 +322,19 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
   memory, and never expose a route or repository name. A repository is told
   apart by its server and ID, so a rename does not count it again; one sent
   without an ID goes by its name.
+- To see why webhooks are lost, compare
+  `sum by (outcome) (rate(relay_webhooks_total[5m]))` with
+  `sum by (reason) (rate(relay_refusals_total[5m]))`: `busy` beside
+  `sessions_per_address` points to the address session cap. For `buffer_full`,
+  check `relay_buffer_refusals_total` by scope. A QUIC dial can run out of
+  buffer before it reaches the dial counter. A `queue_full` outcome means
+  too many waited for one computer. Compare the
+  reasons with each other, not their rate with the webhooks': a webhook that
+  waits for room tries up to some 15 times, and each refused try counts in
+  `relay_refusals_total` and as `busy` in `relay_dials_total`.
+  `relay_webhooks_waited_total` counts each such webhook once. The relay
+  also logs, at most every 10 seconds, how full each limit was, without
+  naming the computer.
 
 ### Push relay metrics
 

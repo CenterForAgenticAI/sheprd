@@ -5,7 +5,7 @@
 
 use super::{Location, Scope, Store, Tab};
 use sheprd_session::{
-    SavedWorkspace,
+    NamedBy, SavedWorkspace,
     saved::{MAX_CWD_BYTES, MAX_LABEL_CHARS},
 };
 use std::{
@@ -182,10 +182,10 @@ impl Store {
     ) -> Result<(), Refused> {
         let workspace = SavedWorkspace {
             cwd: cwd.to_owned(),
-            custom,
             id: id.to_owned(),
             label: clean_label(label),
             scope: scope.as_str().to_owned(),
+            named: NamedBy::person_if(custom),
         };
         if let Some(refused) = self.room_refusal(scope) {
             return Err(refused);
@@ -225,7 +225,7 @@ impl Store {
             && self.workspaces.iter().any(|workspace| {
                 workspace.scope == scope.as_str()
                     && workspace.id == id
-                    && !workspace.custom
+                    && !workspace.named.custom()
                     && workspace.label != label
             })
     }
@@ -269,6 +269,12 @@ impl Store {
     /// Renames a kept workspace; whether its name changed. One of the Herdr
     /// desktop app's spaces is renamed there.
     pub(crate) fn rename_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
+        self.name_kept(scope, id, label, NamedBy::Person)
+    }
+
+    /// Calls a kept workspace `label`, a name `by` gave; whether its name or
+    /// who gave it changed.
+    pub(crate) fn name_kept(&mut self, scope: &Scope, id: &str, label: &str, by: NamedBy) -> bool {
         if super::is_herdr_app(id) {
             return false;
         }
@@ -280,11 +286,11 @@ impl Store {
         else {
             return false;
         };
-        if label.is_empty() || (workspace.custom && workspace.label == label) {
+        if label.is_empty() || (workspace.named, &workspace.label) == (by, &label) {
             return false;
         }
         workspace.label = label;
-        workspace.custom = true;
+        workspace.named = by;
         self.save();
         true
     }

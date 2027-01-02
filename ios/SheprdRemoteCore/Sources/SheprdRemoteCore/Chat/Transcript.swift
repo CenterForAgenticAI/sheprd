@@ -85,6 +85,9 @@ public struct Transcript: Codable, Hashable, Sendable {
     public var service: ChatService?
     public var session: SessionInfo?
     public var status: Status = .starting
+    /// When Sheprd stops the agent; `nil` with no limit, and from a program
+    /// that keeps none.
+    public var timeLimit: TimeLimit?
     public var truncated = false
     public var turn: Turn?
     public var usage: Usage?
@@ -99,6 +102,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         case promptDelivery = "prompt_delivery_v1"
         case readOnly = "read_only"
         case runsCommands = "runs_commands"
+        case timeLimit = "time_limit"
     }
 
     public init(from decoder: Decoder) throws {
@@ -126,6 +130,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .starting
+        timeLimit = try c.decodeIfPresent(TimeLimit.self, forKey: .timeLimit)
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         turn = try c.decodeIfPresent(Turn.self, forKey: .turn)
         usage = try c.decodeIfPresent(Usage.self, forKey: .usage)
@@ -151,6 +156,10 @@ public struct Transcript: Codable, Hashable, Sendable {
 
     /// The index of `id`; entries are kept in increasing id order.
     func position(of id: EntryId) -> Int? {
+        Self.position(of: id, in: entries)
+    }
+
+    static func position(of id: EntryId, in entries: [Entry]) -> Int? {
         var low = 0
         var high = entries.count
         while low < high {

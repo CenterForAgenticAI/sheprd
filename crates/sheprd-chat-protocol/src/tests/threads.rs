@@ -7,6 +7,7 @@ use crate::{
 
 fn handoff() -> HandedOver {
     HandedOver {
+        once: None,
         from: Some(Agent::Claude),
         kept: 42,
         omitted: 17,

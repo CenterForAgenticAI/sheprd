@@ -1,6 +1,7 @@
 //! The agents list: every listed host's agents in the panel's one order, so a
 //! blocked agent on one host can sit above an idle one on another.
 
+use crate::direction::Logical;
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
@@ -308,18 +309,33 @@ impl SheprdWindow {
             0.
         };
         let watching = self.watching_mark(index, &agent, marks, cx);
-        // The text ends before the pencil, the unread dot, and the count
-        // rather than running under them.
-        let reserve = marks
+        let marks = marks
             + if watching.is_some() {
                 crate::sidebar::agents::watching::WATCHING_SLOT
             } else {
                 0.
             };
+        let alert = self.finish_alert_mark(index, &agent, marks, cx);
+        // The text ends before the pencil, the unread dot, the count, and the
+        // bell rather than running under them.
+        let reserve = marks
+            + if alert.is_some() {
+                crate::sidebar::agents::drafted::draft_reserve(false)
+            } else {
+                0.
+            };
+        // Keep marks out of both drag targets, even before the first
+        // prepaint measures overflow. Only marked rows pay for this gutter.
+        let gutter = row_cx.look.resize_inset + crate::scrollbar::grab_width(&self.config);
+        let reserve = if star.is_some() {
+            reserve.max(crate::sidebar::agents::drafted::draft_reserve(false))
+        } else {
+            reserve
+        };
         let narrowed;
         let row_cx = if reserve > 0. {
             narrowed = RowContext {
-                width: row_cx.width - reserve,
+                width: (row_cx.width - reserve - f32::from(gutter)).max(0.),
                 ..*row_cx
             };
             &narrowed
@@ -348,10 +364,19 @@ impl SheprdWindow {
         .selected(focused)
         .highlighted(menu_open)
         .row()
-        .when_some(star, |row, star| row.relative().child(star))
-        .when_some(unread, |row, dot| row.relative().child(dot))
-        .when_some(draft, |row, pencil| row.relative().child(pencil))
-        .when_some(watching, |row, count| row.relative().child(count))
+        .when(reserve > 0., |row| {
+            row.relative().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .inset_e(gutter)
+                    .children(star)
+                    .children(unread)
+                    .children(draft)
+                    .children(watching)
+                    .children(alert),
+            )
+        })
         .when(gap > 0., |row| row.mt(px(gap)))
         .id(SharedString::from(format!("agent-{endpoint_id}-{id}")))
         .role(Role::ListItem)

@@ -38,6 +38,8 @@ internal fun ChatActivityPanel(
     branch: Home.PullRequest?,
     scope: CoroutineScope,
     onDismiss: () -> Unit,
+    workers: List<Home.ChatRow>,
+    onOpenWorker: (Home.ChatRow) -> Unit,
     onWatch: (ChatPullRequest) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onOpenLink: (String) -> Unit,
@@ -65,7 +67,9 @@ internal fun ChatActivityPanel(
         rail = rail,
         branch = branch,
         knownPulls = knownPulls,
+        workers = workers,
         actions = RailActions(
+            openWorker = { onDismiss(); onOpenWorker(it) },
             openPullRequest = { onDismiss(); onOpenPullRequest(it) },
             openLink = onOpenLink,
             copy = { text ->

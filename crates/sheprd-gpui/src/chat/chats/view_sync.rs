@@ -96,9 +96,21 @@ impl ChatPane {
             self.session.transcript().turn,
             &self.session.seen,
         );
+        let mut reactions = self.reactions.sync(entries);
+        // Agreement adds a footer even to plain bubbles. Remeasure both
+        // rows when the action moves to a newer reply.
+        let agreement = sheprd_chat_protocol::reaction::latest(self.session.transcript());
+        if agreement != self.next.agreement {
+            reactions.extend(self.next.agreement);
+            reactions.extend(agreement);
+            self.next.agreement = agreement;
+        }
         // A list started over has measured no row yet.
         if !history {
-            redrawn.into_iter().for_each(|id| self.remeasure(id));
+            redrawn
+                .into_iter()
+                .chain(reactions)
+                .for_each(|id| self.remeasure(id));
         }
         let text_started = Instant::now();
         self.refresh_text();
@@ -142,6 +154,13 @@ impl ChatPane {
             }
             None => self.glide.reset(&self.list),
         }
+    }
+
+    /// The entry at the top of the view, or `None` while it follows the end.
+    pub(crate) fn reading_entry(&self) -> Option<EntryId> {
+        self.glide.stopped().then_some(())?;
+        let top = self.list.logical_scroll_top().item_ix;
+        self.list_keys.get(top).map(|(entry, _)| *entry)
     }
 
     /// Only pair directives with the revisions their bodies were prepared for.

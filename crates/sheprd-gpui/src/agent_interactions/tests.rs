@@ -77,6 +77,86 @@ fn card_buttons_follow_keyboard_focus_and_activate_once(cx: &mut gpui::TestAppCo
     cx.update(|_, cx| assert!(store.read(cx).items.is_empty()));
 }
 
+#[gpui::test]
+fn oauth_card_and_floating_hud_take_turns(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::layout_tests::{fixture_window, full_draw};
+
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let store = cx.update(|window, cx| {
+        view.update(cx, |view, _| view.active = true);
+        let store = InteractionStore::global(cx);
+        store.update(cx, |s, cx| {
+            let id = s.upsert(UpsertInteraction {
+                source: SourceKey {
+                    window_id: Some(window.window_handle().window_id()),
+                    endpoint_id: None,
+                    pane_id: Some("chat".into()),
+                },
+                agent_label: "Agent".into(),
+                workspace_label: "Test".into(),
+                workspace_root: None,
+                entry_id: Some(EntryId(1)),
+                source_revision: None,
+                directive_index: None,
+                parsed: parse::parse_block(BlockDirective::Oauth, "Sign in", "code: TEST"),
+                display_level: EscalationLevel::InlineOnly,
+                manual_open: false,
+                now: Instant::now(),
+                volume: 0,
+            });
+            assert!(s.open_card(&id, true));
+            sync_hud_deferred(cx);
+        });
+        store
+    });
+    let check_card = |cx: &mut gpui::VisualTestContext, shown: bool| {
+        cx.update(|window, cx| {
+            assert_eq!(store.read(cx).hud_open, !shown);
+            view.update(cx, |view, cx| {
+                assert_eq!(view.agent_interaction_shown(window, cx), shown);
+                assert_eq!(view.render_agent_interactions(window, cx).is_some(), shown);
+            });
+        });
+    };
+    check_card(cx, true);
+
+    // Manual cards stay global across focus changes, with no new store event.
+    cx.cx.update(|cx| {
+        view.update(cx, |view, _| view.active = false);
+        InteractionStore::ensure_hud(&store, cx);
+    });
+    cx.run_until_parked();
+    check_card(cx, false);
+    let hud = |cx: &App| {
+        cx.windows()
+            .into_iter()
+            .find(|handle| handle.downcast::<hud_window::GlobalHud>().is_some())
+            .unwrap()
+    };
+
+    // Closing another window must leave the HUD in charge. Closing the HUD
+    // externally must release the card without dismissing its request.
+    cx.cx
+        .add_empty_window()
+        .update(|window, _| window.remove_window());
+    check_card(cx, false);
+    cx.cx.update(|cx| {
+        cx.update_window(hud(cx), |_, window, _| window.remove_window())
+            .unwrap();
+    });
+    check_card(cx, true);
+
+    cx.cx.update(|cx| InteractionStore::ensure_hud(&store, cx));
+    cx.run_until_parked();
+    check_card(cx, false);
+    cx.cx.update(|cx| {
+        view.update(cx, |view, _| view.active = true);
+        cx.update_window(hud(cx), |_, window, cx| full_draw(window, cx).clear(cx))
+            .unwrap();
+    });
+    check_card(cx, true);
+}
+
 #[test]
 fn parses_all_interaction_directives_and_cues() {
     let dir = BlockDirective::Urgent;

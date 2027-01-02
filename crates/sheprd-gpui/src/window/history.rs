@@ -6,7 +6,7 @@
 pub(crate) mod describe;
 pub(crate) mod menu;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) mod trail;
 
 pub(crate) use describe::StopSummary;
@@ -25,7 +25,7 @@ use gpui::{App, Context, Window};
 impl SheprdWindow {
     /// Returns the live state for `endpoint_id`, reading `self.live` for the
     /// selected endpoint so tests and frames never see stale copies.
-    pub(super) fn endpoint_live(&self, endpoint_id: &str) -> Option<&LiveState> {
+    pub(crate) fn endpoint_live(&self, endpoint_id: &str) -> Option<&LiveState> {
         let index = self.endpoints.iter().position(|e| e.id == endpoint_id)?;
         Some(if index == self.selected_endpoint {
             &self.live

@@ -1,7 +1,11 @@
 //! The title bar's firewall warning: a badge on the phone, and a line over
 //! the list of phones, only while the approval lasts for this build alone.
 
-use super::*;
+use crate::remote::{
+    indicator::tests::{draw, phone, window},
+    supervisor::{Notice, Supervisor},
+};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use sheprd_remote_control::app::firewall::Approval;
 
 fn open_menu(cx: &mut VisualTestContext) {
@@ -30,6 +34,20 @@ fn a_lasting_approval_shows_no_warning(cx: &mut TestAppContext) {
     let (_view, cx) = window(cx, vec![phone("a", "iPhone", true)], 1);
     assert!(cx.debug_bounds("titlebar-remote-live").is_some());
     open_menu(cx);
+    assert!(cx.debug_bounds("titlebar-remote-firewall").is_none());
+    assert!(cx.debug_bounds("remote-menu-firewall").is_none());
+}
+
+#[gpui::test]
+fn firewall_warning_is_actionable_before_pairing_and_clears(cx: &mut TestAppContext) {
+    let (_view, cx) = window(cx, Vec::new(), 0);
+    cx.update(|_, cx| Supervisor::set_firewall_notice_for_tests(cx, Some(Notice::Declined)));
+    draw(cx);
+    assert!(cx.debug_bounds("titlebar-remote-firewall").is_some());
+    open_menu(cx);
+    assert!(cx.debug_bounds("remote-menu-firewall").is_some());
+    cx.update(|_, cx| Supervisor::set_firewall_notice_for_tests(cx, None));
+    draw(cx);
     assert!(cx.debug_bounds("titlebar-remote-firewall").is_none());
     assert!(cx.debug_bounds("remote-menu-firewall").is_none());
 }

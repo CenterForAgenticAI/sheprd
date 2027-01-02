@@ -226,12 +226,17 @@ fn unreachable_embedded_broker_does_not_authorize_termination() {
     let pid = std::process::id();
     assert!(connect_to_process(&socket, pid).is_none());
     let listener = UnixListener::bind(&socket).unwrap();
+    let (connected, hang_up) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         drop(listener.accept().unwrap());
-        drop(listener.accept().unwrap());
+        // macOS refuses to set up a socket whose other end is gone.
+        let peer = listener.accept().unwrap();
+        hang_up.recv().unwrap();
+        drop(peer);
     });
     assert!(connect_to_process(&socket, pid + 1).is_none());
     let mut client = connect_to_process(&socket, pid).unwrap();
+    connected.send(()).unwrap();
     assert!(!reserve_restart(&mut client));
     server.join().unwrap();
 }

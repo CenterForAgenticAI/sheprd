@@ -370,17 +370,18 @@ fn terminal_title_uses_latest_prompt_without_agent_prefix() {
 
 #[test]
 fn news_and_another_agents_message_do_not_rename_the_terminal() {
-    use sheprd_chat_protocol::{Automatic, WorkerMessage};
+    use sheprd_chat_protocol::{Automatic, Relayed};
     let mut transcript = Transcript::new("Claude");
     let news = format!(
         "{}\n\nWorker \"Relay\" finished. Its last reply:\n\n> Done.",
         Automatic::Workers.header()
     );
-    let message = format!("{}\n\nAdd a test.", WorkerMessage::HEADER);
+    let [creator, own] = Relayed::ALL.map(|from| format!("{}\n\nAdd a test.", from.header()));
     for (id, text) in [
         (1, "fix the relay".to_owned()),
         (2, news.clone()),
-        (3, message),
+        (3, creator),
+        (4, own),
     ] {
         transcript.entries.push(Entry {
             id: EntryId(id),
@@ -397,4 +398,59 @@ fn news_and_another_agents_message_do_not_rename_the_terminal() {
         terminal_title(&transcript).as_deref(),
         Some("fix the relay")
     );
+}
+
+#[test]
+fn initial_draft_is_editable_and_resync_leaves_edits_alone() {
+    let mut view = View::default();
+    let transcript = Transcript {
+        draft: Some(sheprd_chat_protocol::Draft {
+            text: "original".into(),
+            editor: sheprd_chat_protocol::EditorId::random(),
+        }),
+        ..Default::default()
+    };
+    snapshot(&mut view, transcript.clone());
+    let mut second = View::default();
+    snapshot(&mut second, transcript.clone());
+    let mut cleared = transcript.clone();
+    cleared.draft.as_mut().unwrap().text.clear();
+    snapshot(&mut second, cleared.clone());
+    assert!(second.composer.text.is_empty());
+    typed(&mut view, " revised");
+    snapshot(&mut view, cleared);
+    snapshot(&mut view, transcript.clone());
+    assert_eq!(view.composer.text, "original revised");
+    view.composer.take();
+    snapshot(&mut view, transcript);
+    assert!(view.composer.text.is_empty());
+}
+
+#[test]
+fn clearing_the_last_character_discards_the_launch_draft_once() {
+    let editor = sheprd_chat_protocol::EditorId::random();
+    for clear in [
+        key(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        key(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        key(KeyCode::Backspace, KeyModifiers::NONE),
+    ] {
+        let mut view = View::default();
+        let transcript = Transcript {
+            draft: Some(sheprd_chat_protocol::Draft {
+                text: "ab".into(),
+                editor,
+            }),
+            ..Default::default()
+        };
+        snapshot(&mut view, transcript.clone());
+        assert_eq!(press(&mut view, KeyCode::Backspace), None);
+        assert_eq!(
+            view.key(clear),
+            Some(Out::Command(Command::DiscardLaunchDraft { editor }))
+        );
+        snapshot(&mut view, transcript);
+        assert!(view.composer.text.is_empty());
+        typed(&mut view, "local");
+        assert_eq!(ctrl(&mut view, 'c'), None);
+    }
 }

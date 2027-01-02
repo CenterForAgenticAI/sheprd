@@ -3,7 +3,7 @@ name: Relay distribution
 on:
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     paths:
       - '.github/workflows/relay-release.yml'
       - 'crates/sheprd-relay/**'
@@ -26,11 +26,17 @@ on:
 permissions: {}
 concurrency:
   group: relay-distribution-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clients:
-    if: github.event.pull_request.draft != true
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -71,8 +77,17 @@ jobs:
         run: cargo publish --dry-run --locked --no-verify -p sheprd-relay --registry crates-io
 
   swift:
-    if: github.event.pull_request.draft != true
-    runs-on: macos-15
+    if: >-
+      github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci'))
+    # Members' PR checks run on our own Macs when CI_MACOS_RUNNER names them so
+    # PR pushes do not crowd hosted macOS release slots; dispatches, forks, and
+    # bots stay on hosted macos-15.
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -80,6 +95,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but its build
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - run: swift test && swift test --package-path crates/sheprd-relay/swift
       - name: Resolve the root package by revision from an external Swift application
         # SwiftPM clones the local checkout, which lacks the website's LFS videos.
@@ -98,7 +117,8 @@ jobs:
             ], path: "Sources")])
           EOF
           echo 'import RelayClient; print(try RelayAddress("relay.example.org"))' > Sources/main.swift
-          swift build
+          # SwiftPM clones the local checkout, which has only LFS pointers for website videos.
+          GIT_LFS_SKIP_SMUDGE=1 swift build
 
   publish:
     if: >-

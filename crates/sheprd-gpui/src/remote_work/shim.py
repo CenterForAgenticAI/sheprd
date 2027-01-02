@@ -635,7 +635,7 @@ def run(arguments):
                                                (shown on this space's sidebar row)
   space rename LABEL|--prefix TEXT|--remove-prefix TEXT
                                                (this space's name in the sidebar)
-  signing create|open                          (opens Settings > Vault, where the
+  signing create|open                          (opens Settings > Commit signing, where the
                                                person makes or copies the key)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]

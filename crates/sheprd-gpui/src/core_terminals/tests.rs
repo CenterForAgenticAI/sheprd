@@ -2,6 +2,7 @@ mod accessibility;
 mod adopt;
 mod adopt_title;
 mod agent_row_rescroll;
+mod alert_menu;
 mod chats;
 mod clear;
 mod close;

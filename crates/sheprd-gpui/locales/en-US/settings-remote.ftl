@@ -21,6 +21,16 @@ settings-remote-retry = Retry
 # macOS firewall is on.
 settings-remote-firewall = Phones will be blocked after this build changes
 settings-remote-firewall-note = The macOS firewall is on, and this build of the daemon is not signed with a developer ID, so macOS approves only this exact build. After a rebuild, the next restart of the Mac or of the daemon blocks phones until someone clicks Allow at this computer. Run remote control from a signed release to keep the approval.
+settings-remote-lan-blocked = The firewall may block local connections on TCP port { $port }
+settings-remote-lan-note = Allow devices on { $subnet } to connect directly until the NixOS firewall reloads. Administrator approval is required.
+settings-remote-lan-allow = Allow LAN access
+settings-remote-lan-dismiss = Dismiss
+settings-remote-nixos-failed = The rule Sheprd added to the NixOS firewall could not be changed: { $error }. It may still let devices on the local network through. Try again, or reload the firewall to remove it.
+settings-remote-lan-ufw-note = ufw is on and refuses connections no rule allows. If other devices here cannot connect directly, run: { $command }. This warning ends once one connects.
+settings-remote-lan-rules-note = The { $firewall } rules on this computer drop incoming connections, and none names this port. If other devices here cannot connect directly, allow TCP port { $port } from { $subnet }. This warning ends once one connects.
+settings-remote-lan-macos-all-note = macOS is set to block all incoming connections. Turn that off in System Settings > Network > Firewall > Options.
+settings-remote-lan-macos-app-note = macOS blocks incoming connections to sheprd-remote-control. Allow them in System Settings > Network > Firewall > Options.
+settings-remote-lan-windows-note = No Windows Firewall rule lets devices reach sheprd-remote-control. Allow it in Windows Security > Firewall & network protection > Allow an app through firewall.
 # Shown when firewalld runs on this computer but its rules for the remote
 # control port could not be changed.
 settings-remote-firewalld = The firewall rule needs a change
@@ -129,7 +139,7 @@ settings-remote-device-revoke = Revoke
 settings-remote-device-revoke-open = Revoke…
 settings-remote-device-revoke-confirm = Confirm revoke
 
-settings-remote-pair-off = Turn remote control on, then scan a code with the phone's camera.
+settings-remote-pair-start = Pairing turns on remote control and shows a QR code.
 settings-remote-pair-ready = Scan a code with the phone's camera, then approve the phone here.
 settings-remote-pair-connected = { $count ->
         [one] { $count } phone connected.

@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ClipboardManager
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -22,9 +24,41 @@ class ChatPromptTests {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
 
+    @Test fun holdingAPromptOffersOneForkAlongsideCopy() {
+        var forks = 0
+        compose.setContent { ChatPrompt("Question", onFork = { forks++ }) }
+        compose.onNodeWithText("Question").performTouchInput { longClick() }
+        compose.onNodeWithText("Copy prompt").assertExists()
+        compose.onNodeWithText("Fork from this prompt").performClick()
+        compose.onNodeWithText("Fork from this prompt").assertDoesNotExist()
+        assertEquals(1, forks)
+    }
+
+    @Test fun editingDoesNotForkThroughThePrompt() {
+        var edits = 0
+        var forks = 0
+        compose.setContent { ChatPrompt("Question", onFork = { forks++ }, onEdit = { edits++ }) }
+        compose.onNodeWithContentDescription("Prompt actions").performClick()
+        compose.onNodeWithText("Fork from this prompt").assertExists()
+        compose.onNodeWithText("Edit and rewind").performClick()
+        assertEquals(1, edits)
+        assertEquals(0, forks)
+    }
+
+    @Test fun forkIsAvailableByButtonAndAccessibilityAction() {
+        var forks = 0
+        compose.setContent { ChatPrompt("Question", onFork = { forks++ }) }
+        val actions = compose.onNodeWithText("Question").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle { actions.single { it.label == "Fork from this prompt" }.action() }
+        compose.onNodeWithContentDescription("Prompt actions").performClick()
+        compose.onNodeWithText("Fork from this prompt").performClick()
+        assertEquals(2, forks)
+    }
+
     @Test fun onlyHoldingOffersToCopyTheWholePrompt() {
         val prompt = "Review this\n  and `that`"
         compose.setContent { ChatPrompt(prompt) }
+        compose.onNodeWithContentDescription("Prompt actions").assertDoesNotExist()
         compose.onNodeWithText(prompt).performTouchInput { click() }
         compose.onNodeWithText("Copy prompt").assertDoesNotExist()
 

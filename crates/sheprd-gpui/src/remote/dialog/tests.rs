@@ -78,9 +78,27 @@ fn window_with(
     send: super::super::supervisor::Send,
     address: Option<String>,
 ) -> (Entity<PairingWindow>, &mut VisualTestContext) {
+    pairing_window(cx, remote, send, Start::Command(address))
+}
+
+fn pairing_window(
+    cx: &mut TestAppContext,
+    remote: RemoteConfig,
+    send: super::super::supervisor::Send,
+    start: Start,
+) -> (Entity<PairingWindow>, &mut VisualTestContext) {
     cx.update(|cx| {
         cx.set_reduce_motion(true);
         Supervisor::fixture(cx, remote.clone(), send);
+        // The ordinary command fixtures start with a running local daemon.
+        // Desktop startup tests supply the service status themselves.
+        if remote.enabled && matches!(start, Start::Command(_)) {
+            Supervisor::set_health(
+                cx,
+                crate::remote::Health::Running(Box::new(relays::status(false))),
+                None,
+            );
+        }
     });
     let config = Config {
         remote,
@@ -91,7 +109,7 @@ fn window_with(
             WeakEntity::new_invalid(),
             config,
             Theme::default(),
-            address,
+            start,
             window,
             cx,
         )
@@ -138,7 +156,7 @@ fn unreachable(_: &Path, _: &Request) -> Result<Response, control::Error> {
 }
 
 #[gpui::test]
-fn off_explains_how_to_turn_it_on(cx: &mut TestAppContext) {
+fn a_command_cannot_turn_on_remote_control(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, false, unreachable);
     cx.update(|window, cx| assert!(view.read(cx).focus.is_focused(window)));
     assert_eq!(phase(&view, cx), Phase::Off);
@@ -319,6 +337,24 @@ fn pairing_opens_one_window_beside_the_main_one(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.open_remote_pairing(cx));
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
+}
+
+#[gpui::test]
+fn running_the_pair_command_from_a_script_leaves_remote_control_off(cx: &mut TestAppContext) {
+    let (view, cx) = main_window(cx, false, unreachable);
+    view.update_in(cx, |view, window, cx| {
+        view.command_from_script(crate::controls::Command::RemotePair, window, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let handle = cx.global::<PairingWindowHandle>().0.unwrap();
+        handle
+            .read_with(cx, |view, _| {
+                assert_eq!(view.dialog.pairing.phase(), &Phase::Off);
+                assert!(view.dialog.saved_setup.is_empty());
+            })
+            .unwrap();
+    });
 }
 
 static REVOKED: Mutex<Vec<Request>> = Mutex::new(Vec::new());

@@ -1,12 +1,12 @@
 //! Picking a text shortcut that runs something ([`Action`]) instead of
 //! prompting the chat's agent.
 
-use super::{Menu, SheprdWindow, Store};
+use crate::chat::shortcuts::{Menu, SheprdWindow, Store};
 use crate::{
     chat::{StartError, brief::Brief, view::one_line},
     finder::{copied, discard},
     i18n::{Localize, fl},
-    text_shortcuts::action::{Action, NewChat},
+    text_shortcuts::action::{Action, NewChat, OncePrompt},
     window::Flash,
 };
 use gpui::{AppContext as _, Context, Window};
@@ -38,7 +38,7 @@ pub(in crate::chat) enum Ran {
     Failed,
 }
 
-/// The longest start of a `sheprd chat new` line shown whole: its prompt may
+/// The longest start of a `sheprd chat` line shown whole: its prompt may
 /// be pages long.
 const MAX_SHOWN: usize = 120;
 
@@ -46,9 +46,9 @@ const MAX_SHOWN: usize = 120;
 /// person reads it before picking; none when its text goes to the agent.
 pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<String> {
     match Action::of(text) {
-        Action::Run(line) if transcript.runs_commands => Some(line),
+        Action::Run(line) if transcript.runs_private_commands() => Some(line),
         Action::Send | Action::Run(_) | Action::Refused => None,
-        action @ Action::Chat(_) => {
+        action @ (Action::Chat(_) | Action::Once(_)) => {
             let line = one_line(action.text()?.trim_start_matches("$ "));
             Some(match line.char_indices().nth(MAX_SHOWN) {
                 Some((end, _)) => format!("{}…", &line[..end]),
@@ -58,15 +58,9 @@ pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<St
     }
 }
 
-/// Whether picking a shortcut with `text` in the chat `transcript` shows runs
-/// something. A chat that runs no commands, such as one on Windows, sends the
-/// text to its agent, as it does for a `::next` suggestion.
-pub(in crate::chat) fn runs(text: &str, transcript: &Transcript) -> bool {
-    match Action::of(text) {
-        Action::Send => false,
-        Action::Chat(_) | Action::Refused => true,
-        Action::Run(_) => transcript.runs_commands,
-    }
+/// Command shortcuts never fall back to sending a prompt.
+pub(in crate::chat) fn runs(text: &str) -> bool {
+    Action::of(text) != Action::Send
 }
 
 impl SheprdWindow {
@@ -84,29 +78,57 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane(pane_id) else {
             return Ran::Sends;
         };
-        if !runs(text, pane.session.transcript()) {
-            return Ran::Sends;
-        }
         match Action::of(text) {
+            Action::Run(_) if !pane.session.transcript().runs_private_commands() => {
+                self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);
+                Ran::Failed
+            }
             Action::Send => Ran::Sends,
             Action::Refused => {
                 self.show_flash(Flash::warning(fl!("chat-shortcuts-run-hidden")), cx);
                 Ran::Failed
             }
             Action::Chat(chat) => self.start_shortcut_chat(pane_id, id, chat, offered, cx),
-            Action::Run(line) => {
-                self.chat_send(pane_id, Command::RunCommand { line }, cx);
-                let sent = self
-                    .chats
-                    .pane(pane_id)
-                    .is_some_and(|pane| pane.error.is_none());
-                if !sent {
-                    return Ran::Failed;
+            Action::Once(OncePrompt { once, prompt }) => {
+                let command = Command::PromptOnce {
+                    text: prompt,
+                    attachments: Vec::new(),
+                    origin: Some(pane.target.origin(cx)),
+                    once,
+                    relayed: false,
+                };
+                let ran = self.send_shortcut(pane_id, id, command, cx);
+                // The person said something, as when they send a message.
+                if ran == Ran::Started
+                    && let Some(pane) = self.chats.pane_mut(pane_id)
+                {
+                    pane.autopilot.person_sent();
+                    crate::chat::autopilot::forget(&pane.chat_target);
                 }
-                Store::record_use(cx, id);
-                Ran::Started
+                ran
             }
+            Action::Run(line) => self.send_shortcut(pane_id, id, Command::RunCommand { line }, cx),
         }
+    }
+
+    /// Sends the chat `command` for the shortcut `id`.
+    fn send_shortcut(
+        &mut self,
+        pane_id: &str,
+        id: &str,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> Ran {
+        self.chat_send(pane_id, command, cx);
+        let sent = self
+            .chats
+            .pane(pane_id)
+            .is_some_and(|pane| pane.error.is_none());
+        if !sent {
+            return Ran::Failed;
+        }
+        Store::record_use(cx, id);
+        Ran::Started
     }
 
     /// Picks a shortcut that runs something: closes the menu it was picked
@@ -120,7 +142,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Action::of(text) != Action::Refused {
+        if let Some(pane) = self.chats.pane(pane_id)
+            && command(text, pane.session.transcript()).is_some()
+        {
             let again = [pane_id, id, label, text].map(str::to_owned);
             let shortcut = (id, label, text);
             if self.asks_before_running(pane_id, shortcut, window, cx, move |this, window, cx| {

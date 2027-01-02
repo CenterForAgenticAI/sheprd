@@ -135,10 +135,10 @@ impl Store {
         let workspaces: Vec<SavedWorkspace> = (shown.iter())
             .map(|space| SavedWorkspace {
                 cwd: space.cwd.clone(),
-                custom: space.custom,
                 id: space.id.clone(),
                 label: kept::clean_label(&space.label),
                 scope: scope.as_str().to_owned(),
+                named: sheprd_session::NamedBy::person_if(space.custom),
             })
             .filter(SavedWorkspace::valid)
             .collect();

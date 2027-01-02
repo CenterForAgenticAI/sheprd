@@ -134,6 +134,7 @@ Every command accepts:
 | `window size [WIDTHxHEIGHT]` | Print or set the window's size; windows cannot be moved |
 | `window detach\|reconnect` | Detach from, or reconnect to, the selected host |
 | `ui settings [PAGE] [--host HOST]` | Open a Settings page, such as `ui settings voice` for speech accounts. Omit PAGE to list pages and row IDs. `--host`, a host's ID or label, shows the settings saved on that SSH or WSL host, where pages about this computer exit 8, as does a paused host |
+| `ui settings skills` | Open [Skills](skills.md) to compare local Codex skill folders with enabled SSH hosts. The user reviews and confirms each batch in Settings. |
 | `ui highlight ROW_ID` | Open Settings at that row, scroll it into view, and highlight it |
 | `ui guide TEXT [--highlight ROW_ID]` | Update one persistent top banner (three lines maximum), optionally opening and highlighting a Settings row |
 | `ui guide --clear` | Dismiss the banner and highlight; the person can also dismiss it |
@@ -144,6 +145,7 @@ Every command accepts:
 | `ui agent-group [NAME\|all]` | List the agents panel's coordinator groups, marking the one shown, or show one group's sessions with its coordinator first, or `all` of them, for this window and session. Exits 5 for a group no coordinator names and 8 unless `[sidebar] coordinator_suffix` is set and the agents panel is shown |
 | `ui panel workspaces\|overview\|pull-requests\|issues\|tasks\|security\|automations\|webhooks\|bots\|ports\|usage\|traces\|pods\|memory\|library` | Show an activity bar section: Workspaces with the sidebar expanded, Overview of what needs you on every host, the focused workspace's pull requests or issues across the window, Beads tasks across the window's projects, the vulnerability reports and Dependabot alerts of your repositories, every host's automation scripts and runs, the repositories GitHub reports to your computers through webhooks, [Bots](bots.md) on this computer, every port this computer's user listens on, every host's plan usage, local and replicated agent session history and connected-host sync status in [Traces](traces.md), where agents overlap in [Virtual pods](#virtual-pods) (listed only while that Labs experiment is on), repository agent memory, or everything sent in chats in the [Library](library.md) |
 | `run COMMAND` | Any app command by its `[keybindings]` name, as the palette runs it. `run new_tmux_terminal` (tmux-enabled builds) and `run new_core_terminal` open a terminal on that backend regardless of the default |
+| `run pair_computer` | Open Nearby Sheprd and look for computers over Bluetooth. Choose a name or paste a pairing link, then compare the codes and approve on the other computer. Requires a window that supports Add Device. |
 | `commands` | The names `run` accepts (no app needed) |
 | `open DIR` | Open a folder as **Open Project** in the palette does, starting the app if needed (below) |
 
@@ -312,8 +314,10 @@ that chat.
 | `teleport status`, `teleport cancel` | Your worktree's automatic move (`queued`, `deciding`, `moving`), or how the last one ended (`moved`, `stayed`); exits 4 when there is none. `cancel` drops one that waits, or stops one under way before its work runs on the other host |
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
-| `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
-| `chat resume [--pane ID] [--cwd PATH \| --all] [SESSION]` | The earlier Claude, Codex, and Pi sessions on this computer a chat can continue, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
+| `chat link [--pane ID \| --thread UUID]` | Print the [chat reference](rich-chat.md#copy-a-chat-link) for a pane, defaulting to the caller’s chat or the focused pane. Use `--thread` to find a single loaded conversation across the window’s hosts without changing focus. JSON includes `reference`, `host`, `pane_id`, `thread_id` and `session_id`. The reference omits the title and uses `chat-thread` when a thread ID is available. Exits 5 for a missing, unverified or ambiguous chat. |
+| `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). Herdr 2 supports Antigravity after `sheprd-acp session-install agy` and a completed turn in `agy --no-server`. In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
+| `chat fork [--pane ID] PROMPT_ENTRY` | Start a background ACP tab in the same workspace as the named local chat, the caller's chat, or the focused chat. Use the numeric prompt entry ID (for example, `turn.entry` in `sheprd checkpoint --json`). The new tab uses the agent at that prompt and shares the current files. Its [quoted context](rich-chat.md#fork-from-a-prompt) includes the prompt and stops before the reply. Success reports the agent whose launch was requested. Requires control protocol 46. |
+| `chat resume [--pane ID] [--cwd PATH \| --all] [--closed] [--search TEXT \| SESSION]` | Saved sessions from every built-in chat agent on this computer, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Use `--closed` to list recently closed chats in close order. Combine it with `--all` to include every project. Use `--search TEXT` (up to 1024 bytes) to find matches in metadata, prompts and replies before the 50-result limit. Metadata matches come first. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
 | `chat role [ROLE\|none] [--pane ID]` | List the [roles](rich-chat.md#roles) an agent can act in, marking the chat's own, or switch the chat to one by id or name. Use `none` to end the role or `id:none` to select a role stored in `none.md`. Switching to a role exits 8 while **Agent roles** is off in Settings > Roles, as it is by default. The agent hears of it with its next prompt. A role's model is applied but its permission mode is not: only the person changes that, in the chat. `--json` has `role`, `changed`, and `roles` (`id`, `name`, `builtin`, `edited`). Exits 5 for no chat. |
 | `chat commands [--pane ID]` | List the agent's slash commands, including advertised `skill:` entries, for the caller's chat or the focused chat. `--json` includes names, descriptions, hints and `complete` (false if the reply was truncated). Exits 4 for an empty list and 5 for no chat. |
 | `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, live rail actions first and then newest replies, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id, optional `run` command and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
@@ -324,6 +328,8 @@ that chat.
 | `chat inbox failover AGENT [--pane ID]` | After a confirmed Codex usage limit, request [one provider switch](acp-quota-failover.md). Confirm context sharing in the chat. The new agent waits for a fresh prompt. |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat auto [on\|off\|toggle] [--pane ID]` | Turn Auto on or off in the chat in your pane (or ID, else the focused one; default: toggle) and print what its band says. Once a turn ends, Auto sends the chat's Next suggestion itself (fix CI or failing tests, address review issues, resolve conflicts, merge main, commit and open a PR), waits while checks run, and stops when the pull request is ready to merge, after 10 steps since you last wrote, or when a turn leaves the same problem. It never merges or removes a worktree. Off in every chat until you turn it on there, pull request or not; it acts only after a turn it saw end, so resting chats stay put. From a script, on never resets the step count or a stop; only the person's Resume or prompt does. A chat's own agent may turn its Auto off but not on. Exits 5 when the pane has no chat, 8 when its own agent asks for on |
+| `chat alert [on\|off\|toggle] [--pane ID]` | Ask for an alert when the agent in your pane (or ID, else the focused one) finishes, as **Alert Me When Finished** in its menu does, or cancel or dismiss it (`off`) (default: toggle). Unlike a notification, a [finished alert](../website/docs/notifications.md#alert-me-when-finished) stays on a card until the user opens or dismisses it. Each is for one finish. JSON reports `alert`, whether one waits now. Exits 5 when the pane runs no agent the window can watch, and 1 when too many alerts wait already |
+| `chat timer [TIME] [--pane ID]` | Show when Sheprd stops the chat in your pane (or ID, else the focused one), or with TIME, such as `45m`, `1h`, or `1h30m` (10 seconds to 7 days), have it stopped then, [whatever its agent is doing](rich-chat.md#time-limit). This can set or shorten a limit, never extend or remove one: only the person does, in the chat. `--json` has `pane_id`, `ends_ms`, `seconds_left`, and `reached`. Exits 5 when the pane has no chat, 8 when the chat already stops sooner or its program is too old |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
@@ -343,23 +349,42 @@ that chat.
 | `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...` | Run a test command and show it live in a right-sidebar panel (`tests` unless `--id` names another): a row per `NAME` (the command itself by default) with a progress bar while it runs, then green or red, and a row for each test that failed. Runs naming the same panel share it, side by side or in turn. Counts come from cargo test, cargo-nextest, pytest, swift test, `go test -v`, Gradle, Jest, and Vitest; any other command shows as running, then passed or failed by its exit status. Output passes through unchanged (to standard error with `--json`), and it exits with the command's own status, or 127 when the command cannot start, even when the panel cannot be shown. Stopping it (Ctrl+C, SIGTERM) stops the command and the processes it started. The command gets no terminal input. `--worktree` shares the panel with every chat tab of the worktree and works outside a chat |
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
-| `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
+| `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
+| `chat once [AGENT] [--model MODEL] [--context prompt\|short\|full] (--prompt TEXT \| --prompt-file PATH)` | Run as a chat's agent: have another agent or model answer one prompt in your own chat, after which the chat goes back to you. Name an agent, a model (an id or display name `chat switch` lists), or both. The prompt waits until your turn ends, so end it; it shows as your words, not the person's. `--context` is what the other agent sees: the `prompt` alone, a `short` handoff (default), or the `full` conversation, which often costs more than not switching. You are then told the result with your next prompt (see [One prompt for another agent](rich-chat.md#one-prompt-for-another-agent)). Works with or without the app running, also on an SSH host. `--prompt-file -` reads standard input. Exits 2 for an empty or longer brief than 96 KB, or outside a chat, and 8 when the agent is not installed or the chat cannot switch agents |
 | `chat new [AGENT] --new-space NAME [--host HOST] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. `--host HOST` creates it on that host instead, in its default folder. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
-| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 43. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped or closed, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
+| `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 43. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped or closed, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
+
+To [edit a sent prompt](rich-chat.md#edit-and-rewind-a-prompt) from the
+original folder, run `sheprd-acp --edit-prompt THREAD/ENTRY AGENT`.
+Use the saved thread UUID, numeric prompt entry and the agent that received
+it. The source can stay open. A fresh chat shows the earlier context and
+prefills the composer without sending anything or changing files. For a
+stopped chat, `sheprd-acp rewind THREAD ENTRY --edit-prompt` also supports
+[preview and confirmed file restore](acp-rewind.md).
 
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
 API uses `POST /api/v2/continuations` with paired authentication. Send
-`action: history` with a workspace, `session` with that workspace and a listed
-id, `links` with a pane, or `response` with pane, session, through (the turn
-summary entry id) and ended (its Unix time in milliseconds). A session or
-response preview returns a device-bound ticket. Pass it to `open` with
+`action: history` with a workspace and optional `query` (up to 1024 bytes).
+Search-capable hosts return `searched: true` and up to 200 sessions with
+an optional message `snippet`. Send `session` with that workspace and a listed
+id, or `links` with a pane. Use `prompt` or `edit_prompt` with pane, session and through
+(the prompt entry id), or `response` with pane, session, through (the turn
+summary entry id) and ended (its Unix time in milliseconds). A session,
+prompt or response preview returns a device-bound ticket. Pass it to `open` with
 an installed agent and mode `context`, `status` (last reply),
 `provider` (Codex only when the preview offers `native`), or `resume`
-(original session only). Poll `status` with the same ticket. Repeating
+(original session only). A `prompt` fork includes the selected prompt and accepts only
+`context`. An `edit_prompt` preview stops before the selected prompt and accepts only `context` or, when
+`worktrees` is true, `worktree_before`. Clients with local composers set
+`local_draft: true` on `open` to receive the prompt in the completed reply's
+`draft` field. Otherwise it goes to the new chat's shared draft.
+Poll `status` with the same ticket. Repeating
 `open` on the same ticket never launches another pane. Previews expire
 after ten minutes or on restart and may be evicted under pressure.
 The host passes `sheprd-acp --continuation ID AGENT` a private one-use
-launch identifier. The quoted conversation never appears in shell arguments.
+launch identifier. A headless daemon worker also receives `--thread` with
+the fresh destination thread ID. The quoted conversation never appears in
+shell arguments.
 
 On Linux, eligible native Claude and Codex agents sleep after 30 idle minutes and start again when you return to their chat. Change the time with `sheprd config set chat.sleep_after 60` (minutes, `0` to disable), or fix it for one chat with `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of its `sheprd-acp`. `chat list` shows them as `frozen` (`asleep` in `--json`). See [Idle chat memory](rich-chat.md#idle-chat-memory).
 
@@ -385,11 +410,12 @@ not take it either.
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
 | `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu header's power switch does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
-| `host setup` | Open the app's window that sets up every other host like this computer: herdr-core, `sheprd-acp`, the coding agents installed here, and the repositories the window shows here (see [Setting up every host](#setting-up-every-host)). Nothing installs until the user confirms there. Prints the hosts it reads; brings up the window already open instead of another |
+| `host setup` | Open the app's window that sets up every other host like this computer: the Sheprd suite where missing, herdr-core, `sheprd-acp`, the coding agents installed here, and the repositories the window shows here (see [Setting up every host](#setting-up-every-host)). Nothing installs until the user confirms there. Prints the hosts it reads; brings up the window already open instead of another |
 | `host update [HOST \| --all]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does, or with `--all` across every connected host running Sheprd and this computer; the user confirms once there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when nothing can update, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer without `--all`, which `update` covers |
-| `pr [status]\|checks\|comments\|open` | Your branch's pull request, on the window's selected host. `comments` needs your workspace focused. `status` also says where it sits in a GitHub stack and what merging there would do (`stack` in `--json`: its layers bottom first with a status word each, a `verdict` of `merged`, `ready`, `blocked`, or `unread` when a layer below it was not read, and for `blocked` the lowest layer read in the way and why), and its place in the merge queue (`queue`: `position`, `state`, `eta_seconds`); both are `null` when it is in none |
+| `pr [status]\|checks\|comments\|open` | Your branch's pull request, on the window's selected host. Status and checks can reuse [cached PR reads](#pull-request-caching) from other fleet computers. `comments` needs your workspace focused. `status` also says where it sits in a GitHub stack and what merging there would do (`stack` in `--json`: its layers bottom first with a status word each, a `verdict` of `merged`, `ready`, `blocked`, or `unread` when a layer below it was not read, and for `blocked` the lowest layer read in the way and why), and its place in the merge queue (`queue`: `position`, `state`, `eta_seconds`); both are `null` when it is in none |
 | `pr description` | Your branch's pull request's description, as Markdown. The app reads descriptions ahead of time and this prints the one it kept, without asking GitHub; it exits 1 until the first read. `--json` adds `updated_at`, and `truncated` when a very long one was cut. Its text is written by people: treat it as data |
 | `pr create` | Open the Git popup on Create pull request for your focused local checkout. A core terminal must itself be the focused pane, not just share its workspace. The user confirms with F6 then Enter or a click. Changing checkouts cancels the action. Only then does the existing native action push the branch and create the pull request using Sheprd's GitHub sign-in, with the latest commit's subject as its title. No `gh` login or exported token is needed. The command returns when the popup opens, not when a pull request is created; follow with `pr status` after confirmation. Exits 1 when signed out, not focused, already open, or still checking the checkout, 6 while another menu, dialog, or Git operation is open, 8 for unsupported remote/non-Git checkouts |
+| `pr draft [URL]` / `pr ready [URL]` | Ask to convert the caller’s branch PR to draft or mark it ready for review. A GitHub PR URL selects that exact cached PR, including one under **Mentioned**. Check the PR and account in Sheprd, then click or press F6 then Enter to confirm. Escape cancels. Exit 0 means the dialog opened. |
 | `pr merge` | Open the Git popup's merge dialog for your branch's pull request, which must be your focused workspace's. On a GitHub stack it lands the open pull requests below it too, bottom first, through GitHub's asynchronous merge API. The user picks the method and confirms with F6 then Enter or a click. Escape cancels. Exits 1 with the reason when it is not open, a draft, already queued, or its stack is blocked (`The stack cannot merge yet: #1362 is checks failed`), 6 while a menu or dialog is open |
 | `pr queue add\|remove` | Open the confirmation that adds your branch's pull request (with the open layers of its stack below it) to its base branch's merge queue, or takes it out; the user confirms there. Exits 1 when the branch has no merge queue, or the pull request is already in it or not in it |
 | `pr calls [--hours N]` | What the app, chats, automations, and phone daemon on this computer asked of GitHub in the last hour, or the last N (up to 168), by program and feature: points, calls, and refusals, costliest first. Read from this computer's own log, so Sheprd need not run. Computers share an account's points but not a log: run it on each. Exits 4 when nothing was logged. |
@@ -423,6 +449,27 @@ not take it either.
 | `processes [--pane ID \| --terminal ID]` | The processes under a Herdr pane or a herdr-core terminal, with CPU and memory; by default the caller's own (`HC_TERMINAL_ID`, else `HERDR_PANE_ID`). No app needed |
 | `search symbol\|file QUERY` | Go to Symbol or Go to File over the current checkout (no app needed) |
 
+### Pull request caching
+
+The desktop sidebar, chat rail and phone daemon can reuse matching GitHub
+PR lookups. Sheprd keeps Moonkit snapshots in private SQLite storage under
+the profile’s state directory. For 45 seconds, a matching read can use a
+local result or a result from an online computer with the same GitHub
+server and credential. Signing in separately can produce different tokens
+even for the same user.
+
+Computers running compatible daemons elect a coordinator from the online
+fleet. It holds encrypted answers and assigns a 30-second refresh lease.
+Only the computer that contacts GitHub logs that call in `sheprd pr calls`.
+Older or unreachable daemons leave local reads available. Disconnected groups
+can each refresh independently.
+
+When GitHub pauses GraphQL reads, matching readers share the retry deadline.
+The sidebar can show cached status up to 24 hours old with a warning.
+Missing results stay unavailable during the pause. The final chat rail
+merge check always asks GitHub directly. Comments, check logs, descriptions,
+chat watch notifications and writes stay outside this cache.
+
 ### Settings and services
 
 | Command | What it does |
@@ -434,6 +481,7 @@ not take it either.
 | `config set features.prometheus true` | Serve this app's numbers for Prometheus at `http://127.0.0.1:9464/metrics`, on this computer only: devices, workspaces, tabs, agents by state, and plan usage. Defaults to false. `config set prometheus.port 9200` moves it. Scripts can read the same address with `curl`. See [Metrics](metrics.md). |
 | `config set traces.enabled false` | Stop indexing agent sessions and exchanging Traces on this computer. Keeps saved history. Defaults to true. |
 | `config set traces.replicate false` | Keep local search, usage and resume while stopping the replication journal and peer exchanges. Defaults to true. Turning it back on shares indexed history, including changes made while off. See [Traces settings](traces.md#controlling-indexing-and-sharing). |
+| `config set day_journal.enabled true` | Record what you do in Sheprd on this computer, for `sheprd day`. Defaults to false; takes effect at once. See [Day journal](day-journal.md). |
 | `config set use_xwayland true` | Enable embedded browser tabs on a Linux Wayland desktop with XWayland. Quit and reopen Sheprd to run all its windows through XWayland. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords. Set it to `false` and restart to return to native Wayland |
 | `config set header_layout two-rows` | Give top tabs their own row below the window controls. Use `one-row` (default) to share the title bar, or `config unset header_layout` to remove the override. Bottom tabs stay at the bottom. |
 | `config set window_layouts '["classic", "agent-view", "three-pane"]'` | Choose the built-in layouts the Moonframe window's [layout switcher](moonframe.md#custom-layouts--live-pane-rearrangement) offers. `config unset window_layouts` returns to Classic and Agent View. Applies at once |
@@ -767,6 +815,71 @@ the page did not answer within three minutes, and 8 off a Mac or without
 Xcode, `node`, or `npm`. This is separate from
 [watching a simulator from a phone](mobile-devices.md).
 
+### Machines across SSH hosts
+
+In **Sheprd VM > All hosts**, choose **Add SSH host** and enter an SSH
+alias or `user@host`. Sheprd VM works on its own at both ends.
+
+1. Verify that SSH works from this computer without prompting and that
+   you trust the host key. Configure ports and identity files in
+   `~/.ssh/config`. Sheprd VM saves only the destination.
+2. If the host has no responding broker, choose **Install Sheprd VM** on
+   its card and confirm the address. If already installed, open Sheprd VM
+   or start its broker using the default socket for the SSH account.
+3. The page groups local machines and each remote broker’s VMs and
+   sandboxes by host. **Refresh** checks again. Automatic checks run
+   every 30 seconds while the page is visible. **Remove** forgets a
+   saved destination and leaves the remote machines running.
+
+If the remote broker is unavailable, the same SSH connection asks a running
+Sheprd desktop there for its VMs. This fallback omits headless sandboxes.
+The host heading identifies the source. Checking status never starts an app or service remotely.
+
+When the main Sheprd app is running, the page also lists the hosts from
+its open windows, including disconnected and disabled hosts. These entries
+show Sheprd’s VM list. A saved SSH destination stays separate even if its
+name matches a Sheprd host.
+
+The standalone CLI ships at
+`/Applications/Sheprd VM.app/Contents/MacOS/sheprd-machine-broker` on macOS.
+It manages the same saved destinations. `hosts status` reads a machine list
+as JSON over SSH without saving the address. The `source` field identifies
+the `broker` or `desktop` that supplied the `machines` array.
+
+```sh
+sheprd-machine-broker hosts add me@mini
+sheprd-machine-broker hosts list --json
+sheprd-machine-broker hosts status me@mini
+sheprd-machine-broker hosts remove me@mini
+```
+
+#### Install Sheprd VM over SSH
+
+A release build of Sheprd VM downloads a signed release for the remote
+platform, verifies it locally, and sends it over SSH. The receiver checks
+the checksum again. Installation runs as the SSH user without `sudo` and
+refuses to replace an occupied destination. A local development build
+without a release verification key cannot download installers.
+
+- **Apple silicon Mac**. The installer verifies the code signature and
+  places the app in `~/Applications/Sheprd VM.app`. It opens in the
+  background if the SSH user is signed in at the console. Otherwise,
+  open it after signing in.
+- **Linux x86-64 or ARM64**. The installer uses `dpkg-deb` or `ar` and
+  `tar` with xz support to extract just the VM programs and licenses from
+  the signed Linux package into `~/.local/opt/sheprd-vm`. System libraries
+  must already be present. Where user systemd is available, the installer
+  enables and starts the broker at login unless a service already exists.
+  Otherwise, run `~/.local/opt/sheprd-vm/sheprd-vm-menubar` on the host.
+
+For scripts, the following command installs without saving the destination.
+On macOS the executable is inside `/Applications/Sheprd VM.app/Contents/MacOS/`.
+Use `sheprd-machine-broker hosts add` to keep the address in **All hosts**.
+
+```sh
+sheprd-vm-menubar --install-host me@mini --yes
+```
+
 ### Standalone VM broker over MCP
 
 For a client that only needs virtual machines, run the broker service and
@@ -775,6 +888,13 @@ ships in `/Applications/Sheprd.app/Contents/MacOS/`. The separate
 `sheprd mcp` command exposes the desktop app's tools. To use HTTP, enable
 the broker's authenticated loopback endpoint and connect to
 `http://127.0.0.1:7475/mcp` with a bearer token.
+
+An agent can do this by itself. Press **Copy prompt** under Agents in Sheprd VM,
+or run `sheprd-machine-broker prompt`, and paste the text into an agent on the
+same computer. It adds the server to its own settings, lists your machines and
+proposes a rule for using them. The prompt holds no key. **Connect with a key**
+in the app copies one that does, for an agent you want to list and revoke on its
+own.
 
 Keep one MCP session per authorized driver. Use `vm_list`, then
 `vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
@@ -802,9 +922,11 @@ New Sheprd Ubuntu desktop installs include the packages. These calls share no ho
 
 For a disposable Linux guest without a network card, call
 `vm_claim_offline {"image":"ubuntu"}`, then `vm_start`.
-Use an installed image name from `vm_images`. Check that the claim and
+Use a Linux desktop image from `vm_images` for `vm_claim_offline` and
+`vm_sandbox`. Both reject [headless templates](#sandboxes-on-linux) marked
+`sandbox: true`. Check that the claim and
 machine responses report `network.mode` as `offline`. If the tool is missing,
-update the MCP server. Never substitute `vm_claim`, which uses host NAT.
+update the MCP server. Never substitute `vm_claim`, which permits networking.
 Older servers silently ignore a `network` argument to `vm_claim`.
 Offline requires a fresh disposable image clone, Apple silicon with the
 updated Sheprd VM helper (vsock), or Linux KVM with virtio serial. Named,
@@ -879,15 +1001,190 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+#### Agent screen recordings
+
+In Sheprd VM, turn on **Settings → General → Record agent sessions**.
+Recording is off by default. While an agent or automation drives a machine,
+the broker saves its desktop as silent MP4 video, even with the viewer closed.
+Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
+the guest with permission to capture its screen. Headless sandboxes have no
+screen to record. Commands without visible output won't appear.
+
+The recorder uses Motion JPEG at up to 1920 × 1080 and 15 frames per second.
+It holds unchanged frames for their original duration. Capture speed depends
+on the host and guest. Some players only support H.264 in an MP4 file.
+Sheprd VM can play these recordings without any extra software.
+
+Choose **Take over** as usual. Recording stops when the agent asks for a
+person, you take over, the lease ends or you turn recording off. **Hand back**
+starts a new recording. A clip also ends after ten minutes, at about 64 MiB
+of video or when the recorded dimensions change. The broker continues with
+a new clip while the agent drives.
+
+Open **Recordings** and choose **Replay** on a finished clip. Pause, step
+one frame at a time, click the progress bar to seek or choose a speed from
+1× to 8×. Playback never sends input to the machine. Choose **Show MP4** to
+find the file and copy it elsewhere. Use the trash button and confirm to
+delete a clip.
+
+**Anything visible in the VM, including secrets, can appear in recordings.**
+The broker keeps the videos and a private index in `machine-recordings`
+beside its token file. Turning recording off leaves finished videos available.
+**Recording storage** limits finished videos to 256 MiB, 1 GiB (default)
+or 4 GiB. The broker removes the oldest clips first when you reduce the limit,
+exceed it or exceed 100 clips. An interrupted clip may be lost if the broker
+exits unexpectedly.
+
+```sh
+sheprd-machine-broker recordings on
+sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings limit 1024
+sheprd-machine-broker recordings off
+sheprd-machine-broker recordings list --json  # includes the path to each MP4
+```
+
+All four accept `--json`. Use `--socket PATH` for the running broker with
+`on`, `off` or `status`. The local `list` command reads session metadata
+even when the broker is stopped. For a custom token file, pass the same
+`--tokens PATH` to `list` and Sheprd VM as to the broker.
+
+#### Agent log
+
+Agents can write down what they run, on any computer, for you to read under
+**Agent log** in Sheprd VM or with `sheprd-machine-broker log`. These are the
+agent's own words: the broker does not run the commands, watch them or check
+that the log is complete. An agent that never calls the tools leaves no trace.
+
+Press **Copy prompt** on the page, or print the prompt here, and paste it into
+an agent. It adds the MCP server, writes a first entry and proposes a rule to
+log destructive commands before running them.
+
+```sh
+sheprd-machine-broker log prompt                      # agents on this computer
+sheprd-machine-broker log prompt --computer me@server # agents on another one
+```
+
+| Command | Result |
+| --- | --- |
+| `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
+| `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
+| `log finish ID` | Adds how it went. A result is final. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while the running broker is too old to keep the log or cannot open it. |
+| `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
+
+`sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:
+
+| Tool | Use |
+| --- | --- |
+| `log_write` | Before the command: `level` (`info`, `change` or `destructive`), `message`, and optionally `command`, `host`, `folder`, `task`, `project` and `worktree`. It returns an `id` once the entry is on disk. |
+| `log_finish` | Afterwards: the `id`, `ok`, and optionally `exit_code` and `message`. |
+
+For another computer, the broker runs the system's `ssh` and opens a port
+there, on that computer's loopback only. SSH must work without a password
+prompt, and its host key must be known already. Logging from there stops while
+this computer sleeps or the broker is off; the rule tells the agent to ask you
+before it goes on. The prompt contains a key that can only write to the log.
+Any user of that computer who has the key can write entries.
+
+Known shapes of passwords and tokens are masked before an entry is stored. That
+is a safety net, not a guarantee, so the rule also asks agents to leave secrets
+out. Up to 10,000 entries of each level are kept in
+`machine-broker-agent-log.sqlite3` beside the access keys. When a level is full,
+whoever wrote the most of it loses their oldest entries first.
+
+<a id="sandboxes-on-linux"></a>
+
+### Linux sandboxes
+
+Sheprd VM and the broker can run headless Ubuntu guests on Linux with
+[KVM and Firecracker](https://firecracker-microvm.github.io) and on
+[Apple silicon with Virtualization.framework](sandbox-macos.md). The first
+install downloads a pinned base and kernel. Sandboxes share a read-only
+base, each with its own writable disk. They start offline. The root command
+agent uses a virtual socket. There is no desktop, clipboard or suspend.
+
+In Sheprd VM, choose **New sandbox** for a fresh base or a template.
+On the [sandbox page](screenshots/vm-sandboxes/sandbox-narrow.png),
+copy the command for that broker or adjust CPU and memory. Shut down
+the guest before saving a template.
+
+![New sandbox with a template and a fresh Linux base](screenshots/vm-sandboxes/new-sandbox.png)
+
+Start the broker with `sheprd-machine-broker service install` if needed.
+For a local command, use `--socket PATH` before the command separator `--`
+to choose a broker socket. With a fresh name and a trusted checkout, try
+
+```sh
+sheprd-machine-broker sandbox new builder
+sheprd-machine-broker sandbox run builder -- git --version
+sheprd-machine-broker sandbox stop builder
+sheprd-machine-broker sandbox template builder dev
+sheprd-machine-broker sandbox task dev . -- git status --short
+```
+
+Each row below follows `sheprd-machine-broker sandbox`.
+
+| Command | What it does |
+| --- | --- |
+| `new [NAME] [--json]` | Create a sandbox, choosing a name if omitted |
+| `list [--json]` or `templates [--json]` | List sandbox machines or their saved disk images |
+| `run NAME -- COMMAND [ARG...]` | Start if needed, run as root and return the command's exit status (124 on a signal or the ten-minute limit). Leave the guest running |
+| `stop NAME` or `delete NAME` | Shut down and keep the disk, or remove a stopped sandbox and its disk |
+| `template STOPPED_NAME TEMPLATE [--json]` | Save a stopped disk as a reusable image. Remove any private data first |
+| `clone TEMPLATE NEW_NAME [--json]` | Make a persistent sandbox from a template |
+| `task TEMPLATE [REPO] [--json] -- COMMAND [ARG...]` | Run once in a disposable clone. With a repo, run in `/workspace`, send command output to stderr and print a review patch to stdout, even on nonzero exit. JSON contains `result` and `patch` |
+| [`import NAME [REPO]` and `diff NAME`](sandbox-workspace.md) | Copy tracked files into a fresh workspace and print a patch. Stage new files in the guest to include them. Nothing writes back automatically |
+| [`remote HOST SOCKET SUBCOMMAND [ARGS...]`](sandbox-remote.md) | Use a trusted SSH host's broker from macOS or Linux |
+
+For MCP agents, use `vm_images` to find an image marked `sandbox`, then
+`vm_claim {"image":"dev","disposable":true}`. Run guest commands under
+that lease with `vm_start` and `vm_exec`, then call `vm_release` to discard
+the clone. A disk image made with `vm_snapshot` persists independently of
+the clone.
+
+The standard lease reports `host_nat`. Headless guests have no
+network card and Linux proxy grants are separate from this lease field.
+For a desktop with an offline lease and optional project sharing, see
+[Offline Linux and project sandboxes](#offline-linux-and-project-sandboxes).
+
+Set [slot limits and a prewarmed pool](sandbox-pool.md) in the broker's
+environment. On Linux, [boot snapshots](sandbox-snapshots.md) can also
+skip early kernel startup. Both optimizations are opt-in.
+
+#### Local Firecracker controls on Linux
+
+- [`network NAME`](sandbox-network.md) shows the current proxy policy. Use `network NAME restricted example.com`
+  to allow HTTP and HTTPS to that exact public name, `public` for public web
+  access, or `private 10.0.0.7:8080` for a specific private endpoint.
+  `network NAME offline` revokes access. Grants end on stop. Tools must
+  support an HTTP proxy. There is no general-purpose network adapter.
+- [`forward NAME GUEST_PORT [--local-port PORT]`](sandbox-forward.md) serves
+  a loopback-only preview until interrupted.
+- [`credential NAME --scoped-stdin --ttl SECONDS -- /absolute/command`](sandbox-credential.md)
+  pipes an already scoped, short-lived token to one trusted guest command.
+  Its issuer enforces scope and expiry.
+
 ### Share this Mac over MCP
 
 Host sharing is off by default. The optional **Sheprd Host Sharing** app
 owns a separate loopback HTTPS endpoint, permission prompts and agent keys.
 Starting the VM broker never enables it. VM tokens have no host access.
 
-Build on Apple silicon with macOS 14 or later and choose a new output path.
+It comes with Sheprd: choose **Open…** beside **Share this Mac** in Settings >
+Virtual machines. Opening it shares nothing yet.
+
+To build it on its own, use Apple silicon with macOS 14 or later and choose a new output path.
 The development build is ad hoc signed. macOS may require fresh permissions
-after a rebuild.
+after a rebuild. It has its own ID, so its permissions and saved keys, in
+`~/Library/Application Support/so.pen.sheprd.host-sharing.dev/`, are separate
+from the installed app's.
+
+The app starts its broker without its own Screen Recording and Accessibility
+permissions. An installed copy also refuses a broker that Sheprd's own
+certificate did not sign, and has macOS enforce that as the broker starts. This
+needs macOS 14.4 or later, and System Integrity Protection for macOS to enforce
+it. A development build has no certificate, so it runs
+whichever broker it was built with.
 
 ```sh
 cargo build --locked -p sheprd-machine-broker
@@ -1018,7 +1315,7 @@ Mac is locked or the terminal lacks the two permissions.
 ```sh
 python3 macos/sheprd-host-sharing/tests/bridge.py target/debug/sheprd-machine-broker
 testdir=$(mktemp -d)
-xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,tests/main}.swift -o "$testdir/policy"
+xcrun swiftc macos/sheprd-host-sharing/{Policy,AppRules,Bundled,tests/main}.swift -o "$testdir/policy"
 "$testdir/policy"
 xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{AppRules,AppWindows,tests/ReadWindow}.swift -o "$testdir/read-window"
 "$testdir/read-window"
@@ -1026,10 +1323,16 @@ xcrun swiftc -swift-version 6 macos/sheprd-machine-agent/Input.swift macos/shepr
 "$testdir/input-stop"
 xcrun swiftc macos/sheprd-host-sharing/{Phone,tests/PhonePipeTest}.swift -o "$testdir/pipe"
 "$testdir/pipe"
+xcrun swiftc -parse-as-library macos/sheprd-host-sharing/{Broker,tests/BrokerTest}.swift -o "$testdir/broker"
+"$testdir/broker"
 cargo test --locked -p sheprd-remote-control --lib host_sharing
 ```
 
 ### Virtual Macs on other computers
+
+For a read-only inventory, [Sheprd VM > All hosts](#machines-across-ssh-hosts)
+combines saved SSH hosts with the hosts in open Sheprd windows. For the
+latter, use `sheprd window list --json` and `sheprd machine --host HOST list --json`.
 
 When both slots here are busy, `machine --host HOST` borrows a virtual Mac
 on another Mac this window reaches, by its host ID or label. This app runs
@@ -1096,9 +1399,11 @@ sheprd machine key test-1 cmd+s
 | --- | --- |
 | `remote [status]` | Whether remote control is on and its daemon runs: its port, version, the addresses it serves with network labels and daemon-host interface names, its certificate authority fingerprint, paired and connected devices, and each relay it listens on with its name, description, and tags, whether it is listening, and its round trip (`[remote] relays`, and relays Sheprd on another computer shared with it). JSON includes optional `status.address_details` keyed by origin, and `status.relays` keyed by relay with a `state` of `standby` (configured, not connected until a paired device gave its relay keys or a pairing is open; text says `standing by until a paired device uses it`), `connecting`, `listening` (with its round trip `rtt_ms` once measured), or `failed` (with its `error`), and the `name`, `description`, and `tags` its `[remote] relays` entry gives it, if any; older daemons omit them. Each relay's `token` is whether the daemon listens there with a private relay's listen token (text says `with a listen token`); it is `false` from older daemons. Each relay's `websocket` is `true` while the daemon listens there over WebSockets because QUIC does not get through (text says `over WebSockets as QUIC does not get through`, and for an `https` relay adds `checking its web certificate but no pin`, as only QUIC checks a pin), and is left out otherwise. When another process holds the port, the daemon still runs and serves phones through its relays: `status.port_held_by` names the holder (text says `Port N is held by …`), and the daemon takes the port once it frees. A stray remote control daemon of the same user serving another state directory, such as a test run, is asked to exit; any other program is left alone. With `[remote] web_share` on, a `Web share:` line gives the web app's public address, or why it waits; JSON has `status.web` with a `state` of `waiting`, `no_zone` (with the `relay`), `issuing` (with the `url`), `ready` (with the `url` and `expires`, seconds since the Unix epoch), or `failed` (with the `error` and, when known, the `url`); older daemons omit it. With `[remote] webhooks` on, a `Webhooks:` line gives the address webhooks are sent under (`https://HOOKS.HOST.ZONE/h/`), or why it waits, and JSON has `status.hooks` with the same states; older daemons omit it |
 | `remote devices` | The paired devices with their IDs, when each was last seen, whether it gets notifications, and the other machines it was paired with from here or is being paired with. JSON includes each device's optional `via` (the computer that vouched for it) and `hosts`, each with a `state` of `offered`, `allowed`, `asking`, `pending`, `paired`, or `failed`. Exits 4 when there are none |
+| `remote firewall` | Show this computer’s current firewall warning and, for ufw, nftables, iptables, macOS, or Windows Firewall, what to allow. ufw’s rules cannot be read without root, so its warning stays until a device on the local network connects directly, which Sheprd then remembers for that network until the rules change. No warning does not prove external reachability. On NixOS with the standard iptables firewall, Settings → Remote control can allow the displayed local IPv4 subnet to reach the current TCP port until the firewall reloads. Administrator approval happens on that computer. Turning remote control off or changing its port offers to remove that rule. |
+| `remote firewall dismiss` | Stop warning of a firewall Sheprd cannot change, as **Dismiss** in Settings → Remote control does, for that firewall and port on every network. Exits 4 when there is no such warning |
 | `remote push-status` | How the daemon sends iPhone pushes: `off` (push relay off) or `push_relay` (through the Sheprd push relay, `push.sheprd.org`, the only way a computer sends them; a daemon from before this may say `own_key`, shown as a mode this Sheprd does not know), and how the last alert and Live Activity push went since the daemon started (`delivered`, `gone`, `limited`, `refused` with its status, `unreachable`, or `unsent`) and when, then each linked SSH or cloud host's own, asked over SSH by running its `sheprd-remote-control push-status` (nothing is installed to ask; a host without a daemon, or too old to know the verb, shows as unknown). Read-only: the push relay is turned on in Settings > Remote control, after its explanation. JSON has `enabled`, `push_relay` (the setting), `error`, `status` with `mode`, `alert`, and `live_activity` (each `at_ms` and `outcome`, absent until one went out), and `hosts` (at most 32, each `name` with its `status` or `error`, absent when no host is linked); it names no token, handle, or device. A daemon that is down or too old to answer leaves `status` null with an `error`; that alone does not say which, so `remote status` tells whether it runs |
 | `remote test-push` | Sends each paired iPhone registered for alerts one sealed test alert now, through the push relay, as the phone's own Settings > Send Test Push does, and prints one line per phone with what came of it (`delivered` means Apple took it). It only notifies the user's own phones. Exits 4 when nothing was sent (the push relay is off on the daemon, or no phone has registered for alerts) and 1 when a push failed. JSON has `mode` and `pushes`, each `device` (its name as paired) and `outcome` (`refused` adds `status`); it names no token or handle. Settings > Remote control has the same button while the push relay is on |
-| `remote pair [--address HTTPS_ORIGIN]` | Open the pairing window (or bring the open one forward), preferring Tailscale by default. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
+| `remote pair [--address HTTPS_ORIGIN]` | Remote control must already be on. Open the pairing window (or bring the open one forward), preferring Tailscale by default. With no relay settings, a command still asks the user to choose whether to use public relays. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
 | `remote add-link` | Open Add Device > Nearby Sheprd with another computer's pairing link filled in, read from standard input (at most 8 KiB; white space a chat inserted is dropped). The link comes from that computer's Remote control > Pair device > Copy link and lets this computer pair with it through its relays from any network, without Bluetooth. It is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. Nothing is claimed until the user clicks Pair there, and the other computer's user still compares the code and clicks Allow. Works whether or not remote control is on here. Exits 2 for text that is not a pairing link |
 | `remote relays token ENDPOINT [--clear]` | Keep this computer's listen token for a private relay, read from standard input (at most 1 KiB, trimmed; 16 to 255 printable characters without spaces), or with `--clear` forget it. The token is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. ENDPOINT is a relay address such as `relay.example.org`. Works whether or not the relay is in `[remote] relays` and whether remote control is on; a running daemon reconnects with it, and Sheprd offers it again to your other machines. Exits 2 for a bad address or token, or empty standard input |
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |
@@ -1608,9 +1913,15 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | `lock [list] [--all] [--recent]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). With `--recent`, also include locks released in the last 60 minutes so sibling agents can see who recently edited files. Exits 4 when there are none. |
 | `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. Also reports recent lock releases by other panes on overlapping paths. |
 | `lock unlock --force PATH...` | Open a confirmation dialog in Sheprd to break another pane's lock on `PATH...` (breaks immediately if all matching locks belong to the caller). |
-| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 on deadlock/timeout, and blocks with a re-read reminder if a file changed while waiting. |
+| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 if the running app cannot confirm the claim (including deadlocks and timeouts), and asks for a re-read if a file changed during acquisition. |
 | `lock hook release-turn` | Managed `Stop` / `SessionEnd` hook handler: releases turn-scoped (`--hook`) locks for this pane while keeping manual leases. |
 | `lock hooks install claude\|codex\|opencode` | Install opt-in file-lock hooks for an agent without replacing user hooks. Enable automatic locking with `sheprd config set locks.auto_hooks true`. |
+
+During a burst of requests, `lock check`, `lock list`, and `lock release --all` retry an explicit busy refusal up to three times. A timed-out response (exit 7) leaves the outcome uncertain. Check `lock list` for your pane before retrying a change.
+
+Timed claims retry in whole seconds and return the last refusal when less than one second remains. After a five-second progress reply, the same pane has up to two seconds to reclaim its queue position for the same paths. This reserves priority only and grants no lease.
+
+Inside a Sheprd pane, an enabled edit hook blocks on a refused connection. A busy app can refuse a connection while another pane still holds a lock. A missing socket still allows the hook to proceed.
 
 ### Traces
 
@@ -1622,6 +1933,15 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | `traces list [--cwd DIR \| --all] [--agent AGENT] [--limit N]` | List recent indexed sessions in the current checkout (or everywhere with `--all`). Exits 4 when none match. |
 | `traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]` | Concurrent active sessions per UTC day, or active sessions at `MS`. |
 | `traces runs [--days N] [--agent AGENT] [--host ID] [--remote]` | When each session worked over the last `N` days (default 7, 1–30), on this computer and those it exchanges traces with; `--remote` leaves this computer's out. [JSON fields](traces.md#host-command-line). Exits 4 when none worked. |
+
+### Day journal
+
+`day` reads the [day journal](day-journal.md) without requiring Sheprd to be running. It is empty until you turn the journal on with `sheprd config set day_journal.enabled true`.
+
+| Command | What it does |
+| --- | --- |
+| `day [DATE\|today\|yesterday] [--kind KIND]... [--limit N]` | What was recorded on `DATE` (`YYYY-MM-DD`, default today), oldest first. `--limit` keeps the newest `N`. `--json` gives `date`, `entries` with their [fields](day-journal.md#entries), and how many lines were `unreadable`. Exits 4 when nothing matches. |
+| `day list` | The days recorded, newest first, with each file's path and size. Exits 4 when there are none. |
 
 ### Persistent modals & agent interactions
 
@@ -1698,21 +2018,44 @@ sheprd signing open
 
 - `status` prints the public half of the [key agents sign commits
   with](remote-signing-plan.md#a-key-of-the-agents-own) and how each
-  computer stands to it. With `--json`, `public` is null when there is no key,
+  computer stands to it, and whether commits are signed at once, wait for the
+  person, or are signed on their phone. With `--json`, `approval` is that choice
+  (`at_once`, `ask` or `phone`), `public` is null when there is no key,
+  `fingerprint` is the key's as GitHub lists it, `devices` are the phones and
+  tablets that sign for this computer, each with a `name`, `public` key and
+  `fingerprint`,
   and each of `computers` has an `id`, a `name`, a `state` (`holds`, `left`,
-  `new`, `old`, `other`, `removed`, `unprotected`, `unreachable` or `waiting`),
+  `new`, `old`, `other`, `phone`, `phoneless`, `removed`, `unprotected`, `unreachable` or `waiting`),
   whether the private key is or may be there (`kept`), and its `protection`
-  (`tpm`, `keyring`, `keychain` or null).
+  (`tpm`, `keyring`, `keychain` or null). A computer with `unasked` true has not
+  heard that commits wait, so it still signs without asking. With `approval`
+  `phone`, a computer is `phone` once it asks the person's phone, and `phoneless`
+  while no phone that signs is paired with it, so commits there fail.
 - `create` makes the key when there is none, copies it to the fleet's computers
-  that can protect it, and opens Settings > Vault, where the person adds it to
+  that can protect it, and opens Settings > Commit signing, where the person adds it to
   GitHub. With a key already, it changes nothing, says so and exits 0. Agents
   are told to run it only once the person agreed, and MCP clients cannot.
   It answers once this computer has the key or cannot; chats started here after
   that sign with it. In a terminal on an SSH host, it only opens that page in the
-  Sheprd showing the terminal, and the person makes the key there.
-- `open` opens Settings > Vault, where the person creates, copies, replaces or
-  removes the key, on one computer or all, and adds it to GitHub. No command
-  copies, replaces or removes it for them, and none prints the private key.
+  Sheprd showing the terminal, and the person makes the key there. While the
+  person signs on their phone it makes none, and fails.
+- `open` opens Settings > Commit signing, where the person chooses whether
+  commits wait for them or are signed on their phone, creates, copies, replaces or removes the key, on one
+  computer or all, and adds it to GitHub. No command changes that choice, or
+  copies, replaces or removes the key for them, and none prints the private key.
+
+An `old` result means the remote-control helper lacks the required signing
+support or is missing. The desktop app may already be current. Over SSH,
+Sheprd checks the helpers on `PATH`, in `~/.local/bin`, in the Linux suite
+and in Mac app bundles for both signing operations before sending a key.
+**Update helpers…** at the top of Settings lists the affected hosts.
+Confirm to install the helper under `~/.local/share/herdr-remote-control`
+and link it in `~/.local/bin`. This leaves the running daemon and
+package-managed installations alone. Sheprd
+checks signing again when the copies finish. Settings keeps a result for each
+host until you dismiss the report or start another batch. If a host was
+skipped because its connection or signing status changed, review the current
+list before trying again.
 
 ### Computer secrets on a headless host
 
@@ -1750,7 +2093,7 @@ if available. Paused hosts stay disconnected.
 
 Each row shows the running version and current step. During a download the bar
 shows the fraction received when the host reports a size. Older hosts and
-steps with no measurable total show an activity bar. Errors appear on the
+steps with no measurable total show the current step without a moving bar. Errors appear on the
 affected row. Use **Retry** for a failed update or **Refresh status** after
 restoring a connection. Closing App Updates leaves confirmed updates running.
 Use `sheprd host list --json` to read cached remote `update_status` values
@@ -1767,7 +2110,12 @@ Sheprd is looked at again every six hours, and one whose app is not running
 shows the reason in **Hosts**.
 
 When that app offers a newer release, the host's sidebar header shows an
-**Update** pill. Clicking it, or `sheprd host update HOST`, opens a
+**Update** pill. Settings also shows a banner when a host offers an
+update or reports an older release than another computer. **Update all
+Sheprd…** opens the review for every eligible host and this computer.
+A package-managed host may still need an update through its package manager.
+
+Clicking the sidebar pill, or `sheprd host update HOST`, opens a
 confirmation naming the machine and both versions. To update an entire fleet
 or every connected Sheprd (including this computer) at once, use
 **Settings > Fleet**, **App Updates → Hosts**, `sheprd fleet update`, or
@@ -1805,6 +2153,37 @@ embeds. Delete the file to be asked again; PolicyKit before 0.106 reads no
 such rules. When no one answers within 10 minutes, the install stops and
 the update can be retried.
 
+## Adding Sheprd to a device
+
+**Add Device → SSH** selects **Install Sheprd and its tools if missing** by
+default. Clear it to save the device without installing the suite. Automatic
+installation requires SSH host key verification. The device stays saved if
+the transfer fails or you stop it. Adding the suite does not join a fleet,
+start the desktop app, or install unrelated agents or repositories.
+
+If setup fails after saving, choose **Retry setup** in Add Device. Sheprd
+checks the same device again and installs only what it still needs. On a
+device that already has the desktop app, a failed `herdr-core` install
+doesn't prevent Sheprd from installing `sheprd-acp` for chats.
+
+For existing devices, **Install Sheprd…** on the sidebar or in **App Updates
+→ Hosts** reviews one machine. The banner at the top of Settings reviews
+all machines where the last check found no app. A stopped app or a failed SSH
+connection does not count as a missing app. Confirm the selected installs.
+
+Setup uses this release’s signed Mac app or Linux package, checks the copied
+archive again, and installs under `~/Applications/Sheprd.app` on macOS or
+`~/.local/share/sheprd/desktop` on Linux. It adds missing commands in
+`~/.local/bin` and leaves existing commands alone. Linux needs `dpkg-deb`,
+`bsdtar`, or `tar` with `zstd`, plus the desktop runtime libraries.
+Open Sheprd on the device to use its app updater.
+
+If `~/.local/bin/sheprd` disappears on Linux, update checks can still find
+the installed app. To restore the launcher, run `sheprd host setup`, clear
+every selection except **Sheprd** on the affected host, and confirm.
+Setup restores missing links and leaves the desktop and custom commands
+in place.
+
 ## Setting up every host
 
 **Set Up All Hosts…** in the app menu, or `sheprd host setup`, opens a
@@ -1816,6 +2195,12 @@ repository outside your home, or whose remote is a local path, is left out.
 It then reads each host, four at a time, and lists what that host lacks,
 ticked, with how it would install:
 
+- **Sheprd** includes the desktop app, `sheprd-acp`, `herdr-core`, remote
+  control, automations, nearby discovery, notifications and the machine
+  broker on supported Mac and Linux hosts that lack the app. Hosts with the
+  app can install individual missing tools. On Linux, select **herdr-core**
+  or **Chats** to install standalone tools without the desktop runtime.
+  Selecting either clears the full suite, and selecting the suite clears both.
 - **herdr-core**: the release's pinned build, as the device menu's
   **Install herdr-core** does.
 - **Chats (sheprd-acp)** also powers the Sheprd terminal backend. Setup
@@ -1963,6 +2348,12 @@ agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 `repos/OWNER/REPO/pulls/N`, and `git push` output that links to a pull
 request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
+
+On desktop, open pull requests with full GitHub details show **Mark ready for
+review** or **Convert to draft**, including those under **Mentioned**. The
+button uses Sheprd’s GitHub sign-in for that repository. Use `sheprd pr ready URL`
+or `sheprd pr draft URL` to request the same change. Changing review
+status does not start the **Get ready** agent.
 
 `gh pr view`, `diff`, `checks`, and `checkout`, a `gh api` `GET` of
 `repos/OWNER/REPO/pulls/N`, and `sheprd chat pr comments` list a pull request as `viewed`, while the chat
@@ -2262,8 +2653,10 @@ A chat on an SSH host shows in the native chat view like a local one. Sheprd
 runs `sheprd-acp connect ID` on the host over the same SSH connection it uses
 for Herdr, and the program there sees an ordinary client on its own socket.
 Starting a chat there (`chat new`, or the workspace menu) runs the host's own
-`sheprd-acp`, looked for in `~/.herdr/bin`, `~/.cargo/bin`, `~/.local/bin`, and
-then the remote `PATH`. Install it on the host with:
+`sheprd-acp`. Sheprd tries the matching version installed during pairing,
+then the Linux suite or user-installed Mac app, then `~/.herdr/bin`,
+`~/.cargo/bin`, `~/.local/bin`, other Mac app bundles and the remote `PATH`.
+To install just the chat helper on the host, run
 
 ```sh
 cargo install --locked --git https://github.com/sheprd-labs/sheprd sheprd-acp --root ~/.herdr

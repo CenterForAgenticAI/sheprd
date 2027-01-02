@@ -137,7 +137,7 @@ replies per prompt, times the model's weight. A factor divides two such
 estimates within one provider. Providers' credits differ, so factors across
 providers aren't shown.
 
-In a chat, a line under the composer shows, in every layout:
+In a desktop chat, the line under the composer shows
 
 - the estimated cost of one prompt at the chosen model and thinking level;
 - what this chat has used;
@@ -147,9 +147,25 @@ In a chat, a line under the composer shows, in every layout:
 Amounts are a percent of the 5-hour window once the provider is fitted, and
 API dollars before that. The tooltip says which, whether the model and level
 are measured, and when the budget window runs out or resets. The line has its
-own row, so it never crowds the model and thinking buttons; on desktop, a
-narrow chat truncates the spend details before the budget pace, and on phones
-the budget pace sits on its own second line. The model and thinking menus show
+own row, so it never crowds the model and thinking buttons. A narrow desktop
+chat truncates the spend details before the budget pace.
+
+On phones, the bars, 24-hour total, chat amount and budget pace share one
+row. When the plan is running ahead of pace, the row shows the estimated
+time left. As space shrinks, the chat amount disappears first, then the
+pace. Without hourly history, the row drops the chat amount first, then
+the remaining spend details to keep the budget warning visible.
+
+The bars show the provider's usage across chats for the last 24 clock hours.
+The current hour is highlighted on the right. The label shows the total.
+Hover on desktop or press and drag across the bars on a phone
+to see an hour's amount. Lifting your finger restores the total. The last
+bar covers the hour so far, while “last hour” covers the previous 60 minutes.
+VoiceOver and TalkBack read the full breakdown, including the prompt estimate
+and last hour. Use **Previous hour** to start at the current hour or **Next
+hour** to start at the oldest. **Show 24-hour total** returns to the summary.
+
+The model and thinking menus show
 each other choice's factor against the current one: `0.3×`, or `~0.3×` while
 estimated.
 
@@ -170,7 +186,10 @@ chat's model is known, otherwise
 - `pace`: optional budget pace (`rate`, `ratio`, `window`, `runs_out`,
   `resets_in`, `exhausted`) against the plan's weekly (or longest recurring)
   window;
-- `basis`: `measured`, `partly`, or `estimated`;
+- `day` has a formatted `total` and 24 `hours` in chronological order when
+  available. Each hour has a `start` in Unix milliseconds, a numeric `used`
+  for the bar height and a formatted `amount` in percent, dollars or tokens.
+- `basis` can be `measured`, `partly`, `estimated`, `plan` or `tokens`.
 - `factors`: each other choice's label, by setting id, then choice id;
 - `suggestion`: the setting and choice to send, the choice's name, and its
   factor.

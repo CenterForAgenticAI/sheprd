@@ -32,7 +32,7 @@ fn log(logs: &Path, (session, minutes): (&str, i64), cwd: &str, prompt: &str) {
 
 /// The app's index of this computer's sessions, at `dir`: this chat's,
 /// an earlier one under its folder, and one of another project.
-fn index(dir: &Path, folder: &str, cx: &mut TestAppContext) {
+pub(super) fn index(dir: &Path, folder: &str, cx: &mut TestAppContext) {
     let logs = dir.join("logs");
     std::fs::create_dir(&logs).unwrap();
     log(&logs, ("current", 1), folder, "This chat");
@@ -45,7 +45,7 @@ fn index(dir: &Path, folder: &str, cx: &mut TestAppContext) {
     log(
         &logs,
         ("elsewhere", 5),
-        "/somewhere/else",
+        &fixture_cwd("/somewhere/else"),
         "Another project",
     );
     let path = dir.join("private/traces.sqlite3");
@@ -239,12 +239,8 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
     cx.simulate_input("make it faster");
     assert!(cx.debug_bounds("chat-home").is_some());
     for selector in ["chat-home-host", "chat-home-worktree", "chat-home-here"] {
-        assert!(cx.debug_bounds(selector).is_none());
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
-    view.update(cx, |view, _| {
-        view.chats.pane_mut("w1:p1").unwrap().place = Some(Default::default())
-    });
-    settle(&view, &program, cx);
     for (selector, selected) in [("chat-home-worktree", true), ("chat-home-here", false)] {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
@@ -256,4 +252,89 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
         });
         assert_eq!(composer_text(&view, cx), "make it faster");
     }
+}
+
+#[gpui::test]
+fn recently_closed_shows_only_recorded_closes_and_keeps_search(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = fixture_cwd("/app");
+    index(dir.path(), &folder, cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    found_program(&view, cx);
+    let ServerMessage::Snapshot { mut transcript, .. } = in_folder(&format!("{folder}/crates"))
+    else {
+        unreachable!()
+    };
+    transcript.session.as_mut().unwrap().id = "earlier".into();
+    let chat = sheprd_traces::ChatClose::capture(&transcript).unwrap();
+    cx.update(|_, cx| Service::record_chat_close(cx, chat));
+    cx.run_until_parked();
+    cx.update(|window, cx| view.update(cx, |view, cx| view.open_saved_chats(window, cx)));
+    cx.run_until_parked();
+    let filter = cx.debug_bounds("history-filter").unwrap();
+    cx.simulate_click(filter.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("history-row-0").is_some());
+    assert!(cx.debug_bounds("history-row-1").is_none());
+    cx.simulate_input("Another project");
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("history-row-0").is_none());
+    let filter = cx.debug_bounds("history-filter").unwrap();
+    cx.simulate_click(filter.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("history-row-0").is_some());
+    assert!(cx.debug_bounds("history-row-1").is_none());
+}
+
+#[gpui::test]
+fn chat_history_searches_other_projects_without_a_focused_chat(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    index(dir.path(), project.path().to_str().unwrap(), cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    found_program(&view, cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.open_saved_chats(window, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-resume-history-page").is_some());
+    assert!(cx.debug_bounds("history-row-2").is_some());
+    cx.simulate_input("Another project");
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(250));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("history-row-0").is_some());
+    assert!(cx.debug_bounds("history-row-1").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chat-resume-history-page").is_none());
+}
+
+#[gpui::test]
+fn submitting_resume_from_antigravity_home_opens_the_picker(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let folder = project.path().to_str().unwrap();
+    index(dir.path(), folder, cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut snapshot = in_folder(folder);
+    let ServerMessage::Snapshot { transcript, .. } = &mut snapshot else {
+        unreachable!()
+    };
+    transcript.entries.clear();
+    transcript.agent = "Antigravity".into();
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    found_program(&view, cx);
+    settle(&view, &program, cx);
+    assert!(cx.debug_bounds("home-chat-history").is_some());
+    cx.simulate_input("/resume");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-resume-completion").is_some());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.submit_chat_draft("w1:p1", window, cx)));
+    settle(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-resume-popover").is_some());
+    assert_eq!(composer_text(&view, cx), "");
 }

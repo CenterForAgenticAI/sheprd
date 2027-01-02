@@ -490,25 +490,7 @@ fn skip_reason_text(reason: &SkipReason) -> String {
 
 /// Maps a Herdr agent name or display label to a built-in [`Agent`].
 pub(crate) fn agent_from_identity(identity: &str) -> Option<Agent> {
-    let lower = identity.trim().to_ascii_lowercase();
-    if let Ok(agent) = lower.parse::<Agent>() {
-        return Some(agent);
-    }
-    if let Some(&agent) = Agent::ALL
-        .iter()
-        .find(|agent| agent.display_name().eq_ignore_ascii_case(&lower))
-    {
-        return Some(agent);
-    }
-    match lower.as_str() {
-        "agy" | "antigravity_cli" | "antigravity-cli" => Some(Agent::Antigravity),
-        // i18n: data
-        "claude-code" | "claude_code" | "claude code" => Some(Agent::Claude),
-        "codex-cli" | "codex_cli" => Some(Agent::Codex),
-        "gemini-cli" | "gemini_cli" => Some(Agent::Gemini),
-        "kimi-cli" | "kimi_cli" => Some(Agent::Kimi),
-        _ => None,
-    }
+    Agent::updater_identity(identity)
 }
 
 /// Resolves a built-in [`Agent`] from a Herdr snapshot's `agent` and

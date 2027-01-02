@@ -22,6 +22,7 @@ mod favorites;
 mod fleet;
 mod fragments;
 mod github;
+mod host_settings;
 mod hosts;
 mod indicators;
 mod kept;
@@ -161,6 +162,8 @@ pub(crate) struct State {
     pub(crate) load: tokio::sync::watch::Receiver<Option<crate::load::Load>>,
     /// This computer's busy peaks over the last 90 days.
     pub(crate) load_history: Arc<crate::load::history::Store>,
+    /// When devices on each local network last connected to `port`.
+    pub(crate) local_reached: crate::server::LocalReached,
     /// The status marks the lists draw, as Sheprd last sent them.
     pub(crate) look: Look,
     pub(crate) names: RwLock<Names>,
@@ -293,6 +296,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .merge(bots::routes())
         .merge(crate::native::host_sharing::routes())
         .merge(workspace_files())
+        .merge(host_settings::routes())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
         .route("/chat/{pane}", get(assets::shell))
@@ -505,12 +509,7 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/v2/uploads",
             post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
         )
-        .route(
-            "/api/v2/signing/key",
-            put(signing::enroll)
-                .delete(signing::forget)
-                .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
-        )
+        .merge(signing::routes())
         .route(
             "/api/v2/mcp/manage",
             get(mcp::manage::overview)
@@ -523,11 +522,6 @@ pub(crate) fn router(state: Shared) -> Router {
             get(mcp::list)
                 .post(mcp::change)
                 .layer(DefaultBodyLimit::max(1024)),
-        )
-        .route("/api/v2/signing/requests", get(signing::requests))
-        .route(
-            "/api/v2/signing/requests/{id}",
-            post(signing::decide).layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
         )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
@@ -830,10 +824,16 @@ pub(crate) enum ApiError {
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
+    #[error(
+        "Fork unconfirmed. Check the new tab and run git worktree list to locate {0} before retrying."
+    )]
+    ForkRetained(String),
     #[error(transparent)]
     GitHub(#[from] crate::native::github::Error),
     #[error(transparent)]
     GitWrite(#[from] crate::native::changes::write::Error),
+    #[error(transparent)]
+    HostSettings(#[from] host_settings::Error),
     #[error(transparent)]
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
@@ -862,6 +862,9 @@ pub(crate) enum ApiError {
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
+    /// What was asked may have been done, or still be.
+    #[error("{0}")]
+    Unanswered(&'static str),
     #[error("sign in again")]
     Unauthorized,
     #[error(transparent)]
@@ -891,6 +894,7 @@ impl IntoResponse for ApiError {
             Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
+            Self::HostSettings(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
             Self::Labels(labels::Error::Conflict) => StatusCode::CONFLICT,
             Self::Labels(labels::Error::Unsaved(_) | labels::Error::Unreadable) => {
@@ -904,6 +908,7 @@ impl IntoResponse for ApiError {
             Self::UsageActivity(error) => error.status(),
             Self::UsageCard(error) => error.status(),
             Self::UsageYou(error) => error.status(),
+            Self::ForkRetained(_) => StatusCode::CONFLICT,
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {
@@ -953,6 +958,7 @@ impl IntoResponse for ApiError {
             | Self::Signing(_)
             | Self::Upload(uploads::Error::Write(_))
             | Self::Vault(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Unanswered(_) => StatusCode::GATEWAY_TIMEOUT,
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {
                 StatusCode::BAD_REQUEST
             }

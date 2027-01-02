@@ -1,14 +1,14 @@
 //! The agent's suggested next messages (`::next`) as chips above the
 //! composer: a click sends one, a hold or Alt-click starts a draft,
-//! subsequent clicks add to it, and ✕ puts them all away until the next reply. The
-//! one chip to continue with has no ✕: typing puts it away. A suggestion
+//! subsequent clicks add to it, and ✕ puts them all away until the next reply. After
+//! Stop the same row can return the original prompt to the composer. A suggestion
 //! naming a text shortcut shows its title and sends its text.
 
 mod hover;
 
 use crate::chat::{
     chats::{ChatPane, Menu},
-    next_steps::{Chip, Draft, Offer, current},
+    next_steps::{Chip, Draft, Offer, current, stopped},
     shortcuts::run::Ran,
     view::shortcuts::TEXT_SHORTCUT_ICON,
 };
@@ -130,6 +130,16 @@ struct Shown {
     chips: Vec<Chip>,
     keys: Vec<String>,
     adding: bool,
+}
+
+impl ChatPane {
+    pub(super) fn can_agree(&self, id: EntryId) -> bool {
+        self.session.live()
+            && !self.session.sending_prompt()
+            && self.uploading == 0
+            && self.attachments.is_empty()
+            && sheprd_chat_protocol::reaction::latest(self.session.transcript()) == Some(id)
+    }
 }
 
 impl SheprdWindow {
@@ -323,10 +333,45 @@ impl SheprdWindow {
             .items_center()
             .gap(px(6.))
             .px(px(4.));
-        // Continuing sits alone over the send button, as the prompt it
-        // sends would; typing anything puts it away, so it needs no ✕.
         if continues {
-            return Some(row.justify_end().children(chips));
+            let row = row.justify_end();
+            let transcript = chat.session.transcript();
+            if adding
+                || !matches!(
+                    transcript.entry(entry).map(|e| &e.kind),
+                    Some(sheprd_chat_protocol::EntryKind::Turn(_))
+                )
+            {
+                return Some(row.children(chips));
+            }
+            let dismiss = dismiss
+                .role(Role::Button)
+                .aria_label(fl!("chat-next-keep-stopped"))
+                .tooltip(self.chat_hint(fl!("chat-next-keep-stopped")));
+            if stopped::prompt(transcript, entry).is_none() {
+                return Some(row.children(chips).child(dismiss));
+            }
+            let edit_pane = pane_id.clone();
+            let edit = div()
+                .id("chat-next-edit-prompt")
+                .debug_selector(|| "chat-next-edit-prompt".into())
+                .role(Role::Button)
+                .aria_label(fl!("chat-next-edit-prompt"))
+                .text_size(small)
+                .text_color(rgb(theme.primary()))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(corners::CONTROL))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme.active)))
+                .active(|style| style.opacity(0.7))
+                .child(fl!("chat-next-edit-prompt"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.edit_stopped_prompt(&edit_pane, entry, window, cx);
+                }));
+            return Some(row.child(edit).children(chips).child(dismiss));
         }
         Some(
             row.children(switch)
@@ -392,6 +437,15 @@ impl SheprdWindow {
             return false;
         }
         if let Some(line) = &chip.run {
+            // Keep a legacy runner's chip a command. Falling back to a
+            // message here would send its shell text to the agent.
+            if !chat.session.transcript().runs_private_commands() {
+                self.show_flash(
+                    crate::window::Flash::warning(fl!("chat-run-unsupported")),
+                    cx,
+                );
+                return false;
+            }
             self.run_chat_next_step(pane_id, entry, line, live, cx);
             return false;
         }
@@ -421,32 +475,78 @@ impl SheprdWindow {
                 }
             }
         }
-        let text = chip.text.as_str();
+        self.send_chat_quick_reply(
+            pane_id,
+            entry,
+            &chip.text,
+            chip.shortcut.as_deref(),
+            live,
+            cx,
+        );
+        false
+    }
+
+    pub(super) fn agree_with_reply(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self
+            .chats
+            .pane(pane_id)
+            .filter(|chat| chat.can_agree(entry))
+        else {
+            return;
+        };
+        let live = self.chat_recommendations(chat, cx);
+        self.send_chat_quick_reply(
+            pane_id,
+            entry,
+            sheprd_chat_protocol::reaction::AGREE,
+            None,
+            live,
+            cx,
+        );
+    }
+
+    fn send_chat_quick_reply(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        text: &str,
+        shortcut: Option<&str>,
+        live: Recommendations,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
-            return false;
+            return;
         };
         if pane.uploading > 0 {
-            return false;
+            return;
         }
         pane.history.push(text, pane.session.transcript());
         let mut origin = pane.target.origin(cx);
         // The agent hears the order this use makes; the count itself is
         // saved only once the prompt went.
-        if let Some(id) = &chip.shortcut {
+        if let Some(id) = shortcut {
             origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
         }
         let origin = Some(origin);
-        pane.error = match pane.send(Command::Prompt {
-            attachments: Vec::new(),
-            origin,
-            text: text.to_owned(),
-        }) {
+        pane.error = match crate::day_journal::send_chat(
+            pane,
+            Command::Prompt {
+                attachments: Vec::new(),
+                origin,
+                text: text.to_owned(),
+            },
+        ) {
             Ok(_) => {
                 pane.autopilot.person_sent();
                 crate::chat::autopilot::forget(&pane.chat_target);
                 pane.next.dismissed = Some(entry);
                 pane.next.hidden_hints = live.hints.into_iter().map(|hint| hint.key).collect();
-                if let Some(id) = &chip.shortcut {
+                if let Some(id) = shortcut {
                     crate::text_shortcuts::Store::record_use(cx, id);
                 }
                 None
@@ -454,7 +554,6 @@ impl SheprdWindow {
             Err(error) => Some(crate::i18n::Localize::localize(&error)),
         };
         cx.notify();
-        false
     }
 
     /// Runs `line`, one of `entry`'s suggestions, where the chat runs. The
@@ -513,6 +612,30 @@ impl SheprdWindow {
         pane.next.draft = Some(draft);
         window.focus(&input.read(cx).focus.clone(), cx);
         cx.notify();
+    }
+
+    fn edit_stopped_prompt(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chats.pane(pane_id) else {
+            return;
+        };
+        let Some(shown) = self.shown_next_steps(chat, cx) else {
+            return;
+        };
+        if shown.adding || shown.offer.entry != entry {
+            return;
+        }
+        let Some(text) = stopped::prompt(chat.session.transcript(), entry) else {
+            return;
+        };
+        let text = text.to_owned();
+        self.dismiss_chat_next_steps(pane_id, entry, &shown.keys, cx);
+        self.edit_chat_next_step(pane_id, &text, window, cx);
     }
 
     /// Puts `text` in the composer and focuses it, to edit before sending.

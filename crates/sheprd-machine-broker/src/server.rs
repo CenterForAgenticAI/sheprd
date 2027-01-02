@@ -45,6 +45,8 @@ pub struct ServerHandle {
     shutdown: Arc<AtomicBool>,
     accept_thread: Option<JoinHandle<()>>,
     reaper_thread: Option<JoinHandle<()>>,
+    /// Ends what the engine keeps open on other computers.
+    close_connections: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl ServerHandle {
@@ -60,6 +62,9 @@ impl ServerHandle {
 
     fn stop_inner(&mut self) {
         self.shutdown.store(true, Ordering::SeqCst);
+        if let Some(close) = self.close_connections.take() {
+            close();
+        }
         #[cfg(unix)]
         {
             // Nudge the blocking accept() call so it observes `shutdown`.
@@ -108,6 +113,7 @@ pub fn serve_on<B: Backend + 'static>(
             }
         })?;
 
+    let connected_engine = Arc::clone(&engine);
     let accept_shutdown = Arc::clone(&shutdown);
     let accept_thread = thread::Builder::new()
         .name("machine-broker-accept".into())
@@ -156,11 +162,20 @@ pub fn serve_on<B: Backend + 'static>(
             }
         })?;
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let recorder = crate::engine::recording::start(&connected_engine, Arc::clone(&shutdown));
     Ok(ServerHandle {
         path,
         shutdown,
         accept_thread: Some(accept_thread),
         reaper_thread: Some(reaper_thread),
+        close_connections: Some(Box::new(move || {
+            connected_engine.close_log_connections();
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Some(handle) = recorder {
+                let _ = handle.join();
+            }
+        })),
     })
 }
 

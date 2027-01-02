@@ -63,6 +63,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
     if let PrCommand::Calls { hours } = command {
         return github_calls(hours);
     }
+    let checks_only = matches!(command, PrCommand::Checks);
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
@@ -70,6 +71,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         PrCommand::Open => HostOp::PrOpen,
         PrCommand::Create => HostOp::PrCreate {},
         PrCommand::Quota => HostOp::PrQuota,
+        PrCommand::Draft { draft, url } => HostOp::PrDraft { draft, url },
         PrCommand::Merge => HostOp::PrMerge,
         PrCommand::Queue(change) => HostOp::PrQueue { change },
         PrCommand::Calls { .. } | PrCommand::Review { .. } => unreachable!(),
@@ -87,10 +89,13 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         } => no_pr(note),
         Response::Host {
             reply: Reply::Pr { pr: Some(pr), .. },
-        } => match command {
-            PrCommand::Checks => Output::data(text::checks(&pr.checks), &pr.checks),
-            _ => Output::data(text::pr(&pr), &pr),
-        },
+        } => {
+            if checks_only {
+                Output::data(text::checks(&pr.checks), &pr.checks)
+            } else {
+                Output::data(text::pr(&pr), &pr)
+            }
+        }
         Response::Host {
             reply: Reply::Comments { comments },
         } => {

@@ -110,7 +110,7 @@ fn guidance_navigates_updates_and_clears_without_changing_settings(cx: &mut Test
         else {
             panic!("{response:?}");
         };
-        for page in ["sidebar", "fleet", "tabs", "text-shortcuts"] {
+        for page in ["sidebar", "fleet", "tabs", "text-shortcuts", "skills"] {
             assert!(pages.contains(&page.into()));
         }
         assert!(pages.iter().all(|page| !page.starts_with("settings-")));

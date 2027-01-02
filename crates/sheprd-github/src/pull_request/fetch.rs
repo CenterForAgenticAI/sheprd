@@ -140,6 +140,10 @@ pub fn fetch(input: &Input, token: &secrecy::SecretString, cancelled: impl Fn() 
         &[],
         cancelled,
     );
+    // Callers of this API have no separate stale-data indicator.
+    if let Some(wait) = batch.cached.first().and_then(|hit| hit.paused) {
+        return Err(super::shared::rate_error(wait));
+    }
     match (batch.found.pop(), batch.failed.pop()) {
         (Some((_, result)), _) => result,
         (None, Some((_, error))) => Err(error),
@@ -149,12 +153,14 @@ pub fn fetch(input: &Input, token: &secrecy::SecretString, cancelled: impl Fn() 
 
 /// What one checkout's lookup asks GitHub: the branch, held to the upstream
 /// head it tracks when it has one, or a fork pull request's number.
+#[derive(Clone)]
 pub(super) enum Ask {
     Branch { branch: String, head: Option<Head> },
     Number(u64),
 }
 
 /// The repository a checkout's pull request is in, and what to ask for it.
+#[derive(Clone)]
 pub(super) struct Target {
     pub server: Server,
     pub owner: String,
@@ -276,7 +282,31 @@ pub fn by_number(
     cancelled: impl Fn() -> bool,
     cooldown: &mut Option<Duration>,
 ) -> Result {
-    let response = crate::graphql(
+    super::shared::numbered(
+        super::shared::Reads::start(token),
+        token,
+        (owner, repo, number),
+        &cancelled,
+        cooldown,
+        |cooldown| query_number(owner, repo, number, token, &cancelled, cooldown),
+    )
+}
+
+/// Mutation preflight must always verify the confirmed head directly with GitHub.
+pub fn live_by_number(owner: &str, repo: &str, number: u64, token: &ServerToken) -> Result {
+    let response = query_number(owner, repo, number, token, || false, &mut None)?;
+    super::parse::parse_by_number(response, &token.server, owner, repo, number)
+}
+
+fn query_number(
+    owner: &str,
+    repo: &str,
+    number: u64,
+    token: &ServerToken,
+    cancelled: impl Fn() -> bool,
+    cooldown: &mut Option<Duration>,
+) -> crate::Result<serde_json::Value> {
+    crate::graphql(
         "pull_request",
         token,
         NUMBER_QUERY,
@@ -284,12 +314,11 @@ pub fn by_number(
         TIMEOUT,
         cancelled,
         cooldown,
-    )?;
-    super::parse::parse_by_number(response, &token.server, owner, repo, number)
+    )
 }
 
 /// The remote head configured for this local branch, independent of its local name.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Head {
     pub owner: String,
     pub repo: String,

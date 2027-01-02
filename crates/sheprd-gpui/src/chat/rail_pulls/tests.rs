@@ -249,3 +249,58 @@ fn one_accounts_in_flight_or_failed_read_does_not_hold_another() {
     assert!(pulls.due(&other, true, now + EVERY));
     assert!(pulls.due(&first, true, now + RETRY));
 }
+
+#[gpui::test]
+fn a_late_read_cannot_publish_after_sign_out_or_token_replacement(cx: &mut gpui::TestAppContext) {
+    use crate::{github::Auth, sidebar::layout_tests::fixture_window};
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, _| {
+        view.menu.github = Auth::connected_fixture();
+        let requested = view.pr_tokens().unwrap();
+        assert!(view.rail_account_current(&requested));
+        for auth in [Auth::no_account_fixture(), Auth::connected_fixture()] {
+            let key = Key::new(URL, "fixture-user");
+            view.rail_pulls.borrow_mut().start(&key);
+            view.menu.github = auth;
+            view.finish_rail_read(
+                key.clone(),
+                Ok(Some(fixture().unwrap())),
+                Instant::now(),
+                &requested,
+            );
+            assert!(view.rail_pull_request(URL).is_none());
+            assert!(view.rail_pulls.borrow().due(&key, false, Instant::now()));
+        }
+    });
+}
+
+#[test]
+fn a_refresh_in_progress_rejoins_soon_without_bypassing_account_pacing() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    pulls.start(&key(URL));
+    pulls.complete(
+        key(URL),
+        Err(sheprd_github::pull_request::Error::Refreshing.into()),
+        now,
+    );
+    assert!(!pulls.due(&key(URL), false, now));
+    assert!(pulls.due(&key(URL), false, now + REJOIN));
+    assert!(!pulls.due_at(
+        &key(URL),
+        false,
+        Pace {
+            refused: Some(EVERY),
+            ..Pace::default()
+        },
+        now + REJOIN
+    ));
+    pulls.start(&key(URL));
+    pulls.complete(
+        key(URL),
+        Err(sheprd_github::Error::Status(500)),
+        now + REJOIN,
+    );
+    assert!(!pulls.due(&key(URL), false, now + EVERY));
+    assert!(pulls.due(&key(URL), false, now + REJOIN + RETRY));
+}

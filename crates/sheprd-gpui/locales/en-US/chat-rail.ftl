@@ -181,3 +181,8 @@ chat-rail-pr-files = { $count ->
     [one] { $count } file
    *[other] { $count } files
 }
+
+chat-rail-in-review = Ready for review
+chat-rail-to-draft = Convert to draft
+chat-rail-to-review = Mark ready for review
+chat-rail-draft-updating = Updating…

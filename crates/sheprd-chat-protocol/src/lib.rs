@@ -10,6 +10,7 @@ mod automatic;
 pub mod automation;
 pub mod brief;
 mod change;
+mod commit_ask;
 pub mod component;
 pub mod continuation;
 mod delta;
@@ -37,6 +38,7 @@ pub mod mux;
 pub mod naming;
 pub mod next_step;
 pub mod nudge;
+mod once;
 mod origin;
 pub mod outline;
 pub mod picks;
@@ -47,6 +49,8 @@ mod pull_author;
 pub mod pull_looks;
 pub mod rail;
 pub mod rail_tab;
+pub mod reaction;
+mod relayed;
 pub mod restore;
 pub mod role;
 pub mod run_step;
@@ -57,6 +61,7 @@ pub mod shortcut_hint;
 pub mod space;
 pub mod state_layout;
 pub mod thread;
+pub mod time_limit;
 pub mod watch;
 mod wire;
 mod worker;
@@ -71,6 +76,7 @@ pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use automatic::{Automatic, Digest, Mark, News, Passing};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
+pub use commit_ask::{COMMIT_DENY, COMMIT_SIGN, CommitAsk, MAX_COMMIT_LINE, MAX_COMMITS_WAITING};
 pub use delta::{DeltaSnapshot, TranscriptMeta};
 pub use draft::{Draft, DraftSync, EditorId};
 pub use endpoint::{
@@ -93,6 +99,7 @@ pub use media::{
 };
 pub use model::*;
 pub use move_news::MoveNews;
+pub use once::{MAX_ONCE_MODEL, Once, OnceContext, OnceMark};
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
 pub use pull_author::PullAuthor;
@@ -103,6 +110,7 @@ pub use rail::{
     WorktreeRailPanel,
 };
 pub use rail_tab::{RailTab, RailTabs};
+pub use relayed::Relayed;
 pub use role::{
     MAX_ROLE_ID, MAX_ROLE_INSTRUCTIONS, MAX_ROLE_NAME, Role, RoleBrief, RoleColor, RoleIcon,
     RoleStretch, Roles, is_role_id, is_role_name,

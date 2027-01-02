@@ -1,11 +1,19 @@
 //! What opens over the page to ask one thing: a new machine, a name, or
 //! whether the person is sure.
 
+mod connect;
+mod resources;
+mod source;
+
+use connect::AGENTS;
+pub(crate) use source::Source;
+
 use super::{
     CloseSheet, SubmitSheet,
+    agent_log_setup::Place,
     shell::AppView,
     theme::{CARD_RADIUS, Palette},
-    widgets::{Weight, button, icon, segments},
+    widgets::{Weight, button, icon},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, MouseButton, Role,
@@ -16,22 +24,15 @@ use gpui_kit::component::{
     switch::Switch,
 };
 use sheprd_vm_menubar::{
-    model::{MenuAction, format_bytes},
+    model::{CAN_SUSPEND, MenuAction, format_bytes},
     names,
+    updates::Offer,
 };
 
 /// A text field that belongs to a sheet.
 pub(crate) struct Field {
-    input: Entity<InputState>,
+    pub(super) input: Entity<InputState>,
     _events: Subscription,
-}
-
-/// What a new machine starts from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
-    Image(String),
-    Ubuntu,
-    Macos,
 }
 
 /// Which names a new one may not repeat.
@@ -50,14 +51,10 @@ pub(crate) enum Agent {
     Other,
 }
 
-const AGENTS: [(Agent, &str); 4] = [
-    (Agent::ClaudeCode, "Claude Code"),
-    (Agent::Codex, "Codex"),
-    (Agent::Cursor, "Cursor"),
-    (Agent::Other, "Other"),
-];
-
 pub(crate) enum Sheet {
+    Resources(resources::Editor),
+    AddHost(Field),
+    InstallHost(String),
     New {
         source: Source,
         name: Field,
@@ -76,12 +73,19 @@ pub(crate) enum Sheet {
         agent: Agent,
         name: Field,
     },
+    /// The prompt that lets an agent write to the agent log.
+    LogSetup {
+        place: Place,
+        host: Field,
+    },
     Confirm {
         title: String,
         body: String,
         button: &'static str,
         action: MenuAction,
     },
+    /// The version on offer, and what moving to it costs.
+    Update(Offer),
     /// What to do with the machines that run before quitting.
     Quit {
         machines: Vec<String>,
@@ -91,15 +95,17 @@ pub(crate) enum Sheet {
 impl Sheet {
     fn field(&self) -> Option<&Field> {
         match self {
-            Self::New { name, .. } | Self::Name { name, .. } => Some(name),
+            Self::AddHost(name) | Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
-            Self::Confirm { .. } | Self::Quit { .. } => None,
+            Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
+            Self::InstallHost(_) => None,
+            Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) | Self::Update(_) => None,
         }
     }
 }
 
 impl AppView {
-    fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
+    pub(super) fn field_with(value: String, window: &mut Window, cx: &mut Context<Self>) -> Field {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let events = cx.subscribe_in(&input, window, |view, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => view.submit_sheet(window, cx),
@@ -112,7 +118,7 @@ impl AppView {
         }
     }
 
-    fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
         match sheet.field() {
             Some(field) => field.input.update(cx, |input, cx| {
                 input.focus(window, cx);
@@ -124,17 +130,14 @@ impl AppView {
         cx.notify();
     }
 
-    /// Asks for a new machine, from `image` when one is given.
+    /// Asks for a new machine with the requested source preselected.
     pub(crate) fn ask_new_machine(
         &mut self,
-        image: Option<String>,
+        source: Option<Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let first = self.data.snapshot.images.first();
-        let source = image
-            .or_else(|| first.map(|image| image.name.clone()))
-            .map_or(Source::Ubuntu, Source::Image);
+        let source = source.unwrap_or_else(|| Source::desktop(&self.data.snapshot));
         let name = self.suggested(&source);
         let name = Self::field_with(name, window, cx);
         let sheet = Sheet::New {
@@ -147,7 +150,8 @@ impl AppView {
 
     fn suggested(&self, source: &Source) -> String {
         let base = match source {
-            Source::Image(image) => image,
+            Source::Image { name, .. } => name,
+            Source::Sandbox => "sandbox",
             Source::Ubuntu => "ubuntu",
             Source::Macos => "mac",
         };
@@ -230,8 +234,21 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         let suggested = names::free(&machine, &self.names(Taken::Images));
+        let prompt = if self.machine(&machine).is_some_and(|m| m.sandbox) {
+            (
+                format!("Save {machine} as a template"),
+                "New sandboxes will inherit its files and credentials. Remove any secrets before saving.",
+                "Save template",
+            )
+        } else {
+            (
+                format!("Save {machine} as an image"),
+                "New machines can then start from it as it is now, with its apps, files, and sign-ins.",
+                "Save image",
+            )
+        };
         self.ask_name(
-            (format!("Save {machine} as an image"), "New machines can then start from it as it is now, with its apps, files, and sign-ins.", "Save image"),
+            prompt,
             (suggested, Taken::Images),
             move |image| MenuAction::SaveImage {
                 machine: machine.clone(),
@@ -408,18 +425,13 @@ impl AppView {
             fine.then(|| typed.clone())
         };
         match sheet {
-            Sheet::New { source, keep, .. } => match source {
-                Source::Image(image) => Some(MenuAction::CreateVm {
-                    image: image.clone(),
-                    name: named(Taken::Machines)?,
-                    keep: *keep,
-                }),
-                Source::Ubuntu | Source::Macos if self.installing() => None,
-                Source::Ubuntu | Source::Macos => Some(MenuAction::InstallMachine {
-                    macos: *source == Source::Macos,
-                    name: named(Taken::Machines)?,
-                }),
-            },
+            Sheet::Resources(_) | Sheet::AddHost(_) | Sheet::InstallHost(_) => None,
+            Sheet::New { source, keep, .. } => source.action(
+                &self.data.snapshot,
+                named(Taken::Machines)?,
+                *keep,
+                self.installing(),
+            ),
             Sheet::Name { taken, action, .. } => Some(action(named(*taken)?)),
             Sheet::Connect {
                 agent: Agent::Other,
@@ -429,15 +441,50 @@ impl AppView {
                 .iter()
                 .find(|(known, _)| known == agent)
                 .map(|(_, name)| MenuAction::ConnectAgent((*name).to_owned())),
+            Sheet::LogSetup { place, .. } => self.log_setup_action(*place, typed),
             Sheet::Confirm { action, .. } => Some(action.clone()),
+            Sheet::Quit { .. } if self.data.snapshot.machines_end_with_app => {
+                Some(MenuAction::Quit)
+            }
             Sheet::Quit { .. } => Some(MenuAction::QuitWith { suspend: true }),
+            // The updater does it, not the worker.
+            Sheet::Update(_) => None,
         }
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(action) = self.sheet_action(cx) {
+        if let Some(Sheet::InstallHost(host)) = &self.sheet {
+            self.submit_host_install(host.clone(), window, cx);
+            return;
+        }
+        if let Some(Sheet::AddHost(field)) = &self.sheet {
+            if let Some(host) = self.new_host(field, cx) {
+                self.close_sheet(window, cx);
+                self.change_host(sheprd_machine_broker::inventory::Change::Add, host, cx);
+            }
+            return;
+        }
+        if matches!(self.sheet, Some(Sheet::Resources(_))) {
+            self.submit_resources(window, cx);
+            return;
+        }
+        if matches!(self.sheet, Some(Sheet::Update(_))) {
             self.close_sheet(window, cx);
+            self.start_update(cx);
+            return;
+        }
+        if let Some(action) = self.sheet_action(cx) {
+            let installing = matches!(action, MenuAction::InstallMachine { .. });
+            let quits = matches!(self.sheet, Some(Sheet::Quit { .. }));
+            self.close_sheet(window, cx);
+            if installing {
+                self.open(super::shell::Page::Overview, cx);
+            }
             self.act(action, cx);
+            if quits {
+                // The worker only gets to the machines after other cleanup.
+                self.tell_quitting(cx);
+            }
         }
     }
 
@@ -447,25 +494,72 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let sheet = self.sheet.as_ref()?;
-        let ready = self.sheet_action(cx).is_some();
+        let updating = matches!(sheet, Sheet::Update(_));
+        let ready = match sheet {
+            Sheet::InstallHost(host) => self.can_install_host(host),
+            Sheet::AddHost(field) => self.new_host(field, cx).is_some(),
+            Sheet::Resources(editor) => editor.ready(cx),
+            Sheet::Update(_) => true,
+            _ => self.sheet_action(cx).is_some(),
+        };
+        let ends = self.data.snapshot.machines_end_with_app;
+        let mixed = matches!(sheet, Sheet::Quit { machines } if CAN_SUSPEND && !ends &&
+            machines.iter().any(|name| !self.data.snapshot.suspends_on_quit(name)));
         let (title, label, weight, wide) = match sheet {
+            Sheet::InstallHost(host) => self.install_title(host),
+            Sheet::AddHost(_) => (
+                "Add SSH host".to_owned(),
+                "Add host",
+                Weight::Primary,
+                false,
+            ),
+            Sheet::Resources(editor) => (
+                format!("Resources for {}", editor.machine),
+                editor.label(),
+                Weight::Primary,
+                false,
+            ),
+            Sheet::New { source, .. } if source.sandbox() => {
+                ("New sandbox".to_owned(), "Create", Weight::Primary, true)
+            }
             Sheet::New { .. } => ("New machine".to_owned(), "Create", Weight::Primary, true),
             Sheet::Name { title, button, .. } => (title.clone(), *button, Weight::Primary, false),
             Sheet::Connect { .. } => (
-                "Connect an agent".to_owned(),
-                "Copy setup",
+                "Connect with a key".to_owned(),
+                "Copy prompt",
                 Weight::Primary,
                 false,
+            ),
+            Sheet::LogSetup { .. } => (
+                "Set up an agent".to_owned(),
+                "Copy prompt",
+                Weight::Primary,
+                true,
             ),
             Sheet::Confirm { title, button, .. } => (title.clone(), *button, Weight::Danger, false),
             Sheet::Quit { .. } => (
                 "Quit Sheprd VM?".to_owned(),
-                "Suspend and quit",
+                if ends || !CAN_SUSPEND {
+                    "Shut down and quit"
+                } else if mixed {
+                    "Stop and quit"
+                } else {
+                    "Suspend and quit"
+                },
                 Weight::Primary,
                 false,
             ),
+            Sheet::Update(_) => (
+                "Update Sheprd VM".to_owned(),
+                "Update and restart",
+                Weight::Primary,
+                true,
+            ),
         };
         let content = match sheet {
+            Sheet::InstallHost(_) => self.install_details(colors),
+            Sheet::AddHost(field) => self.host_form(field, colors, cx),
+            Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
             Sheet::New { source, keep, name } => {
                 self.new_machine_form(source, *keep, name, colors, cx)
             }
@@ -476,9 +570,15 @@ impl AppView {
                 self.name_field("Name", name, Some(*taken), colors, cx),
             ],
             Sheet::Connect { agent, name } => self.connect_form(*agent, name, colors, cx),
+            Sheet::LogSetup { place, host } => self.log_setup_form(*place, host, colors, cx),
             Sheet::Confirm { body, .. } => vec![words(body.clone(), colors).into_any_element()],
+            Sheet::Update(offer) => self.update_details(offer, colors, cx),
             Sheet::Quit { machines } => {
-                vec![words(names::running(machines), colors).into_any_element()]
+                let mut message = names::running(machines, ends, CAN_SUSPEND && !mixed);
+                if mixed {
+                    message.push_str(" Stopping shuts down sandboxes and suspends desktops.");
+                }
+                vec![words(message, colors).into_any_element()]
             }
         };
         let sheet = div()
@@ -511,15 +611,30 @@ impl AppView {
             .child(
                 div()
                     .flex()
+                    .items_center()
                     .gap(px(8.))
                     .justify_end()
+                    .when(updating, |buttons| {
+                        buttons
+                            .child(self.automatic_updates(cx))
+                            .child(div().flex_1())
+                    })
                     .child(
-                        button("sheet-cancel", None, "Cancel", Weight::Plain, true, colors)
-                            .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                        button(
+                            "sheet-cancel",
+                            None,
+                            if updating { "Later" } else { "Cancel" },
+                            Weight::Plain,
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(
+                            |view, _: &ClickEvent, window, cx| {
                                 view.close_sheet(window, cx);
-                            })),
+                            },
+                        )),
                     )
-                    .when(matches!(sheet, Sheet::Quit { .. }), |buttons| {
+                    .when(!ends && matches!(sheet, Sheet::Quit { .. }), |buttons| {
                         buttons.child(
                             button(
                                 "sheet-leave",
@@ -533,6 +648,28 @@ impl AppView {
                                 |view, _: &ClickEvent, window, cx| {
                                     view.close_sheet(window, cx);
                                     view.act(MenuAction::QuitWith { suspend: false }, cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(ready && matches!(sheet, Sheet::Connect { .. }), |buttons| {
+                        buttons.child(
+                            button(
+                                "sheet-settings",
+                                None,
+                                "Copy settings only",
+                                Weight::Plain,
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                |view, _: &ClickEvent, window, cx| {
+                                    if let Some(MenuAction::ConnectAgent(name)) =
+                                        view.sheet_action(cx)
+                                    {
+                                        view.close_sheet(window, cx);
+                                        view.act(MenuAction::ConnectApp(name), cx);
+                                    }
                                 },
                             )),
                         )
@@ -584,19 +721,33 @@ impl AppView {
         let mut choices: Vec<(Source, &'static str, String, String)> = snapshot
             .images
             .iter()
+            .filter(|image| image.sandbox == source.sandbox())
             .map(|image| {
                 (
-                    Source::Image(image.name.clone()),
-                    "icons/library.svg",
+                    Source::from(image),
+                    if image.sandbox {
+                        "icons/terminal.svg"
+                    } else {
+                        "icons/library.svg"
+                    },
                     image.name.clone(),
-                    format!(
-                        "{} image · ready in seconds",
-                        sheprd_vm_menubar::overview::system_name(image.guest_os)
-                    ),
+                    if image.sandbox {
+                        "Sandbox template · command line only".to_owned()
+                    } else {
+                        format!(
+                            "{} image · ready in seconds",
+                            sheprd_vm_menubar::overview::system_name(image.guest_os)
+                        )
+                    },
                 )
             })
             .collect();
         for (choice, title, detail) in [
+            (
+                Source::Sandbox,
+                "Linux sandbox",
+                "For commands and agents · no desktop",
+            ),
             (
                 Source::Ubuntu,
                 "Install Ubuntu",
@@ -607,18 +758,23 @@ impl AppView {
                 "Install macOS",
                 "Downloads about 26 GB from Apple · 30 minutes or more",
             ),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(choice, ..)| choice.sandbox() == source.sandbox())
+        // Apple's terms allow it only on a Mac.
+        .filter(|(choice, ..)| cfg!(target_os = "macos") || *choice != Source::Macos)
+        {
             let detail = if self.installing() {
                 "Another install is under way"
             } else {
                 detail
             };
-            choices.push((
-                choice,
-                "icons/download.svg",
-                title.to_owned(),
-                detail.to_owned(),
-            ));
+            let path = if choice == Source::Sandbox {
+                "icons/terminal.svg"
+            } else {
+                "icons/download.svg"
+            };
+            choices.push((choice, path, title.to_owned(), detail.to_owned()));
         }
         let mut form = vec![
             div()
@@ -637,7 +793,24 @@ impl AppView {
                 .into_any_element(),
         ];
         form.push(self.name_field("Name", name, Some(Taken::Machines), colors, cx));
-        if matches!(source, Source::Image(_)) {
+        let sandbox = source.sandbox();
+        if !snapshot.connected {
+            form.push(
+                words("Connect to the broker to create a machine.", colors).into_any_element(),
+            );
+        }
+        if !source.available(snapshot) {
+            form.push(
+                words("The selected image changed. Choose a source again.", colors)
+                    .into_any_element(),
+            );
+        } else if sandbox {
+            form.push(words(if *source == Source::Sandbox {
+                "The first sandbox downloads a shared Linux base. Run a command to start it. Its files stay on disk until you delete it."
+            } else {
+                "The new sandbox keeps its own copy of the template’s files. Run a command to start it."
+            }, colors).into_any_element());
+        } else if matches!(source, Source::Image { .. }) {
             form.push(
                 div()
                     .flex()
@@ -678,7 +851,7 @@ impl AppView {
             .capacity
             .as_ref()
             .is_some_and(|capacity| capacity.available == 0);
-        if full {
+        if full && !sandbox {
             form.push(
                 words(
                     if *source == Source::Macos {
@@ -715,49 +888,6 @@ impl AppView {
             });
         }
         cx.notify();
-    }
-
-    fn connect_form(
-        &self,
-        agent: Agent,
-        name: &Field,
-        colors: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let view = cx.entity().downgrade();
-        let mut form = vec![
-            words(
-                "This makes a key for one agent and copies its setup. Paste that into the agent’s MCP settings. The key is shown only this once.",
-                colors,
-            )
-            .into_any_element(),
-            div()
-                .flex()
-                .child(segments(
-                    "agent",
-                    &AGENTS,
-                    agent,
-                    colors,
-                    move |choice, window, cx| {
-                        let _ = view.update(cx, |view, cx| view.choose_agent(choice, window, cx));
-                    },
-                ))
-                .into_any_element(),
-        ];
-        if agent == Agent::Other {
-            form.push(self.name_field("Agent", name, None, colors, cx));
-        }
-        form
-    }
-
-    fn choose_agent(&mut self, choice: Agent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Sheet::Connect { agent, name }) = &mut self.sheet {
-            *agent = choice;
-            if choice == Agent::Other {
-                name.input.update(cx, |input, cx| input.focus(window, cx));
-            }
-            cx.notify();
-        }
     }
 
     fn name_field(
@@ -846,14 +976,16 @@ impl AppView {
 
     /// Whether the broker is making a machine now.
     pub(crate) fn installing(&self) -> bool {
-        self.data
-            .snapshot
-            .install
-            .as_ref()
-            .is_some_and(|install| install.running())
+        self.pending("install/").is_some()
+            || self
+                .data
+                .snapshot
+                .install
+                .as_ref()
+                .is_some_and(|install| install.running())
     }
 }
 
-fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
+pub(super) fn words(text: impl Into<SharedString>, colors: &Palette) -> Div {
     div().text_color(colors.sub).child(text.into())
 }

@@ -1,13 +1,37 @@
 use super::*;
 
 #[test]
+fn each_product_accepts_only_its_own_signature() {
+    let vm = "Identifier=so.pen.sheprd.vm-menubar\nTeamIdentifier=TEAM123\n";
+    let desktop = "Identifier=so.pen.herdr-gpui\nTeamIdentifier=TEAM123\n";
+    assert!(signing_identity(Product::Vm, vm).is_ok());
+    assert!(signing_identity(Product::Vm, desktop).is_err());
+    assert!(signing_identity(Product::Sheprd, vm).is_err());
+}
+
+#[test]
 fn signing_identity_is_pinned_to_herdr() -> anyhow::Result<()> {
     assert_eq!(
-        signing_identity("Identifier=so.pen.herdr-gpui\nTeamIdentifier=TEAM123\n")?,
+        signing_identity(
+            Product::Sheprd,
+            "Identifier=so.pen.herdr-gpui\nTeamIdentifier=TEAM123\n"
+        )?,
         ("TEAM123".into(), "so.pen.herdr-gpui".into())
     );
-    assert!(signing_identity("Identifier=another.signed.app\nTeamIdentifier=TEAM123\n").is_err());
-    assert!(signing_identity("Identifier=so.pen.herdr-gpui\nTeamIdentifier=not set\n").is_err());
+    assert!(
+        signing_identity(
+            Product::Sheprd,
+            "Identifier=another.signed.app\nTeamIdentifier=TEAM123\n"
+        )
+        .is_err()
+    );
+    assert!(
+        signing_identity(
+            Product::Sheprd,
+            "Identifier=so.pen.herdr-gpui\nTeamIdentifier=not set\n"
+        )
+        .is_err()
+    );
     Ok(())
 }
 
@@ -21,7 +45,7 @@ fn designated_requirement_compiles_as_source_text() -> anyhow::Result<()> {
     let compiled = directory.path().join("requirement");
     output(
         Command::new("/usr/bin/csreq")
-            .args(["-r", REQUIREMENT, "-b"])
+            .args(["-r", &requirement(Product::Sheprd), "-b"])
             .arg(&compiled),
         &cancel,
     )?;
@@ -29,7 +53,7 @@ fn designated_requirement_compiles_as_source_text() -> anyhow::Result<()> {
     assert!(matches!(
         output(
             Command::new("/usr/bin/csreq")
-                .args(["-r", &REQUIREMENT[1..], "-b"])
+                .args(["-r", &requirement(Product::Sheprd)[1..], "-b"])
                 .arg(directory.path().join("unmarked")),
             &cancel,
         ),
@@ -55,7 +79,10 @@ fn codesign_accepts_the_inline_requirement_form() -> anyhow::Result<()> {
             &cancel,
         )
     };
-    verify(format!("{}anchor apple", &REQUIREMENT[..1]))?;
+    verify(format!(
+        "{}anchor apple",
+        &requirement(Product::Sheprd)[..1]
+    ))?;
     assert!(matches!(
         verify("anchor apple".to_owned()),
         Err(Error::ValidationFailed(_))
@@ -81,11 +108,11 @@ fn installed_bundle_satisfies_the_designated_requirement() -> anyhow::Result<()>
             .arg(bundle.join("Contents/Info.plist")),
         &cancel,
     )?;
-    let (team, identifier) = identity(&bundle, version.trim(), &cancel)?;
+    let (team, identifier) = identity(Product::Sheprd, &bundle, version.trim(), &cancel)?;
     assert_eq!(identifier, "so.pen.herdr-gpui");
     assert!(!team.is_empty());
     assert!(matches!(
-        identity(&bundle, "0.0.0", &cancel),
+        identity(Product::Sheprd, &bundle, "0.0.0", &cancel),
         Err(Error::BundleVersion)
     ));
     Ok(())

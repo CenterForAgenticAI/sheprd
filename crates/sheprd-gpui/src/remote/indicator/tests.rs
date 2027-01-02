@@ -12,6 +12,7 @@ fn status(connected: usize) -> Status {
         version: "dev".into(),
         port: 7443,
         port_held_by: None,
+        local_reached: Vec::new(),
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),
@@ -113,14 +114,63 @@ fn the_title_bar_lists_paired_phones_and_disconnects_one(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn no_phone_shows_while_remote_control_is_off(cx: &mut TestAppContext) {
+fn the_phone_opens_pairing_while_remote_control_is_off(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, vec![phone("d1", "iPhone", true)], 1);
     view.update(cx, |view, cx| {
         view.config.remote.enabled = false;
         cx.notify();
     });
     draw(cx);
-    assert!(cx.debug_bounds("titlebar-remote").is_none());
+    let remote = cx.debug_bounds("titlebar-remote").unwrap();
+    assert!(cx.debug_bounds("titlebar-remote-live").is_none());
+    cx.simulate_click(remote.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| super::super::dialog::is_open(cx)));
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
+}
+
+#[gpui::test]
+fn first_launch_shows_the_phone_before_a_daemon_has_run(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Supervisor::fixture(cx, RemoteConfig::default(), unreachable));
+    view.update(cx, |view, _| view.config.remote = RemoteConfig::default());
+    draw(cx);
+    let phone = cx.debug_bounds("titlebar-remote").unwrap();
+    assert!(phone.right() <= cx.debug_bounds("titlebar-account-slot").unwrap().left());
+    cx.simulate_click(phone.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| super::super::dialog::is_open(cx)));
+}
+
+#[gpui::test]
+fn the_computer_button_opens_discovery_without_enabling_local_remote_control(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Supervisor::fixture(cx, RemoteConfig::default(), unreachable));
+    draw(cx);
+    // Explicit sockets have no device catalog.
+    assert!(cx.debug_bounds("titlebar-pair-computer").is_none());
+    view.update(cx, |view, cx| {
+        view.config.remote = RemoteConfig::default();
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Session {
+            name: "default".into(),
+            development: false,
+        };
+        cx.notify();
+    });
+    draw(cx);
+    let computer = cx.debug_bounds("titlebar-pair-computer").unwrap();
+    assert!(computer.right() <= cx.debug_bounds("titlebar-remote").unwrap().left());
+    cx.simulate_click(computer.center(), Modifiers::none());
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    assert!(add.debug_bounds("nearby-setup-computers").is_some());
+    assert!(add.debug_bounds("nearby-setup-link-pair").is_some());
+    assert!(!cx.update(|_, cx| super::super::dialog::is_open(cx)));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.add_device_page(), Some(Page::AddNearby));
+        assert!(!view.config.remote.enabled);
+    });
 }
 
 mod firewall;

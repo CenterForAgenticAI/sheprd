@@ -1,4 +1,4 @@
-use super::*;
+use crate::handoff::*;
 use crate::{EntryId, NoticeLevel, ToolKind};
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
@@ -49,6 +49,52 @@ fn nothing_worth_handing_over_gives_no_handoff() {
         },
     );
     assert_eq!(build(&[notice], full(), &[Agent::Claude], BUDGET), None);
+}
+
+#[test]
+fn user_commands_and_their_output_stay_out_of_agent_context() {
+    let command = entry(
+        2,
+        EntryKind::Tool(Tool {
+            call_id: "local".into(),
+            content: vec![ToolContent::Text {
+                text: "private output".into(),
+            }],
+            kind: ToolKind::UserCommand,
+            locations: Vec::new(),
+            parent: None,
+            started_ms: None,
+            status: ToolStatus::Failed,
+            title: "private command".into(),
+        }),
+    );
+    assert_eq!(full_line(&command.kind), None);
+    let EntryKind::Tool(mut agent_call) = command.kind.clone() else {
+        panic!("tool expected");
+    };
+    agent_call.kind = ToolKind::Execute;
+    agent_call.call_id = "sheprd-run-1".into();
+    assert!(full_line(&EntryKind::Tool(agent_call)).is_some());
+    let entries = [user(1, "Go"), command, agent(3, "Done")];
+    let handoff = build(&entries, full(), &[Agent::Claude], BUDGET).unwrap();
+    assert_eq!((handoff.kept, handoff.omitted), (2, 0));
+    assert!(!handoff.text.contains("private"));
+}
+
+#[test]
+fn legacy_command_text_is_private_without_claiming_authorship() {
+    let tool: Tool = serde_json::from_value(serde_json::json!({
+        "call_id": "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158",
+        "kind": "execute", "status": "completed", "title": "`private command`",
+        "content": [{"type":"text", "text":"private output"}]
+    }))
+    .unwrap();
+    assert!(!tool.is_user_command());
+    let legacy = EntryKind::Tool(tool);
+    assert_eq!(full_line(&legacy), None);
+    let entries = [user(1, "Go"), entry(2, legacy), agent(3, "Done")];
+    let handoff = build(&entries, full(), &[Agent::Claude], BUDGET).unwrap();
+    assert!(!handoff.text.contains("private"));
 }
 
 #[test]
@@ -122,6 +168,25 @@ fn a_long_conversation_keeps_its_first_and_latest_exchange_and_the_newest_rest()
 }
 
 #[test]
+fn a_larger_entry_limit_keeps_long_messages_whole() {
+    let long = format!("{}END", "x".repeat(5 * ENTRY_CAP));
+    let entries = [user(1, "Ask"), agent(2, &long), user(3, "Then")];
+    let whole = Limits {
+        total: 512 * 1024,
+        entry: 128 * 1024,
+    };
+    let full_text = build(&entries, full(), &[], whole).unwrap().text;
+    assert!(full_text.contains(&long) && !full_text.contains("[cut]"));
+    let short = build(&entries, full(), &[], whole.total).unwrap().text;
+    assert!(!short.contains("END") && short.contains("[cut]"));
+
+    // One that no limit should let through is still cut.
+    let huge = [user(1, "Ask"), agent(2, &"y".repeat(whole.total))];
+    let text = build(&huge, full(), &[], whole).unwrap().text;
+    assert!(text.contains("[cut]") && text.len() < whole.total);
+}
+
+#[test]
 fn a_first_prompt_the_transcript_dropped_is_still_quoted_first() {
     let entries = [user(50, "Later ask"), agent(51, "Later answer")];
     let scope = Scope::Full {
@@ -176,6 +241,23 @@ fn a_resumed_agent_hears_only_what_happened_since() {
     assert!(handoff.text.contains("your earlier session"));
     assert!(handoff.text.contains("with Codex and Pi"));
     assert_eq!(handoff.kept, 2);
+}
+
+#[test]
+fn clipping_releases_the_large_buffer_without_copying_short_lines() {
+    let short = String::from("Agent: done");
+    let buffer = short.as_ptr();
+    let kept = cap(short, ENTRY_CAP);
+    assert_eq!(kept.as_ptr(), buffer);
+
+    let clipped = cap("🦀".repeat(ENTRY_CAP * 64), ENTRY_CAP);
+    assert!(clipped.ends_with(" [cut]"));
+    assert!(clipped.len() <= ENTRY_CAP);
+    assert!(
+        clipped.capacity() <= ENTRY_CAP * 2,
+        "{}",
+        clipped.capacity()
+    );
 }
 
 #[test]
@@ -287,6 +369,7 @@ fn long_conversation() -> Vec<Entry> {
 #[test]
 fn an_agent_with_thread_read_is_told_the_ids_left_out() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 0,
     };
@@ -313,6 +396,7 @@ fn an_agent_without_the_tool_is_told_only_how_many_were_left_out() {
 #[test]
 fn trimmed_entries_are_counted_as_gone() {
     let reading = Reading {
+        withdrawals: None,
         tool: true,
         trimmed: 12,
     };
@@ -330,4 +414,57 @@ fn trimmed_entries_are_counted_as_gone() {
             .text
             .contains("12 older entries are no longer kept and cannot be read.")
     );
+}
+
+#[test]
+fn a_withdrawal_stays_with_its_prompt_when_the_middle_is_omitted() {
+    let mut state = crate::thread::Withdrawals::default();
+    state.record(Some(EntryId(2)));
+    state.pending = false;
+    let mut entries = long_conversation();
+    entries[1] = user(2, "Replace the logo");
+    let reading = Reading {
+        withdrawals: Some(&state),
+        ..Default::default()
+    };
+    let handoff = build_with(&entries, full(), &[Agent::Claude], 700, reading).unwrap();
+    assert!(handoff.omitted > 0);
+    assert!(
+        handoff
+            .text
+            .contains("| [withdrawn by Stop] User: Replace the logo")
+    );
+    assert!(handoff.text.contains("| User: And now?"));
+    assert!(!handoff.text.contains("Some withdrawn requests are missing"));
+}
+
+#[test]
+fn withdrawals_over_the_quote_budget_still_protect_later_commits() {
+    let mut state = crate::thread::Withdrawals::default();
+    let text = "x".repeat(ENTRY_CAP);
+    let mut entries = Vec::new();
+    for id in 1..=20 {
+        state.record(Some(EntryId(id)));
+        entries.push(user(id, &text));
+    }
+    entries.push(user(21, "What time is it?"));
+    state.pending = false;
+    assert!(!state.omitted);
+
+    for scope in [full(), Scope::Since] {
+        for tool in [false, true] {
+            let reading = Reading {
+                withdrawals: Some(&state),
+                tool,
+                trimmed: 0,
+            };
+            let handoff = build_with(&entries, scope, &[], BUDGET, reading).unwrap();
+            assert!(handoff.omitted > 0);
+            assert!(handoff.text.contains("Some withdrawn requests are missing"));
+            assert!(handoff.text.contains("Ask the person before committing"));
+            let header = handoff.text.split_once("<<<quote").unwrap().0;
+            assert_eq!(header.contains(" #2 "), tool);
+            assert!(!header.contains(" #20"));
+        }
+    }
 }

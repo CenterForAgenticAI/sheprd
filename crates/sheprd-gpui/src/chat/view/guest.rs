@@ -16,10 +16,10 @@ const ASK_HEIGHT: f32 = 160.;
 
 impl SheprdWindow {
     /// `row`, a prompt's row, under the name of who wrote it, when that is a
-    /// guest or the chat that started this one.
+    /// guest or an agent.
     pub(super) fn with_chat_sender(&self, entry: &Entry, row: AnyElement) -> AnyElement {
         // What Sheprd sent names itself in its own words' place.
-        let Some(sender @ (Sender::Guest(_) | Sender::Creator)) = sender_of(&entry.kind) else {
+        let Some(sender @ (Sender::Guest(_) | Sender::Agent(_))) = sender_of(&entry.kind) else {
             return row;
         };
         // The other layouts name who speaks in the row itself.

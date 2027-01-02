@@ -97,6 +97,8 @@ fn a_hosted_chat_reports_its_gutter_and_turns(cx: &mut TestAppContext) {
     // leave the header above and the composer below.
     assert_eq!(turns["height"], 178.);
     assert_eq!(turns["inset"], 61.);
+    // The card keeps its width in a gutter this narrow or narrower.
+    assert_eq!(turns["card_width"], 320);
     // The box's room for the card starts above them.
     let top = turns["top"].as_f64().unwrap() as f32 + 41.;
     assert!(top > f32::from(chat.origin.y) + 100., "{top} in {chat:?}");
@@ -237,6 +239,70 @@ fn a_chat_reports_its_timeline_once_a_prompt_is_sent(cx: &mut TestAppContext) {
     assert_eq!(reported["entries"].as_array().unwrap().len(), 1);
     assert_eq!(reported["entries"][0]["label"], "You");
     assert_eq!(reported["entries"][0]["summary"], "First prompt");
+}
+
+#[gpui::test]
+fn an_automated_first_prompt_renders_an_origin_dot_and_jumps_to_top(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    view.update(cx, |view, _| {
+        view.hosted = true;
+        view.config.features.moonframe_tools = true;
+        view.config.chat.max_width = 400;
+    });
+    let mut entries = vec![user(1, "Security review of PR #920")];
+    entries.extend((2..20).map(|id| agent(id, "Checking the diff.")));
+    entries.push(user(21, "Fix all findings"));
+    entries.extend((22..40).map(|id| agent(id, "All fixed.")));
+    let mut initial = snapshot(cursor(1, 0), entries);
+    if let ServerMessage::Snapshot { transcript, .. } = &mut initial {
+        transcript.briefs.push(sheprd_chat_protocol::Brief {
+            entry: EntryId(1),
+            from: None,
+        });
+    }
+    let _stream = attach_with(&view, &program, initial, cx);
+    redraw(&view, cx);
+    redraw(&view, cx);
+
+    let reported = turns(&view, cx);
+    assert_eq!(reported["interactive"], true);
+    let items = reported["entries"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["label"], "Automated");
+    assert_eq!(items[0]["summary"], "Security review of PR #920");
+    assert_eq!(items[1]["label"], "You");
+    assert_eq!(items[1]["summary"], "Fix all findings");
+
+    // At rest, the automated first prompt is a square origin dot while the
+    // selected personal prompt below is a wide bar.
+    let dot = cx.debug_bounds("turn-mark-1").unwrap();
+    let active = cx.debug_bounds("turn-mark-21").unwrap();
+    assert!((f32::from(dot.size.width) - f32::from(dot.size.height)).abs() < 0.5);
+    assert!(active.size.width > dot.size.width);
+
+    // Hovering the origin dot reveals the automated badge on the preview card.
+    let tick = cx.debug_bounds("turn-tick-1").unwrap();
+    cx.simulate_mouse_move(tick.center(), None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("turn-card-automated").is_some());
+
+    // Clicking the origin dot jumps to the first prompt and expands it.
+    cx.simulate_click(tick.center(), Modifiers::default());
+    redraw(&view, cx);
+    let top = view.read_with(cx, |view, _| {
+        view.chats
+            .pane(PANE)
+            .unwrap()
+            .list
+            .logical_scroll_top()
+            .item_ix
+    });
+    assert_eq!(top, 0);
+    let expanded = cx.debug_bounds("turn-mark-1").unwrap();
+    assert!(expanded.size.width > expanded.size.height);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -40,10 +40,11 @@ run *args:
     if [ "$(uname -s)" != Darwin ]; then
         # The app starts chats with the sheprd-acp, finds the automation
         # daemon, starts Remote control with the sheprd-remote-control,
-        # notifications while it is closed with the sheprd-notify, and
-        # Bluetooth pairing and presence with the sheprd-nearby, all beside
-        # its own executable.
-        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
+        # notifications while it is closed with the sheprd-notify,
+        # Bluetooth pairing and presence with the sheprd-nearby, and installs
+        # the sheprd-machine-broker as a service, all beside its own
+        # executable.
+        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-machine-broker -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked --release -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle release
@@ -65,7 +66,7 @@ run-debug *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$(uname -s)" != Darwin ]; then
-        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
+        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-machine-broker -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle debug
@@ -263,6 +264,17 @@ bundle profile="release" features="":
     cp target/{{profile}}/sheprd-vm-menubar "$menubar/Contents/MacOS/sheprd-vm-menubar"
     cp assets/macos/SheprdVMMenuBar-Info.plist "$menubar/Contents/Info.plist"
     codesign --force --sign - "$menubar"
+    # Shares this Mac with agents; runs the sheprd-machine-broker above. An ID
+    # of its own keeps the installed one's permissions and keys.
+    sharing="$app/Contents/Helpers/SheprdHostSharing.app"
+    rm -rf "$sharing"
+    mkdir -p "$sharing/Contents/MacOS" "$sharing/Contents/Resources"
+    xcrun swiftc -O -swift-version 5 macos/sheprd-host-sharing/*.swift macos/sheprd-machine-agent/Input.swift \
+        -o "$sharing/Contents/MacOS/SheprdHostSharing"
+    cp macos/sheprd-host-sharing/Info.plist "$sharing/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string so.pen.sheprd.host-sharing.dev "$sharing/Contents/Info.plist"
+    cp assets/icons/Sheprd.icns "$sharing/Contents/Resources/AppIcon.icns"
+    codesign --force --sign - "$sharing"
     # Bluetooth pairing and presence run the Swift helper beside it; without
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \
@@ -598,15 +610,15 @@ download-stats:
 
 # Mirrors the `deploy` job of .github/workflows/site.yml from this checkout:
 # generate /docs in a throwaway venv, verify and keep the live signed mobile feeds,
-# then upload website/site with no Netlify build. It refuses a dirty tree or
+# then upload website/site to Cloudflare. It refuses a dirty tree or
 # a commit not on origin/main unless given `--allow-unpublished`;
-# `--dry-run` does everything but the upload. Needs the `netlify` CLI, logged
-# in (`netlify login`) or given NETLIFY_AUTH_TOKEN; NETLIFY_SITE_ID overrides
-# the site. relays.json.sig is signed only by CI's `sign-relays` job, so this
+# `--dry-run` does everything but the upload. Needs Node.js, and Wrangler logged
+# in (`npx wrangler login`) or given CLOUDFLARE_API_TOKEN and
+# CLOUDFLARE_ACCOUNT_ID. relays.json.sig is signed only by CI's `sign-relays` job, so this
 # deploy publishes none (any local one is deleted, never uploaded stale):
 # clients keep their last good relay list until the next CI deploy signs it.
 #
-# Deploy sheprd.org to Netlify production, docs included, without a Netlify build.
+# Deploy sheprd.org to Cloudflare, docs included.
 site-deploy *flags:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -618,9 +630,13 @@ site-deploy *flags:
             *) echo "error: unknown flag $flag (expected --allow-unpublished or --dry-run)" >&2; exit 2 ;;
         esac
     done
-    site_id="${NETLIFY_SITE_ID:-3847f83c-d98c-47f1-8306-ad63e64ece75}"
-    command -v netlify >/dev/null || { echo "error: the netlify CLI is missing: npm install --global netlify-cli" >&2; exit 1; }
-    netlify api getCurrentUser >/dev/null 2>&1 || { echo "error: netlify is not logged in: run netlify login or set NETLIFY_AUTH_TOKEN" >&2; exit 1; }
+    command -v npx >/dev/null || { echo "error: npx is missing: install Node.js" >&2; exit 1; }
+    # The version the workflow installs.
+    wrangler=(npx --yes "$(grep -oE 'wrangler@[0-9.]+' .github/workflows/site.yml | head -1)")
+    if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] && ! "${wrangler[@]}" whoami --json >/dev/null 2>&1; then
+        echo "error: Wrangler is not logged in: run npx wrangler login or set CLOUDFLARE_API_TOKEN" >&2
+        exit 1
+    fi
     dirty="$(git status --porcelain --untracked-files=all)"
     git fetch --quiet origin main
     published=1
@@ -633,6 +649,13 @@ site-deploy *flags:
             exit 1
         fi
         echo "Deploying anyway (--allow-unpublished)." >&2
+    fi
+    # Without its Git LFS files, a checkout would publish text pointers as videos.
+    pointers="$(grep -rl '^version https://git-lfs.github.com/spec/v1' website/site || true)"
+    if [ -n "$pointers" ]; then
+        echo "error: Git LFS files are missing: run git lfs pull" >&2
+        echo "$pointers" >&2
+        exit 1
     fi
     venv="$(mktemp -d "${TMPDIR:-/tmp}/sheprd-docs-venv.XXXXXX")"
     trap 'rm -rf "$venv"' EXIT
@@ -650,10 +673,10 @@ site-deploy *flags:
         echo "Removing website/site/relays.json.sig: only CI signs the relay list." >&2
         rm -f website/site/relays.json.sig
     fi
-    deploy=(netlify deploy --prod --dir=website/site --no-build --site "$site_id"
+    deploy=("${wrangler[@]}" deploy --config website/wrangler.jsonc
         --message "just site-deploy $(git rev-parse --short HEAD)")
     if [ "$dry_run" = 1 ]; then
-        echo "Dry run; would run: ${deploy[*]}"
+        "${deploy[@]}" --dry-run
         exit 0
     fi
     echo "Publishing without relays.json.sig; the next CI deploy signs the relay list again." >&2

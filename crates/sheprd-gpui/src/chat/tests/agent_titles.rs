@@ -486,4 +486,40 @@ fn a_kept_worktree_takes_its_agents_titles(cx: &mut TestAppContext) {
     let next = giving(cursor(1, 2), "Write release notes", Some("Fix login"));
     send(&mut stream, &next);
     shows("Write release notes", cx);
+
+    // Renamed by the remote control daemon while no window saw it.
+    view.update(cx, |view, cx| view.restart_naming_for_test(cx));
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store.name_kept(
+                &scope,
+                &space,
+                "Named elsewhere",
+                sheprd_session::NamedBy::Agent,
+            )
+        })
+    });
+    let next = giving(cursor(1, 3), "Ship it", Some("Named elsewhere"));
+    send(&mut stream, &next);
+    shows("Ship it", cx);
+
+    // The person takes that very name for theirs, from a phone: no title
+    // replaces it, now or after a restart.
+    cx.update(|_, cx| Store::update(cx, |store| store.rename_kept(&scope, &space, "Ship it")));
+    for (seq, restart) in [(4, false), (5, true)] {
+        if restart {
+            view.update(cx, |view, cx| view.restart_naming_for_test(cx));
+        }
+        let next = giving(cursor(1, seq), &format!("Not taken {seq}"), Some("Ship it"));
+        send(&mut stream, &next);
+        wait_until(|| {
+            poll(&view, &program, cx);
+            view.update(cx, |view, cx| view.poll_auto_rename_spaces(cx));
+            view.read_with(cx, |view, _| {
+                let mut panes = view.chats.panes();
+                panes.any(|pane| pane.session.since() == Some(cursor(1, seq)))
+            })
+        });
+        shows("Ship it", cx);
+    }
 }

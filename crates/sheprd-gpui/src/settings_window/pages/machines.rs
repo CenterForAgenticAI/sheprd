@@ -16,6 +16,8 @@ mod create;
 #[cfg(target_os = "linux")]
 mod custom;
 mod external;
+#[cfg(target_os = "macos")]
+mod host_sharing;
 mod images;
 
 /// What waits for a second press before it is deleted.

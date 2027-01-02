@@ -154,7 +154,7 @@ struct CatalogControls: View {
                 ComposerPalette(agent: "Codex", choices: Self.suggested + ComposerChoice.choices(
                     commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
                     shortcuts: [.proceed], session: true, model: true),
-                    full: false, paste: true, context: true, busy: false, suggests: true, tab: $tab,
+                    full: false, paste: true, context: true, busy: false, suggests: true, timer: true, tab: $tab,
                     sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true,
                                                               offered: Self.suggested.compactMap(\.suggestion)) }
                 ) { _ in browsing = false }
@@ -202,6 +202,7 @@ struct CatalogControls: View {
             }
             CatalogSection(title: "Next step", note: "Tap to send, hold to start a draft, then tap to add more. A suggested text shortcut shows its label and sends its text. A terminal runs a command, without the agent; hold to read it.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: NextStep.continuing, editPrompt: {}, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: "Run the tests", command: "just test", runs: true, send: {}, edit: {}, dismiss: {})
                 NextStepCard(
@@ -222,7 +223,7 @@ struct CatalogControls: View {
                     adding: true, send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
-            CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {
+            CatalogSection(title: "Plan credit", note: "Use applies the suggested model above the composer. The row below shows 24 hours of usage, this chat and the plan pace. Drag across the bars to read an hour.") {
                 let credit = DemoData.chatCredit(draft: "Rename the helper")
                 if let suggestion = credit.suggestion {
                     CreditSuggestionLine(suggestion: suggestion) {}

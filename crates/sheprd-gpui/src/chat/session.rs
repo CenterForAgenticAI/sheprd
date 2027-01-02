@@ -3,8 +3,10 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+mod delivery;
 pub(super) mod first_prompt;
 mod idle;
+pub(crate) mod notifications;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -18,11 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Connections a command reaches before it is given up: a program that
-/// drops the connection on a command it cannot read would otherwise get it
-/// again on every reconnect and never come back. Only connections the
-/// program greeted count, so an outage alone never drops a prompt.
-const SENDS: u8 = 2;
 /// The bit of a list key that says its agent message is still being
 /// written; revisions count changes, so they never reach it.
 pub(crate) const STREAMING: u64 = 1 << 63;
@@ -90,6 +87,8 @@ pub(crate) struct Session {
     /// Earliest instant the next `Command::LoadMedia` may be sent after a
     /// temporary server refusal (e.g. per-second media rate limit).
     media_backoff_until: Option<Instant>,
+    /// Live notification decisions produced by `ServerMessage::Change` frames.
+    notify: notifications::Tracker,
     /// The prompts before the first entry held.
     outline: super::outline::Outline,
     pending: Vec<Pending>,
@@ -125,6 +124,11 @@ pub(crate) struct Session {
     pub(super) turn_prompt: Option<EntryId>,
     /// Whether the current connection has greeted.
     welcomed: bool,
+}
+
+/// Whether `command` has an agent answer the person, the chat's own or not.
+fn is_prompt(command: &Command) -> bool {
+    matches!(command, Command::Prompt { .. } | Command::PromptOnce { .. })
 }
 
 impl Session {
@@ -233,9 +237,11 @@ impl Session {
     }
 
     pub(super) fn sending_prompt(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|pending| matches!(pending.command, Command::Prompt { .. }))
+        self.pending_commands().any(is_prompt)
+    }
+
+    pub(super) fn pending_commands(&self) -> impl Iterator<Item = &Command> {
+        self.pending.iter().map(|p| &p.command)
     }
 
     /// A prompt can be in flight before either daemon reports work, and a
@@ -493,35 +499,6 @@ impl Session {
         keys
     }
 
-    /// The commands to send again on a new connection, in order. The
-    /// program acknowledges one it already ran without running it twice.
-    /// One that reached [`SENDS`] greeted connections, each of which ended
-    /// without an answer, is given up and shown as refused.
-    pub(crate) fn resend(&mut self) -> Vec<ClientMessage> {
-        let mut dropped = Vec::new();
-        self.pending.retain(|pending| {
-            if pending.sends < SENDS {
-                true
-            } else {
-                dropped.push(pending.id);
-                false
-            }
-        });
-        if !dropped.is_empty() {
-            self.rejection = Some(Rejection::Unsupported);
-            for id in dropped {
-                self.record_ack(id, Some(Rejection::Unsupported));
-            }
-        }
-        self.pending
-            .iter()
-            .map(|pending| ClientMessage::Command {
-                command: pending.command.clone(),
-                id: pending.id,
-            })
-            .collect()
-    }
-
     /// The last mode requested, until the program accepts or rejects it.
     pub(super) fn pending_mode(&self) -> Option<&str> {
         self.pending
@@ -541,25 +518,6 @@ impl Session {
                     if answered == permission
             )
         })
-    }
-
-    /// Records `command` as waiting and returns the message that sends it.
-    pub(crate) fn submit(&mut self, command: Command) -> Result<ClientMessage> {
-        if self.transcript.read_only {
-            return Err(Error::ReadOnly);
-        }
-        if self.pending.len() >= MAX_PENDING {
-            return Err(Error::Busy);
-        }
-        let id = CommandId::random();
-        self.rejection = None;
-        self.pending.push(Pending {
-            command: command.clone(),
-            id,
-            // Out now on a greeted connection, else with the next one's resends.
-            sends: u8::from(self.welcomed),
-        });
-        Ok(ClientMessage::Command { command, id })
     }
 
     /// Applies one message, returning whether anything shown changed. An
@@ -594,6 +552,16 @@ impl Session {
         Ok(changed)
     }
 
+    /// Updates the pane/title/workspace labels used for live notifications.
+    pub(crate) fn set_notify_context(&mut self, pane: String, title: String, workspace: String) {
+        self.notify.set_context(pane, title, workspace);
+    }
+
+    /// Drains live notification decisions queued since the last poll.
+    pub(crate) fn take_notifications(&mut self) -> Vec<notifications::Event> {
+        self.notify.take()
+    }
+
     fn apply(&mut self, message: ServerMessage) -> Result<bool> {
         match message {
             ServerMessage::Welcome { agent, version, .. } => {
@@ -619,6 +587,7 @@ impl Session {
                     .then(super::now_ms);
                 let same_epoch = self.cursor.is_some_and(|held| held.epoch == cursor.epoch);
                 let preserved = self.preserve_loaded_history(cursor, &mut transcript);
+                self.notify.carried(&self.transcript, &transcript);
                 self.seen.carry(&self.transcript, &transcript, same_epoch);
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
@@ -749,6 +718,13 @@ impl Session {
                     // in flight so the returning page joins without a gap.
                     self.transcript.truncated = true;
                 } else {
+                    self.notify.observe(
+                        &self.agent,
+                        &self.transcript,
+                        &change,
+                        cursor.epoch,
+                        self.catch_up.current(),
+                    );
                     if let Change::Truncate { before } = &change {
                         self.outline.keep(&self.transcript, *before);
                     }
@@ -849,13 +825,15 @@ impl Session {
                 }
                 // Even a successful acknowledgement clears the home’s pending label.
                 let mut mode_changed = false;
+                let mut edit = false;
                 self.pending.retain(|pending| {
                     if pending.id != id {
                         return true;
                     }
-                    if rejected.is_none() && matches!(pending.command, Command::Prompt { .. }) {
+                    if rejected.is_none() && is_prompt(&pending.command) {
                         self.conversation_started = true;
                     }
+                    edit = matches!(pending.command, Command::EditQueued { .. });
                     mode_changed =
                         super::modes::chosen(&self.transcript, &pending.command).is_some();
                     false
@@ -864,7 +842,7 @@ impl Session {
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
                 let shown = rejected.filter(|rejection| *rejection != Rejection::UnknownPermission);
-                if shown.is_some() {
+                if !edit && shown.is_some() {
                     self.rejection = shown;
                 }
                 Ok(mode_changed || shown.is_some())

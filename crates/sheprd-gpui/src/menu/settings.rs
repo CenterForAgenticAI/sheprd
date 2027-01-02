@@ -401,6 +401,7 @@ impl SheprdWindow {
                 | Command::OpenMachine
                 | Command::NewMachine
                 | Command::RemotePair
+                | Command::PairComputer
                 | Command::ToggleStatusBar
                 | Command::ToggleMenuBar
                 | Command::ToggleModPanel
@@ -418,6 +419,7 @@ impl SheprdWindow {
                 | Command::MirrorCorePane
                 | Command::ConvertToChat
                 | Command::ResumeChat
+                | Command::ChatHistory
                 | Command::IncreaseFontSize
                 | Command::DecreaseFontSize
                 | Command::ResetFontSize

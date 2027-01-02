@@ -47,6 +47,8 @@ data class NextStep(
     val entry: Long,
     /** One to [MAX_SUGGESTIONS] distinct suggestions, in the order written; the first is the main one. */
     val suggestions: List<String>,
+    /** The person's words to edit separately from the suggestion that resumes work. */
+    val stoppedPrompt: String? = null,
 ) {
     /** Keep offering the other rows only while this reply's draft is unchanged. */
     data class Draft(
@@ -297,9 +299,11 @@ data class NextStep(
 
         /**
          * The suggestions the chat shows above its composer, or null: only when the turn ended
-         * (idle, nothing asked, nothing queued), the chat takes prompts, the composer is empty
+         * (idle, nothing asked, only held follow-ups after a stop), the chat takes prompts, the composer is empty
          * and not dictating, and the person has not dismissed this entry's suggestion. They come
          * after [live]'s, unless the reply ends with a question they answer, at most [limit] in all.
+         * After the person stopped a turn, perhaps by a stray tap, or while an agent that took over
+         * waits for a prompt to receive the conversation, it is [CONTINUING] alone, as on the computer.
          */
         fun shown(
             transcript: Transcript?,
@@ -310,13 +314,81 @@ data class NextStep(
             hidden: Set<String> = emptySet(),
             shortcuts: TextShortcuts = TextShortcuts(),
             limit: Int = MAX_SUGGESTIONS,
+            // The composer supplies the fleet library's full update reader.
+            isAutomatic: (String) -> Boolean = { false },
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
+            continues(transcript)?.let { (index, waits) ->
+                val entry = transcript.entries[index]
+                if (!waits || entry.id == dismissedEntry) return null
+                if (entry.kind is EntryKind.TurnEntry) {
+                    val prompt = stoppedPrompt(transcript.entries, index)?.takeUnless(isAutomatic)
+                    return NextStep(entry.id, listOf(CONTINUING), prompt)
+                }
+                return if (transcript.queued.isEmpty()) NextStep(entry.id, listOf(CONTINUING)) else null
+            }
+            if (transcript.queued.isNotEmpty()) return null
             val (reply, text) = lastReply(transcript.entries) ?: return null
             val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
             val steps = live?.merge(agent, agent.isNotEmpty() && asks(text), hidden, shortcuts, limit) ?: agent
             return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
+        }
+
+        /** The prompt to carry on with, the computer's `chat-next-continue`. */
+        const val CONTINUING = "Continue where you left off"
+
+        /**
+         * The stopped turn or handoff since the last message, if any, and whether the chat's agent
+         * waits to continue from it: a handoff to an agent since switched away from is not its own.
+         */
+        private fun continues(transcript: Transcript): Pair<Int, Boolean>? {
+            for (index in transcript.entries.indices.reversed()) {
+                when (val kind = transcript.entries[index].kind) {
+                    is EntryKind.User, is EntryKind.Agent -> return null
+                    is EntryKind.Image -> if (kind.author == Author.USER) return null
+                    is EntryKind.TurnEntry -> if (kind.end == TurnEnd.CANCELLED) return index to true
+                    is EntryKind.NoticeEntry -> tookOver(kind)?.let { return index to (it == transcript.agent) }
+                    else -> Unit
+                }
+            }
+            return null
+        }
+
+        /** Stop at the first prompt or turn boundary. Strip only file captions, as in assist::typed. */
+        private fun stoppedPrompt(entries: List<Entry>, end: Int): String? {
+            for (index in end - 1 downTo 0) {
+                when (val kind = entries[index].kind) {
+                    is EntryKind.User -> {
+                        val text = kind.text
+                        if (kind.guest != null) return null
+                        var length = text.length
+                        for (file in 0 until kind.files) {
+                            val line = text.lastIndexOf('\n', length - 1) + 1
+                            if (!text.startsWith("📎 ", line)) break
+                            if (line == 0) return null
+                            length = line - 1
+                        }
+                        return text.substring(0, length).takeIf { it.isNotBlank() }
+                    }
+                    is EntryKind.TurnEntry -> return null
+                    is EntryKind.NoticeEntry -> if (tookOver(kind) != null) return null
+                    else -> Unit
+                }
+            }
+            return null
+        }
+
+        /**
+         * The agent [notice] says took over the conversation, which it is handed with the next
+         * prompt. The computer sends phones a handoff as this notice (`HandedOver::notice_text`,
+         * whose test keeps the words).
+         */
+        private fun tookOver(notice: EntryKind.NoticeEntry): String? {
+            val said = " continues this conversation and gets "
+            if (notice.level != NoticeLevel.INFO || said !in notice.text) return null
+            return notice.text.substringBefore(said)
+                .takeIf { " with your next prompt" in notice.text.substringAfter(said) }
         }
 
         /** The most characters a notification action's title shows before it would be cut. */
@@ -366,6 +438,6 @@ data class NextStep(
         }
 
         private val Transcript.isTurnEnded: Boolean
-            get() = status == TranscriptStatus.Idle && !answering && permissions.isEmpty() && queued.isEmpty()
+            get() = status == TranscriptStatus.Idle && !answering && permissions.isEmpty() && queued.all { it.held }
     }
 }

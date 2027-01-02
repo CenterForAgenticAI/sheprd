@@ -24,6 +24,13 @@ pub(super) enum Filter {
     Modified,
 }
 
+/// The sidebar search box text and scope filter, kept across place tabs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SearchState {
+    pub(super) query: String,
+    pub(super) filter: Filter,
+}
+
 impl Filter {
     pub(super) const ALL: [Self; 2] = [Self::All, Self::Modified];
 
@@ -186,6 +193,24 @@ impl SettingsWindow {
             input.focus.clone()
         });
         window.focus(&focus, cx);
+    }
+
+    /// The current search box text and scope filter.
+    pub(super) fn search_state(&self, cx: &App) -> SearchState {
+        SearchState {
+            query: self.nav_search.read(cx).text().to_owned(),
+            filter: self.search_filter,
+        }
+    }
+
+    /// Restores `state` into the search box and results.
+    pub(super) fn restore_search(&mut self, state: SearchState, cx: &mut Context<Self>) {
+        if !state.query.is_empty() {
+            self.nav_search
+                .update(cx, |input, cx| input.set_text_quiet(&state.query, cx));
+            self.set_search_query(&state.query, cx);
+        }
+        self.set_search_filter(state.filter, cx);
     }
 
     /// Enter opens the first result and Escape clears the query, while the

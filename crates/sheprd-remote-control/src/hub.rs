@@ -22,6 +22,7 @@ pub(crate) mod row_summary;
 mod sessions;
 mod sheprd;
 mod space_left;
+mod space_title;
 #[cfg(feature = "tmux")]
 mod tmux;
 mod wake;
@@ -42,7 +43,7 @@ pub(crate) use new_workspace::NewWorkspace;
 pub(crate) use observed::observable;
 pub(crate) use row_summary::RowSummary;
 pub(crate) use sessions::{split_id as split_workspace_id, wsl_distribution};
-pub(crate) use sheprd::is_workspace as is_sheprd_workspace;
+pub(crate) use sheprd::{is_workspace as is_sheprd_workspace, parse_chat_pane as daemon_thread};
 
 use serde_json::{Value, json};
 use sheprd_chat_protocol::{Agent, Command, EndpointId, PI_PROGRAM_ENV, PiProgram, Rejection};
@@ -241,6 +242,7 @@ impl Hub {
         let follower = hub.clone();
         tokio::spawn(async move { follower.follow().await });
         tokio::spawn(hub.clone().follow_observed_sessions());
+        tokio::spawn(hub.clone().follow_space_titles());
         Ok(hub)
     }
 

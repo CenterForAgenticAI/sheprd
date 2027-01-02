@@ -63,6 +63,8 @@ public struct ChatStatusLine: Hashable, Sendable {
     /// The rail is dashed: only background work goes on.
     public var dashedRail = false
     public var action: Action?
+    /// An unread turn can be finished while its background work still runs.
+    private var stillRunning = false
 
     /// Whether the line says the row's time, so nothing trails the title.
     public var carriesTime: Bool { clock != .none }
@@ -114,7 +116,10 @@ extension ChatStatusLine {
             guard glyph == .finished || carriesTime else { break }
             line.tone = nil
             // Its caller hears once what it left running ends.
-            guard !words.contains("·") else { break }
+            if stillRunning {
+                line.glyph = .background
+                break
+            }
             line.glyph = .reported
             line.words = "Reported"
         case .blocked:
@@ -174,7 +179,7 @@ extension ChatStatusLine {
         if let running = chat.summary?.running, running > 0 {
             return ChatStatusLine(
                 glyph: finished ? .finished : .background, words: "\(words) · \(running) still running", tone: finished ? .done : nil,
-                rail: finished ? .done : .working, dashedRail: !finished
+                rail: finished ? .done : .working, dashedRail: !finished, stillRunning: true
             )
         }
         return ChatStatusLine(
@@ -186,7 +191,7 @@ extension ChatStatusLine {
     /// Where `chat` stands: as its computer says, else, from an older
     /// computer or a standing this app does not know, as its question and
     /// statuses tell. `nil` when it needs the person and nothing says why.
-    private static func standing(of chat: Home.ChatRow, answered: Bool) -> Home.Standing? {
+    static func standing(of chat: Home.ChatRow, answered: Bool) -> Home.Standing? {
         let summary = chat.summary
         if summary?.question != nil { return answered ? .working : .asking }
         // A transcript still on its way reads as starting; the pane's status

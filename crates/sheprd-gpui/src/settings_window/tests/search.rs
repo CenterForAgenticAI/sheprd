@@ -74,6 +74,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::Sound => entry.id.starts_with("sound-") || entry.id == "notif-volume",
             Section::Voice => entry.id.starts_with("voice-"),
             Section::Roles => entry.id.starts_with("roles-"),
+            Section::Skills => entry.id.starts_with("skills-"),
             Section::TextShortcuts => entry.id.starts_with("text-shortcuts-"),
             Section::StatusBar => entry.id.starts_with("status-"),
             Section::Code => entry.id.starts_with("code-"),
@@ -93,6 +94,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::ServerDeploy => entry.id.starts_with("server-deploy-"),
             Section::Fleet => entry.id.starts_with("fleet-"),
             Section::Vault => entry.id.starts_with("vault-"),
+            Section::CommitSigning => entry.id.starts_with("signing-"),
             Section::Labs => entry.id.starts_with("general-"),
             Section::Configuration => entry.id.starts_with("config-"),
         };

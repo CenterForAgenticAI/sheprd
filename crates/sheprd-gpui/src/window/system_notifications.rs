@@ -13,7 +13,7 @@
 //! reconnected inbox or a restarted daemon instead of guessing.
 // i18n: migrated
 
-mod answers;
+pub(crate) mod answers;
 mod background;
 mod core;
 #[cfg(target_os = "linux")]
@@ -58,10 +58,20 @@ struct Posted {
     target: Target,
     /// The request its buttons answer, until one of them is pressed.
     request: Option<answers::Request>,
+    /// Exact `(epoch, permission_id)` for permission/question banners, so a
+    /// replayed resolution only dismisses its matching request.
+    permission_key: Option<crate::notifications::desktop::PermissionKey>,
+    /// Pull request URL opened by the `Open PR` banner button.
+    pr_url: Option<String>,
     at: Instant,
     /// The notification daemon's id, once its reply arrives.
     #[cfg(target_os = "linux")]
     bus_id: Option<u32>,
+    /// Dismissal epoch inherited across overlapping replacements for the same
+    /// tag, so an in-flight Linux reply updates an overlapping post while a
+    /// reply from before `dismiss_tag` still closes its late bus id.
+    #[cfg(target_os = "linux")]
+    dismiss_epoch: u64,
 }
 
 /// Where a click on a posted notification leads.
@@ -77,6 +87,8 @@ enum Target {
     },
     /// The agent in a herdr-core terminal on this computer.
     Core(TerminalId),
+    /// A unified desktop alert (local/remote chat, remote terminal, PR, automation).
+    Desktop(Box<crate::notifications::desktop::DesktopAlertTarget>),
 }
 
 #[derive(Default)]
@@ -96,6 +108,10 @@ pub(crate) struct Registry {
     /// answered after it is closed, and its id never reaches a newer post.
     #[cfg(target_os = "linux")]
     withdrawals: u64,
+    /// Counts single-tag [`dismiss_tag`] calls on Linux so an in-flight Notify
+    /// from before a dismiss closes even if the same tag is posted again.
+    #[cfg(target_os = "linux")]
+    dismissals: u64,
     /// What the shell offers, once known; until then GPUI posts.
     #[cfg(windows)]
     shell: Option<toast::Shell>,
@@ -119,10 +135,16 @@ impl Registry {
 
     fn record(&mut self, posted: Posted) {
         #[cfg(target_os = "linux")]
-        let posted = Posted {
-            // A replacement remains clickable while its Notify reply is pending.
-            bus_id: self.find(&posted.tag).and_then(|old| old.bus_id),
-            ..posted
+        let posted = {
+            let existing = self.find(&posted.tag);
+            let bus_id = existing.and_then(|old| old.bus_id);
+            let dismiss_epoch = existing.map_or(self.dismissals, |old| old.dismiss_epoch);
+            Posted {
+                // A replacement remains clickable while its Notify reply is pending.
+                bus_id,
+                dismiss_epoch,
+                ..posted
+            }
         };
         remember(&mut self.delivered, posted.tag.clone());
         self.posted.retain(|old| old.tag != posted.tag);
@@ -208,9 +230,19 @@ pub(crate) fn install_registry(cx: &mut App) {
 }
 
 /// Acts on a press of the notification `tag`: an answer button answers its
-/// request where it waits, and leaves the user where they are; the body,
-/// Open, and an answer that can no longer be sent open the target.
+/// request where it waits, and leaves the user where they are; Open PR opens
+/// its pull request URL; the body, Open, and an answer that can no longer be
+/// sent open the target.
 pub(super) fn respond(tag: &str, action: Option<&str>, cx: &mut App) -> bool {
+    if action == Some(answers::OPEN_PR)
+        && let Some(url) = cx
+            .try_global::<Registry>()
+            .and_then(|r| r.find(tag))
+            .and_then(|posted| posted.pr_url.clone())
+    {
+        cx.open_url(&url);
+        return true;
+    }
     if let Some((nonce, index)) = action.and_then(answers::parse)
         && answer(tag, nonce, index, cx)
     {
@@ -327,7 +359,111 @@ fn open_with(tag: &str, unposted: Unposted, cx: &mut App) -> bool {
             })
             .is_ok(),
         Target::Core(terminal) => core::open(window, &terminal, cx),
+        Target::Desktop(target) => window
+            .update(cx, |view, window, cx| {
+                view.open_desktop_alert_target(&target, window, cx);
+            })
+            .is_ok(),
     }
+}
+
+/// Posts a unified [`DesktopAlert`] to the OS notification center with rich
+/// excerpts and interactive actions (Allow/Deny, question choices, Open PR).
+pub(crate) fn post_desktop_alert(
+    handle: MainWindow,
+    alert: crate::notifications::desktop::DesktopAlert,
+    cx: &mut App,
+) {
+    if cx.try_global::<Registry>().is_none() {
+        return;
+    }
+    let now = Instant::now();
+    if cx.global::<Registry>().duplicate(&alert.tag, &handle, now) {
+        return;
+    }
+    let actions = if let Some(request) = &alert.request {
+        answers::actions(request)
+    } else if alert.pr_url.is_some() {
+        let include_open = !matches!(
+            alert.target,
+            crate::notifications::desktop::DesktopAlertTarget::PullRequest { .. }
+        );
+        answers::pr_actions(include_open)
+    } else {
+        Vec::new()
+    };
+    let tag = SharedString::from(alert.tag.clone());
+    let notification = SystemNotification {
+        tag: tag.clone(),
+        title: alert.os_title().into(),
+        body: alert.os_body().into(),
+        actions,
+    };
+    cx.global_mut::<Registry>().record(Posted {
+        tag,
+        window: handle,
+        target: Target::Desktop(Box::new(alert.target)),
+        request: alert.request,
+        permission_key: alert.permission_key,
+        pr_url: alert.pr_url,
+        at: now,
+        #[cfg(target_os = "linux")]
+        bus_id: None,
+        #[cfg(target_os = "linux")]
+        dismiss_epoch: 0,
+    });
+    deliver(notification, cx);
+}
+
+/// Withdraws the posted OS notification for `tag` only if it matches `key`
+/// (`(epoch, permission_id)`), so a reconnecting window replaying an older
+/// resolution never dismisses a newer approval shown by another window.
+pub(crate) fn dismiss_permission(
+    tag: &str,
+    key: crate::notifications::desktop::PermissionKey,
+    cx: &mut App,
+) {
+    if !cx
+        .try_global::<Registry>()
+        .and_then(|registry| registry.find(tag))
+        .is_some_and(|posted| posted.permission_key == Some(key))
+    {
+        return;
+    }
+    dismiss_tag(tag, cx);
+}
+
+/// Withdraws one posted OS notification by `tag`.
+fn dismiss_tag(tag: &str, cx: &mut App) {
+    if !cx.has_global::<Registry>() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    let bus_id = {
+        let registry = cx.global_mut::<Registry>();
+        registry.dismissals = registry.dismissals.wrapping_add(1);
+        registry.outbox.cancel_pending(tag);
+        let id = registry.find(tag).and_then(|p| p.bus_id);
+        registry.posted.retain(|p| p.tag != tag);
+        registry.delivered.retain(|t| t != tag);
+        if let Some(bus_id) = id {
+            registry.bus_ids.retain(|known| *known != bus_id);
+        }
+        id
+    };
+    #[cfg(not(target_os = "linux"))]
+    {
+        let registry = cx.global_mut::<Registry>();
+        registry.posted.retain(|p| p.tag != tag);
+        registry.delivered.retain(|t| t != tag);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(bus_id) = bus_id {
+        let mut ids = VecDeque::with_capacity(1);
+        ids.push_back(bus_id);
+        freedesktop::withdraw(ids, cx);
+    }
+    cx.dismiss_system_notification(tag).detach();
 }
 
 /// Takes back the latest notifications this app posted (up to
@@ -407,6 +543,18 @@ fn deliver(notification: SystemNotification, cx: &mut App) {
 impl SheprdWindow {
     /// Posts what the last tick made ready. Runs from the poll loop only.
     pub(crate) fn post_system_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Expire in-app desktop cards on the regular poll tick so cards never
+        // outlive their timer while the window is otherwise idle.
+        if cx
+            .try_global::<crate::notifications::desktop::DesktopAlerts>()
+            .is_some_and(|store| store.active_len() > 0)
+            && cx
+                .global_mut::<crate::notifications::desktop::DesktopAlerts>()
+                .tick(Instant::now())
+        {
+            cx.notify();
+        }
+        self.poll_pr_ready_notifications(window, cx);
         let posts =
             crate::notifications::take_system(&mut self.endpoints, self.config.notifications);
         if posts.is_empty() {
@@ -468,9 +616,13 @@ impl SheprdWindow {
                 id,
             },
             request: None,
+            permission_key: None,
+            pr_url: None,
             at: now,
             #[cfg(target_os = "linux")]
             bus_id: None,
+            #[cfg(target_os = "linux")]
+            dismiss_epoch: 0,
         });
         deliver(notification, cx);
     }

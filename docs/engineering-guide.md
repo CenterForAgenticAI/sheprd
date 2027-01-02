@@ -212,13 +212,25 @@ requested or needed to investigate a specific failure. Report what ran and
 what was deferred to CI.
 
 - For linking, startup, or packaging changes, rely on CI build and CLI smoke checks; use `just test-build` locally when requested or needed to investigate a failure.
+- To skip PR builds, add `skip-ci` while the PR is a draft, then mark it ready.
+  Only same-repository PRs authored by `penso` qualify, and both the original
+  and rerun actors must be `penso`. GitHub reports the required
+  **Format, lint, and test** job as skipped. The label stays in effect on
+  subsequent qualifying pushes. Remove it to start normal checks on a ready
+  PR. Removing any label re-evaluates the workflows. Adding the label after
+  builds start cannot recover runner time already used. Pushes to `main`,
+  scheduled jobs and releases keep their usual checks.
+- If one platform job fails, GitHub stops queued and running jobs in the same
+  matrix on both pull requests and `main`. Independent jobs can finish. The
+  required gate rejects a failed or cancelled matrix. A newer merge still waits
+  for a healthy run on `main`.
 - The `source-checks` CI job runs what no platform changes once, on Linux:
   formatting, file sizes, sorted regions, translations, design tokens, and the
   release script and update manifest tests. Those last script tests repeat on
   macOS on `main`.
-- The `windows` CI job lints every target and feature, and
-  runs workspace tests with default and all features, including headless UI and
-  CLI tests, split like `checks` into parallel `default` and `all` legs. The
+- The `windows` CI matrix runs four jobs in parallel. Clippy checks every
+  target with all features and with default features disabled. Workspace tests
+  (including headless UI and CLI tests) run with default and all features. The
   `windows-native` job runs `live_gui` (the `test-gui` and `test-sidebar`
   equivalents) against a pinned `herdr.exe`, with every platform, when what
   the app is built from changes (`scripts/ci-changes.sh`); its release-mode

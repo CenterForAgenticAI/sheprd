@@ -167,9 +167,46 @@ impl super::Chats {
             .find(|pane| pane.target.pane_id == key)
     }
 
+    /// The launching chat in pane `key`, scoped to `route` when known so a
+    /// caller on a background Herdr host finds its own chat without colliding
+    /// with another host's pane of the same ID.
+    pub(crate) fn launching_chat_on(
+        &self,
+        key: &str,
+        route: Option<&crate::chat::Route>,
+    ) -> Option<&ChatPane> {
+        let Some(route) = route else {
+            return self.launching_chat(key);
+        };
+        self.all_panes().chain(self.resting.panes()).find(|pane| {
+            pane.target.pane_id == key
+                && (pane.target.surface != crate::chat::Surface::Herdr
+                    || &pane.target.route == route)
+        })
+    }
+
+    pub(in crate::chat) fn unique_link_chat(
+        &self,
+        matches: impl Fn(&ChatPane) -> bool,
+    ) -> Option<&ChatPane> {
+        let mut found = self
+            .all_panes()
+            .chain(self.resting.panes())
+            .filter(|chat| matches(chat));
+        let chat = found.next()?;
+        found.next().is_none().then_some(chat)
+    }
+
+    /// A pane address can be reused on any host. Resolve a copied conversation
+    /// by its persistent identity, including chats set aside for room.
+    pub(crate) fn by_thread(&self, id: ThreadId) -> Option<&ChatPane> {
+        self.unique_link_chat(|chat| thread(chat) == Some(id))
+    }
+
     /// The thread the chat at `endpoint` holds, once it told this window.
     pub(in crate::chat) fn thread_of(&self, endpoint: &EndpointId) -> Option<ThreadId> {
-        self.origin_candidates()
+        self.all_panes()
+            .chain(self.resting.panes())
             .find(|pane| pane.target.endpoint == *endpoint)
             .and_then(thread)
     }
@@ -322,6 +359,8 @@ impl super::Chats {
             "Chat attaching without a transcript"
         );
         let mut pane = ChatPane::new(target);
+        pane.arrival
+            .set_starts(self.home.started.contains(&pane.target.pane_id));
         pane.rail = !self.rail_starts_closed;
         if let Some(files) = self.parked.remove(&pane.target) {
             pane.attachments = files;
@@ -338,6 +377,7 @@ impl ChatPane {
     /// re-downloading the entire transcript on every tab or host switch.
     fn rest(&mut self) {
         self.link = None;
+        self.arrival.set_starts(false);
         self.live_since = None;
         self.retry_at = None;
         self.failures = 0;

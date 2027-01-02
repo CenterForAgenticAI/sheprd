@@ -37,6 +37,14 @@ pub(super) fn hosts() -> Result<Vec<Candidate>> {
     Ok(reader.candidates())
 }
 
+/// [`hosts`] from only the files and folders `allowed` lets it look at.
+pub(super) fn hosts_within(allowed: impl Fn(&Path) -> bool + 'static) -> Result<Vec<Candidate>> {
+    let home = crate::config::home()?;
+    let mut reader = Reader::new(home, read_file).within(allowed);
+    reader.include("~/.ssh/config", 0, &[])?;
+    Ok(reader.candidates())
+}
+
 /// A file's text, `None` when it does not exist, cut at `MAX_FILE`.
 fn read_file(path: &Path) -> io::Result<Option<String>> {
     let file = match fs::File::open(path) {
@@ -52,6 +60,8 @@ fn read_file(path: &Path) -> io::Result<Option<String>> {
 pub(super) struct Reader<F> {
     home: PathBuf,
     load: F,
+    /// Whether a path may be looked at.
+    allowed: Box<dyn Fn(&Path) -> bool>,
     files: usize,
     /// Each alias with the first `HostName` given for it.
     aliases: Vec<(String, Option<String>)>,
@@ -62,9 +72,16 @@ impl<F: FnMut(&Path) -> io::Result<Option<String>>> Reader<F> {
         Self {
             home,
             load,
+            allowed: Box::new(|_| true),
             files: 0,
             aliases: Vec::new(),
         }
+    }
+
+    /// Passes over what `allowed` refuses, before it is opened or listed.
+    pub(super) fn within(mut self, allowed: impl Fn(&Path) -> bool + 'static) -> Self {
+        self.allowed = Box::new(allowed);
+        self
     }
 
     /// Read every file an `Include` argument names. Relative paths are under
@@ -89,6 +106,9 @@ impl<F: FnMut(&Path) -> io::Result<Option<String>>> Reader<F> {
             let Some(directory) = path.parent() else {
                 return Ok(());
             };
+            if !(self.allowed)(directory) {
+                return Ok(());
+            }
             let mut paths: Vec<PathBuf> = match fs::read_dir(directory) {
                 Ok(entries) => entries
                     .filter_map(|entry| entry.ok())
@@ -116,6 +136,9 @@ impl<F: FnMut(&Path) -> io::Result<Option<String>>> Reader<F> {
         for path in paths {
             if self.files >= MAX_FILES {
                 break;
+            }
+            if !(self.allowed)(&path) {
+                continue;
             }
             self.files += 1;
             let text = (self.load)(&path).map_err(|source| Error::SshConfig {

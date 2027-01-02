@@ -91,20 +91,26 @@ impl SheprdWindow {
             let mut interval = FRAME;
             loop {
                 wait_for_poll(&timer, &wake, interval).await;
+                // In the window this started in: `update_in` would tick in
+                // whichever window drew the view last, such as the New
+                // worktree dialog, and in none once that one closed.
+                let ticked = cx.update(|window, cx| {
+                    this.update(cx, |this, cx| {
+                        crate::redraw::tick(cx, Instant::now());
+                        this.tick(window, cx);
+                        poll_interval(
+                            window.is_window_active(),
+                            window.is_visible(),
+                            this.last_input,
+                            this.last_body_render,
+                            Instant::now(),
+                        )
+                    })
+                });
                 // An update also fails while the window or app is busy, as in
                 // a nested run loop: skip that tick, and stop only once the
                 // view is gone.
-                interval = match this.update_in(cx, |this, window, cx| {
-                    crate::redraw::tick(cx, Instant::now());
-                    this.tick(window, cx);
-                    poll_interval(
-                        window.is_window_active(),
-                        window.is_visible(),
-                        this.last_input,
-                        this.last_body_render,
-                        Instant::now(),
-                    )
-                }) {
+                interval = match ticked.flatten() {
                     Ok(next) => next,
                     Err(_) if this.upgrade().is_none() => break,
                     Err(_) => FRAME,
@@ -527,9 +533,10 @@ impl SheprdWindow {
         cx.on_app_quit(|this, cx| {
             this.port_forwards.stop_all();
             this.tunnels.close_all();
-            this.flush_undo_close();
+            let closes = this.flush_undo_close(cx);
             let memory_flush = this.flush_memory_on_quit(cx);
             async move {
+                closes.await;
                 memory_flush.await;
             }
         })
@@ -537,7 +544,7 @@ impl SheprdWindow {
         // Closing the window, the tabs it hid for undo still close, and any
         // staged memory deletions commit before app exit.
         cx.on_release(|this, cx| {
-            this.flush_undo_close();
+            this.flush_undo_close(cx).detach();
             this.flush_memory_on_release(cx);
         })
         .detach();
@@ -563,6 +570,7 @@ impl SheprdWindow {
             .socket_path()
             .ok()
             .map(|path| preferences::Preferences::new(&path));
+        this.begin_first_run(window, cx);
         this.avatars = Some(avatars::Avatars::new());
         this.reconnect(cx);
         log_window::set_appearance(&this.config, &this.theme, cx);

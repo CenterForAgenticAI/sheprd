@@ -81,7 +81,9 @@ impl SpokenTurn {
                     }
                     self.doing = None;
                 }
-                EntryKind::Tool(tool) => self.doing = Some(tool.title.clone()),
+                EntryKind::Tool(tool) if !tool.has_private_command_text() => {
+                    self.doing = Some(tool.title.clone())
+                }
                 // The turn ended, or a later prompt started another.
                 EntryKind::Turn(_) | EntryKind::User { .. } => {
                     self.over = true;

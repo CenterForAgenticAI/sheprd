@@ -22,6 +22,7 @@ pub use tabs::TabEdit;
 
 use crate::panes::Panes;
 use crate::saved::{MAX_CWD_BYTES, MAX_ID_BYTES, MAX_LABEL_CHARS};
+use crate::{Name, NamedBy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sheprd_backend::TerminalId;
@@ -59,10 +60,13 @@ pub struct Workspace {
     /// Unique in the document; tabs name it.
     pub id: String,
     pub label: String,
-    /// Whether the user named it; otherwise it is named for its folder, and
-    /// a linked worktree's row shows its branch instead.
-    #[serde(default)]
-    pub custom: bool,
+    /// Who gave it `label`, written as `custom`, `prompted`, and `titled`.
+    #[serde(
+        flatten,
+        deserialize_with = "crate::named::read",
+        serialize_with = "crate::named::write"
+    )]
+    pub named: NamedBy,
     /// Where its new terminals start, on the core's computer; empty for none.
     #[serde(default)]
     pub cwd: String,
@@ -117,8 +121,17 @@ pub enum Edit {
     /// Adds a new tab at the end. An id already held is refused, and so is
     /// a terminal another tab holds.
     OpenTab(Tab),
-    /// Renames a workspace, which the user then named.
-    RenameWorkspace { id: String, label: String },
+    /// Renames a workspace. With `over`, the name it is to replace, one that
+    /// was renamed since keeps its new name: that is no change. A client or
+    /// daemon from before `by` and `over` renames it as the person would.
+    RenameWorkspace {
+        id: String,
+        label: String,
+        #[serde(default = "person", skip_serializing_if = "is_person")]
+        by: NamedBy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        over: Option<Name>,
+    },
     /// Changes one thing about the tab `id`. A tab already gone is no
     /// change: an edit never brings back a tab another client closed.
     Tab { id: String, edit: TabEdit },
@@ -233,7 +246,7 @@ impl Spaces {
                 };
                 let followed = Workspace {
                     cwd,
-                    label: if workspace.custom {
+                    label: if workspace.named.custom() {
                         workspace.label.clone()
                     } else {
                         label
@@ -277,9 +290,14 @@ impl Spaces {
             }
             Edit::OpenTab(tab) => self.open_tab(tab)?,
             Edit::Tab { id, edit } => self.edit_tab(&id, edit)?,
-            Edit::RenameWorkspace { id, label } => {
+            Edit::RenameWorkspace {
+                id,
+                label,
+                by,
+                over,
+            } => {
                 let label = clean_label(&label);
-                if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
+                if label.is_empty() || label.chars().count() > MAX_LABEL_CHARS || !by.custom() {
                     return Err(Error::Invalid);
                 }
                 let workspace = self
@@ -287,8 +305,11 @@ impl Spaces {
                     .iter_mut()
                     .find(|workspace| workspace.id == id)
                     .ok_or(Error::Missing(id))?;
+                if over.is_some_and(|over| !over.still(&workspace.label, workspace.named)) {
+                    return Ok(());
+                }
                 workspace.label = label;
-                workspace.custom = true;
+                workspace.named = by;
             }
         }
         Ok(())
@@ -296,6 +317,14 @@ impl Spaces {
 }
 
 impl Workspace {
+    /// The name it has now.
+    pub fn name(&self) -> Name {
+        Name {
+            label: self.label.clone(),
+            by: self.named,
+        }
+    }
+
     /// Whether a workspace is one a client could have written.
     pub fn valid(&self) -> bool {
         valid_id(&self.id)
@@ -330,6 +359,14 @@ impl Tab {
 
 pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
+}
+
+fn person() -> NamedBy {
+    NamedBy::Person
+}
+
+fn is_person(by: &NamedBy) -> bool {
+    *by == NamedBy::Person
 }
 
 /// A name on one line, without the spaces around it.

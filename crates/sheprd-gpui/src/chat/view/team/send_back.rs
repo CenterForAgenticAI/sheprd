@@ -26,7 +26,7 @@ impl SheprdWindow {
         place: &'static str,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if member.standing != Standing::NotReady {
+        if !member.live || member.standing != Standing::NotReady {
             return None;
         }
         let pane = &member.chat.target.pane_id;
@@ -64,7 +64,7 @@ impl SheprdWindow {
             return;
         }
         let member = self.chat_member(chat, cx);
-        let asked = (member.standing == Standing::NotReady)
+        let asked = (member.live && member.standing == Standing::NotReady)
             .then(|| missing(&member.proof))
             .flatten();
         let Some(text) = asked else {
@@ -75,11 +75,14 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane_mut(&target.pane_id) else {
             return;
         };
-        let sent = chat.send(Command::Prompt {
-            attachments: Vec::new(),
-            origin,
-            text: text.clone(),
-        });
+        let sent = crate::day_journal::send_chat(
+            chat,
+            Command::Prompt {
+                attachments: Vec::new(),
+                origin,
+                text: text.clone(),
+            },
+        );
         match sent {
             Ok(_) => {
                 chat.history.push(&text, chat.session.transcript());

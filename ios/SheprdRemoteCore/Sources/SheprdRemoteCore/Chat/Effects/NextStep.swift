@@ -229,7 +229,11 @@ public enum NextStep {
         public var entry: EntryId
         public var texts: [String]
 
-        public init(entry: EntryId, texts: [String]) {
+        /// The person's words to edit separately from the suggestion that resumes work.
+        public let stoppedPrompt: String?
+
+        public init(entry: EntryId, texts: [String], stoppedPrompt: String? = nil) {
+            self.stoppedPrompt = stoppedPrompt
             self.entry = entry
             self.texts = texts
         }
@@ -309,30 +313,85 @@ public enum NextStep {
     /// nothing was said after it, the turn is over with nothing waiting on
     /// the person, and it is not the one `dismissed`. They come after
     /// `live`'s, unless the reply ends with a question they answer, at most
-    /// `limit` in all.
+    /// `limit` in all. After the person stopped a turn, perhaps by a stray
+    /// tap, or while an agent that took over waits for a prompt to receive
+    /// the conversation, it is `continuing` alone, as on the computer.
     public static func offer(
         in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
-        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered
+        hidden: Set<String> = [], shortcuts: [TextShortcut] = [], limit: Int = NextDirective.maxOffered,
+        isAutomatic: (String) -> Bool = { _ in false }
     ) -> Offer? {
         guard transcript.status == .idle, transcript.turn == nil, !transcript.readOnly,
-              transcript.permissions.isEmpty, transcript.queued.isEmpty
+              transcript.permissions.isEmpty, transcript.queued.allSatisfy(\.held)
         else { return nil }
-        for entry in transcript.entries.reversed() {
+        for index in transcript.entries.indices.reversed() {
+            let entry = transcript.entries[index]
             switch entry.kind {
             case .user, .image(author: .user, _, _):
                 return nil
             case let .agent(text):
+                guard transcript.queued.isEmpty else { return nil }
                 let agent = entry.id == dismissed ? [] : AgentMessage.nextSteps(in: text)
                 let next = live?.merge(
                     agent, answers: !agent.isEmpty && AgentMessage.asks(text), hidden: hidden, shortcuts: shortcuts, limit: limit
                 ) ?? agent
                 guard !next.isEmpty else { return nil }
                 return Offer(entry: entry.id, texts: next)
-            case .thought, .image, .tool, .turn, .notice:
+            case let .turn(summary) where summary.end == .cancelled:
+                guard entry.id != dismissed else { return nil }
+                // The composer supplies the fleet library's full update reader.
+                let prompt = stoppedPrompt(in: transcript.entries[..<index])
+                return Offer(entry: entry.id, texts: [continuing], stoppedPrompt: prompt.flatMap { isAutomatic($0) ? nil : $0 })
+            case let .notice(notice):
+                guard let agent = tookOver(notice) else { continue }
+                // One to another agent, since switched away from, is not
+                // this agent's to continue.
+                guard transcript.queued.isEmpty, agent == transcript.agent, entry.id != dismissed else { return nil }
+                return Offer(entry: entry.id, texts: [continuing])
+            case .thought, .image, .tool, .turn:
                 continue
             }
         }
         return nil
+    }
+
+    /// Only the latest user message in this turn. As in assist::typed, remove
+    /// just the file captions the transcript added, bounded by the actual text.
+    private static func stoppedPrompt(in entries: ArraySlice<Entry>) -> String? {
+        for entry in entries.reversed() {
+            switch entry.kind {
+            case let .user(text, files):
+                guard entry.guest == nil else { return nil }
+                var words = text[...]
+                for _ in 0..<max(0, files) {
+                    guard let end = words.lastIndex(of: "\n") else {
+                        if words.hasPrefix("📎 ") { return nil }
+                        break
+                    }
+                    guard words[words.index(after: end)...].hasPrefix("📎 ") else { break }
+                    words = words[..<end]
+                }
+                return words.allSatisfy(\.isWhitespace) ? nil : String(words)
+            case .turn: return nil
+            case let .notice(notice) where tookOver(notice) != nil: return nil
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    /// The prompt to carry on with, the computer's `chat-next-continue`.
+    public static let continuing = "Continue where you left off"
+
+    /// The agent `notice` says took over the conversation, which it is
+    /// handed with the next prompt. The computer sends phones a handoff as
+    /// this notice (`HandedOver::notice_text`, whose test keeps the words).
+    static func tookOver(_ notice: Notice) -> String? {
+        guard notice.level == .info,
+              let said = notice.text.range(of: " continues this conversation and gets "),
+              notice.text[said.upperBound...].contains(" with your next prompt")
+        else { return nil }
+        return String(notice.text[..<said.lowerBound])
     }
 
     /// A suggestion an agent message made, however long ago.

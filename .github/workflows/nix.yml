@@ -15,7 +15,7 @@ on:
         type: string
   pull_request:
     # ready_for_review starts the run a draft skipped.
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, unlabeled, ready_for_review]
     # Only what the flake itself is made of. Three cold flake builds held
     # runners for up to 50 minutes, so a lockfile bump, an asset, or a
     # license waits for main, which builds them after merge, and for every
@@ -44,40 +44,134 @@ on:
 
 permissions: {}
 
-# A called workflow sees its caller's github context, so the workflow name
-# keeps a release's build out of the push builds' group, where a push to main
-# would cancel it.
+# Keep a release's build independent of standalone flake checks.
 concurrency:
   group: nix-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  build:
-    # Fork PRs use GitHub's approval boundary, as in ci.yml. Called from the
-    # release workflow, event_name is its workflow_dispatch.
+  # A lockfile update can change the flake's hashes in the same push.
+  # Only run the standalone matrix when the release won't build it.
+  # A reusable workflow sees its caller's event, so distinguish the
+  # release by its required ref input, even on a push to main.
+  scope:
+    # Fork PRs use GitHub's approval boundary, as in ci.yml. A release
+    # inherits its caller's push or workflow_dispatch event.
     if: >-
       github.event.pull_request.draft != true &&
+      !(github.event_name == 'pull_request' &&
+        github.actor == 'penso' && github.triggering_actor == 'penso' &&
+        github.event.pull_request.user.login == 'penso' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'skip-ci')) &&
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
       (github.event_name == 'pull_request' ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      covered: ${{ steps.changes.outputs.code }}
+    steps:
+      - id: source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push' && !inputs.ref && github.repository == 'sheprd-labs/sheprd' && github.actor == 'penso' && github.triggering_actor == 'penso'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        if: steps.source.outcome == 'success'
+        env:
+          EVENT: push
+          BASE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # A multi-commit push can exceed the shallow checkout. In doubt,
+          # keep the standalone build.
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            bash scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: scope
+    if: >-
+      inputs.ref != '' || needs.scope.outputs.covered != 'true'
     name: Nix flake (${{ matrix.runner }})
     strategy:
-      fail-fast: false
+      # Only a manually dispatched release keeps sibling builds for a retry.
+      fail-fast: ${{ inputs.ref == '' || github.event_name == 'push' }}
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.runner }}
+    # Match ci.yml's member boundary for the shared Macs.
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+          clean: ${{ runner.environment != 'self-hosted' }}
+      - name: Clean the self-hosted checkout but keep CI's target directory
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci-clean-self-hosted.sh
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: runner.environment == 'github-hosted'
+      # The hosted action writes a job token into nix.conf. Keep credentials
+      # out of the persistent daemon config. Use its pinned installer here.
+      - name: Reuse the Mac's Nix store or install Nix once
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]
+          if ! command -v nix >/dev/null; then
+            if [[ ! -x /nix/var/nix/profiles/default/bin/nix ]]; then
+              cd "$RUNNER_TEMP"
+              curl --fail --silent --show-error --location --retry 3 -o install-nix https://releases.nixos.org/nix/nix-2.36.0/install
+              echo '8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353  install-nix' | shasum -a 256 -c -
+              sh install-nix --daemon --no-channel-add </dev/null
+            fi
+            echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+          fi
+      # Persistent Macs already keep this output in their Nix store. Only
+      # disposable Linux release runners import a previous release's export.
+      - name: Select a trusted Nix dependency build
+        id: deps
+        if: inputs.ref != '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIX_CONFIG: |
+            extra-experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: |
+          store=$(nix eval --raw .#sheprd-deps.outPath)
+          NIX_DEPS="$store" python3 scripts/release/release_cache.py
+          echo "store=$store" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.deps.outputs.artifact != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.deps.outputs.run }}
+          artifact-ids: ${{ steps.deps.outputs.artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/nix-cache
+      - name: Restore the dependency store path
+        if: steps.deps.outputs.artifact != ''
+        env:
+          STORE: ${{ steps.deps.outputs.store }}
+        run: |
+          restored=$(nix-store --import < "$RUNNER_TEMP/nix-cache/deps.nar")
+          test "$restored" = "$STORE"
       - name: Check the flake and build the package in the Nix sandbox
+        env:
+          NIX_CONFIG: |
+            extra-experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
         run: |
           nix flake check --no-build
           nix build -L --print-out-paths
@@ -109,3 +203,21 @@ jobs:
             test -f result/share/applications/org.sheprd.Sheprd.desktop
             if ldd result/bin/sheprd | grep 'not found'; then exit 1; fi
           fi
+      - name: Export only the compressed Cargo dependencies
+        id: export
+        if: steps.deps.outputs.name != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          STORE: ${{ steps.deps.outputs.store }}
+        run: |
+          refs=$(nix-store --query --references "$STORE")
+          test -z "$refs"
+          nix-store --export "$STORE" > "$RUNNER_TEMP/deps.nar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.export.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: ${{ steps.deps.outputs.name }}
+          path: ${{ runner.temp }}/deps.nar
+          compression-level: 0
+          retention-days: 2

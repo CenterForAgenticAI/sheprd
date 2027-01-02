@@ -72,26 +72,40 @@ impl SheprdWindow {
         let Some(input) = &chat.composer else {
             return field;
         };
-        let undo = chat.target.pane_id.clone();
-        let redo = undo.clone();
-        let keys = undo.clone();
+        let pane = chat.target.pane_id.clone();
+        Self::chat_history_field(
+            field,
+            input,
+            move |this, redo, cx| this.restore_composer(&pane, redo, cx),
+            cx,
+        )
+    }
+
+    pub(in crate::chat::view) fn chat_history_field<
+        E: ParentElement + InteractiveElement + IntoElement,
+    >(
+        field: E,
+        input: &Entity<crate::multiline_input::MultilineInput>,
+        restore: impl Fn(&mut Self, bool, &mut Context<Self>) -> bool + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let undo = restore.clone();
+        let redo = restore.clone();
         field
             .child(input.clone())
             .when(input.read(cx).can_restore(false), |field| {
                 field.on_action(cx.listener(move |this, _: &crate::actions::Undo, _, cx| {
-                    this.restore_composer(&undo, false, cx);
+                    undo(this, false, cx);
                 }))
             })
             .when(input.read(cx).can_restore(true), |field| {
                 field.on_action(cx.listener(move |this, _: &crate::actions::Redo, _, cx| {
-                    this.restore_composer(&redo, true, cx);
+                    redo(this, true, cx);
                 }))
             })
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if crate::actions::history_key(key)
-                    && this.restore_composer(&keys, key.modifiers.shift, cx)
-                {
+                if crate::actions::history_key(key) && restore(this, key.modifiers.shift, cx) {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -462,10 +476,19 @@ impl SheprdWindow {
                     ))
             })
             .map(|field| Self::composer_field(field, chat, cx));
-        let settings = self
-            .render_chat_settings_buttons(chat, cx)
+        // First, so it is in view before the row is scrolled.
+        let timer = chat.takes_timer().then(|| {
+            compact_action(self.render_chat_timer_button(chat, cx))
+                .flex_none()
+                .into_any_element()
+        });
+        let settings = timer
             .into_iter()
-            .map(IntoElement::into_any_element)
+            .chain(
+                self.render_chat_settings_buttons(chat, cx)
+                    .into_iter()
+                    .map(IntoElement::into_any_element),
+            )
             .chain(
                 (!super::settings::agent_bypasses(transcript))
                     .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
@@ -545,6 +568,7 @@ impl SheprdWindow {
             .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
             .children(self.render_chat_space_offer(chat, cx))
+            .children(self.render_chat_timer(chat, cx))
             .children(self.render_chat_autopilot(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .children(self.render_chat_dictation_status(chat, cx))
@@ -569,7 +593,8 @@ impl SheprdWindow {
         if let Some(menu) = chat.menu.clone().filter(|menu| {
             !matches!(
                 menu,
-                super::super::chats::Menu::HomeHosts
+                super::super::chats::Menu::HomeFolders
+                    | super::super::chats::Menu::HomeHosts
                     | super::super::chats::Menu::HomeModes
                     | super::super::chats::Menu::Shortcuts
                     | super::super::chats::Menu::Drafts

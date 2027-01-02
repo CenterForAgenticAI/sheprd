@@ -76,8 +76,12 @@ chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below
 chat-pinned-prompt = Go to this prompt
 chat-first-prompt = First prompt
+chat-first-prompt-automated = Automated
 chat-first-prompt-go = Go to the first prompt
 chat-first-prompt-copied = First prompt copied
+chat-fork-prompt = Fork from this prompt
+chat-fork-reading = Reading conversation through this prompt…
+chat-fork-silent = The fork has not appeared. Check the new tab before forking the prompt again.
 
 # The center of a connected chat before its first message arrives.
 chat-empty-starting-title = Starting your agent
@@ -87,6 +91,50 @@ chat-empty-working-hint = Its first reply will appear here.
 chat-empty-ended-title = No conversation yet
 chat-empty-ended-hint = The agent stopped before the conversation began.
 chat-home-title = What should we work on?
+# The first screen of a new install.
+chat-first-placeholder = Describe a task, or ask about the code
+chat-first-mac = This Mac
+chat-first-local-detail = Agents run right here
+chat-first-looking-agent = Finding your agents…
+chat-first-looking-folder = Finding your projects…
+chat-first-choose-folder = Choose a folder
+chat-first-browse = Choose a folder…
+chat-first-recent = Recent projects
+# After Send, while what the prompt needs is still being looked for.
+chat-first-finding-folder = Finding your projects, then sending…
+chat-first-finding-agent = Finding your agents, then sending…
+chat-first-send = Send
+chat-first-add = Add a computer
+chat-first-add-card = A server or another computer
+chat-first-add-detail = Agents keep working there when this one sleeps
+# A computer the person can already reach. $source is where it was found,
+# such as "Tailscale".
+chat-first-known = From { $source }
+chat-first-more = { $count ->
+    [one] { $count } more
+   *[other] { $count } more
+}
+chat-first-more-detail = Show every computer
+# "Add a computer" asks which way. Nearby Sheprd pairs over Bluetooth and
+# connects through relays from then on.
+chat-first-nearby = Nearby computer
+chat-first-nearby-detail = Pair over Bluetooth, works on any network
+chat-first-ssh = Over SSH
+chat-first-ssh-detail = A server you can log in to
+# Beside the Apple and Android logos. The agents keep running on the
+# computer; the phone only follows and answers them.
+chat-first-phone = Follow your agents from your phone
+chat-first-phone-pair = Pair
+chat-first-no-agent = Pick an agent to send this. You can switch at any time.
+chat-first-sign-in = Sign in
+chat-first-install = Install
+chat-first-offline = That computer is not connected.
+# Shown once in the sidebar, when a second task brings it up.
+chat-first-card-title = Your tasks live here
+chat-first-card-body = Give a task its own worktree, a separate copy of the project, and agents can work side by side without touching each other's files.
+chat-first-card-start = Start another
+chat-first-card-done = Got it
+chat-first-terminal = Open a terminal instead
 chat-home-local = This computer
 chat-home-here = Here
 chat-home-worktree = New worktree
@@ -126,6 +174,10 @@ chat-composer-restart = { $agent } exited — send a prompt to start it again
 chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
+chat-run-confirm = Run this command in the chat’s folder without sending it to the agent?
+chat-run-button = Run command
+chat-run-too-long = Shorten the command to { $max } characters or fewer so you can review it in full.
+chat-run-invalid = Use a single command with visible characters and no attachments.
 chat-run-unsupported = This chat cannot run commands; start a new chat to use that
 chat-next-label = Next
 chat-next-hint = Hold or Alt-click to add to draft
@@ -135,6 +187,8 @@ chat-next-add = Add to draft
 # conversation only with a prompt, or after the person stopped a turn:
 # sent as that prompt.
 chat-next-continue = Continue where you left off
+chat-next-edit-prompt = Edit prompt
+chat-next-keep-stopped = Keep stopped
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…
@@ -176,6 +230,15 @@ chat-you = You
 chat-delivered = Delivered
 chat-typing = typing…
 chat-queued = Queued
+chat-queue-edit = Edit queued message
+chat-queue-cancel = Cancel
+chat-queue-save = Save
+chat-queue-saving = Saving…
+chat-queue-unconfirmed = Reconnecting… Save not yet confirmed.
+chat-queue-stale = This message changed or left the queue. Copy your edits before closing.
+chat-queue-slash = Queued messages can’t start with a slash.
+chat-queue-editing = Editing
+chat-queue-edit-note = The original stays queued until you save.
 chat-steering = Steering
 chat-held = Held
 chat-send-now = Send now
@@ -221,6 +284,15 @@ chat-poll-progress = { $elapsed } of { $limit }
 chat-poll-minutes = { $minutes }m
 chat-poll-hours = { $hours }h
 chat-answer-cut = The rest of this answer is too long to show here; Copy takes all of it.
+
+# Prompt editing and reactions.
+chat-edit-prompt = Edit in new chat
+chat-edit-opening = Opening draft with current files…
+chat-edit-unavailable = Reconnect and choose the prompt again.
+chat-agree = Agree and proceed
+chat-agree-button = 👍 Proceed
+chat-agent-reaction = Agent reacted { $emoji }
+chat-your-reaction = You agreed to proceed
 
 # Copy buttons and what their flash says.
 chat-copy = Copy
@@ -499,3 +571,6 @@ chat-settings-unmute-push = Unmute push notifications
 chat-queue-steering-note = the agent reads it at its next step
 chat-queue-waiting-note = sent after this turn
 chat-queue-held-note = held until you send it
+
+chat-copy-link = Copy chat link
+chat-copy-link-done = Chat link copied

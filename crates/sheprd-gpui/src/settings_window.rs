@@ -25,6 +25,8 @@ mod providers;
 #[cfg(feature = "mcp")]
 pub(crate) use gateway::callback::show_server as show_mcp_server;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
+#[cfg(not(test))]
+pub(crate) use open::open_chat;
 #[cfg(test)]
 use open::open_with;
 use open::{SettingsWindowHandle, open_now};
@@ -44,6 +46,7 @@ pub(crate) use providers::ProviderTab;
 pub(crate) use providers::open as open_providers;
 // `sheprd secret open [NAME]` calls it through the control handler.
 #[allow(unused_imports)]
+pub(crate) use pages::commit_signing::open as open_commit_signing;
 pub(crate) use pages::vault::open as open_vault;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
@@ -65,6 +68,7 @@ use sidebar::SidebarIntent;
 pub(crate) use sidebar::{apply_loaded_sidebar, sidebar_load_revision};
 pub(crate) mod themes;
 mod ui;
+mod updates;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
 pub(crate) use native::{verify_native, verify_native_close};
 #[cfg(any(target_os = "linux", test))]
@@ -109,8 +113,12 @@ struct SettingsWindow {
     /// The places the open list after the tabs has, in its order.
     places_listed: Vec<Place>,
     /// What to show instead of closing, once `closing` has saved.
-    next: Option<(Place, Section)>,
+    next: Option<host::NextPlace>,
     _guidance: Option<Subscription>,
+    lagging_host: Option<updates::LaggingHost>,
+    missing_hosts: Vec<String>,
+    _helper_updates: Subscription,
+    confirm_helpers: Vec<crate::commit_keys::Helper>,
     config: Config,
     /// The config as the last successful load read it, which sidebar saves
     /// diff against; previews change only `config`.
@@ -138,9 +146,11 @@ struct SettingsWindow {
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
     fleet: pages::fleet::FleetPage,
+    signing: pages::commit_signing::SigningPage,
     vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
     roles: pages::roles::RolesPage,
+    skills: pages::skills::Page,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
     #[cfg(feature = "mcp")]
     gateway: gateway::Page,
@@ -307,6 +317,16 @@ impl SettingsWindow {
             places_listed: Vec::new(),
             next: None,
             _guidance: None,
+            missing_hosts: source
+                .upgrade()
+                .map(|owner| Self::missing_hosts(owner.read(cx), cx))
+                .unwrap_or_default(),
+            lagging_host: source
+                .upgrade()
+                .and_then(|owner| Self::lagging_host(owner.read(cx))),
+            _helper_updates: cx
+                .observe_global::<crate::commit_keys::CommitKeys>(|_, cx| cx.notify()),
+            confirm_helpers: Vec::new(),
             loaded_config: config.clone(),
             config,
             theme,
@@ -330,9 +350,11 @@ impl SettingsWindow {
             machines: Default::default(),
             remote: Default::default(),
             fleet: Default::default(),
+            signing: Default::default(),
             vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             roles: Default::default(),
+            skills: Default::default(),
             text_shortcuts: Default::default(),
             #[cfg(feature = "mcp")]
             gateway: Default::default(),
@@ -453,6 +475,16 @@ impl SettingsWindow {
 
     fn source_changed(&mut self, source: Entity<SheprdWindow>, cx: &mut Context<Self>) {
         self.sync_places(cx);
+        let missing = Self::missing_hosts(source.read(cx), cx);
+        if self.missing_hosts != missing {
+            self.missing_hosts = missing;
+            cx.notify();
+        }
+        let lagging = Self::lagging_host(source.read(cx));
+        if self.lagging_host != lagging {
+            self.lagging_host = lagging;
+            cx.notify();
+        }
         if self.host.is_some() {
             if self.section == Section::Chat {
                 self.sync_chat_agents(&source, cx);
@@ -493,6 +525,8 @@ impl SettingsWindow {
             return;
         };
         self._source = Some(cx.observe(&owner, Self::source_changed));
+        self.lagging_host = Self::lagging_host(owner.read(cx));
+        self.missing_hosts = Self::missing_hosts(owner.read(cx), cx);
         self.source = source;
         self._guidance = None;
         self.new_window_target = owner
@@ -617,10 +651,15 @@ impl SettingsWindow {
             && let Some(handle) = self.closing.take()
         {
             let source = self.source.clone();
-            let next = self.next.take();
+            let next = self.next.take().map(|next| {
+                let search = next.keep_search.then(|| self.search_state(cx));
+                (next.place, next.section, search)
+            });
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| match next {
-                    Some((place, section)) => open::show(source, place, section, window, cx),
+                    Some((place, section, search)) => {
+                        open::show(source, place, section, search, window, cx)
+                    }
                     None => window.remove_window(),
                 });
             });

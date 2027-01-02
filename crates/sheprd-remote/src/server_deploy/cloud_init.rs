@@ -12,6 +12,7 @@ use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+use moonkit_agents::{Adapter, Arch, Binary, Catalog, Libc, Npm, Recipe, Target};
 
 /// Pinned Caddy image digest (kept in step with `deploy/relay/compose.yml`).
 pub const CADDY_IMAGE: &str =
@@ -218,94 +219,127 @@ fn render_caddyfile() -> &'static str {
 "#
 }
 
-fn render_agents_script(agents: &[CodingAgent]) -> String {
+/// Cloud-init chooses its architecture at boot. Keep each URL paired with
+/// its digest in the same branch of the generated script.
+fn linux_fetch(binary: Binary) -> Option<String> {
+    let x64 = binary.download(Target::Linux(Arch::X64, Libc::Glibc))?;
+    let arm = binary.download(Target::Linux(Arch::Arm64, Libc::Glibc))?;
+    Some(format!(
+        r#"case "$ARCH" in
+  x64) URL='{}'; SHA='{}' ;;
+  arm64) URL='{}'; SHA='{}' ;;
+esac
+TMP="$(mktemp)"
+"#,
+        x64.url, x64.sha256, arm.url, arm.sha256
+    ))
+}
+
+fn render_agents_script(agents: &[CodingAgent]) -> Option<String> {
     let mut script = String::from(
-        "#!/bin/bash\nset -uo pipefail\n\
-export HOME=/home/sheprd\n\
-export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n\
-mkdir -p \"$HOME/.local/bin\"\n\
-case \"$(uname -m)\" in\n\
-  x86_64|amd64) ARCH=\"x64\"; UV_TRIPLE=\"x86_64-unknown-linux-gnu\" ;;\n\
-  aarch64|arm64) ARCH=\"arm64\"; UV_TRIPLE=\"aarch64-unknown-linux-gnu\" ;;\n\
-  *) ARCH=\"\"; UV_TRIPLE=\"\" ;;\n\
-esac\n\
-fetch_verified() {\n\
-  local url=\"$1\" sha=\"$2\" dst=\"$3\"\n\
-  [ -n \"$sha\" ] && curl -fsSL \"$url\" -o \"$dst\" && printf '%s  %s\\n' \"$sha\" \"$dst\" | sha256sum -c - >/dev/null 2>&1\n\
-}\n",
+        r#"#!/bin/bash
+set -uo pipefail
+export HOME=/home/sheprd
+export PATH="$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin"
+mkdir -p "$HOME/.local/bin"
+case "$(uname -m)" in
+  x86_64|amd64) ARCH="x64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) ARCH="" ;;
+esac
+fetch_verified() {
+  local url="$1" sha="$2" dst="$3"
+  [ -n "$sha" ] && curl -fsSL "$url" -o "$dst" && printf '%s  %s\n' "$sha" "$dst" | sha256sum -c - >/dev/null 2>&1
+}
+"#,
     );
-    let mut npm_packages: Vec<&'static str> = Vec::new();
+    let mut npm_packages = Vec::new();
     for agent in agents {
+        let entry = Catalog::Sheprd.lookup(agent.key())?;
+        // A fresh droplet uses the npm build of Codex. Claude uses its
+        // native binary alongside the npm adapter.
         match agent {
             CodingAgent::Claude => {
-                npm_packages.push("@agentclientprotocol/claude-agent-acp@0.115.0");
+                let Recipe::Native {
+                    adapter: Some(Adapter::BestEffort(package)),
+                    ..
+                } = entry.unix_recipe()?
+                else {
+                    return None;
+                };
+                npm_packages.push(package);
             }
-            CodingAgent::Codex => {
-                npm_packages.push("@openai/codex@0.174.0");
-                npm_packages.push("@agentclientprotocol/codex-acp@2.13.0");
-            }
-            CodingAgent::Copilot => npm_packages.push("@github/copilot@1.0.121"),
-            CodingAgent::Gemini => npm_packages.push("@google/gemini-cli@0.72.0"),
-            CodingAgent::Pi => {
-                npm_packages.push("@mariozechner/pi-coding-agent@0.73.1");
-                npm_packages.push("pi-acp@0.0.35");
+            CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {
+                let Recipe::Npm { packages, .. } = entry.windows_recipe()? else {
+                    return None;
+                };
+                npm_packages.extend_from_slice(packages);
             }
             CodingAgent::OpenCode | CodingAgent::Kimi => {}
         }
     }
     if !npm_packages.is_empty() {
-        script.push_str(
-            "if ! command -v npm >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
-  NODE_SHA=\"$([ \"$ARCH\" = x64 ] && echo c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 || echo 8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3)\"\n\
-  NODE_TGZ=\"$(mktemp)\"\n\
-  if fetch_verified \"https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-${ARCH}.tar.gz\" \"$NODE_SHA\" \"$NODE_TGZ\"; then\n\
-    tar -xzf \"$NODE_TGZ\" -C \"$HOME/.local\" --strip-components=1\n\
-  fi\n\
-  rm -f \"$NODE_TGZ\"\n\
-fi\n",
-        );
+        script.push_str(&format!(
+            r#"if ! command -v npm >/dev/null 2>&1 && [ -n "$ARCH" ]; then
+{}  if fetch_verified "$URL" "$SHA" "$TMP"; then
+    tar -xzf "$TMP" -C "$HOME/.local" --strip-components=1
+  fi
+  rm -f "$TMP"
+fi
+"#,
+            linux_fetch(Binary::Node)?
+        ));
     }
     script.push_str("PIDS=()\n");
     if !npm_packages.is_empty() {
+        let specs = npm_packages
+            .iter()
+            .map(|pkg| format!("{}@{}", pkg.name, pkg.version))
+            .collect::<Vec<_>>();
         script.push_str(&format!(
-            "( if command -v npm >/dev/null 2>&1; then npm install --ignore-scripts -g --prefix \"$HOME/.local\" {} || true; fi ) &\nPIDS+=($!)\n",
-            npm_packages.join(" ")
+            "( if command -v npm >/dev/null 2>&1; then npm {} --prefix \"$HOME/.local\" {} || true; fi ) &\nPIDS+=($!)\n",
+            Npm::INSTALL_ARGS.join(" "), specs.join(" ")
         ));
     }
     for agent in agents {
-        match agent {
-            CodingAgent::Claude => script.push_str(
-                "( if ! command -v claude >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
-  CLAUDE_SHA=\"$([ \"$ARCH\" = x64 ] && echo a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026 || echo 50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0)\"\n\
-  TMP=\"$(mktemp)\"\n\
-  fetch_verified \"https://downloads.claude.ai/claude-code-releases/2.1.332/linux-${ARCH}/claude\" \"$CLAUDE_SHA\" \"$TMP\" && install -m 0755 \"$TMP\" \"$HOME/.local/bin/claude\" || true\n\
-  rm -f \"$TMP\"\n\
-fi ) &\nPIDS+=($!)\n",
+        let (binary, install) = match agent {
+            CodingAgent::Claude => (
+                Binary::Claude,
+                r#"install -m 0755 "$TMP" "$HOME/.local/bin/claude""#,
             ),
-            CodingAgent::OpenCode => script.push_str(
-                "( if ! command -v opencode >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
-  OC_SHA=\"$([ \"$ARCH\" = x64 ] && echo 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff || echo d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e)\"\n\
-  TMP=\"$(mktemp)\"\n\
-  fetch_verified \"https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-${ARCH}.tar.gz\" \"$OC_SHA\" \"$TMP\" && tar -xzf \"$TMP\" -C \"$HOME/.local/bin\" opencode || true\n\
-  rm -f \"$TMP\"\n\
-fi ) &\nPIDS+=($!)\n",
+            CodingAgent::OpenCode => (
+                Binary::Opencode,
+                r#"tar -xzf "$TMP" -C "$HOME/.local/bin" opencode"#,
             ),
-            CodingAgent::Kimi => script.push_str(
-                "( if ! command -v kimi >/dev/null 2>&1 && [ -n \"$UV_TRIPLE\" ]; then\n\
-  if ! command -v uv >/dev/null 2>&1; then\n\
-    UV_SHA=\"$([ \"$ARCH\" = x64 ] && echo f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 || echo 0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e)\"\n\
-    TMP=\"$(mktemp)\"\n\
-    fetch_verified \"https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz\" \"$UV_SHA\" \"$TMP\" && tar -xzf \"$TMP\" -C \"$HOME/.local/bin\" --strip-components=1 || true\n\
-    rm -f \"$TMP\"\n\
-  fi\n\
-  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 'kimi-cli==1.52.0' || true\n\
-fi ) &\nPIDS+=($!)\n",
+            CodingAgent::Kimi => (
+                Binary::Uv,
+                r#"tar -xzf "$TMP" -C "$HOME/.local/bin" --strip-components=1"#,
             ),
-            CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {}
+            _ => continue,
+        };
+        let program = agent.key();
+        script.push_str(&format!(
+            "( if ! command -v {program} >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n"
+        ));
+        if *agent == CodingAgent::Kimi {
+            script.push_str("if ! command -v uv >/dev/null 2>&1; then\n");
         }
+        script.push_str(&linux_fetch(binary)?);
+        script.push_str(&format!(
+            "fetch_verified \"$URL\" \"$SHA\" \"$TMP\" && {install} || true\nrm -f \"$TMP\"\n"
+        ));
+        if *agent == CodingAgent::Kimi {
+            let Recipe::UvTool { python, package } =
+                Catalog::Sheprd.lookup(program)?.unix_recipe()?
+            else {
+                return None;
+            };
+            script.push_str(&format!("fi\ncommand -v uv >/dev/null 2>&1 && uv tool install --python {python} '{}=={}' || true\n",package.name,package.version));
+        }
+        script.push_str("fi ) &\nPIDS+=($!)\n");
     }
     script.push_str("for pid in \"${PIDS[@]}\"; do wait \"$pid\" || true; done\n");
-    script
+    Some(script)
 }
 
 fn render_enrollment_json(enrollment: &Option<ClientEnrollment>) -> Result<String> {
@@ -366,7 +400,10 @@ pub fn render_cloud_init(params: &CloudInitParams) -> Result<String> {
     let compose_b64 = STANDARD.encode(render_compose().as_bytes());
     let caddyfile_b64 = STANDARD.encode(render_caddyfile().as_bytes());
     let enroll_b64 = STANDARD.encode(render_enrollment_json(&params.enrollment)?.as_bytes());
-    let agents_b64 = STANDARD.encode(render_agents_script(&params.agents).as_bytes());
+    let agents_b64 = STANDARD.encode(
+        render_agents_script(&params.agents)
+            .ok_or_else(|| Error::BootstrapFailed("Missing pinned agent metadata".into()))?,
+    );
 
     let setup_script = format!(
         r#"#!/bin/bash

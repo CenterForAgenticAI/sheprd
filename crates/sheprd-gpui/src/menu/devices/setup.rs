@@ -299,6 +299,7 @@ pub(super) struct Request {
     session: String,
     host_keys: HostKeys,
     pub(super) tmux: bool,
+    pub(super) install_suite: bool,
 }
 
 impl Request {
@@ -338,11 +339,21 @@ impl Request {
             session: session.into(),
             host_keys: HostKeys::Verify,
             tmux: false,
+            install_suite: false,
         })
     }
 
     pub(super) fn with_host_keys(self, host_keys: HostKeys) -> Self {
         Self { host_keys, ..self }
+    }
+
+    pub(super) fn suite_target(&self) -> Option<sheprd_client::ConnectTarget> {
+        (self.install_suite && self.host_keys == HostKeys::Verify).then(|| {
+            sheprd_client::ConnectTarget::Ssh {
+                target: self.target.clone(),
+                session: self.session.clone(),
+            }
+        })
     }
 
     pub(super) fn target(&self) -> &str {

@@ -37,7 +37,9 @@ fn a_paused_account_holds_only_its_own_checkouts() {
         [input("main-branch")],
         "the main account still asks"
     );
-    assert_eq!(paused, ["emu"], "the worker holds what emu reads");
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0].login, "emu");
+    assert!(paused[0].rate_limited);
     assert!(peer.cache.loading(&input("main-branch"), now));
     // The worker found the checkout is emu's and held it unasked.
     peer.outgoing
@@ -121,7 +123,9 @@ fn every_account_paused_asks_nothing_and_says_so() {
     let resumed = now + Duration::from_secs(300);
     peer.cache.poll(resumed);
     let (_, _, _, _, paused) = peer.incoming.try_recv().unwrap();
-    assert_eq!(paused, ["fixture"]);
+    assert_eq!(paused.len(), 1);
+    assert_eq!(paused[0].login, "fixture");
+    assert!(!paused[0].rate_limited);
 }
 
 #[test]

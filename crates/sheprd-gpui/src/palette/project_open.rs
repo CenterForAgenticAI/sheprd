@@ -2,6 +2,7 @@
 //! background validation and the correlated daemon response.
 
 use super::{Error, LocalTarget, ProjectOperation, project_create, projects};
+use crate::window::update_here::UpdateHere as _;
 use crate::{NavigationTarget, Result, SheprdWindow};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
@@ -70,7 +71,7 @@ impl SheprdWindow {
             .spawn(async move { projects::collect(&roots, &cancelled) });
         palette.project_task = Some(cx.spawn_in(window, async move |this, cx| {
             let collection = load.await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_here(cx, |this, _, cx| {
                 if this.config.palette != config {
                     return;
                 }
@@ -157,7 +158,7 @@ impl SheprdWindow {
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = validation.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
+            let _ = this.update_here(cx, |this, window, cx| match result {
                 Ok((project, open)) => {
                     // The workspace can close or move, or Herdr 1 restart,
                     // while the disk is read.
@@ -232,7 +233,7 @@ impl SheprdWindow {
         }
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = validation.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if this.menu.palette.as_ref().is_none_or(|palette| palette.search != token)
                     || this.config.palette != config { return; }
                 if !this.menu_target_current() {
@@ -314,7 +315,7 @@ impl SheprdWindow {
         }
         let task = cx.spawn_in(window, async move |this, cx| {
             let created = materialise.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 if this
                     .menu
                     .palette

@@ -27,6 +27,7 @@ mod preview;
 
 pub(crate) use error::Error;
 
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     browser::TabId,
@@ -161,7 +162,7 @@ impl SheprdWindow {
         let pane_id = pane_id.to_owned();
         cx.spawn_in(window, async move |this, cx| {
             let copied = copied.await;
-            let _ = this.update_in(cx, |this, window, cx| match copied {
+            let _ = this.update_here(cx, |this, window, cx| match copied {
                 // Show code while the page was being copied wins over it.
                 // Without embedding the page opens in the browser and the
                 // code stays, so the choice cannot be overridden.

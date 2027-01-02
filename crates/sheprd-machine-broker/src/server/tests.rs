@@ -37,6 +37,7 @@ mod suite {
                     network: Default::default(),
                     name: "work".into(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -49,6 +50,7 @@ mod suite {
                 ImageInfo {
                     name: "macos-base".into(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     disk_bytes: 4096,
                 },
             );
@@ -98,6 +100,7 @@ mod suite {
                     network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -114,6 +117,7 @@ mod suite {
                     network: Default::default(),
                     name: name.as_str().to_owned(),
                     guest_os: GuestOs::Macos,
+                    sandbox: false,
                     state: MachineState::Stopped,
                     saved: false,
                     ready: true,
@@ -136,6 +140,7 @@ mod suite {
             let info = ImageInfo {
                 name: image.as_str().to_owned(),
                 guest_os: GuestOs::Macos,
+                sandbox: false,
                 disk_bytes: 2048,
             };
             self.inner

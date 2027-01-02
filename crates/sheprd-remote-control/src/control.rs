@@ -7,6 +7,7 @@
 //! Pairing offers, borrowed GitHub tokens and approved voice accounts are
 //! sensitive. Device keys and session tokens stay in the daemon.
 
+pub use sheprd_chat_protocol::time_limit;
 pub use sheprd_chat_protocol::{SlashCommand, inbox};
 use sheprd_chat_protocol::{read_frame, write_frame};
 mod addresses;
@@ -175,6 +176,10 @@ pub struct PairingId(pub String);
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "request")]
 pub enum Request {
+    #[serde(rename = "github_cache")]
+    GitHubCache {
+        exchange: sheprd_github::pull_request::shared::wire::Exchange,
+    },
     HostSharing(Box<host_sharing::Poll>),
     /// Whether the daemon runs, where it listens, and who is connected.
     Status,
@@ -575,6 +580,10 @@ pub enum Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "response")]
 pub enum Response {
+    #[serde(rename = "github_cache")]
+    GitHubCache {
+        answer: sheprd_github::pull_request::shared::wire::Reply,
+    },
     HostSharing {
         ask: Option<host_sharing::Ask>,
     },
@@ -765,6 +774,14 @@ pub enum ErrorCode {
     Other,
 }
 
+/// When a device last connected from a local network.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LocalReach {
+    /// Milliseconds since the Unix epoch.
+    pub at_ms: u64,
+    pub subnet: crate::app::interfaces::Subnet,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     /// The local Herdr session whose workspaces this daemon exposes.
@@ -782,6 +799,10 @@ pub struct Status {
     /// daemon is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port_held_by: Option<String>,
+    /// When a device last connected to the port from each local network: the
+    /// firewall lets them in. Empty until one did, or when the daemon is older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_reached: Vec<LocalReach>,
     /// Every `https://` origin the certificate covers, Tailscale first, then LAN.
     pub addresses: Vec<String>,
     /// SHA-256 of the certificate authority, colon-separated hex.

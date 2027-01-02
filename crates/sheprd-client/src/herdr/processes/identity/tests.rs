@@ -38,3 +38,42 @@ fn the_terminals_foreground_group_is_the_eighth_stat_field() {
     assert_eq!(parse_foreground_group(stat), None);
     assert_eq!(parse_foreground_group("123 (cut"), None);
 }
+
+#[test]
+fn ancestry_is_followed_past_a_parent_that_just_ended() {
+    use std::cell::Cell;
+    let tree = |pid| match pid {
+        5 => Some(4),
+        4 => Some(3),
+        3 | 9 => Some(1),
+        1 => Some(0),
+        _ => None,
+    };
+    assert_eq!(descends(5, 3, tree), Some(true));
+    assert_eq!(descends(9, 3, tree), Some(false));
+    assert_eq!(descends(3, 3, tree), Some(false), "not its own child");
+    assert_eq!(descends(7, 3, tree), None);
+    // 8's parent 6 ends between the two looks, and 3 takes 8 in.
+    let looks = Cell::new(0);
+    let moving = |pid| match pid {
+        8 => Some(if looks.replace(looks.get() + 1) == 0 {
+            6
+        } else {
+            3
+        }),
+        pid => tree(pid),
+    };
+    assert_eq!(descends(8, 3, moving), Some(true));
+    // Circles, which no kernel reports, end too.
+    assert_eq!(descends(20, 3, |_| Some(20)), Some(false));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn this_process_is_listed_under_its_parent() {
+    let pid = std::process::id();
+    let all = local_processes();
+    let (_, own) = all.iter().find(|(known, _)| *known == pid).expect("listed");
+    assert_eq!(Some(*own), local_identity(pid));
+    assert_eq!(descends_from(pid, own.parent), Some(true));
+}

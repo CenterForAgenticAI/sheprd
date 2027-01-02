@@ -235,14 +235,18 @@ fn only_a_program_that_takes_briefs_is_given_one() {
     };
     let current = program(
         "current",
-        "  --brief-file PATH  Send PATH as the first prompt",
+        "  --choose  --brief-file PATH  --edit-prompt THREAD/ENTRY",
     );
-    assert!(start::takes_briefs(&current));
+    assert_eq!(
+        start::capabilities(&current),
+        (AgentChoice::Open, [true, false, true])
+    );
     let older = program("older", "  --choose  Let clients switch agents");
-    assert!(!start::takes_briefs(&older));
-    assert!(!start::takes_briefs(std::path::Path::new(
-        "/nonexistent/sheprd-acp"
-    )));
+    assert_eq!(start::capabilities(&older), (AgentChoice::Open, [false; 3]));
+    assert_eq!(
+        start::capabilities(std::path::Path::new("/nonexistent/sheprd-acp")),
+        (AgentChoice::Fixed, [false; 3])
+    );
 }
 
 /// An older local `sheprd-acp` refuses a local brief, while a chat on

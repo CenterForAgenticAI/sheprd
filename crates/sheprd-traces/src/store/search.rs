@@ -33,8 +33,38 @@ impl Store {
     /// full-text event content (`events_fts`), returning metadata matches first
     /// and then full-text matches, newest first and deduplicated by session ID.
     pub fn search_sessions(&self, query: &SearchQuery<'_>) -> Result<Vec<SessionMatch>> {
+        self.search(query, false, |_| true)
+    }
+
+    /// Read a host's chat history, including sessions outside its recent snapshot.
+    /// Only prompts and replies contribute text matches. Apply the caller's
+    /// project and provider constraints before counting a result.
+    pub fn chat_history(
+        &self,
+        host: &str,
+        query: &str,
+        limit: usize,
+        include: impl Fn(&Session) -> bool,
+    ) -> Result<Vec<SessionMatch>> {
+        self.search(
+            &SearchQuery {
+                query,
+                hosts: Some(&[host]),
+                limit,
+            },
+            true,
+            include,
+        )
+    }
+
+    fn search(
+        &self,
+        query: &SearchQuery<'_>,
+        history: bool,
+        include: impl Fn(&Session) -> bool,
+    ) -> Result<Vec<SessionMatch>> {
         let trimmed = query.query.trim();
-        if trimmed.is_empty() {
+        if !history && trimmed.is_empty() {
             return Ok(Vec::new());
         }
         if matches!(query.hosts, Some(&[])) {
@@ -67,10 +97,11 @@ impl Store {
         while let Some(row) = meta_rows.next()? {
             // Column indices in `COLUMNS`:
             // 2 = h.label, 3 = s.agent, 6 = s.title, 7 = s.model, 8 = s.cwd, 9 = s.branch
-            if !row_matches_metadata(row, &needle)? {
+            if !needle.is_empty() && !row_matches_metadata(row, &needle, history)? {
                 continue;
             }
             if let Some(session) = session(row)?
+                && include(&session)
                 && seen.insert(session.id.clone())
             {
                 results.push(SessionMatch {
@@ -87,36 +118,56 @@ impl Store {
         let Some(fts) = fts_query(trimmed) else {
             return Ok(results);
         };
-        let remaining = limit - results.len();
-        // Ask for enough rows to cover sessions already returned in phase 1.
-        let fetch = (remaining + seen.len()).min(MAX_LIMIT) as i64;
+        // Stream past excluded projects until enough eligible sessions
+        // match. The ordinary sidebar query has no additional predicate.
+        let fts = if history {
+            format!("text : ({fts})")
+        } else {
+            fts
+        };
+        let fetch = if history { -1 } else { limit as i64 };
+        // Keep message bodies out of SQLite's grouping and sort buffers.
+        // Read a single excerpt only after accepting a session. FTS5 places
+        // it around the matching words even at the end of a long reply.
+        let mut excerpt = self.connection.prepare_cached(if history {
+            "SELECT NULL, snippet(events_fts, 1, '', '', '…', 18)
+             FROM events_fts WHERE rowid = ?1 AND events_fts MATCH ?2"
+        } else {
+            "SELECT tool, text FROM events WHERE id = ?1"
+        })?;
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT {COLUMNS}, e.tool, e.text, MAX(e.id)
+            "SELECT {COLUMNS}, MAX(e.id)
              FROM events_fts
              JOIN events e ON e.id = events_fts.rowid
              JOIN sessions s ON s.session_id = e.session_id
              JOIN hosts h ON h.host_id = s.host_id
              WHERE events_fts MATCH ?1
+               AND (NOT ?4 OR e.kind IN ('user', 'agent'))
                AND (?2 IS NULL OR s.host_id IN (SELECT value FROM json_each(?2)))
              GROUP BY s.session_id
              ORDER BY COALESCE(s.updated_at, s.started_at, 0) DESC, s.session_id
              LIMIT ?3"
         ))?;
-        let fts_rows = statement.query_map(params![&fts, hosts_json.as_deref(), fetch], |row| {
-            let parsed = session(row)?;
-            let tool: Option<String> = row.get(20)?;
-            let text: String = row.get(21)?;
-            Ok((parsed, tool, text))
-        })?;
+        let fts_rows = statement.query_map(
+            params![&fts, hosts_json.as_deref(), fetch, history],
+            |row| Ok((session(row)?, row.get::<_, i64>(20)?)),
+        )?;
         for row in fts_rows {
-            let (Some(session), tool, text) = row? else {
+            let (Some(session), id) = row? else {
                 continue;
             };
-            if seen.insert(session.id.clone()) {
-                results.push(SessionMatch {
-                    session,
-                    snippet: format_snippet(tool.as_deref(), &text, trimmed),
-                });
+            if include(&session) && seen.insert(session.id.clone()) {
+                let body = |row: &rusqlite::Row<'_>| {
+                    let tool: Option<String> = row.get(0)?;
+                    let text: String = row.get(1)?;
+                    Ok(format_snippet(tool.as_deref(), &text, trimmed))
+                };
+                let snippet = if history {
+                    excerpt.query_row(params![id, &fts], body)?
+                } else {
+                    excerpt.query_row([id], body)?
+                };
+                results.push(SessionMatch { session, snippet });
                 if results.len() >= limit {
                     break;
                 }
@@ -128,9 +179,20 @@ impl Store {
 
 /// Checks the borrowed metadata columns of a `COLUMNS` row without allocating
 /// `Session` strings for non-matching rows.
-fn row_matches_metadata(row: &rusqlite::Row<'_>, needle: &[char]) -> rusqlite::Result<bool> {
+fn row_matches_metadata(
+    row: &rusqlite::Row<'_>,
+    needle: &[char],
+    history: bool,
+) -> rusqlite::Result<bool> {
+    if history
+        && row.get_ref(3)? == ValueRef::Text(b"agy")
+        && contains_ignore_case("Antigravity", needle)
+    {
+        return Ok(true);
+    }
     // 6 = title, 9 = branch, 8 = cwd, 7 = model, 2 = host label, 3 = agent
-    for index in [6usize, 9, 8, 7, 2, 3] {
+    // History is local to one host. Match the native session ID instead of its host label.
+    for index in [6usize, 9, 8, 7, if history { 4 } else { 2 }, 3] {
         if let ValueRef::Text(bytes) = row.get_ref(index)?
             && let Ok(text) = std::str::from_utf8(bytes)
             && contains_ignore_case(text, needle)
@@ -173,7 +235,7 @@ fn starts_with_ignore_case(text: &str, mut pending: &[char]) -> bool {
 /// Each whitespace-separated token with at least one alphanumeric character is
 /// quoted as a phrase with prefix matching so FTS5 operators and punctuation
 /// never raise a syntax error.
-fn fts_query(query: &str) -> Option<String> {
+pub(super) fn fts_query(query: &str) -> Option<String> {
     let mut parts = Vec::new();
     for raw in query.split_whitespace() {
         if !raw.chars().any(char::is_alphanumeric) {

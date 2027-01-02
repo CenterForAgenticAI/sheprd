@@ -1,15 +1,24 @@
 //! What clients ask for.
 
+mod answers;
+mod draft;
 mod queue;
+mod stop;
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
-    Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
-    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
+    Attachment, Author, Change, Command, CommandId, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionValue,
+    Origin, PermissionId, Queued, Rejection, Status, Turn,
 };
 
 use crate::project::STOP_METHOD;
 use crate::session::{ConnId, Pending, Session, Update};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PromptKind {
+    Message,
+    ProviderCommand,
+}
 
 /// A prompt ready for the agent, and what the transcript shows of it.
 #[derive(Debug)]
@@ -25,7 +34,8 @@ pub(super) struct Outgoing {
     pub(super) hook_text: String,
     pub(super) images: Vec<sheprd_chat_protocol::Image>,
     pub(super) role: super::role::PromptRole,
-    pub(super) sent: Option<String>,
+    kind: PromptKind,
+    pub(super) note: Option<String>,
     pub(super) shown: String,
 }
 
@@ -50,6 +60,11 @@ impl<R: FnMut(Update)> Session<R> {
                     rejected: Some(Rejection::GuestOnly),
                 },
             );
+        }
+        if let Command::LoadHistory { before, .. } | Command::LoadOutline { before } = &command
+            && self.wait_for_replay(*before)
+        {
+            return self.defer_history(conn, id, command);
         }
         if let Command::LoadHistory { before, limit } = command {
             self.load_history(conn, id, before, limit);
@@ -114,6 +129,11 @@ impl<R: FnMut(Update)> Session<R> {
             Some(None) => return,
             None => {}
         }
+        if let Some(refused) = self.refused_while_lent(&command) {
+            return self.ack(conn, id, Some(refused));
+        }
+        let word = self.time_limit.word(conn, &command);
+        let lifted = self.begin_lift(&command, word);
         let (turn, theirs) = (self.turn, super::inbox::prompt_of(id, &command));
         let rejected = match command {
             Command::BoundPrompt {
@@ -161,11 +181,15 @@ impl<R: FnMut(Update)> Session<R> {
                 } else {
                     // Never clear a newer draft (including identical words
                     // typed by another client) on delayed delivery.
-                    let clear = draft_editor.filter(|editor| {
+                    let clear = draft_editor.and_then(|editor| {
                         self.transcript
                             .draft
                             .as_ref()
-                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                            .filter(|draft| {
+                                (draft.editor == editor && draft.text == text)
+                                    || Some(draft.editor) == self.thread.launch_editor
+                            })
+                            .map(|draft| draft.editor)
                     });
                     let result = self.prompt(id, text, attachments, Some(origin));
                     if result.is_ok()
@@ -189,16 +213,47 @@ impl<R: FnMut(Update)> Session<R> {
                 {
                     Ok(())
                 } else {
-                    self.prompt(id, text, attachments, origin)
+                    let attached = !attachments.is_empty();
+                    match self.timer_command(text, origin.as_ref(), word, attached) {
+                        Ok(Some(text)) => {
+                            let terminal = origin.as_ref().is_some_and(|o| {
+                                o.device == sheprd_chat_protocol::Device::Terminal
+                                    && o.guest.is_none()
+                                    && !o.automated
+                            });
+                            let result = self.prompt(id, text, attachments, origin);
+                            if terminal && result.is_ok() {
+                                self.retire_launch_draft();
+                            }
+                            result
+                        }
+                        Ok(None) => Ok(()),
+                        Err(refused) => Err(refused),
+                    }
                 }
             }
+            Command::PromptOnce {
+                text,
+                attachments,
+                origin,
+                once,
+                relayed: false,
+            } => self.prompt_once(id, text, attachments, origin, once),
+            Command::PromptOnce {
+                text,
+                once,
+                relayed: true,
+                ..
+            } => self.relay_once(id, &text, once),
             Command::Cancel => self.cancel(id),
+            Command::SetTimeLimit { seconds, .. } => self.set_time_limit(seconds, word),
+            Command::ExtendTimeLimit { seconds } => self.extend_time_limit(seconds, word),
             Command::Answer { option, permission } => self.answer(permission, &option),
             Command::AnswerQuestion {
                 answers,
                 permission,
             } => self.answer_question(permission, answers),
-            Command::SetMode { id } => self.pick_mode(id),
+            Command::SetMode { id } => self.pick_mode(id.clone()).inspect(|()| self.once_mode(id)),
             Command::SetOption { id, value } => self.pick_option(id, &value),
             Command::EditQueued {
                 id: target,
@@ -259,6 +314,12 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::UnwatchDisk) => self.watch_command(command),
             Command::SetPrsReady { state, urls } => self.set_prs_ready(state, &urls),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
+            Command::DiscardLaunchDraft { editor } => {
+                if self.thread.launch_editor == Some(editor) {
+                    self.retire_launch_draft();
+                }
+                Ok(())
+            }
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
@@ -281,9 +342,11 @@ impl<R: FnMut(Update)> Session<R> {
             | Command::LoadOutline { .. }
             | Command::HoldStartedChat { .. }
             | Command::SpaceLeft { .. }
+            | Command::SignCommit { .. }
             | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
+        self.settle_lift(lifted, rejected.is_none());
         self.person_prompted(theirs, turn);
         self.ack(conn, id, rejected);
     }
@@ -338,6 +401,17 @@ impl<R: FnMut(Update)> Session<R> {
         attachments: Vec<Attachment>,
         origin: Option<Origin>,
     ) -> Result<(), Rejection> {
+        self.submit_prompt(id, text, attachments, origin, None)
+    }
+
+    pub(super) fn submit_prompt(
+        &mut self,
+        id: CommandId,
+        text: String,
+        attachments: Vec<Attachment>,
+        origin: Option<Origin>,
+        once: Option<sheprd_chat_protocol::Once>,
+    ) -> Result<(), Rejection> {
         if self.transcript.read_only {
             return Err(Rejection::NotReady);
         }
@@ -371,9 +445,12 @@ impl<R: FnMut(Update)> Session<R> {
             if !self.restarts() {
                 return Err(Rejection::NotReady);
             }
+            // Before the agent starts for a prompt that is then refused.
+            self.queue_takes(&text)?;
             self.restart();
         }
         let row = Queued {
+            once,
             edit_token: origin
                 .as_ref()
                 .is_none_or(|o| o.guest.is_none())
@@ -385,12 +462,16 @@ impl<R: FnMut(Update)> Session<R> {
             steered: false,
             text,
         };
-        if self.turn.is_some() || !self.ready || self.carrying() || self.waits_for_plan() {
+        let lends = row.once.is_some() || self.once.is_some();
+        if self.turn.is_some()
+            || self.stopping_agent()
+            || !self.ready
+            || self.carrying()
+            || lends
+            || self.waits_for_plan()
+        {
+            self.queue_takes(&row.text)?;
             let mut queued = self.transcript.queued.clone();
-            let text_size: usize = queued.iter().map(|queued| queued.text.len()).sum();
-            if queued.len() >= MAX_QUEUED || text_size + row.text.len() > MAX_QUEUED_TEXT {
-                return Err(Rejection::QueueFull);
-            }
             queued.push(row);
             if let Some(origin) = origin {
                 self.queued_origins.insert(id, origin);
@@ -398,6 +479,8 @@ impl<R: FnMut(Update)> Session<R> {
             let result = self.publish_queue(queued, id);
             if result.is_err() {
                 self.queued_origins.remove(&id);
+            } else if lends {
+                self.next_queued();
             }
             return result;
         }
@@ -405,6 +488,16 @@ impl<R: FnMut(Update)> Session<R> {
         self.begin_dispatch(&row, origin.clone(), &self.transcript.queued.clone())
             .inspect_err(|_| self.refund_budget())?;
         self.send_prompt(&row.text, &row.attachments, origin);
+        Ok(())
+    }
+
+    /// Whether `text` may wait behind what already does.
+    fn queue_takes(&self, text: &str) -> Result<(), Rejection> {
+        let queued = &self.transcript.queued;
+        let size: usize = queued.iter().map(|row| row.text.len()).sum();
+        if queued.len() >= MAX_QUEUED || size + text.len() > MAX_QUEUED_TEXT {
+            return Err(Rejection::QueueFull);
+        }
         Ok(())
     }
 
@@ -440,14 +533,7 @@ impl<R: FnMut(Update)> Session<R> {
                 )
             })
             .collect();
-        let mut shown = text.to_owned();
-        for attachment in attachments {
-            if !shown.is_empty() {
-                shown.push('\n');
-            }
-            shown.push_str(sheprd_chat_protocol::ATTACHED);
-            shown.push_str(attachment.name());
-        }
+        let (shown, files) = draft::shown_prompt(text, attachments);
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
         let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
@@ -503,13 +589,6 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        // The transcript keeps what went ahead of the person's words apart
-        // from them, for a client to show when asked.
-        let sent = [note.as_deref(), handoff.as_deref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        let sent = (!sent.is_empty()).then(|| sent.join("\n\n"));
         if !text.trim().is_empty() {
             let text = match &guest {
                 Some(guest) => self.context.guest_words(guest, text),
@@ -548,13 +627,18 @@ impl<R: FnMut(Update)> Session<R> {
         Some(Outgoing {
             automated,
             blocks,
-            files: attachments.len(),
+            files,
             role: self.prompt_role(command || guest.is_some()),
             guest,
             handoff,
             hook_text: hook_parts.join("\n\n"),
             images,
-            sent,
+            kind: if command {
+                PromptKind::ProviderCommand
+            } else {
+                PromptKind::Message
+            },
+            note,
             shown,
         })
     }
@@ -588,15 +672,21 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
-    pub(super) fn send_outgoing(&mut self, outgoing: Outgoing) {
+    pub(super) fn send_outgoing(&mut self, mut outgoing: Outgoing) {
         let Some(session) = self.acp_session.clone() else {
             self.refund_budget();
-            self.context.unsent(outgoing.sent.as_deref());
+            self.context.unsent(outgoing.note.as_deref());
             if let Some(handoff) = outgoing.handoff {
                 self.thread.restore_handoff(handoff);
             }
             return;
         };
+        // A held prompt can have been prepared before Stop. Annotate it
+        // only here, when it actually starts a new turn.
+        let withdraw = self.thread.withdrawals.pending && outgoing.kind == PromptKind::Message;
+        if withdraw {
+            outgoing.after_stop();
+        }
         let Outgoing {
             automated,
             blocks,
@@ -606,7 +696,8 @@ impl<R: FnMut(Update)> Session<R> {
             hook_text: _,
             images,
             role,
-            sent,
+            kind,
+            note,
             shown,
         } = outgoing;
         // What an automation's turn left running tells an automation.
@@ -614,7 +705,10 @@ impl<R: FnMut(Update)> Session<R> {
             || (self.briefs.automated
                 && guest.is_none()
                 && sheprd_chat_protocol::Automatic::of(&shown).is_some());
-        let note = sent.clone();
+        let sent = match (&note, &handoff) {
+            (Some(note), Some(handoff)) => Some(format!("{note}\n\n{handoff}")),
+            _ => note.clone().or_else(|| handoff.clone()),
+        };
         self.show_prompt(&shown, files, sent, images, guest.clone(), role);
         let mut request = wire::PromptRequest::new(session.clone(), blocks);
         if self.config.harness == Some(sheprd_chat_protocol::Agent::Codex) {
@@ -634,20 +728,20 @@ impl<R: FnMut(Update)> Session<R> {
         if self.request("session/prompt", &request, Pending::Prompt) {
             // Queueing starts the local record. Only the agent's response
             // can retire the durable copy of an incoming handoff.
-            let handed_over = handoff.is_some();
-            self.thread.prompted(&shown, guest.as_ref(), handoff);
+            self.thread
+                .prompted(&shown, guest.as_ref(), handoff, withdraw);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
-            if handed_over {
-                self.keep_entries();
-            }
+            // A second chat can start from this prompt while the reply streams.
+            self.keep_entries();
             // A continuation must never turn guest input into an owner instruction.
-            let recoverable = guest.is_none() && !self.runs_command(&shown);
+            let recoverable = guest.is_none() && kind == PromptKind::Message;
             self.report_prompt(&shown, files, guest.is_some());
             if let Some(pod) = self.pod.as_mut() {
                 pod.recording = guest.is_none();
             }
             self.turn = Some(self.next_request);
+            self.answering = self.transcript.model_label();
             if recoverable {
                 self.recovery.start(request);
             }
@@ -698,13 +792,19 @@ impl<R: FnMut(Update)> Session<R> {
     /// Sends the oldest queued prompt once the agent is free; those held
     /// when a turn was stopped wait to be sent now.
     pub(super) fn next_queued(&mut self) {
-        if self.turn.is_some() || !self.ready || self.carrying() || self.transcript.read_only {
+        if self.turn.is_some()
+            || self.stopping_agent()
+            || self.time_is_up()
+            || !self.ready
+            || self.carrying()
+            || self.transcript.read_only
+        {
             return;
         }
-        let mut queued = self.transcript.queued.clone();
-        let Some(index) = queued.iter().position(|queued| !queued.held) else {
+        let Some(index) = self.next_row() else {
             return;
         };
+        let mut queued = self.transcript.queued.clone();
         let next = queued.remove(index);
         let origin = self.queued_origin(&next);
         if !self.steering.contains_key(&next.id)
@@ -720,6 +820,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if self.begin_dispatch(&next, origin.clone(), &queued).is_err() {
             self.refund_budget();
+            self.once_undispatched();
             return;
         }
         // A prompt steered into a turn that ended without it goes as it was
@@ -728,6 +829,7 @@ impl<R: FnMut(Update)> Session<R> {
         // drops what prompts no longer waiting were prepared with.
         let sent = self.steering.remove(&next.id);
         self.queue_changed(queued);
+        self.once_begins();
         match sent {
             Some(outgoing) => self.send_outgoing(outgoing),
             None => self.send_prompt(&next.text, &next.attachments, origin),
@@ -741,37 +843,6 @@ impl<R: FnMut(Update)> Session<R> {
             .get(&queued.id)
             .cloned()
             .or_else(|| queued.guest.clone().map(Origin::guest))
-    }
-
-    fn cancel(&mut self, receipt: CommandId) -> Result<(), Rejection> {
-        let waiting = self.transcript.queued.iter().any(|queued| !queued.held);
-        if self.turn.is_none() && !waiting {
-            return Err(Rejection::NotWorking);
-        }
-        // A storage fault must never prevent an emergency stop.
-        let saved = self.save_hold(Some(receipt));
-        self.stop_turn()?;
-        saved
-    }
-
-    /// Ends the running turn, declining what it asked.
-    pub(super) fn stop_turn(&mut self) -> Result<(), Rejection> {
-        self.inbox.stopping = self.turn.is_some();
-        self.resolve_all();
-        self.watchdog.clear();
-        if self.cancel_network_wait() {
-            return Ok(());
-        }
-        if self.turn.is_some()
-            && let Some(session) = self.acp_session.clone()
-            && let Err(error) = self
-                .outbox
-                .notify("session/cancel", &wire::CancelNotification::new(session))
-        {
-            self.fail(&error.to_string());
-            return Err(Rejection::AgentUnavailable);
-        }
-        Ok(())
     }
 
     /// Asks the bridge to end an activity. It reports how it ended like any
@@ -792,57 +863,6 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::AgentUnavailable);
         }
         Ok(())
-    }
-
-    fn answer(&mut self, permission: PermissionId, option: &str) -> Result<(), Rejection> {
-        if let Some(answered) = self.answer_failover(permission, option) {
-            return answered;
-        }
-        if let Some(answered) = self.answer_guest(permission, option) {
-            return answered;
-        }
-        let asked = self
-            .asked
-            .get(&permission)
-            .ok_or(Rejection::UnknownPermission)?;
-        if !asked.options.iter().any(|known| known == option) {
-            return Err(Rejection::UnknownOption);
-        }
-        self.resolve(permission, Some(option));
-        self.person_answered();
-        Ok(())
-    }
-
-    fn answer_question(
-        &mut self,
-        permission: PermissionId,
-        answers: Vec<String>,
-    ) -> Result<(), Rejection> {
-        if !self.asked.contains_key(&permission) {
-            return Err(Rejection::UnknownPermission);
-        }
-        self.transcript
-            .permissions
-            .iter()
-            .find(|asked| asked.id == permission)
-            .and_then(|asked| asked.question.as_ref())
-            .ok_or(Rejection::UnknownOption)?
-            .check(&answers)?;
-        self.resolve_answers(permission, answers);
-        self.person_answered();
-        Ok(())
-    }
-
-    /// The person waits for the running turn now, whoever started it.
-    fn person_answered(&mut self) {
-        if let Some(turn) = self.transcript.turn.filter(|turn| !turn.answered) {
-            self.emit(Change::Turn {
-                turn: Some(Turn {
-                    answered: true,
-                    ..turn
-                }),
-            });
-        }
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {
@@ -908,26 +928,6 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Keeps a composer's unsent text for every client to show.
-    fn set_draft(
-        &mut self,
-        text: String,
-        editor: sheprd_chat_protocol::EditorId,
-    ) -> Result<(), Rejection> {
-        if !Draft::fits(&text) {
-            return Err(Rejection::PromptTooLong);
-        }
-        // Typing announces a prompt: the agent starts while it is written.
-        if !text.trim().is_empty() {
-            self.wake();
-        }
-        let draft = Draft { text, editor };
-        if self.transcript.draft.as_ref() != Some(&draft) {
-            self.emit(Change::Draft { draft });
-        }
-        Ok(())
-    }
-
     /// Turns auto-accepting on or off; turning it on also answers the
     /// requests already waiting.
     pub(super) fn set_auto_accept(&mut self, on: bool) {
@@ -969,30 +969,5 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(option) = option {
             self.resolve(permission, Some(&option));
         }
-    }
-
-    fn answer_with_file(
-        &mut self,
-        permission: PermissionId,
-        token: CommandId,
-        text: &str,
-        attachment: &Attachment,
-    ) -> Result<(), Rejection> {
-        let question = self
-            .transcript
-            .permissions
-            .iter()
-            .find(|p| p.id == permission)
-            .and_then(|p| p.question.as_ref())
-            .filter(|q| q.file_token == Some(token))
-            .ok_or(Rejection::UnknownPermission)?;
-        if question.options.iter().any(|o| o.label == text.trim()) {
-            return Err(Rejection::InvalidAnswer);
-        }
-        if !crate::files::readable(attachment) {
-            return Err(Rejection::UnknownFile);
-        }
-        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
-        self.answer_question(permission, vec![answer.trim().to_owned()])
     }
 }

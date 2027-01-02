@@ -87,6 +87,8 @@ pub enum Command {
     /// Lists the focused chat's earlier sessions of its project, as a typed
     /// `/resume` does, to continue one as a chat.
     ResumeChat,
+    /// Search saved chats on this computer without needing an open chat.
+    ChatHistory,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,
@@ -129,6 +131,8 @@ pub enum Command {
     NewMachine,
     /// The remote control pairing dialog.
     RemotePair,
+    /// Find another computer over Bluetooth or pair from a link.
+    PairComputer,
     ToggleFullScreen,
     CycleWindows,
     /// Closes the window it runs in, leaving the daemon and its terminals.
@@ -719,6 +723,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         message: "commands-resume-chat",
     },
     CommandInfo {
+        command: Command::ChatHistory,
+        name: "chat_history",
+        message: "commands-chat-history",
+    },
+    CommandInfo {
         command: Command::IncreaseFontSize,
         name: "increase_font_size",
         message: "commands-increase-font-size",
@@ -867,6 +876,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::RemotePair,
         name: "remote_pair",
         message: "commands-remote-pair",
+    },
+    CommandInfo {
+        command: Command::PairComputer,
+        name: "pair_computer",
+        message: "commands-pair-computer",
     },
     CommandInfo {
         command: Command::ToggleFullScreen,

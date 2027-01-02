@@ -6,6 +6,7 @@
 
 mod provision;
 
+pub(super) use provision::LOCK;
 pub use provision::{Stage, provision};
 
 use super::{Error, STAGING, forget_abandoned, qcow2, seed};

@@ -163,10 +163,11 @@ pub(crate) struct View {
     pub completion: usize,
     /// A short message about the last thing that did not work.
     pub flash: Option<String>,
-    /// The guest prompt the last draw showed in full: only that one may be
-    /// sent on from here, so nothing reaches the agent unread.
-    pub guest_shown: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
+    /// The guest prompt or commit the last draw showed in full: only that one
+    /// may be allowed from here, so nothing is sent on or signed unread.
+    pub shown_whole: std::cell::Cell<Option<sheprd_chat_protocol::PermissionId>>,
     history: History,
+    launch_draft: Option<sheprd_chat_protocol::Draft>,
     quit_armed: bool,
     /// The entries were let go while the chat is idle: the pane still shows
     /// what was drawn, and a new snapshot comes before the next draw.
@@ -199,6 +200,16 @@ impl View {
         match message {
             ServerMessage::Welcome { .. } => {}
             ServerMessage::Snapshot { cursor, transcript } => {
+                // A rewind opens with an unsent draft. A resync must never
+                // overwrite edits or bring back a draft the user cleared.
+                if self.transcript.draft.is_none()
+                    && self.composer.text.is_empty()
+                    && let Some(draft) = &transcript.draft
+                    && !draft.text.is_empty()
+                {
+                    self.launch_draft = Some(draft.clone());
+                    self.composer.set(draft.text.clone());
+                }
                 self.transcript = *transcript;
                 self.cursor = Some(cursor);
                 self.cache.clear();
@@ -257,6 +268,20 @@ impl View {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
             ServerMessage::Bye { reason } => return Received::Closed(reason),
+        }
+        // A different editor or a send retires the original draft. Leave
+        // local changes alone even when the shared text was cleared.
+        if let Some(seed) = &self.launch_draft
+            && self
+                .transcript
+                .draft
+                .as_ref()
+                .is_none_or(|draft| draft.editor != seed.editor || draft.text.is_empty())
+        {
+            if self.composer.text == seed.text {
+                self.composer.take();
+            }
+            self.launch_draft = None;
         }
         if self.choice >= self.options() {
             self.choice = 0;
@@ -495,7 +520,18 @@ impl View {
             }
             _ => {}
         }
+        if !empty && self.composer.text.is_empty() {
+            return self.discard_launch_draft();
+        }
         None
+    }
+
+    fn discard_launch_draft(&mut self) -> Option<Out> {
+        self.launch_draft.take().map(|draft| {
+            Out::Command(Command::DiscardLaunchDraft {
+                editor: draft.editor,
+            })
+        })
     }
 
     fn working(&self) -> bool {
@@ -511,7 +547,7 @@ impl View {
     fn interrupt(&mut self) -> Option<Out> {
         if !self.composer.text.is_empty() {
             self.composer.take();
-            return None;
+            return self.discard_launch_draft();
         }
         if self.working() {
             return self.cancel();
@@ -527,14 +563,16 @@ impl View {
     fn answer(&mut self, index: usize) -> Option<Out> {
         let permission = self.transcript.permissions.first()?;
         let option = permission.options.get(index)?;
-        if permission.guest.is_some()
-            && option.id == sheprd_chat_protocol::GUEST_ALLOW
-            && self.guest_shown.get() != Some(permission.id)
+        if permission.waits_for_person()
+            && option.kind.allows()
+            && self.shown_whole.get() != Some(permission.id)
         {
-            self.flash = Some(
+            let why = if permission.is_commit() {
+                "This commit is too long to show here: read and sign it from Sheprd"
+            } else {
                 "This guest's prompt is too long to show here: read and send it from Sheprd"
-                    .to_owned(),
-            );
+            };
+            self.flash = Some(why.to_owned());
             return None;
         }
         Some(Out::Command(Command::Answer {
@@ -579,7 +617,7 @@ pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
         .find_map(|entry| match &entry.kind {
             sheprd_chat_protocol::EntryKind::User { text, files, .. }
                 if sheprd_chat_protocol::Automatic::of(text).is_none()
-                    && !text.starts_with(sheprd_chat_protocol::WorkerMessage::HEADER) =>
+                    && sheprd_chat_protocol::Relayed::of(text).is_none() =>
             {
                 let words = sheprd_chat_protocol::naming::without_files(text, *files);
                 crate::herdr::naming::title(&words).map(|title| crate::herdr::naming::label(&title))

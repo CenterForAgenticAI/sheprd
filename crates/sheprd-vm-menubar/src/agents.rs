@@ -5,7 +5,7 @@ use crate::{
     overview::{Driving, Who},
 };
 use chrono::TimeZone;
-use sheprd_machine_broker::TokenSummary;
+use sheprd_machine_broker::{KeyScope, TokenSummary};
 use sheprd_machine_broker_client::protocol::AuditEntry;
 
 const MINUTE_MS: u64 = 60 * 1000;
@@ -19,7 +19,8 @@ pub struct Key {
     pub used: String,
 }
 
-/// The keys that still let an agent in, the last used first. `events` says
+/// The keys that still let an agent use the machines, the last used first. Those
+/// that only write to the agent log are listed with it. `events` says
 /// which project a key was last used from.
 pub fn keys<Tz: TimeZone>(
     tokens: &[TokenSummary],
@@ -27,7 +28,10 @@ pub fn keys<Tz: TimeZone>(
     clock: &Clock<Tz>,
     now_ms: u64,
 ) -> Vec<Key> {
-    let mut tokens: Vec<&TokenSummary> = tokens.iter().filter(|token| !token.revoked).collect();
+    let mut tokens: Vec<&TokenSummary> = tokens
+        .iter()
+        .filter(|token| !token.revoked && token.scope == KeyScope::Machines)
+        .collect();
     tokens.sort_by_key(|token| std::cmp::Reverse((token.last_used_unix, token.created_at_unix)));
     tokens
         .into_iter()
@@ -89,6 +93,7 @@ mod tests {
             id: id.into(),
             label: label.into(),
             owner_kind: OwnerKind::Agent,
+            scope: KeyScope::Machines,
             created_at_unix: 0,
             revoked: false,
             last_used_unix: minutes_ago.map(|minutes| NOW / 1000 - minutes * 60),
@@ -109,11 +114,14 @@ mod tests {
         }];
         let mut gone = token("d4", "Gemini", Some(0));
         gone.revoked = true;
+        let mut log = token("e5", "db-01", Some(0));
+        log.scope = KeyScope::Log;
         let tokens = [
             token("c3", "New agent", None),
             token("b2", "Cursor", Some(180)),
             claude,
             gone,
+            log,
         ];
         let listed: Vec<(String, String)> = keys(&tokens, &events, &CLOCK, NOW)
             .into_iter()

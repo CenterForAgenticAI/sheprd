@@ -57,7 +57,7 @@ data class ChatRowStatus(
             return when (status.state) {
                 ChatRowState.IDLE, ChatRowState.FINISHED -> when {
                     // Its caller hears once what it left running ends.
-                    (chat.summary?.running ?: 0) > 0 -> status
+                    (chat.summary?.running ?: 0) > 0 -> status.copy(state = ChatRowState.BACKGROUND)
                     endedMs != null -> ChatRowStatus(ChatRowState.REPORTED, "Reported ${ago(endedMs, nowMs)}", tellsTime = true)
                     status.state == ChatRowState.FINISHED -> ChatRowStatus(ChatRowState.REPORTED, "Reported")
                     else -> status
@@ -123,7 +123,7 @@ data class ChatRowStatus(
         }
 
         /** What the computer says of the chat, else what its status and question say; never `OTHER`. */
-        private fun standing(chat: Home.ChatRow): Home.Standing {
+        internal fun standing(chat: Home.ChatRow): Home.Standing {
             val summary = chat.summary ?: return standing(chat.status)
             val told = summary.standing?.takeIf { it != Home.Standing.OTHER } ?: when {
                 summary.question != null -> Home.Standing.ASKING

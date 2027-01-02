@@ -17,13 +17,7 @@ def test_environment(home):
     if display and runtime and os.path.isabs(runtime):
         env["WAYLAND_DISPLAY"] = os.path.join(runtime, display)
 
-    for key in (
-        "HERDR_CONFIG_PATH", "HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH",
-        "HERDR_AUTOMATE_CONFIG_DIR", "HERDR_AUTOMATE_STATE_DIR", "HERDR_AUTOMATE_HOME",
-        "HERDR_PLUGIN_CONFIG_DIR", "HERDR_PLUGIN_STATE_DIR", "SHEPRD_DEMO_HOME",
-        "SHEPRD_DAEMON_STATE_DIR",
-        "HC_SOCKET", "HC_TERMINAL_SOCKET", "SHEPRD_CHAT_ENDPOINT",
-    ):
+    for key in Path(__file__).with_name("test-home-unset").read_text().split():
         env.pop(key, None)
 
     # Nested Cargo builds cannot use host wrappers that load credentials
@@ -55,6 +49,10 @@ def main(command):
             return subprocess.call(command)
         os.execv(command[0], command)
 
+    # Credential and socket folders refuse to be group-writable, which the
+    # folders tests create would be under the umask 002 of some systems.
+    if os.name != "nt":
+        os.umask(os.umask(0o022) | 0o022)
     with tempfile.TemporaryDirectory(prefix="sh-", dir=os.getenv("HERDR_TEST_TMPDIR")) as tmp:
         result = subprocess.run(command, env=test_environment(Path(tmp).absolute()))
         return result.returncode if result.returncode >= 0 else 128 - result.returncode

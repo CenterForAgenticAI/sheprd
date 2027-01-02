@@ -109,6 +109,7 @@ pub(crate) enum Page {
     /// stopped or paused.
     PortSignal,
     PrComment,
+    PrDraft,
     /// Choosing a merge method, and confirming it.
     PrMerge,
     /// Confirming the open pull request joins or leaves the merge queue.
@@ -231,6 +232,8 @@ pub(crate) enum WorkspaceMenuAction {
     Protect(bool),
     /// Star the space's one agent on its host (`true`), or unstar it.
     Favorite(bool),
+    /// Alert once every agent in the space finishes (`true`), or cancel that.
+    Alert(bool),
 }
 
 impl Page {
@@ -369,7 +372,7 @@ impl WorkspaceMenuAction {
             Self::Script(crate::worktree_scripts::ScriptKind::Setup) => "icons/refresh.svg",
             Self::Script(_) => "icons/play.svg",
             Self::Mute => crate::icons::MUTED,
-            Self::Unmute => "icons/bell.svg",
+            Self::Unmute | Self::Alert(_) => "icons/bell.svg",
             Self::Protect(_) => "icons/shield.svg",
             Self::Favorite(true) => crate::icons::UNSTARRED,
             Self::Favorite(false) => crate::icons::STARRED,

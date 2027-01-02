@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 base64.workspace     = true
+moonkit-machine.workspace = true
 serde.workspace      = true
+
+[dev-dependencies]
 serde_json.workspace = true
-thiserror.workspace  = true

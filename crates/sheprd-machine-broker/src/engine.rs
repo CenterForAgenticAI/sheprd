@@ -1,11 +1,16 @@
 //! Core broker engine: exclusive driver leases, priority wait queue, human
 //! preemption, read-only watchers, disposable image clones, and audit log.
 
+mod agent_log;
+mod capacity;
 mod claim;
 mod control;
 mod install;
 mod manage;
 mod ops;
+mod pool;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) mod recording;
 pub(crate) mod rules;
 mod state;
 
@@ -68,13 +73,15 @@ pub struct BrokerEngine<B: Backend> {
     backend: B,
     boot_id: String,
     admission: RwLock<()>,
-    capacity_lock: Mutex<()>,
+    capacity_lock: Mutex<capacity::Allocations>,
+    limits: capacity::Limits,
     state: Mutex<LeaseState>,
     notify: Condvar,
     install: Mutex<install::Slot>,
     /// Held while the settings file is written.
     settings_write: Mutex<()>,
     history: OnceLock<Recorder>,
+    agent_log: OnceLock<agent_log::Log>,
 }
 
 impl<B: Backend> BrokerEngine<B> {
@@ -90,12 +97,14 @@ impl<B: Backend> BrokerEngine<B> {
             backend,
             boot_id,
             admission: RwLock::default(),
-            capacity_lock: Mutex::new(()),
+            capacity_lock: Mutex::default(),
+            limits: capacity::Limits::host(),
             state: Mutex::new(LeaseState::default()),
             notify: Condvar::new(),
             install: Mutex::default(),
             settings_write: Mutex::default(),
             history: OnceLock::new(),
+            agent_log: OnceLock::new(),
         }
     }
 
@@ -156,7 +165,7 @@ impl<B: Backend> BrokerEngine<B> {
             Request::Status => {
                 let machines = self.build_machine_list(clock.now())?;
                 let images = self.backend.list_images()?;
-                let capacity = self.backend.capacity()?;
+                let capacity = self.desktop_capacity()?;
                 Ok(Reply::Status {
                     machines,
                     images,
@@ -171,7 +180,7 @@ impl<B: Backend> BrokerEngine<B> {
                 images: self.backend.list_images()?,
             }),
             Request::Capacity => Ok(Reply::Capacity {
-                capacity: self.backend.capacity()?,
+                capacity: self.desktop_capacity()?,
             }),
             Request::Claim {
                 target,
@@ -291,6 +300,12 @@ impl<B: Backend> BrokerEngine<B> {
                 };
                 Ok(Reply::History { history })
             }
+            Request::LogWrite { .. }
+            | Request::LogFinish { .. }
+            | Request::LogRead { .. }
+            | Request::LogComputers
+            | Request::LogConnect { .. }
+            | Request::LogDisconnect { .. } => self.agent_log(request),
             Request::Settings => Ok(self.settings()),
             Request::UpdateSettings { owner, change } => {
                 self.update_settings(owner, change, clock.now())
@@ -363,6 +378,16 @@ impl<B: Backend> BrokerEngine<B> {
             }
         }
         if self.install_info().is_some_and(|info| info.running()) {
+            return Err(busy());
+        }
+        // Prewarmed guests have no driver. Drain them under the restart
+        // reservation so the worker cannot refill during handoff.
+        {
+            let mut state = self.lock_state();
+            while state.retire_idle().is_some() {}
+        }
+        self.drain_pending_deletes();
+        if !self.lock_state().pending_deletes.is_empty() {
             return Err(busy());
         }
         // Linux owns QEMU children even after the driver's lease ends.
@@ -440,6 +465,7 @@ impl<B: Backend> BrokerEngine<B> {
                 state.pending_deletes.remove(name);
                 state.disposable_machines.remove(name);
                 state.started_by_agents.remove(name);
+                state.pool.deleted(name);
                 state
                     .audit
                     .record("disposable_delete", Some(name.to_owned()), owner, "ok");
@@ -469,7 +495,7 @@ impl<B: Backend> BrokerEngine<B> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn lock_capacity(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn lock_capacity(&self) -> std::sync::MutexGuard<'_, capacity::Allocations> {
         self.capacity_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -480,7 +506,7 @@ impl<B: Backend> BrokerEngine<B> {
         let state = self.lock_state();
         Ok(raw
             .into_iter()
-            .filter(|item| !state.pending_deletes.contains(&item.name))
+            .filter(|item| !state.is_reserved_or_deleting(&item.name))
             .map(|item| Self::decorate_machine(item, &state, now))
             .collect())
     }
@@ -513,6 +539,7 @@ impl<B: Backend> BrokerEngine<B> {
             network: item.network,
             name: item.name,
             guest_os: item.guest_os,
+            sandbox: item.sandbox,
             state: item.state,
             saved: item.saved,
             ready: item.ready,
@@ -638,7 +665,7 @@ fn new_lease_id() -> Result<LeaseId> {
     Ok(LeaseId::new(format!("lease-{}", random_hex(16)?)))
 }
 
-fn random_hex(bytes: usize) -> Result<String> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String> {
     let mut raw = vec![0u8; bytes];
     getrandom::fill(&mut raw).map_err(|error| Error::Randomness(error.to_string()))?;
     let mut out = String::with_capacity(bytes * 2);

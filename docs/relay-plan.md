@@ -190,6 +190,7 @@ All settings are flags or `RELAY_*` variables (`sheprd-relay --help`).
 | `max-sessions-per-key` | 4 | Per dial key, so a stolen key cannot take every slot of its computer; with listen tokens, a device the computer named may hold half of `max-sessions-per-route` |
 | `max-sessions-per-route` | 32 | Per computer |
 | `max-buffer` | 512 MiB | What QUIC peers may make the relay hold, across connections |
+| `max-buffer-per-ip` | 1/16 of `max-buffer` | QUIC bytes shared by one public IPv4 address or IPv6 /64 |
 | `session-bandwidth` | 4 MiB/s | Each way, per session; 0 is unlimited |
 | `total-bandwidth` | 64 MiB/s | Each way, across sessions; 0 is unlimited |
 | `max-frame` | 64 KiB | Largest frame |
@@ -213,8 +214,8 @@ One caller must not be able to fill a pool every caller shares:
   that the relay has not read, which it stops doing while the far side of
   a session does not read. A connection starts with 64 KiB each way and
   gains 256 KiB each way per session it carries, all drawn from
-  `max-buffer`. One public address may hold a sixteenth of it and its wide
-  block an eighth. When that is spent, new connections and sessions are
+  `max-buffer`. A public address may hold `max-buffer-per-ip` and its wide
+  block twice that, within the total. When that is spent, new connections and sessions are
   refused, never buffered.
 - 256 KiB is slow over a long round trip (about 4 MB/s at 60 ms), so a
   session that fills it takes 768 KiB more that way, from budget that is at
@@ -923,12 +924,11 @@ last uses its own domain.
 - `sheprd remote status --json` reports each relay: listening with its
   round trip (`rtt_ms`), or the last error; Settings shows the round trip
   beside each relay, so a user can see which is nearest.
-- **Asked when pairing, idle until needed:** while `[remote] relays` is
-  unset, the pairing dialog asks whether to enable Sheprd's public relays
-  and saves the answer (`docs/public-relays-plan.md`). The daemon keeps
-  every configured or shared relay standing by (`standby`) and connects
-  only while a paired
-  device or fleet computer gave its relay keys or a pairing dial is open,
+- **Pairing defaults.** Starting pairing from the desktop enables remote
+  control and saves Sheprd's public relays if `[remote] relays` is unset.
+  A command still requires a decision (`docs/public-relays-plan.md`).
+  The daemon keeps every configured or shared relay standing by (`standby`)
+  and connects only while a paired device or fleet computer gave its relay keys or a pairing dial is open,
   checking again when keys, revocations, or the pairing dial change.
   Desktop claims retry an `offline` pairing dial for 5 seconds, which
   covers the listener connecting once the dial opens.
@@ -1157,9 +1157,11 @@ Sheprd A ─ssh─▶ sheprd-remote-control relay-connect ──QUIC──▶ re
                 └──────────── tunnel (IK + ML-KEM-768), then SSH inside ────────────┘
 ```
 
-1. **B** opens Remote control > Pair device (or `sheprd remote pair`). Its
-   Bluetooth helper advertises as it does for phones.
-2. **A** opens Add Device > Nearby Sheprd. Its helper scans as a central
+1. **B** clicks the phone icon and chooses Pair device if a menu opens.
+   The dialog displays the name its Bluetooth helper advertises. On a fresh
+   install, that gesture enables remote control and the public relays.
+2. **A** clicks the computer icon (or runs `sheprd run pair_computer`) to
+   open Add Device > Nearby Sheprd directly. Its helper scans as a central
    (`macos/sheprd-nearby/Central.swift` on macOS; on Linux and Windows
    `crates/sheprd-nearby`'s `central`, over BlueZ's `Adapter1`, `Device1`,
    and `GattCharacteristic1`, or WinRT's `BluetoothLEAdvertisementWatcher`

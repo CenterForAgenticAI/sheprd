@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Author, CommandId, Image};
 
 mod activity;
+mod handed_over;
 mod pull_request;
 mod question;
 mod question_answers;
@@ -17,6 +18,7 @@ pub use activity::{
     Activity, ActivityKind, ActivityState, MAX_ACTIVITIES, MAX_ACTIVITY_TEXT, MAX_HIDDEN_STEPS,
     Running,
 };
+pub use handed_over::HandedOver;
 pub use pull_request::{MAX_PULL_REQUESTS, PullRequest, PullRequestAction};
 pub use question::{MAX_ANSWER_TEXT, MAX_QUESTION_CHOICES, Question, QuestionOption};
 pub use question_answers::{MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT, valid_question_answers};
@@ -60,12 +62,23 @@ pub struct Transcript {
     /// it; `None` where nothing sleeps or the time is fixed (revision 20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_sleep: Option<u32>,
+    /// When the chat program stops the agent, or that it did (revision 24).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_limit: Option<crate::time_limit::TimeLimit>,
     /// Accepts guarded delivery from a phone's outbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_delivery_v1: bool,
     /// Runs the person's commands without the agent ([`crate::Command::RunCommand`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runs_commands: bool,
+    /// The runner distinguishes personal commands and keeps them out of
+    /// agent context. Older runners only advertise `runs_commands`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_commands: bool,
+    /// Last row present when a potentially editing personal command ended.
+    /// Its row stays at its start position, before any overlapping checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks_stale_through: Option<EntryId>,
     /// The model this chat was started with by name, for itself alone, until
     /// another is picked ([`crate::Settings::model`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -173,6 +186,11 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// Require both capabilities before sending a personal command.
+    pub fn runs_private_commands(&self) -> bool {
+        self.runs_commands && self.private_commands
+    }
+
     pub fn new(agent: impl Into<String>) -> Self {
         Self {
             agent: agent.into(),
@@ -395,58 +413,6 @@ impl EntryKind {
     }
 }
 
-/// An agent taking over the conversation: the divider clients draw where
-/// it began.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct HandedOver {
-    /// The agent that held the conversation before, when one did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<crate::Agent>,
-    /// Entries handed over, in full or cut.
-    pub kept: usize,
-    /// Entries left out of the handoff for length.
-    pub omitted: usize,
-    /// It continued its own earlier session and was handed only what
-    /// happened since it last took part.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resumed: bool,
-    pub to: crate::Agent,
-}
-
-impl HandedOver {
-    /// What a client before revision 5 shows instead, as a notice.
-    pub fn notice_text(&self) -> String {
-        let what = if self.resumed {
-            "what happened since it last took part"
-        } else {
-            "the conversation so far"
-        };
-        let mut text = format!(
-            "{} continues this conversation and gets {what} with your next prompt",
-            self.to.display_name()
-        );
-        if self.omitted > 0 {
-            text.push_str(&format!(
-                ": {} entries, {} more left out for length.",
-                self.kept, self.omitted
-            ));
-        } else {
-            text.push('.');
-        }
-        text
-    }
-
-    /// The entry as a client before revision 5 reads it.
-    pub fn as_notice(&self) -> EntryKind {
-        EntryKind::Notice {
-            answers: Vec::new(),
-            details: None,
-            level: NoticeLevel::Info,
-            text: self.notice_text(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeLevel {
@@ -494,6 +460,9 @@ pub enum ToolKind {
     /// A task delegated to a sub-agent, whose own steps name it as their
     /// parent.
     Subagent,
+    /// Only the session's command runner creates this kind. Agent-supplied
+    /// tool IDs and titles cannot establish who ran a command.
+    UserCommand,
     #[default]
     #[serde(other)]
     Other,
@@ -555,6 +524,21 @@ pub struct Permission {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest: Option<Box<crate::GuestPrompt>>,
     pub title: String,
+}
+
+impl Permission {
+    /// Whether it is a commit waiting to be signed.
+    pub fn is_commit(&self) -> bool {
+        self.options
+            .iter()
+            .any(|option| option.id == crate::COMMIT_SIGN)
+    }
+
+    /// Whether only the person answers it: accepting requests by themselves
+    /// leaves a guest's prompt and a commit waiting.
+    pub fn waits_for_person(&self) -> bool {
+        self.guest.is_some() || self.is_commit()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -657,6 +641,9 @@ pub struct Queued {
     #[serde(default, skip_serializing_if = "is_false")]
     pub held: bool,
     pub id: CommandId,
+    /// Who answers it in place of the chat's agent (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<crate::Once>,
     /// Already sent into the running turn, waiting for the agent to take it
     /// at its next step; it can no longer be withdrawn.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -834,6 +821,9 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The model that answered, as people know it (revision 23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// The provider's cumulative unified diff for this turn, when available.
     /// An empty patch means no net changes. Absent on older computers.
     #[serde(default, skip_serializing_if = "Option::is_none")]

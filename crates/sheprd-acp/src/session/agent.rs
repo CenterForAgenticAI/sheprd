@@ -1,6 +1,9 @@
 //! What the agent sends: responses to the session's requests, session updates,
 //! and its own requests (permission questions).
 
+mod exit;
+mod open;
+
 use acp::v1 as wire;
 use serde_json::Value;
 use sheprd_chat_protocol::{
@@ -77,16 +80,25 @@ impl<R: FnMut(Update)> Session<R> {
             Pending::Steer(prompt) => self.steer_answered(prompt, &result),
             Pending::SetOption => {
                 self.option_set(result);
-                self.carry_next();
+                self.setting_answered();
             }
             Pending::SetMode(mode) => {
                 self.mode_set(mode, result);
-                self.carry_next();
+                self.setting_answered();
             }
             Pending::SetModel(model) => {
                 self.model_set(model, result);
-                self.carry_next();
+                self.setting_answered();
             }
+        }
+    }
+
+    /// The agent answered a change of a setting: the next one goes, or the
+    /// prompt that waited for it ([`Self::next_row`]).
+    fn setting_answered(&mut self) {
+        self.carry_next();
+        if !self.setting_pending() {
+            self.next_queued();
         }
     }
 
@@ -211,6 +223,11 @@ impl<R: FnMut(Update)> Session<R> {
         self.auth_methods = response.auth_methods;
         let load_session = response.agent_capabilities.load_session;
         self.can_load_session = load_session;
+        self.can_resume_session = response
+            .agent_capabilities
+            .session_capabilities
+            .resume
+            .is_some();
         if self.config.harness == Some(Agent::Antigravity)
             && let Some(method_id) = self.auth_method_for(Agent::Antigravity)
         {
@@ -239,50 +256,6 @@ impl<R: FnMut(Update)> Session<R> {
                 self.fail(&message);
             }
         }
-    }
-
-    fn open_session(&mut self, can_load: bool) {
-        let cwd = self.config.cwd.clone();
-        match self.config.load.clone() {
-            Some(id) if can_load => {
-                let id = wire::SessionId::new(id);
-                self.acp_session = Some(id.clone());
-                self.loading = Some(super::harness::Replay::after(&self.transcript));
-                self.request(
-                    "session/load",
-                    &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
-                    Pending::LoadSession,
-                );
-            }
-            Some(id) if self.config.require_load => {
-                self.fail(&format!(
-                    "{} cannot continue session {id}, so no new session was started.",
-                    self.config.agent
-                ));
-            }
-            load => {
-                if load.is_some() {
-                    self.thread.resume_failed();
-                    let notice = self.projector.notice(
-                        NoticeLevel::Warning,
-                        "This agent cannot continue a session; starting a new one.",
-                    );
-                    self.emit(notice);
-                }
-                self.request(
-                    "session/new",
-                    &wire::NewSessionRequest::new(cwd).mcp_servers(self.mcp_servers()),
-                    Pending::NewSession,
-                );
-            }
-        }
-    }
-
-    /// The MCP servers an ACP agent's session gets: the one reading the
-    /// chat's thread and those the chat was started with, when the agent
-    /// takes them in its session.
-    fn mcp_servers(&self) -> Vec<wire::McpServer> {
-        self.config.given.in_session()
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
@@ -376,10 +349,12 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         };
         let waking = self.idle.waking.is_some();
-        if !waking {
+        let lent = self.lent();
+        if !waking && !lent {
             self.open_history(&id.0, loaded);
         }
         if loaded && !waking {
+            self.restore_stopped_turn();
             if self.thread.replaying() {
                 self.context.resumed_agent();
             } else {
@@ -395,12 +370,17 @@ impl<R: FnMut(Update)> Session<R> {
             let mut commands = self.transcript.commands.clone();
             self.add_pod_command(&mut commands);
             self.add_budget_command(&mut commands);
+            self.add_timer_command(&mut commands);
             if commands != self.transcript.commands {
                 self.emit(Change::Commands { commands });
             }
         }
-        (self.report)(Update::Opened(id.0.to_string()));
-        self.keep_opened(id.0.as_ref());
+        if lent {
+            self.keep_entries();
+        } else {
+            (self.report)(Update::Opened(id.0.to_string()));
+            self.keep_opened(id.0.as_ref());
+        }
         let continued = self.continued(loaded);
         self.emit(Change::Session {
             session: Some(sheprd_chat_protocol::SessionInfo {
@@ -408,10 +388,12 @@ impl<R: FnMut(Update)> Session<R> {
                 can_steer: self.can_steer,
                 continued,
                 cwd: Some(self.config.cwd.display().to_string()),
-                id: id.0.to_string(),
+                // What a later start continues: never a session lent to.
+                id: self.once_session().unwrap_or_else(|| id.0.to_string()),
                 title: None,
             }),
         });
+        self.finish_history_reads(Ok(()));
         // The session's answer replaces whatever the chat showed while it
         // started, the agent's known settings included, even when it
         // offers none.
@@ -433,6 +415,7 @@ impl<R: FnMut(Update)> Session<R> {
             // Restore this pane's choices before draining its wake-up queue.
             self.config.settings = self.idle.waking.take();
         }
+        self.once_settings();
         self.carry_picks(loaded);
         // Only a matching built-in agent can inherit settings. Filter before
         // adding this session's own picks, which custom agents can take too.
@@ -446,7 +429,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.carry_deferred();
         if waking {
             self.idle.waking.clone_from(&self.config.settings);
-        } else {
+        } else if !self.once_expects() {
             self.note_carried();
         }
         // An idle snapshot promises that the first prompt can run with
@@ -511,10 +494,15 @@ impl<R: FnMut(Update)> Session<R> {
         };
         let Some((joining, handoff)) = self.thread.opened(agent, loaded, entries, tool, trimmed)
         else {
+            self.sync_unheard();
             return;
         };
+        if self.once_handed(handoff.kept, handoff.omitted) {
+            return;
+        }
         let from = self.thread.before();
         let handoff = self.projector.handoff(sheprd_chat_protocol::HandedOver {
+            once: None,
             from,
             kept: handoff.kept,
             omitted: handoff.omitted,
@@ -616,6 +604,7 @@ impl<R: FnMut(Update)> Session<R> {
             if let Change::Commands { commands } = change {
                 self.add_pod_command(commands);
                 self.add_budget_command(commands);
+                self.add_timer_command(commands);
             }
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
@@ -781,7 +770,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.watchdog.clear();
         // Capture unresolved questions before the normal end-of-turn cleanup.
-        let quota = self.quota_failure(result.as_ref().err());
+        // The limit of an agent that answers once is not the chat's.
+        let quota = (!self.lent())
+            .then(|| self.quota_failure(result.as_ref().err()))
+            .flatten();
         self.resolve_all();
         self.end_agent_text();
         self.projector.close();
@@ -832,7 +824,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit_all(ended);
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
-        let arrived = self.thread.turn_ended(end);
+        let arrived = self.thread.turn_ended(id, end);
+        self.sync_withdrawals();
+        self.sync_unheard();
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());
@@ -846,6 +840,10 @@ impl<R: FnMut(Update)> Session<R> {
             .map_or_else(now_ms, |turn| turn.started_ms);
         let ended = now_ms();
         let summary = TurnSummary {
+            model: self
+                .answering
+                .take()
+                .or_else(|| self.transcript.model_label()),
             patch,
             duration_ms: ended.saturating_sub(started),
             ended_ms: Some(ended),
@@ -857,6 +855,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.idle.finished(end);
         self.emit(summary);
         if end == TurnEnd::Done
+            && !self.lent()
             && self.config.harness == Some(Agent::Codex)
             && let Some(turn) = codex_turn
             && let Some(through) = self.transcript.last_entry_id()
@@ -905,56 +904,5 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         self.next_queued();
-    }
-
-    pub(super) fn exited(&mut self, code: Option<i32>, stderr: &[String]) {
-        let summary = match code {
-            Some(5) if self.config.harness == Some(Agent::Muse) && self.acp_session.is_none() => {
-                "Muse Code could not start ACP. Check `muse acp --help` on this host and verify ACP is enabled for your build.".to_owned()
-            }
-            Some(0) => format!("{} exited.", self.config.agent),
-            Some(code) => format!("{} exited with status {code}.", self.config.agent),
-            None => format!("{} was stopped.", self.config.agent),
-        };
-        let mut message = summary.clone();
-        if !stderr.is_empty() && code != Some(0) {
-            message.push('\n');
-            message.push_str(&stderr.join("\n"));
-        }
-        self.asked.clear();
-        self.end_agent_text();
-        self.drop_guests(sheprd_chat_protocol::Rejection::NotReady);
-        let pending: Vec<PermissionId> = self.transcript.permissions.iter().map(|p| p.id).collect();
-        for id in pending {
-            self.emit(Change::PermissionResolved { id });
-        }
-        self.cancel_sign_in();
-        self.pending.clear();
-        self.pending_model = None;
-        self.pending_switch = None;
-        self.finish_budget(None);
-        self.recovery.clear();
-        self.turn = None;
-        self.watchdog.clear();
-        self.ready = false;
-        if self.transcript.turn.is_some() {
-            self.emit(Change::Turn { turn: None });
-        }
-        self.clear_queue();
-        let gone = project::kill_all(&self.transcript, now_ms());
-        self.emit_all(gone);
-        let level = if code == Some(0) {
-            NoticeLevel::Info
-        } else {
-            NoticeLevel::Error
-        };
-        let notice = self.projector.notice(level, message);
-        self.emit(notice);
-        let restarts = self.restarts();
-        self.status(Status::Exited {
-            message: summary,
-            restarts,
-        });
-        self.keep_entries();
     }
 }

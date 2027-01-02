@@ -3,6 +3,7 @@
 //! click saves `[devices.<id>] theme`, and "Same as app" removes it.
 use super::HostMenu;
 use crate::i18n::fl;
+use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
     config::{Theme, ThemeName},
@@ -311,7 +312,7 @@ impl SheprdWindow {
         });
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_here(cx, |this, window, cx| {
                 let Some(picker) = this.device_theme_picker_mut() else {
                     return;
                 };

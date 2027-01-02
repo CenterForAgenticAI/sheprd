@@ -1,7 +1,7 @@
 # Traces
 
 Open **Traces** in the activity bar, or run `sheprd ui panel traces`, to
-browse Claude Code, Codex, Pi, and omp session history from this computer and
+browse Claude Code, Codex, Pi, omp, OpenCode, and Antigravity session history from this computer and
 its connected hosts, including histories forwarded by those hosts.
 The page shows session totals, messages per UTC day, agent, host, label, and date filters,
 and a search over session titles, folders, branches, models, and computer names.
@@ -32,6 +32,24 @@ direct overrides resolve from the app/helper's working directory; empty values
 use defaults. The desktop reads its resolved login environment on the worker.
 When Pi and omp share an override directory, it is indexed once using their
 shared Pi-compatible format, rather than duplicating its sessions.
+
+OpenCode and Antigravity keep their sessions in databases, which Sheprd opens
+read only: `opencode.db` in `~/.local/share/opencode` (or under
+`XDG_DATA_HOME`), and `conversation_summaries.db` in
+`~/.gemini/antigravity-cli`, with each conversation's transcript beside it.
+They are checked every 30 seconds rather than followed, and a session already
+indexed is read again once it has been quiet for a minute. Of a very long
+session, the newest 64 MB are read. Their tokens count in Traces,
+not in [Usage](usage.md).
+
+Use [Chat History](rich-chat.md#resuming-an-earlier-session) to search this
+computer's sessions and resume one by its original conversation ID.
+Chat History also indexes Sheprd's saved threads for all built-in agents.
+It keeps the title, folder, original session ID and up to 64 KiB of recent
+visible prompts and replies per chat. These redacted excerpts and the list
+of recent closes stay on this computer. Only records from the separate
+agent log importers participate in Traces replication.
+
 The index is private to the host's user account. Connected, authenticated hosts
 exchange its redacted session records automatically; previously replicated
 sessions remain readable when their source is offline. Nothing is published

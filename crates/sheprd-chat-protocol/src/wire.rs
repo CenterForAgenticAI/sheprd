@@ -47,7 +47,13 @@ pub const VERSION: u32 = 1;
 /// may ask for with `reports`.
 /// Revision 22 adds roles: `Transcript::roles`, `Change::Roles`, and
 /// `Command::SetRole` and `Command::UpdateRole`.
-pub const REVISION: u32 = 22;
+/// Revision 23 adds prompts another agent answers once:
+/// `Command::PromptOnce`, `Queued::once`, `HandedOver::once`, and
+/// `TurnSummary::model`.
+/// Revision 24 adds time limits: `Transcript::time_limit`,
+/// `Change::TimeLimit`, `Command::SetTimeLimit`, and
+/// `Command::ExtendTimeLimit`.
+pub const REVISION: u32 = 24;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -135,6 +141,10 @@ pub enum ClientMessage {
         /// The remote daemon negotiates support with each phone separately.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         roles: bool,
+        /// The same for the chat's time limit (`Transcript::time_limit`,
+        /// `Change::TimeLimit`), which a phone that asks counts down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        time_limits: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -195,6 +205,24 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         origin: Option<Origin>,
     },
+    /// Sends a prompt another agent or model answers, after which the chat
+    /// continues its own agent's session. It waits its turn like any other,
+    /// and is held rather than answered by an agent or model it did not ask
+    /// for. A distinct command, so an older program refuses it instead of
+    /// giving it to the chat's agent (revision 23).
+    PromptOnce {
+        text: String,
+        #[serde(default)]
+        attachments: Vec<Attachment>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Origin>,
+        once: crate::Once,
+        /// The chat's agent, or a command it ran, wrote it
+        /// (`sheprd chat once`): it shows as an agent's words, and the agent
+        /// that answers is told the person did not write it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        relayed: bool,
+    },
     /// Relays a guest's prompt: someone other than the person, named by
     /// the tool that relays it. It waits as a permission request until the
     /// person allows or denies it, and its `Ack` comes only then: none, or
@@ -205,6 +233,14 @@ pub enum Command {
     GuestPrompt {
         text: String,
         guest: crate::Guest,
+    },
+    /// Asks the person whether this computer may sign a commit or tag. Sent
+    /// by Git's signing helper; it waits as a permission request, and its
+    /// `Ack` comes once the person answers: none, or [`Rejection::Denied`].
+    /// Closing the connection withdraws it. Programs before it refuse it
+    /// with [`Rejection::Unsupported`].
+    SignCommit {
+        ask: crate::CommitAsk,
     },
     /// Ends the running turn and declines its pending permission requests.
     /// Queued prompts stay, held until sent now or withdrawn.
@@ -438,11 +474,31 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         urls: Vec<String>,
     },
+    /// Has the chat program stop its agent `seconds` from now, whatever it is
+    /// doing ([`crate::time_limit`]), or never when `None`. Without `loosen`,
+    /// a limit already set is only ever shortened: an agent that asks for
+    /// itself must not get more time than the person gave it.
+    SetTimeLimit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        loosen: bool,
+    },
+    /// Moves the end of a running time limit `seconds` later, by the clock of
+    /// the chat's computer: another device's may differ. Only the person's.
+    ExtendTimeLimit {
+        seconds: u32,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].
     SetDraft {
         text: String,
+        editor: crate::EditorId,
+    },
+    /// Clears the initial continuation draft only while untouched and
+    /// owned by this editor. Older programs refuse it as unsupported.
+    DiscardLaunchDraft {
         editor: crate::EditorId,
     },
     /// Requests a page of older entries strictly before `before` from the
@@ -695,6 +751,10 @@ pub enum Rejection {
     AgentFixed,
     #[error("that agent is not installed where the chat runs")]
     AgentMissing,
+    /// The chat's agent was set when it started, or no agent or model was
+    /// named.
+    #[error("this chat cannot have another agent or model answer one prompt")]
+    OnceUnavailable,
     #[error(
         "that is not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7"
     )]
@@ -722,6 +782,9 @@ pub enum Rejection {
     /// The person's stop stands until they write there themselves.
     #[error("the person stopped that chat; it takes no messages until they write to it")]
     StoppedByPerson,
+    /// The chat's time is up, or only the person may give it more.
+    #[error("the chat's time limit stands until the person changes it or writes to the chat")]
+    TimeLimit,
     #[error("the command is empty, too long, or holds hidden characters")]
     InvalidCommand,
     #[error("too many commands are running; wait for one to end")]

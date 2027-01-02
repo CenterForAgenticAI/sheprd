@@ -15,7 +15,9 @@ Chats run through `sheprd-acp`, a program shipped beside the app. It talks to th
 
 `sheprd-acp` is the agent's only client, so the Herdr TUI, a plain terminal, and every Sheprd window see one conversation. Both views stay live: a prompt or an answer from either shows in both, and the first answer to a permission request wins. Closing Sheprd leaves the chat running in its pane.
 
-The built-in agents are Antigravity, Claude, Codex, Copilot, Gemini, Kimi Code, Muse Code, OpenCode, and Pi. Each has to be installed: `agy acp`, `claude`, `codex` and `pi` (which `sheprd-acp` drives without an ACP adapter), `copilot --acp`, `gemini --acp`, `kimi acp`, `muse acp`, or `opencode acp`. For Antigravity, verify `agy acp --help` shows ACP usage; an IDE launcher also named `agy` may not provide ACP. Sign in through the native ACP flow or `agy acp --login`. Use it as the interactive agent, not as another agent's backend or an automated outer loop. See Google's [ACP guide](https://antigravity.google/docs/ide/extensions/acp/) and [Terms](https://antigravity.google/terms/). The model picker shows the models Antigravity makes available to your account and plan, including Gemini 4 Neon when offered by your `agy` version and entitlement.
+The built-in agents are Antigravity, Claude, Codex, Copilot, Gemini, Kimi Code, Muse Code, OMP, OpenCode, and Pi. Each has to be installed: `agy acp`, `claude`, `codex` and `pi` (which `sheprd-acp` drives without an ACP adapter), `copilot --acp`, `gemini --acp`, `kimi acp`, `muse acp`, `omp acp`, or `opencode acp`. For Antigravity, verify `agy acp --help` shows ACP usage; an IDE launcher also named `agy` may not provide ACP. Sign in through the native ACP flow or `agy acp --login`. Use it as the interactive agent, not as another agent's backend or an automated outer loop. See Google's [ACP guide](https://antigravity.google/docs/ide/extensions/acp/) and [Terms](https://antigravity.google/terms/). The model picker shows the models Antigravity makes available to your account and plan, including Gemini 4 Neon when offered by your `agy` version and entitlement.
+
+For [Oh My Pi](https://github.com/can1357/oh-my-pi), install `omp` on the chat host and run `omp login` to connect a provider. Choose **OMP** in **New Chat** or run `sheprd chat new omp`. Sheprd starts `omp acp` directly. The **Pi program** setting only applies to Pi chats.
 
 For Muse Code, run `muse acp --help` on the chat host to verify that the installed build supports ACP, then sign in with `muse login`. Choose **Muse Code** in **New Chat** or run `sheprd chat new muse`. The chat uses the models, reasoning levels, and approval modes that Muse offers for the session. [Meta’s ACP guide](https://meta-models.github.io/muse-code-sdk/1.4/guides/editors-acp/)
 
@@ -57,6 +59,18 @@ sheprd config set chat.layout bubbles
 ```
 
 Once your prompt scrolls away, every layout pins it over the top of the conversation, cut to two lines. Click it to go back to the prompt.
+
+### Editing a sent prompt
+
+In a local native chat, hover your prompt and click the pencil beside Copy.
+On iOS and Android, hold a prompt and choose **Edit and rewind**.
+Sheprd opens a new chat with the prompt ready to edit. Reattach any files
+and send when ready. The agent gets a text excerpt from before that prompt.
+The original chat keeps running and retains later messages.
+
+Both chats normally share files. On mobile, choose **New worktree before
+this prompt** when offered to start with a separate copy of the files
+from the checkpoint before that prompt. External actions remain in effect.
 
 ### Width
 
@@ -104,9 +118,34 @@ Drafts, queued prompts, permission requests, running tasks and unrecognized chil
 
 To change the timeout for new chats, set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the chat environment under Settings > General. Use whole minutes, or set it to `0` to keep agents awake.
 
+## Forking from a prompt
+
+Hover over a sent prompt and click the branch icon beside Copy. On your
+phone, tap the prompt’s ••• menu or hold the prompt. Choose **Fork from
+this prompt**, review the text and agent, then tap **Create new chat**.
+
+The new ACP tab shares the original chat’s folder and current files. Its context ends with that prompt,
+before the reply. The original conversation can keep running. The new agent
+receives the quoted text when you send your next message. Long conversations
+may be shortened. Attachments, hidden notes and tools stay behind.
+Send a regular message before switching agents. If Sheprd can’t verify a
+restored prompt or its original agent, choose a different prompt.
+
 ## Resuming an earlier session
 
-Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude and Codex sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat in any window already runs is marked **Open** there, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.
+On iPhone, iPad and Android you have ten seconds after confirming **Close Chat** to tap **Undo** or open the chat again. The agent keeps running during the countdown. **Undo all** cancels every pending chat close.
+
+On desktop, click **Undo** beside **Chat closed** or use **Reopen Closed Tab** in the same workspace. If **Undo closing a tab** is enabled, even the last Herdr 2 chat tab stays alive for 10 seconds by default. After that, Sheprd can resume a saved local chat in a new tab.
+
+For older chats on desktop, choose **Agent → Chat History** or search for **Chat History** in the command palette. You can also open it from **Traces**. Search for a phrase from a prompt or reply, a title, a folder, or a branch. Choose **Resume** to continue the session in its original folder. **Open** takes you to a chat that's already running.
+
+- **This project only** — Type `/resume` in a local chat or choose **Resume a Chat in This Project…**. Search includes the project's other worktrees.
+- **iPhone, iPad and Android** — Open a workspace on the original computer, choose **Agent history**, search, select the conversation, then tap **Resume session**.
+- **Command line** — Run `sheprd chat resume --all --search "login timeout"`, then `sheprd chat resume SESSION` using the ID from the results.
+
+To find an older close, choose **Agent → Chat History → Recently Closed Chats** on desktop. On iPhone, iPad and Android, choose **Agent history** in the workspace and turn on **Recently Closed Chats**. Search by title or message, then select a chat to resume. The computer remembers up to 256 distinct conversations by close time across restarts. The list starts with closes made after updating Sheprd. Use the full history for older chats.
+
+History uses the computer's Traces index and survives closing the app. Every built-in agent appears in the same history on desktop and mobile. Sheprd also indexes older saved chat threads in batches, even for agents without their own log importer. New Antigravity conversations can take a scan cycle (about 30 seconds) to appear. The index stores shortened, redacted messages. To resume, the agent must support loading the original session and still have access to it and its folder. If loading fails, Sheprd leaves the saved chat in history.
 
 ## Moving a terminal agent into a chat
 
@@ -120,6 +159,7 @@ The agent's CLI stops, `sheprd-acp --resume` continues the same session in its s
 
 | Agent | Herdr 1 | Herdr 2 | tmux |
 | --- | --- | --- | --- |
+| Antigravity | No | Yes, with Sheprd's session integration after a completed turn | No |
 | Claude | Yes, with its command line's flags, such as `--model` | Yes, with its flags | Yes, with its flags |
 | Codex | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
 | Copilot | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
@@ -132,6 +172,8 @@ Each backend moves an agent only with proof of the session that this agent proce
 - **Herdr 1** needs Herdr's integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent.
 - **Herdr 2** reads the session that Sheprd's own integration records for the running process. Run `sheprd-acp session-install codex` (or `copilot`, `opencode`) on the machine that runs the agent, then restart the agent. Claude needs no integration: Sheprd reads `~/.claude/sessions/<pid>.json` and checks it against the process's start time.
 - **tmux** reports neither a session nor whether an agent is busy. Sheprd checks that the agent is the job in front of the pane's own shell. It reads the same Claude record, which also says whether Claude is idle. Agents that keep no such record are refused before anything is touched.
+
+For **Antigravity on Herdr 2**, run `sheprd-acp session-install agy` once on the computer running the agent. Launch `agy --no-server` or `agy --no-server --resume ID`. After a turn finishes, right-click the terminal tab and choose **Move Agent into Chat**. For a session started without this integration, exit agy and run `sheprd-acp --resume ID antigravity` from the same folder.
 
 A refusal leaves the agent running. Missing or mismatched evidence is a refusal.
 
@@ -175,6 +217,10 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
+After **Stop** cancels a turn, choose **Edit prompt** above the empty composer to revise your last message on desktop or mobile. Reattach any files and press **Send** when ready. Choose **×** to leave the turn stopped, or **Continue** to resume. The original turn stays in the chat. Queued follow-ups stay on hold.
+
+With the next ordinary prompt, Sheprd tells the agent to leave the cancelled request and its edits out of future commits unless you explicitly resume it. Stopping doesn’t undo actions the agent already took. Files and staged changes stay in place. Review the diff before committing manually.
+
 In the prompt box, press **Cmd-Z** to undo and **Cmd-Shift-Z** to redo (use **Ctrl** on Linux and Windows), or choose **Edit → Undo** or **Edit → Redo**. Undo after sending brings the draft back for editing. It leaves sent and queued messages alone. If a long paste became a `.txt` attachment, undo once to put the text in the box and again to restore the previous draft. If both steps won’t fit in the 4 MiB undo history, undo removes the attachment and keeps the draft.
 
 When a turn finishes, its divider shows how long it took. If the chat recorded a finish time, the divider also shows that time in your local time zone and how long ago it was, such as `1h01 ago`.
@@ -188,6 +234,8 @@ While a turn runs, the row above the composer says what the agent is doing, such
 A folded tool call says what it did: the command, file, search, or sub-agent task. Click its header to open it. Commands show as shell, arguments as JSON, and edits as a red and green diff. **Copy diff** or **Copy code** copies what is drawn, and **Copy original** gives the exact payload. A diff compares only the text the agent reported, so its line numbers are not the file's.
 
 ### Sub-agents and background shells
+
+Open **Sub-agents** in the desktop **Context** rail or in **Activity** on iOS and Android to see chats this agent started. Select a worker to open its chat and steer it. Workers stay listed after they finish, until you close their chats. If a worker starts another agent, open that worker’s **Sub-agents** to find it.
 
 When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
 

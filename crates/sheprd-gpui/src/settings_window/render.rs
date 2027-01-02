@@ -37,8 +37,10 @@ impl Render for SettingsWindow {
                 Section::Machines => self.render_machines(cx),
                 Section::RemoteControl => self.render_remote_control(cx),
                 Section::ServerDeploy => self.render_server_deploy(cx),
+                Section::Skills => self.render_skills(cx),
                 Section::Fleet => self.render_fleet(cx),
                 Section::Vault => self.render_vault(cx),
+                Section::CommitSigning => self.render_commit_signing(cx),
                 #[cfg(feature = "cloud")]
                 Section::CloudDevices => self.render_cloud_devices(cx),
                 _ => self.render_controls(window, cx),
@@ -46,7 +48,8 @@ impl Render for SettingsWindow {
         };
         let body_toolbar = self.body_toolbar(cx);
         // An item's page has the item's own card on top instead.
-        let hero = (!searching && self.open_item().is_none()).then(|| {
+        let skills = !searching && self.section == Section::Skills;
+        let hero = (!skills && !searching && self.open_item().is_none()).then(|| {
             let title = if self.section.is_pane_root() {
                 self.section.pane().label()
             } else {
@@ -127,6 +130,7 @@ impl Render for SettingsWindow {
                     .map_or(0., |guide| 92. * guide.read(cx).shown()))),
             )
             .children(place_tabs)
+            .children(self.update_banner(cx))
             .child(
                 div().flex_1().min_h_0().row().child(navigation).child(
                     div()
@@ -149,8 +153,8 @@ impl Render for SettingsWindow {
                                     .min_h_0()
                                     .overflow_y_scroll()
                                     .track_scroll(&self.body_scroll)
-                                    .px(px(24.))
-                                    .py(px(18.))
+                                    .when(skills, |body| body.flex().flex_col())
+                                    .when(!skills, |body| body.px(px(24.)).py(px(18.)))
                                     .children(hero)
                                     .child(content),
                                 cx,

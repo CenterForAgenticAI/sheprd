@@ -11,6 +11,7 @@ mod math_input;
 mod parse;
 mod quote;
 mod remote;
+pub(super) mod screens;
 mod size;
 
 pub(super) use code::{CodeText, MAX_CODE_LINE_CHARS, MAX_CODE_LINES, TAB_WIDTH};
@@ -19,8 +20,8 @@ pub(super) use math::{PADDING as MATH_PADDING, draw as draw_math};
 pub(super) use math_input::protected_ranges;
 #[cfg(test)]
 pub(super) use parse::parse;
-pub(super) use parse::{Breaks, link_target, parse_with};
-pub(super) use remote::remote_content;
+pub(super) use parse::{Markdown, link_target, parse_with};
+pub(super) use remote::{remote_content, web_content};
 pub(crate) use size::Size;
 
 use super::visual::{Source, VisualId, Visuals};
@@ -38,8 +39,18 @@ pub(crate) struct Style {
     pub code: bool,
     pub strike: bool,
     pub link: Option<String>,
+    pub(in crate::chat) screen: Option<ScreenLabel>,
     /// A step larger or smaller than the prose, as `:big[text]` asks.
     pub size: Option<Size>,
+}
+
+/// What to show when a screen link cannot be opened on this computer.
+/// The link itself already holds the URL and the original identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScreenLabel {
+    Named,
+    Id,
+    Url,
 }
 
 /// How much larger than the text a heading is set. Deeper levels are set

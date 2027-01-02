@@ -37,6 +37,7 @@ mod long_form;
 mod luau;
 mod machine;
 mod next_steps;
+mod once;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
 #[cfg(test)]
@@ -45,9 +46,9 @@ mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod queue;
-pub(crate) use queue::QueueOpen;
+pub(crate) mod queue;
 pub(crate) mod rail;
+mod reactions;
 mod resume;
 mod rich;
 mod roles;
@@ -64,6 +65,7 @@ mod suggestions;
 mod summary;
 pub(crate) mod team;
 mod text;
+mod timer;
 mod tool_pane;
 mod uploads;
 pub(crate) mod viewer;
@@ -351,17 +353,31 @@ impl SheprdWindow {
         let home = chat.shows_home();
         let docking = chat.home_progress(cx);
         let listed = !(chat.session.synced() && chat.session.transcript().entries.is_empty());
+        let (activity, typing) = self.render_chat_working(chat, rail_shows, listed && !home, cx);
         let entries = if home {
             self.chat_home_heading().into_any_element()
         } else if !listed {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
+            let count = chat.session.transcript().entries.len();
             let entries = list(
                 chat.list.clone(),
                 cx.processor(move |this, index: usize, window, cx| {
                     let entry = this.render_chat_entry(&pane_id, index, cx);
                     this.load_queued_pages(&pane_id, window, cx);
+                    if index + 1 == count
+                        && let Some(working) = &typing
+                    {
+                        let dots = this.chat_typing(&pane_id, working, cx);
+                        return div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .child(entry)
+                            .child(dots)
+                            .into_any_element();
+                    }
                     entry
                 }),
             )
@@ -460,6 +476,15 @@ impl SheprdWindow {
                 this.chat_key_down(&key_pane, event, window, cx);
             }))
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                // Save and Cancel return focus to the composer before key-up.
+                if event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 this.chat_capture_key(&capture_pane, event, window, cx);
             }))
             .capture_action(cx.listener({
@@ -545,10 +570,7 @@ impl SheprdWindow {
                             .children(chat.tool_pane.live.map(|key| {
                                 self.chat_column(self.render_tool_pane(chat, key, true, cx))
                             }))
-                            .children(
-                                self.render_chat_working(chat, rail_shows, cx)
-                                    .map(|content| self.chat_column(content)),
-                            )
+                            .children(activity.map(|content| self.chat_column(content)))
                             .children(
                                 self.render_chat_working_steps(chat)
                                     .map(|content| self.chat_column(content)),
@@ -570,11 +592,7 @@ impl SheprdWindow {
                                 self.render_chat_team(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
                             )
-                            .children(
-                                self.render_chat_queue(chat, cx)
-                                    .into_iter()
-                                    .map(|content| self.chat_column(content)),
-                            )
+                            .children(self.render_chat_queue(chat, bounds.size.height, cx))
                             .when(chat.input() != ChatInput::Terminal, |view| {
                                 let composer = self.render_chat_composer(
                                     chat,
@@ -619,8 +637,9 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         rail_shows: bool,
+        listed: bool,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> (Option<Div>, Option<working::Working>) {
         let open = chat.steps.is_open();
         let needs_input = self.chat_needs_input(chat);
         let working = working::Working::of_at(
@@ -636,25 +655,39 @@ impl SheprdWindow {
                 working
             }
         });
+        if listed
+            && working
+                .as_ref()
+                .is_some_and(|w| w.phase == working::Phase::Thinking && !w.has_step)
+        {
+            let running = self.render_chat_running_row(chat, None, false, rail_shows, cx);
+            return (running, working);
+        }
         let row = layout::layout_for(self.config.chat.layout)
             .working(working.as_ref(), &self.chat_look())
-            .map(|row| {
-                if working.is_none() {
-                    return row;
-                }
-                let pane = chat.target.pane_id.clone();
-                row.cursor_pointer().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
-                        if let Some(chat) = this.chats.pane_mut(&pane) {
-                            let open = !chat.steps.is_open();
-                            chat.steps.set(open, crate::motion::now(), false);
-                        }
-                        cx.notify();
-                    }),
-                )
+            .map(|row| match working {
+                Some(_) => self.steps_toggle(row, &chat.target.pane_id, cx),
+                None => row,
             });
-        self.render_chat_running_row(chat, row, working.is_none(), rail_shows, cx)
+        (
+            self.render_chat_running_row(chat, row, working.is_none(), rail_shows, cx),
+            None,
+        )
+    }
+
+    fn steps_toggle(&self, row: Div, pane: &str, cx: &mut Context<Self>) -> Div {
+        let pane = pane.to_owned();
+        row.cursor_pointer().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if let Some(chat) = this.chats.pane_mut(&pane) {
+                    let open = !chat.steps.is_open();
+                    chat.steps.set(open, crate::motion::now(), false);
+                }
+                cx.notify();
+            }),
+        )
     }
 
     /// The chat's background where no page shows: on macOS, where a page
@@ -917,6 +950,7 @@ impl SheprdWindow {
                     .children(usage)
                     .children(self.render_chat_machine_control(chat, cx))
                     .children(self.render_chat_display_control(chat, cx))
+                    .children(self.chat_link_button(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

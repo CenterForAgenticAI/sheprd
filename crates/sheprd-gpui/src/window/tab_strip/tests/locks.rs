@@ -70,7 +70,7 @@ fn tab_holding_lock_shows_badge_opens_inspector_and_force_unlocks(cx: &mut TestA
                 provenance: LockProvenance::Manual,
                 reason: Some("refactor".into()),
                 ttl: Duration::from_secs(300),
-                waiter_sequence: None,
+                waiter: None,
             },
             now,
         );
@@ -146,7 +146,7 @@ fn inactive_compact_tab_draws_lock_badge_and_matches_measured_width(cx: &mut Tes
                 provenance: LockProvenance::Manual,
                 reason: Some("background edit".into()),
                 ttl: Duration::from_secs(300),
-                waiter_sequence: None,
+                waiter: None,
             },
             Instant::now(),
         );

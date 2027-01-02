@@ -17,6 +17,7 @@ import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.TerminalItem
+import org.sheprd.model.Transcript
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
@@ -32,13 +33,19 @@ internal data class ChatScreenMeta(
     val activeMachine: Home.Machine? = null,
     val title: String = "",
     val link: MachineLinkState? = null,
+    val homeLive: Boolean = false,
     val pin: String? = null,
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
     val hostName: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
     val devices: List<org.sheprd.model.Simulator> = emptyList(),
-)
+    val workers: List<Home.ChatRow> = emptyList(),
+) {
+    /** The header counts all running activities, including chats outside the transcript. */
+    fun runningActivities(transcript: Transcript?): Int =
+        if (transcript == null) 0 else transcript.runningActivities + workers.count { it.workerRunning }
+}
 
 internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
     val foundItem = st.chatItems.firstOrNull { it.key == key }
@@ -53,9 +60,11 @@ internal fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): Ch
         // The raw link, not presentedStatus: a stale "needs update" must
         // never hide that the computer went offline or unpaired.
         link = computer?.status.takeUnless { st.demoMode },
+        homeLive = computer?.homeLive == true && computer.status == MachineLinkState.ONLINE,
         pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
         computerName = computer?.computer?.name.orEmpty(),
         hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
+        workers = foundItem?.let { computer?.home?.workersOf(it.chat) }.orEmpty(),
         devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
         secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
     )

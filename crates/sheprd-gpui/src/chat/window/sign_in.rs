@@ -197,6 +197,35 @@ impl SheprdWindow {
         self.chat_send(pane_id, Command::CancelAuth, cx);
     }
 
+    /// Puts `prompt`, which could not be sent, in the message box of the chat
+    /// `pane_id`, before anything typed there. Returns it while there is no
+    /// box yet.
+    pub(in crate::chat) fn keep_unsent_prompt(
+        &mut self,
+        pane_id: &str,
+        prompt: String,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return Some(prompt);
+        };
+        let Some(composer) = pane.composer.clone() else {
+            return Some(prompt);
+        };
+        let before = |typed: &str| match typed {
+            "" => prompt.clone(),
+            typed => format!("{prompt}\n\n{typed}"),
+        };
+        if pane.sign_in.asking {
+            // The box takes a code now: it comes back with what waits aside.
+            pane.sign_in.held = Some(before(pane.sign_in.held()));
+        } else {
+            let text = before(composer.read(cx).text());
+            composer.update(cx, |input, cx| input.set_text_at(&text, text.len(), cx));
+        }
+        None
+    }
+
     /// Follows each chat's sign-in: opens the page of one started here once
     /// its login gives one, copying the code to enter there as soon as it
     /// is known. While the sign-in asks for a code or key, the composer's

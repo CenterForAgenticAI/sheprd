@@ -30,11 +30,12 @@ use unix as transport;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a caller waits for the UI, which may be busy or have no window.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
-/// Requests waiting for the UI. Each connection holds one, so this bounds
-/// how many callers are answered `busy` rather than queued.
-const QUEUE: usize = 4;
-/// Connections served at once, waiting ones included.
+/// One queue slot per connection absorbs a burst between UI ticks. Cancelled
+/// requests and returned feedback can still occupy slots until the next tick.
 const CONNECTIONS: usize = 8;
+const QUEUE: usize = CONNECTIONS;
+/// Even if workers refill the queue during a drain, yield to the UI.
+const EVENTS_PER_TICK: usize = 4;
 
 /// Where this user's app listens, given its state directory.
 pub fn address(state: &Path) -> crate::Result<PathBuf> {
@@ -54,8 +55,16 @@ pub struct Incoming {
 }
 
 struct Reply {
+    received: Instant,
     live: bool,
+    deadline: Option<Instant>,
     sender: SyncSender<Response>,
+}
+
+impl Reply {
+    fn is_live(&self) -> bool {
+        self.live && self.deadline.is_none_or(|until| Instant::now() < until)
+    }
 }
 
 pub enum Event {
@@ -100,7 +109,12 @@ impl Incoming {
     /// and where its answer arrives.
     pub fn relayed(request: Request) -> (Self, Answer) {
         let (sender, receiver) = mpsc::sync_channel(1);
-        let reply = Arc::new(Mutex::new(Reply { live: true, sender }));
+        let reply = Arc::new(Mutex::new(Reply {
+            live: true,
+            sender,
+            received: Instant::now(),
+            deadline: None,
+        }));
         let answer = Answer {
             reply: reply.clone(),
             receiver,
@@ -108,15 +122,35 @@ impl Incoming {
         (Self { request, reply }, answer)
     }
 
+    /// Includes time queued behind other UI work in the caller's wait budget.
+    pub fn received_at(&self) -> Instant {
+        self.reply
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .received
+    }
+
     pub fn respond(self, response: Response) {
         let _ = self.try_respond(response);
+    }
+
+    /// Check for a disconnected caller at the point a parked task commits
+    /// its side effect, without transferring ownership of the response.
+    pub fn liveness(&self) -> impl Fn() -> bool + use<> {
+        let reply = self.reply.clone();
+        move || {
+            reply
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .live
+        }
     }
 
     pub fn is_live(&self) -> bool {
         self.reply
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .live
+            .is_live()
     }
 
     /// Return ownership if the worker stopped waiting, so notes can be kept.
@@ -125,7 +159,7 @@ impl Incoming {
             .reply
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !reply.live {
+        if !reply.is_live() {
             return Err(response);
         }
         reply
@@ -154,6 +188,7 @@ impl Server {
             .name("control-socket".into())
             .spawn(move || {
                 let open = Arc::new(AtomicUsize::new(0));
+                let waiting = Arc::new(AtomicUsize::new(0));
                 loop {
                     let mut stream = match listener.accept() {
                         Ok(stream) => stream,
@@ -175,10 +210,11 @@ impl Server {
                         continue;
                     }
                     let (queue, done) = (sender.clone(), open.clone());
+                    let waiting = waiting.clone();
                     let spawned = thread::Builder::new()
                         .name("control-connection".into())
                         .spawn(move || {
-                            serve(&stream, &queue);
+                            serve(&stream, &queue, &waiting);
                             done.fetch_sub(1, Ordering::AcqRel);
                         });
                     if let Err(error) = spawned {
@@ -197,9 +233,9 @@ impl Server {
         &self.path
     }
 
-    /// Requests that arrived since the last call.
+    /// One bounded batch of pending events.
     pub fn drain(&self) -> impl Iterator<Item = Event> + '_ {
-        self.requests.try_iter()
+        self.requests.try_iter().take(EVENTS_PER_TICK)
     }
 
     /// The next request, waiting up to five seconds: for tests that play
@@ -239,22 +275,28 @@ fn write_line(mut writer: impl Write, message: &impl serde::Serialize) -> crate:
 }
 
 fn answer(request: Request, queue: &SyncSender<Event>, stream: &Connection) -> Response {
-    let timeout = answer_timeout(&request);
+    let received = Instant::now();
+    let until = received + answer_timeout(&request);
+    let is_lock = matches!(request, Request::Lock(_));
     let (sender, answer) = mpsc::sync_channel(1);
-    let reply = Arc::new(Mutex::new(Reply { live: true, sender }));
+    let reply = Arc::new(Mutex::new(Reply {
+        live: true,
+        sender,
+        received,
+        deadline: Some(until),
+    }));
     match queue.try_send(Event::Request(Incoming {
         request,
         reply: reply.clone(),
     })) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => {
-            return Response::error(ErrorCode::Busy, "Sheprd is handling other requests");
+            return Response::error(ErrorCode::Busy, "Sheprd control queue is full");
         }
         Err(TrySendError::Disconnected(_)) => {
             return Response::error(ErrorCode::NoWindow, "Sheprd is shutting down");
         }
     }
-    let until = Instant::now() + timeout;
     loop {
         if let Ok(response) = answer.recv_timeout(Duration::from_millis(50)) {
             return response;
@@ -266,7 +308,14 @@ fn answer(request: Request, queue: &SyncSender<Event>, stream: &Connection) -> R
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reply.live = false;
+            drop(reply);
             return answer.try_recv().unwrap_or_else(|_| {
+                if is_lock && Instant::now() >= until {
+                    tracing::warn!(
+                        elapsed_ms = received.elapsed().as_millis() as u64,
+                        "Control lock request timed out"
+                    );
+                }
                 Response::error(ErrorCode::Timeout, "Sheprd did not answer in time")
             });
         }
@@ -275,14 +324,45 @@ fn answer(request: Request, queue: &SyncSender<Event>, stream: &Connection) -> R
 
 /// Answers a connection over the bound without reading it.
 fn refuse(stream: &Connection) {
-    let busy = Response::error(ErrorCode::Busy, "Sheprd is handling other requests");
+    let busy = Response::error(ErrorCode::Busy, "Sheprd control connection limit reached");
     if let Err(error) = write_line(stream, &busy) {
         tracing::debug!(%error, "Control refusal failed");
     }
 }
 
+/// Even zero-wait requests can park during path resolution or other UI work.
+/// Limit outstanding answers so a release-all can bypass the backlog. It is
+/// the one lock mutation that never needs asynchronous path resolution.
+fn dispatch(
+    request: &Request,
+    queue: &SyncSender<Event>,
+    stream: &Connection,
+    waiting: &AtomicUsize,
+) -> Response {
+    use crate::protocol::locks::LockOp;
+    let limit = match request {
+        Request::Lock(call) if matches!(call.op, LockOp::Release { all: true, .. }) => {
+            return answer(request.clone(), queue, stream);
+        }
+        Request::Lock(_) => CONNECTIONS - 1,
+        _ if request.wait_seconds() > 0 => CONNECTIONS - 2,
+        _ => CONNECTIONS - 1,
+    };
+    if waiting
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            (n < limit).then_some(n + 1)
+        })
+        .is_err()
+    {
+        return Response::error(ErrorCode::Busy, "Sheprd control wait limit reached");
+    }
+    let response = answer(request.clone(), queue, stream);
+    waiting.fetch_sub(1, Ordering::Relaxed);
+    response
+}
+
 /// Serves one request on a connection whose timeouts are already set.
-fn serve(stream: &Connection, queue: &SyncSender<Event>) {
+fn serve(stream: &Connection, queue: &SyncSender<Event>, waiting: &AtomicUsize) {
     let request = read_line(stream).and_then(|line| Ok(serde_json::from_slice::<Request>(&line)?));
     let (request, response) = match request {
         Ok(request) => {
@@ -290,7 +370,7 @@ fn serve(stream: &Connection, queue: &SyncSender<Event>) {
                 tracing::debug!(%error, "Control disconnect monitoring failed");
                 return;
             }
-            let response = answer(request.clone(), queue, stream);
+            let response = dispatch(&request, queue, stream, waiting);
             (Some(request), response)
         }
         Err(error) => (
@@ -347,12 +427,82 @@ fn finish_response(
     }
 }
 
-/// Sends one request to the server at `path` and returns its answer.
+#[derive(Debug, thiserror::Error)]
+#[error("Timed out reading Sheprd’s control response (outcome unknown): {0}")]
+struct ResponseTimeout(#[source] std::io::Error);
+
+/// Unix reports a blocking socket's read timeout as WouldBlock. Keep
+/// the OS error and distinguish a missing answer from a server refusal.
+fn response_error(error: crate::Error) -> crate::Error {
+    use std::io::{Error, ErrorKind};
+    match error {
+        crate::Error::Io(source)
+            if matches!(source.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+        {
+            Error::new(ErrorKind::TimedOut, ResponseTimeout(source)).into()
+        }
+        other => other,
+    }
+}
+
+/// Check and list report contention as data. Release-all only touches the
+/// caller's own locks. For these operations Busy means admission failed.
+/// Never retry a transport error, an ownership refusal or a timed-out call.
 pub fn call(path: &Path, request: &Request) -> crate::Result<Response> {
+    use crate::protocol::locks::LockOp;
+    let mut response = call_once(path, request)?;
+    if let Request::Lock(call) = request
+        && matches!(
+            call.op,
+            LockOp::Check { .. } | LockOp::List { .. } | LockOp::Release { all: true, .. }
+        )
+    {
+        for millis in [50, 100, 200] {
+            if !matches!(
+                response,
+                Response::Error {
+                    code: ErrorCode::Busy,
+                    ..
+                }
+            ) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(
+                millis + u64::from(std::process::id() % 50),
+            ));
+            response = call_once(path, request)?;
+        }
+    }
+    Ok(response)
+}
+
+fn call_once(path: &Path, request: &Request) -> crate::Result<Response> {
     // The server waits this long for the UI before answering.
     let stream = transport::connect(path, IO_TIMEOUT, answer_timeout(request) + IO_TIMEOUT)?;
-    write_line(&stream, request)?;
-    let line = read_line(&stream)?;
+    exchange(&stream, request)
+}
+
+fn exchange(stream: &Connection, request: &Request) -> crate::Result<Response> {
+    if let Err(error) = write_line(stream, request) {
+        // At the connection cap refuse() writes Busy and closes without
+        // reading. Unix can report EPIPE before we read that buffered reply.
+        // Accept only an explicit refusal, never infer one from a failed send.
+        #[cfg(unix)]
+        if matches!(&error, crate::Error::Io(e) if e.kind() == std::io::ErrorKind::BrokenPipe)
+            && stream.watch(true).is_ok()
+            && let Ok(line) = read_line(stream)
+            && let Ok(
+                busy @ Response::Error {
+                    code: ErrorCode::Busy,
+                    ..
+                },
+            ) = serde_json::from_slice(&line)
+        {
+            return Ok(busy);
+        }
+        return Err(error);
+    }
+    let line = read_line(stream).map_err(response_error)?;
     if line.is_empty() {
         return Err(crate::Error::NoResponse);
     }

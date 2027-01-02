@@ -1,5 +1,25 @@
 use super::*;
 
+/// A disk that takes nothing.
+struct Broken;
+
+impl TurnStore for Broken {
+    fn load(&self) -> Result<Option<Snapshot>, Error> {
+        Ok(None)
+    }
+
+    fn replace(&self, _: &Snapshot) -> Result<(), Error> {
+        Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+    }
+}
+
+impl<R: FnMut(Update)> Session<R> {
+    /// From now on no prompt can be saved.
+    pub(in crate::session) fn break_turn_store(&mut self) {
+        self.journal.store = Some(Box::new(Broken));
+    }
+}
+
 #[test]
 fn receipt_window_refreshes_without_duplicates() {
     let mut accepted = VecDeque::new();
@@ -21,10 +41,12 @@ fn cli_reports_only_public_turn_metadata() {
     let id = CommandId::random();
     let state = Snapshot {
         version: 1,
+        withdrawn: false,
         thread: ThreadId::random(),
         active: Some(Saved {
             origin: None,
             row: Queued {
+                once: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/private/chat.txt".into(),
                 }],

@@ -1339,6 +1339,8 @@ On each host, the sidebar groups worktrees by Git's common directory. Two clones
 
 When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
+When two or more of a repository's linked worktrees have had no new commit for a week, the sidebar collapses them into an "N older" row at the bottom of the repository's group. A worktree moves back out while it is selected or an agent is working in it. Turn off **Collapse inactive worktrees** in **Settings > Sidebar** (`[sidebar] fold_older_worktrees = false`) to keep every worktree in place. Inactive rows stay dimmed either way.
+
 Compact rows show local line counts when `[sidebar] change_counts = "local"`.
 
 Turn on **Show Changed panel** in **Settings > Sidebar** to keep the
@@ -4130,7 +4132,7 @@ conversation natively over that pane. The program is the agent's only client,
 so the Herdr TUI, a plain terminal, and every app window see one conversation.
 
 **Starting one.** A group's **…** menu lists **New Chat** with one row per
-agent `sheprd-acp` knows (Antigravity, Claude, Codex, Copilot, Gemini, Kimi Code, Muse Code, OpenCode, Pi). A row
+agent `sheprd-acp` knows (Antigravity, Claude, Codex, Copilot, Gemini, Kimi Code, Muse Code, OMP, OpenCode, Pi). A row
 opens a tab named after the agent in the focused workspace, in the focused
 pane's folder, and runs the program there; `sheprd chat new AGENT` does
 the same from a pane, and from a chat, `sheprd chat new` starts that chat's
@@ -4143,7 +4145,7 @@ saved SSH, cloud, and WSL hosts; an empty app-kept workspace starts a new
 Herdr 2 chat tab. Remote launches find the remote host's own program rather
 than using the desktop executable's path. Each agent has to be
 installed: `agy acp`, `claude`, `codex` and `pi` (which `sheprd-acp` drives without an
-ACP adapter), `copilot --acp`, `gemini --acp`, `kimi acp`, `muse acp`, or `opencode acp`. The program can
+ACP adapter), `copilot --acp`, `gemini --acp`, `kimi acp`, `muse acp`, `omp acp`, or `opencode acp`. The program can
 also be started by hand in any pane: `sheprd-acp claude`.
 
 **One click.** Each tab strip also offers an **Agent** button right after
