@@ -162,6 +162,8 @@ without it its jobs wait for a runner forever.
    workflow needs, Homebrew, and `brew install rustup python@3.12 jq
    openssl@3 just xcodegen swiftlint`, then `rustup-init -y`. The jobs need
    Python 3.11 or later first on `PATH`, `jq`, and `brew --prefix openssl@3`.
+   Install the GitHub CLI (`brew install gh`) to restore release compiler
+   and Nix dependency caches. Without it, those jobs build from scratch.
 2. Install Rosetta (`softwareupdate --install-rosetta --agree-to-license`):
    the x86_64 release build runs its CLI tests under it.
 3. Register the runner with the labels `CI_MACOS_RUNNER` names, and run it

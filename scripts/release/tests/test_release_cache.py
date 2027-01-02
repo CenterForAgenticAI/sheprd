@@ -3,6 +3,9 @@
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -86,6 +89,18 @@ class ReleaseCache(unittest.TestCase):
                      store.replace("-dependencies", ""), store.replace("/nix/", "/tmp/")):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 cache.nix_cache_name(path)
+
+    def test_missing_gh_builds_cold_without_selecting_an_artifact(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            key = "djpvw0y3vqylb96vjd3py0wjyld22ylx"
+            result = subprocess.run(
+                [sys.executable, cache.__file__], check=True, capture_output=True, text=True,
+                env={"PATH": directory, "GITHUB_OUTPUT": str(output), "GITHUB_SHA": "a" * 40,
+                     "NIX_DEPS": f"/nix/store/{key}-sheprd-dependencies"},
+            )
+            self.assertIn("Building cold", result.stdout)
+            self.assertEqual(output.read_text(), f"name=release-nix-v1-{key}\n")
 
     def test_compiler_only_in_unprivileged_release_builds(self):
         expected = {"macos-build", "linux", "linux-host", "windows"}
