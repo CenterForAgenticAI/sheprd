@@ -60,7 +60,7 @@ mod spaces;
 mod split;
 mod start;
 mod starting;
-mod t3;
+pub(crate) mod t3;
 mod tabs;
 #[cfg(test)]
 mod testing;

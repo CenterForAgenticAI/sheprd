@@ -47,6 +47,22 @@ impl SheprdWindow {
             .collect()
     }
 
+    /// Shows `workspace` of the device `endpoint`, unless it is in front
+    /// already. False when the window cannot go there.
+    pub(crate) fn bring_core_workspace_forward(
+        &mut self,
+        endpoint: &str,
+        workspace: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let in_front = self.endpoints[self.selected_endpoint].id == endpoint
+            && self
+                .browser_key()
+                .is_some_and(|(_, shown)| shown == workspace);
+        in_front
+            || self.navigate_endpoint(endpoint, crate::NavigationTarget::Workspace(workspace), cx)
+    }
+
     /// Shows a Herdr 2 agent the overview lists: its workspace, then its tab
     /// with its terminal in use, or the shell shown in place of Herdr 1.
     /// `tab` and `terminal` are as a `Session` names them.
@@ -59,15 +75,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_front = self.endpoints[self.selected_endpoint].id == endpoint
-            && self
-                .browser_key()
-                .is_some_and(|(_, shown)| shown == workspace);
-        if !in_front {
-            self.navigate_endpoint(endpoint, crate::NavigationTarget::Workspace(workspace), cx);
-        }
+        self.bring_core_workspace_forward(endpoint, workspace, cx);
         // A T3 Code thread not opened yet runs in no tab: open it.
-        if self.open_t3_thread(terminal, cx) {
+        if self.open_t3_thread(terminal, cx).is_some() {
             return;
         }
         let Ok(tab) = tab.parse::<u64>() else {

@@ -47,6 +47,8 @@ struct Target {
     /// Whether the agent in the pane is a favorite on its device; `None`
     /// when no agent runs there (`agent_favorites`).
     favorite: Option<bool>,
+    /// Whether an alert waits for that agent to finish.
+    alert: bool,
 }
 
 impl Target {
@@ -78,6 +80,7 @@ impl Target {
             repository: carry::PaneRepository::of(snapshot, &pane.workspace_id),
             devices: Vec::new(),
             favorite: None,
+            alert: false,
         };
         target.validate(snapshot).ok()?;
         Some(target)
@@ -112,6 +115,8 @@ enum Action {
     Rename,
     /// Stars or unstars the agent in the pane on its device.
     Favorite,
+    /// Alerts once the agent in the pane finishes, or cancels that.
+    Alert,
     SplitRight,
     SplitDown,
     Swap,
@@ -182,6 +187,7 @@ impl Action {
             ),
             Self::Rename
             | Self::Favorite
+            | Self::Alert
             | Self::MoveToNewTab
             | Self::MoveToNewWorkspace
             | Self::MoveTo
@@ -196,6 +202,8 @@ impl Action {
             Self::Rename => fl!("pane-menu-rename"),
             Self::Favorite if target.favorite == Some(true) => fl!("agent-favorites-remove"),
             Self::Favorite => fl!("agent-favorites-add"),
+            Self::Alert if target.alert => fl!("finish-alerts-cancel"),
+            Self::Alert => fl!("finish-alerts-add"),
             Self::SplitRight => fl!("pane-menu-split-right"),
             Self::SplitDown => fl!("pane-menu-split-down"),
             Self::Swap => fl!("pane-menu-swap"),
@@ -222,6 +230,7 @@ impl Action {
 const ACTIONS: &[Action] = &[
     Action::Rename,
     Action::Favorite,
+    Action::Alert,
     Action::SplitRight,
     Action::SplitDown,
     Action::Swap,
@@ -249,7 +258,7 @@ impl PaneMenu {
             .iter()
             .copied()
             .filter(|action| match action {
-                Action::Favorite => self.target.favorite.is_some(),
+                Action::Favorite | Action::Alert => self.target.favorite.is_some(),
                 Action::Swap => self.target.focused.is_some(),
                 Action::MoveToNewTab | Action::MoveToNewWorkspace => self.movable,
                 Action::MoveTo => {
@@ -360,6 +369,9 @@ impl SheprdWindow {
         }
         target.devices = self.carry_devices(target.repository.as_ref());
         target.favorite = self.pane_favorite(&target.pane);
+        target.alert = self
+            .pane_target(&target.pane)
+            .is_some_and(|agent| crate::finish_alerts::FinishAlerts::waits(cx, &agent));
         if !self.open_menu(window, cx) {
             return;
         }
@@ -537,6 +549,13 @@ impl SheprdWindow {
                     );
                 }
                 self.dismiss_menu(window, cx);
+            }
+            Action::Alert => {
+                let agent = self.pane_target(&target.pane);
+                self.dismiss_menu(window, cx);
+                if let Some(agent) = agent {
+                    self.set_finish_alert(agent, !target.alert, cx);
+                }
             }
             Action::EditScrollback => {
                 let result = (|| {

@@ -397,6 +397,7 @@ impl SheprdWindow {
                     id = endpoint.id,
                     "Device left the catalog"
                 );
+                crate::finish_alerts::FinishAlerts::forget_device(cx, &endpoint.id);
             }
         }
         for device in &devices {

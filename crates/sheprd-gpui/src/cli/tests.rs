@@ -5,6 +5,7 @@ mod automation;
 mod browser_zoom;
 mod capacity;
 mod chat;
+mod chat_alert;
 mod chat_brief;
 mod chat_once;
 mod chat_pull_requests;

@@ -305,6 +305,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Alert { switch, pane } => alert::set(&caller, switch, pane, cx),
         ChatOp::View { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             // A herdr-core pane is nobody's Herdr pane: the one holding the
             // keyboard comes before Herdr's focused pane.
@@ -840,6 +841,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     }
 }
 
+mod alert;
 mod brief_copy;
 mod convert;
 mod inbox;

@@ -67,6 +67,7 @@ impl Localize for Error {
             Self::EmptyTabName => fl!("error-empty-tab-name"),
             Self::EmptyWorkspaceLabel => fl!("error-empty-workspace-label"),
             Self::FileDrop(error) => error.localize(),
+            Self::FinishAlerts(error) => error.localize(),
             Self::GitCommonDir { path: dir, source } => fl!(
                 "error-git-common-dir",
                 path = path(dir),

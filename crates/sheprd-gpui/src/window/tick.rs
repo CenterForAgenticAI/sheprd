@@ -221,6 +221,7 @@ impl SheprdWindow {
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
+        self.poll_finish_alerts(cx);
         self.poll_overview(cx);
         self.poll_inbox_shortcut(cx);
         self.poll_security(cx);
