@@ -368,6 +368,7 @@ impl SettingsWindow {
             Section::Machines => div(),
             Section::RemoteControl
             | Section::ServerDeploy
+            | Section::Skills
             | Section::Fleet
             | Section::Vault
             | Section::CommitSigning => div(),
