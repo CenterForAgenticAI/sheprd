@@ -51,11 +51,24 @@ data class Transcript(
     val roles: Roles? = null,
     val session: SessionInfo? = null,
     val status: TranscriptStatus = TranscriptStatus.Starting,
+    /** When Sheprd stops the agent; null with no limit, and from a program that keeps none. */
+    @SerialName("time_limit") val timeLimit: TimeLimit? = null,
     val truncated: Boolean = false,
     val turn: Turn? = null,
     val usage: Usage? = null,
 ) {
     val answering: Boolean get() = status == TranscriptStatus.Working || turn != null
+    /** The chat's program lists the command only when it keeps time limits. */
+    val offersTimeLimit: Boolean get() = !readOnly && commands.any { it.name == "timer" }
+
+    /** The call the running turn is at, or else is about to make. */
+    val runningTool: Tool?
+        get() {
+            val tools = entries.subList(entries.indexOfLast { it.kind is EntryKind.User } + 1, entries.size)
+                .mapNotNull { (it.kind as? EntryKind.ToolEntry)?.toTool() }
+            return tools.lastOrNull { it.status == ToolStatus.IN_PROGRESS } ?: tools.lastOrNull { it.status == ToolStatus.PENDING }
+        }
+
     val runningActivities: Int get() = activities.count { it.isRunning }
 
     /**

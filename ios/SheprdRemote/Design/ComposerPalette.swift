@@ -4,7 +4,7 @@ import SwiftUI
 struct ComposerPalette: View {
     typealias Tab = ComposerChoice.Tab
     enum Action {
-        case photos, camera, paste, context(DraftContext.Kind), pick(ComposerChoice)
+        case photos, camera, paste, timer, context(DraftContext.Kind), pick(ComposerChoice)
     }
 
     let agent: String
@@ -15,6 +15,8 @@ struct ComposerPalette: View {
     let busy: Bool
     /// Offers Suggestions, which only a chat has.
     var suggests = false
+    /// Offers a time limit, which only some chats keep.
+    var timer = false
     @Binding var tab: Tab
     var sendsImmediately: (ComposerChoice) -> Bool = { _ in false }
     let select: (Action) -> Void
@@ -30,7 +32,7 @@ struct ComposerPalette: View {
             ScrollView {
                 VStack(spacing: Tokens.Space.xl) {
                     if !searching {
-                        HStack(alignment: .top) {
+                        HStack(alignment: .top, spacing: 0) {
                             quick("Photos", "photo.on.rectangle") { select(.photos) }.disabled(full)
                             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                                 quick("Camera", "camera") { select(.camera) }.disabled(full)
@@ -42,6 +44,9 @@ struct ComposerPalette: View {
                                     Button("Pull request", systemImage: "number") { select(.context(.pr)) }
                                     Button("Terminal output", systemImage: "terminal") { select(.context(.terminal)) }
                                 } label: { tile("Context", "square.3.layers.3d") }
+                            }
+                            if timer {
+                                quick("Timer", "timer") { select(.timer) }.accessibilityHint("Stops the agent after a time you pick")
                             }
                         }
                         if paste {

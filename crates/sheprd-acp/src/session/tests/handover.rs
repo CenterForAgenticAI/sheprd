@@ -102,6 +102,7 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     chat.session.watches.clear();
     chat.session.emit(Change::AutoAccept { on: true });
     chat.session.transcript.named_model = Some("sonnet".into());
+    chat.session.transcript.checks_stale_through = Some(chat.transcript().entries[1].id);
     let temporary = sheprd_chat_protocol::Setting {
         id: "model".into(),
         value: sheprd_chat_protocol::OptionValue::Choice { id: "opus".into() },
@@ -116,6 +117,7 @@ fn an_updated_program_shows_the_same_chat_and_wakes_its_agent_with_the_next_prom
     assert_eq!(kinds(&chat), shown);
     let now = chat.transcript();
     assert_eq!(now.named_model, before.named_model);
+    assert_eq!(now.checks_stale_through, Some(now.entries[1].id));
     assert_eq!(chat.session.picks.role_model, Some(temporary));
     assert_eq!(now.status, Status::Idle);
     assert_eq!(now.modes, before.modes);

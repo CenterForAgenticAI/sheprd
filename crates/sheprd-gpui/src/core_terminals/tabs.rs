@@ -648,6 +648,33 @@ impl SheprdWindow {
     /// Ends a terminal of `host`'s core on a worker thread, so herdr-core's
     /// answer is never awaited on the UI thread.
     pub(super) fn end_core_terminal(&self, host: &Host, terminal: TerminalId) {
+        self.start_terminal_kill(host, terminal, None);
+    }
+
+    /// A closing window cannot rely on another poll. Dispatch now, using
+    /// the same ownership checks as a tick. App quit can await the workers
+    /// within GPUI's shutdown budget without blocking the window thread.
+    pub(crate) fn flush_closed_core_terminals(&self, cx: &mut App) -> Task<()> {
+        if !cx.try_global::<Store>().is_some_and(Store::has_ending) {
+            return Task::ready(());
+        }
+        let (guard, done) = async_channel::bounded(1);
+        for (host, terminal) in Store::update(cx, Store::take_ending) {
+            self.start_terminal_kill(&host, terminal, Some(guard.clone()));
+        }
+        drop(guard);
+        cx.background_executor().spawn(async move {
+            // Each worker holds a sender until it exits.
+            let _ = done.recv().await;
+        })
+    }
+
+    fn start_terminal_kill(
+        &self,
+        host: &Host,
+        terminal: TerminalId,
+        guard: Option<async_channel::Sender<()>>,
+    ) {
         if !crate::config::TerminalBackend::owner(&terminal).available(cfg!(feature = "tmux"))
             || (terminal.is_rex() && !cfg!(feature = "rex"))
         {
@@ -670,6 +697,7 @@ impl SheprdWindow {
         let ended = std::thread::Builder::new()
             .name("herdr-core-kill".into())
             .spawn(move || {
+                let _guard = guard;
                 let Err(error) = backend.kill(&terminal) else {
                     #[cfg(feature = "tmux")]
                     if let Ok(mut retry) = tmux_retry.lock() {

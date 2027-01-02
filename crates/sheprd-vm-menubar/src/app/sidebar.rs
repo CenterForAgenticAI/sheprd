@@ -97,6 +97,12 @@ impl AppView {
                             ("nav-images", Page::Images, "icons/library.svg", "Images"),
                             ("nav-agents", Page::Agents, "icons/plug.svg", "Agents"),
                             (
+                                "nav-recordings",
+                                Page::Recordings,
+                                "icons/play.svg",
+                                "Recordings",
+                            ),
+                            (
                                 "nav-activity",
                                 Page::Activity,
                                 "icons/pulse.svg",

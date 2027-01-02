@@ -143,6 +143,7 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
     let mut f = Fixture::new();
     let mut kind = tool("visible tool output");
     if let EntryKind::Tool(tool) = &mut kind {
+        tool.call_id = "sheprd-run-2".into();
         tool.content.extend([
             ToolContent::Diff {
                 new: "private-new".into(),
@@ -155,6 +156,20 @@ fn tools_require_opt_in_and_never_carry_local_file_or_terminal_handles() {
         ]);
     }
     f.push(920, kind);
+    let mut command = tool("private-command-output");
+    if let EntryKind::Tool(tool) = &mut command {
+        tool.kind = ToolKind::UserCommand;
+        tool.title = "private-command".into();
+        tool.parent = None;
+    }
+    f.push(921, command);
+    let mut legacy = tool("private-legacy-output");
+    if let EntryKind::Tool(tool) = &mut legacy {
+        tool.call_id = "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into();
+        tool.title = "`private-legacy-command`".into();
+        tool.parent = None;
+    }
+    f.push(922, legacy);
     let (_, guest) = f.share(History::All, Content { tools: true });
     let (_, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
     let bytes = serde_json::to_string(&transcript).unwrap();

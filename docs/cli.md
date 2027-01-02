@@ -314,9 +314,9 @@ that chat.
 | `fan-out PROMPT [--agent KIND[:N]]...` | Open the fan-out dialog prefilled; you start it there |
 | `chat [status]` | The `sheprd-acp` chat panes of the window's host, this machine or an SSH host: agent, status, model, context window use, and whether the chat view or the terminal shows |
 | `chat link [--pane ID \| --thread UUID]` | Print the [chat reference](rich-chat.md#copy-a-chat-link) for a pane, defaulting to the caller’s chat or the focused pane. Use `--thread` to find a single loaded conversation across the window’s hosts without changing focus. JSON includes `reference`, `host`, `pane_id`, `thread_id` and `session_id`. The reference omits the title and uses `chat-thread` when a thread ID is available. Exits 5 for a missing, unverified or ambiguous chat. |
-| `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
+| `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). Herdr 2 supports Antigravity after `sheprd-acp session-install agy` and a completed turn in `agy --no-server`. In tmux only Claude moves. Waits until the agent has stopped and its session is continuing, at most 90 seconds; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move, such as one whose launch arguments Herdr does not report on WSL. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
 | `chat fork [--pane ID] PROMPT_ENTRY` | Start a background ACP tab in the same workspace as the named local chat, the caller's chat, or the focused chat. Use the numeric prompt entry ID (for example, `turn.entry` in `sheprd checkpoint --json`). The new tab uses the agent at that prompt and shares the current files. Its [quoted context](rich-chat.md#fork-from-a-prompt) includes the prompt and stops before the reply. Success reports the agent whose launch was requested. Requires control protocol 46. |
-| `chat resume [--pane ID] [--cwd PATH \| --all] [SESSION]` | The earlier Claude, Codex, and Pi sessions on this computer a chat can continue, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
+| `chat resume [--pane ID] [--cwd PATH \| --all] [--closed] [--search TEXT \| SESSION]` | Saved sessions from every built-in chat agent on this computer, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Use `--closed` to list recently closed chats in close order. Combine it with `--all` to include every project. Use `--search TEXT` (up to 1024 bytes) to find matches in metadata, prompts and replies before the 50-result limit. Metadata matches come first. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
 | `chat role [ROLE\|none] [--pane ID]` | List the [roles](rich-chat.md#roles) an agent can act in, marking the chat's own, or switch the chat to one by id or name. Use `none` to end the role or `id:none` to select a role stored in `none.md`. Switching to a role exits 8 while **Agent roles** is off in Settings > Roles, as it is by default. The agent hears of it with its next prompt. A role's model is applied but its permission mode is not: only the person changes that, in the chat. `--json` has `role`, `changed`, and `roles` (`id`, `name`, `builtin`, `edited`). Exits 5 for no chat. |
 | `chat commands [--pane ID]` | List the agent's slash commands, including advertised `skill:` entries, for the caller's chat or the focused chat. `--json` includes names, descriptions, hints and `complete` (false if the reply was truncated). Exits 4 for an empty list and 5 for no chat. |
 | `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, live rail actions first and then newest replies, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id, optional `run` command and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
@@ -327,6 +327,7 @@ that chat.
 | `chat inbox failover AGENT [--pane ID]` | After a confirmed Codex usage limit, request [one provider switch](acp-quota-failover.md). Confirm context sharing in the chat. The new agent waits for a fresh prompt. |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat auto [on\|off\|toggle] [--pane ID]` | Turn Auto on or off in the chat in your pane (or ID, else the focused one; default: toggle) and print what its band says. Once a turn ends, Auto sends the chat's Next suggestion itself (fix CI or failing tests, address review issues, resolve conflicts, merge main, commit and open a PR), waits while checks run, and stops when the pull request is ready to merge, after 10 steps since you last wrote, or when a turn leaves the same problem. It never merges or removes a worktree. Off in every chat until you turn it on there, pull request or not; it acts only after a turn it saw end, so resting chats stay put. From a script, on never resets the step count or a stop; only the person's Resume or prompt does. A chat's own agent may turn its Auto off but not on. Exits 5 when the pane has no chat, 8 when its own agent asks for on |
+| `chat timer [TIME] [--pane ID]` | Show when Sheprd stops the chat in your pane (or ID, else the focused one), or with TIME, such as `45m`, `1h`, or `1h30m` (10 seconds to 7 days), have it stopped then, [whatever its agent is doing](rich-chat.md#time-limit). This can set or shorten a limit, never extend or remove one: only the person does, in the chat. `--json` has `pane_id`, `ends_ms`, `seconds_left`, and `reached`. Exits 5 when the pane has no chat, 8 when the chat already stops sooner or its program is too old |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
@@ -353,7 +354,9 @@ that chat.
 
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
 API uses `POST /api/v2/continuations` with paired authentication. Send
-`action: history` with a workspace, `session` with that workspace and a listed
+`action: history` with a workspace and optional `query` (up to 1024 bytes).
+Search-capable hosts return `searched: true` and up to 200 sessions with
+an optional message `snippet`. Send `session` with that workspace and a listed
 id, or `links` with a pane. Use `prompt` with pane, session and through
 (the prompt entry id), or `response` with pane, session, through (the turn
 summary entry id) and ended (its Unix time in milliseconds). A session,
@@ -960,6 +963,53 @@ Revocation, lease loss, pause or session closure ends the preview.
 Viewing leaves agent pointer coordinates unchanged. Stdio clients can
 request individual frames with `vm_frame`.
 
+#### Agent screen recordings
+
+In Sheprd VM, turn on **Settings → General → Record agent sessions**.
+Recording is off by default. While an agent or automation drives a machine,
+the broker saves its desktop as silent MP4 video, even with the viewer closed.
+Linux hosts read QEMU's display. Mac hosts need a working Sheprd Agent in
+the guest with permission to capture its screen. Headless sandboxes have no
+screen to record. Commands without visible output won't appear.
+
+The recorder uses Motion JPEG at up to 1920 × 1080 and 15 frames per second.
+It holds unchanged frames for their original duration. Capture speed depends
+on the host and guest. Some players only support H.264 in an MP4 file.
+Sheprd VM can play these recordings without any extra software.
+
+Choose **Take over** as usual. Recording stops when the agent asks for a
+person, you take over, the lease ends or you turn recording off. **Hand back**
+starts a new recording. A clip also ends after ten minutes, at about 64 MiB
+of video or when the recorded dimensions change. The broker continues with
+a new clip while the agent drives.
+
+Open **Recordings** and choose **Replay** on a finished clip. Pause, step
+one frame at a time, click the progress bar to seek or choose a speed from
+1× to 8×. Playback never sends input to the machine. Choose **Show MP4** to
+find the file and copy it elsewhere. Use the trash button and confirm to
+delete a clip.
+
+**Anything visible in the VM, including secrets, can appear in recordings.**
+The broker keeps the videos and a private index in `machine-recordings`
+beside its token file. Turning recording off leaves finished videos available.
+**Recording storage** limits finished videos to 256 MiB, 1 GiB (default)
+or 4 GiB. The broker removes the oldest clips first when you reduce the limit,
+exceed it or exceed 100 clips. An interrupted clip may be lost if the broker
+exits unexpectedly.
+
+```sh
+sheprd-machine-broker recordings on
+sheprd-machine-broker recordings status --json
+sheprd-machine-broker recordings limit 1024
+sheprd-machine-broker recordings off
+sheprd-machine-broker recordings list --json  # includes the path to each MP4
+```
+
+All four accept `--json`. Use `--socket PATH` for the running broker with
+`on`, `off` or `status`. The local `list` command reads session metadata
+even when the broker is stopped. For a custom token file, pass the same
+`--tokens PATH` to `list` and Sheprd VM as to the broker.
+
 #### Agent log
 
 Agents can write down what they run, on any computer, for you to read under
@@ -981,7 +1031,7 @@ sheprd-machine-broker log prompt --computer me@server # agents on another one
 | `log [list]` | Up to `--limit` entries (default 200, at most 1,000). `--before ID` reads older ones. Add `--json` for scripts. |
 | `log write` | Adds an entry and prints its ID, for scripts. A `--command` needs its `--host`. |
 | `log finish ID` | Adds how it went. A result is final. |
-| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. |
+| `log prompt [--computer SSH_HOST]` | Prints a setup prompt. Fails while the running broker is too old to keep the log or cannot open it. |
 | `log computers [remove SSH_HOST]` | Lists the other computers and their connections, or removes one and its keys. |
 
 `sheprd-machine-broker mcp --log-only` serves only two tools and needs no key:

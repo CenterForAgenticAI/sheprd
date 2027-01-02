@@ -6,6 +6,7 @@ use crate::{
     SheprdWindow,
     config::corners,
     device_tags::{Daemon, DeviceTags, Tags},
+    direction::Logical,
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -374,7 +375,10 @@ impl SheprdWindow {
             .flex_none()
             .items_center()
             .gap(px(look.density.host_gap()))
-            .px(px(look.content_x()))
+            .ps(px(look.content_x()))
+            // The scrollbar thumb blocks clicks across its entire grab area.
+            .pe(px(look.content_x())
+                .max(look.resize_inset + crate::scrollbar::grab_width(&self.config)))
             .pt_1()
             .h(px(height))
             .text_size(px(font.size - 2.))

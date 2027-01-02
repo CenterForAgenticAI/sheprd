@@ -86,6 +86,7 @@ mod talk;
 pub(crate) mod team;
 mod terminal;
 mod text;
+pub(crate) mod timer;
 mod times;
 mod tool_pane;
 mod tool_state;
@@ -280,6 +281,15 @@ impl Target {
     /// conversation name files here.
     pub(crate) fn is_local(&self) -> bool {
         self.route == Route::Local
+    }
+
+    /// [`Self::origin`] for a prompt a script had this app send: it reads as
+    /// the person's, but lifts no time limit.
+    pub(crate) fn scripted_origin(&self, cx: &gpui::App) -> sheprd_chat_protocol::Origin {
+        sheprd_chat_protocol::Origin {
+            auto: true,
+            ..self.origin(cx)
+        }
     }
 
     /// Where a prompt typed here comes from, as the chat's program sees it:

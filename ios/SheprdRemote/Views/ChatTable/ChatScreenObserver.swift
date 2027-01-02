@@ -55,6 +55,8 @@ final class ChatScreenObserver {
     private(set) var isWorking = false
     private(set) var workingTools: [Tool] = []
     private(set) var turnStartedMs: UInt64?
+    /// When Sheprd stops the agent, this phone's own change included.
+    private(set) var timeLimit: TimeLimit?
     private(set) var activeQuestion: Permission?
     private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
@@ -272,6 +274,7 @@ final class ChatScreenObserver {
             if hasTranscript { hasTranscript = false }
             if auth != nil { auth = nil }
             if role != nil { role = nil }
+            if timeLimit != nil { timeLimit = nil }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
             return
         }
@@ -280,6 +283,7 @@ final class ChatScreenObserver {
         if auth != live.auth { auth = live.auth }
         let nextRole = live.roles.map { HeldRole(role: $0.current, canPick: !live.readOnly) }
         if role != nextRole { role = nextRole }
+        if timeLimit != live.timeLimit { timeLimit = live.timeLimit }
         if reading { model.followAnswer(in: live, of: key) }
 
         let offered = StartChoice.offered(in: raw)

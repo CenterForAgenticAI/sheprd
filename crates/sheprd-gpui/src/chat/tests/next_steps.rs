@@ -262,6 +262,7 @@ fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
         ]
     );
     transcript.runs_commands = true;
+    transcript.private_commands = true;
     let merge = format!(
         "gh pr merge 8 --repo acme/api --squash --match-head-commit {}",
         pr.head_ref_oid
@@ -430,6 +431,7 @@ mod window {
         let mut transcript = Transcript::new("Claude");
         transcript.status = Status::Idle;
         transcript.runs_commands = true;
+        transcript.private_commands = true;
         transcript.entries = vec![agent(1, "Done.\n::next Run the tests `$ just test`")];
         let offered = ServerMessage::Snapshot {
             cursor: cursor(1, 0),

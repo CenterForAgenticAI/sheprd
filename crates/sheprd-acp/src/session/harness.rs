@@ -271,6 +271,10 @@ impl<R: FnMut(Update)> Session<R> {
     /// Starts the agent that exited again, continuing its session, so the
     /// prompt that asked for it waits until it is ready.
     pub(super) fn restart(&mut self) {
+        // One that answered a single prompt is not the agent to go on with.
+        if self.once_over() {
+            return self.settle_once();
+        }
         let Some(harnesses) = self.transcript.harnesses.as_ref() else {
             return;
         };
@@ -288,6 +292,9 @@ impl<R: FnMut(Update)> Session<R> {
             Status::Failed { .. } | Status::Exited { .. }
         ) {
             return Err(Rejection::NotReady);
+        }
+        if self.time_is_up() {
+            return Err(Rejection::TimeLimit);
         }
         if !self.restarts() {
             return Err(Rejection::Unsupported);
@@ -334,6 +341,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.idle.switched();
         }
         self.pending_switch = None;
+        self.time_limit.agent_gone();
         // An agent that never opened a session, such as one that asked to
         // sign in first, has yet to be given the model named for the chat.
         // One started again may open a session on another model, so it is
@@ -417,7 +425,9 @@ impl<R: FnMut(Update)> Session<R> {
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
         transcript.idle_sleep = self.transcript.idle_sleep;
+        transcript.time_limit = self.transcript.time_limit;
         transcript.runs_commands = self.transcript.runs_commands;
+        transcript.private_commands = self.transcript.private_commands;
         transcript.named_model = named;
         // The role is the person's choice, whichever agent acts in it.
         transcript.roles = self.transcript.roles.take();
@@ -443,6 +453,7 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.briefs = std::mem::take(&mut self.transcript.briefs);
         transcript.agent_prompts_through = self.transcript.agent_prompts_through;
         transcript.entries = std::mem::take(&mut self.transcript.entries);
+        transcript.checks_stale_through = self.transcript.checks_stale_through;
         transcript.truncated = self.transcript.truncated;
         transcript.thread = self.transcript.thread.take();
         // What the conversation worked on stays listed, added by hand too.
@@ -505,6 +516,15 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_standing();
         self.launch = Some(agent);
+    }
+
+    /// Whether `flow`, which waited for another agent to end, still holds:
+    /// not once the chat gave up on the agent it starts.
+    pub(crate) fn awaits(&self, flow: &super::Flow) -> bool {
+        match flow {
+            super::Flow::Launch { harness, .. } => *harness == self.harness,
+            super::Flow::Continue | super::Flow::Exit => true,
+        }
     }
 
     /// The agent [`super::Flow::Launch`] asked for started: open the ACP

@@ -5,6 +5,7 @@ use sheprd_client::herdr::{AgentKind, convert::Error};
 pub(super) fn chat(agent: AgentKind, argv: &[String]) -> Result<Vec<String>, Error> {
     let flags = agent.kept_flags(argv);
     match agent {
+        AgentKind::Antigravity => antigravity(argv),
         AgentKind::Claude => Ok(flags),
         AgentKind::Copilot => {
             let mut flags = flags;
@@ -25,6 +26,31 @@ pub(super) fn chat(agent: AgentKind, argv: &[String]) -> Result<Vec<String>, Err
         AgentKind::Codex => codex(&flags),
         _ => Err(Error::Line),
     }
+}
+
+/// Only the ordinary local interactive CLI. Never replay its startup
+/// selection, prompt or permission switches in the ACP server.
+fn antigravity(argv: &[String]) -> Result<Vec<String>, Error> {
+    let mut args = argv.iter();
+    if args.next().is_none() {
+        return Err(Error::Line);
+    }
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-server" | "-c" | "--continue" => {}
+            "--conversation" | "--resume" | "-r" => {
+                args.next()
+                    .filter(|id| sheprd_chat_protocol::restore::session_id_is_plain(id))
+                    .ok_or(Error::Line)?;
+            }
+            flag if flag.split_once('=').is_some_and(|(flag, id)| {
+                matches!(flag, "--conversation" | "--resume" | "-r")
+                    && sheprd_chat_protocol::restore::session_id_is_plain(id)
+            }) => {}
+            _ => return Err(Error::Line),
+        }
+    }
+    Ok(Vec::new())
 }
 
 fn codex(flags: &[String]) -> Result<Vec<String>, Error> {

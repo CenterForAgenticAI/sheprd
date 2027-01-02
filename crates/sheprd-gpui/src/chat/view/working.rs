@@ -278,7 +278,8 @@ fn running_steps(transcript: &Transcript) -> Vec<&Tool> {
         .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. } | EntryKind::Turn(_)))
         .filter_map(|entry| match &entry.kind {
             EntryKind::Tool(tool)
-                if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) =>
+                if !tool.is_user_command()
+                    && matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress) =>
             {
                 Some(tool)
             }

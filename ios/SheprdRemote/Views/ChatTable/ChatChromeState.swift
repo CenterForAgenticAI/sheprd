@@ -70,6 +70,8 @@ final class ChatChromeState {
     private(set) var topBarsHidden = false
     /// The on-screen keyboard is up for the composer; see `ComposerTyping`.
     var typing = false
+    /// The lengths of a time limit to pick from are open over the chat.
+    var pickingTimer = false
     /// The latest prompt as pinned: a brief's goal alone.
     private(set) var latestPrompt: String?
     /// The latest prompt whole, a brief included, as the prompt panel shows it.

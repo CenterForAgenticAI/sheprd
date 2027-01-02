@@ -59,3 +59,34 @@ fn the_newest_prompt_and_whether_its_turn_was_stopped() {
     transcript.entries.push(turn(6, TurnEnd::Cancelled));
     assert_eq!(latest(&transcript), (Some((5, "Again".into(), true)), true));
 }
+
+#[test]
+fn auto_requires_a_person_for_command_shortcuts() {
+    use sheprd_remote_control::control::shortcuts::TextShortcut;
+    let hint = Hint {
+        key: "fix".into(),
+        label: "Fix CI".into(),
+        shortcut: Some("Fix CI".into()),
+        run: None,
+        step: Step::Work,
+    };
+    for (text, manual) in [
+        ("$ cargo test", true),
+        ("$ sheprd chat new", true),
+        ("$ echo \u{200b}", true),
+        ("$ echo one\nprivate", true),
+        ("Fix the tests", false),
+    ] {
+        let shortcuts = TextShortcuts::new(
+            [TextShortcut {
+                id: "run".into(),
+                title: "fix ci".into(),
+                text: text.into(),
+                uses: 0,
+                pinned: false,
+            }],
+            1,
+        );
+        assert_eq!(needs_person(&hint, &shortcuts), manual, "{text}");
+    }
+}

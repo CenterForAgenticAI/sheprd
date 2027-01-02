@@ -53,12 +53,13 @@ fn text(tool: &Tool) -> &str {
 #[test]
 fn a_command_runs_without_the_agent_and_shows_what_it_wrote() {
     let mut harness = harness();
-    assert!(harness.transcript().runs_commands);
+    assert!(harness.transcript().runs_private_commands());
     run(&mut harness, "echo out; echo err >&2");
     assert_eq!(tools(&harness)[0].status, ToolStatus::InProgress);
     settle(&mut harness);
     let shown = tools(&harness);
     assert_eq!(shown.len(), 1);
+    assert!(shown[0].is_user_command());
     assert_eq!(shown[0].title, "`echo out; echo err >&2`");
     assert_eq!(shown[0].status, ToolStatus::Completed);
     assert_eq!(text(&shown[0]), "out\nerr");
@@ -127,4 +128,21 @@ fn long_output_keeps_its_end() {
     assert!(text.starts_with("…\nfirst line\n"));
     assert!(text.ends_with("\nlast"));
     assert!(output.bytes.len() <= MAX_OUTPUT);
+}
+
+#[test]
+fn command_validation_preserves_shell_whitespace_and_rejects_newlines() {
+    let mut harness = harness();
+    for line in ["\necho hidden", "echo hidden\n", "echo hidden\r"] {
+        assert_eq!(
+            harness.session.run_command(line),
+            Err(Rejection::InvalidCommand)
+        );
+    }
+    let line = r"printf '<%s>' x\ ";
+    run(&mut harness, line);
+    settle(&mut harness);
+    let shown = tools(&harness);
+    assert_eq!(shown[0].title, format!("`{line}`"));
+    assert_eq!(text(&shown[0]), "<x >");
 }

@@ -17,6 +17,7 @@ use crate::SheprdWindow;
 use crate::chat::{Chats, chats::ChatPane, resume::ClosedChat};
 use gpui::{Context, Window};
 use serde_json::{Value, json};
+use sheprd_chat_protocol::EndpointId;
 use sheprd_client::{
     Method,
     protocol::{ClientShellPane, ClientShellSnapshot, ClientShellTab},
@@ -30,10 +31,15 @@ const MAX_CLOSED_WORKSPACES: usize = 64;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedHerdrTab {
     pub(crate) tab_id: String,
+    /// When a split pane closed the parent tab is still live. This
+    /// distinction must survive a failed attempt to restart the chat.
+    pub(crate) pane_only: bool,
     pub(crate) workspace_id: String,
     pub(crate) label: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) chat: Option<ClosedChat>,
+    /// Other splits go to Recently Closed, but Reopen Tab still uses the preferred chat.
+    pub(super) siblings: Vec<ClosedChat>,
 }
 
 impl ClosedHerdrTab {
@@ -44,6 +50,22 @@ impl ClosedHerdrTab {
     ) -> Option<Self> {
         let tab = snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id)?;
         Some(Self::from_tab(snapshot, tab, |id| chats.launching_chat(id)))
+    }
+
+    pub(crate) fn capture_chat_pane(
+        snapshot: &ClientShellSnapshot,
+        tab_id: &str,
+        pane: &str,
+        chats: &Chats,
+    ) -> Option<Self> {
+        let tab = snapshot.tabs.iter().find(|tab| tab.tab_id == tab_id)?;
+        let mut closed = Self::from_tab(snapshot, tab, |id| {
+            (id == pane).then(|| chats.launching_chat(id)).flatten()
+        });
+        closed.chat.as_ref()?;
+        closed.label = None;
+        closed.pane_only = true;
+        Some(closed)
     }
 
     pub(super) fn from_tab<'a>(
@@ -67,9 +89,11 @@ impl ClosedHerdrTab {
             .iter()
             .filter(|pane| pane.tab_id == tab.tab_id && pane.workspace_id == tab.workspace_id);
         let focused = panes.clone().find(|pane| pane.focused);
-        let mut preferred = focused.into_iter().chain(panes);
+        let mut preferred = focused
+            .into_iter()
+            .chain(panes.filter(|pane| !pane.focused));
         // Prefer the chat in use, then another chat in this split tab.
-        let chat = preferred.clone().find_map(|pane| {
+        let mut chats = preferred.clone().filter_map(|pane| {
             let chat = chat_for(&pane.pane_id)?;
             let (chat, folder) = snapshot
                 .agents
@@ -82,16 +106,27 @@ impl ClosedHerdrTab {
                 .find_map(|agent| ClosedChat::capture(chat, agent))?;
             Some((chat, folder.or_else(|| pane_cwd(pane))))
         });
-        let (chat, cwd) = match chat {
+        let (chat, cwd) = match chats.next() {
             Some((chat, cwd)) => (Some(chat), cwd),
             None => (None, preferred.find_map(pane_cwd)),
         };
         Self {
             tab_id: tab.tab_id.clone(),
+            pane_only: false,
             workspace_id: tab.workspace_id.clone(),
             label,
             cwd,
             chat,
+            siblings: chats.map(|(chat, _)| chat).collect(),
+        }
+    }
+
+    pub(super) fn remember_chats(&mut self, cx: &gpui::App) {
+        for chat in self.siblings.drain(..) {
+            chat.remember(cx);
+        }
+        if let Some(chat) = &self.chat {
+            chat.remember(cx);
         }
     }
 
@@ -114,6 +149,20 @@ impl ClosedHerdrTab {
 pub(crate) enum ClosedTab {
     Page(Tab),
     Herdr(ClosedHerdrTab),
+    CoreChat {
+        chat: ClosedChat,
+        cwd: Option<String>,
+    },
+}
+
+impl ClosedTab {
+    fn chat(&self) -> Option<&ClosedChat> {
+        match self {
+            Self::Herdr(tab) => tab.chat.as_ref(),
+            Self::CoreChat { chat, .. } => Some(chat),
+            Self::Page(_) => None,
+        }
+    }
 }
 
 const MAX_RECORDED_HERDR: usize = 256;
@@ -168,7 +217,7 @@ impl ClosedTabs {
             ClosedTab::Page(earlier) => {
                 earlier.id != tab.id && (!tab.place.is_editor() || earlier.place != tab.place)
             }
-            ClosedTab::Herdr(_) => true,
+            ClosedTab::Herdr(_) | ClosedTab::CoreChat { .. } => true,
         });
         if entries.len() >= MAX_CLOSED_TABS {
             entries.remove(0);
@@ -185,7 +234,9 @@ impl ClosedTabs {
             if let Some(chat) = &tab.chat
                 && let Some((_, entries)) = self.workspaces.iter_mut().find(|(k, _)| k == &key)
                 && let Some(saved) = entries.iter_mut().find_map(|entry| match entry {
-                    ClosedTab::Herdr(saved) if saved.tab_id == tab.tab_id => Some(saved),
+                    ClosedTab::Herdr(saved) if !saved.pane_only && saved.tab_id == tab.tab_id => {
+                        Some(saved)
+                    }
                     _ => None,
                 })
                 && saved
@@ -223,7 +274,7 @@ impl ClosedTabs {
         let entries = self.workspace_mut(key);
         if entries
             .iter()
-            .any(|entry| matches!(entry, ClosedTab::Herdr(earlier) if earlier.tab_id == tab.tab_id))
+            .any(|entry| matches!(entry, ClosedTab::Herdr(earlier) if !earlier.pane_only && earlier.tab_id == tab.tab_id))
         {
             return;
         }
@@ -283,6 +334,7 @@ impl ClosedTabs {
                     tab.workspace_id = to.to_owned();
                     Some(ClosedTab::Page(tab))
                 }
+                core @ ClosedTab::CoreChat { .. } => Some(core),
                 ClosedTab::Herdr(_) => None,
             })
             .collect();
@@ -305,16 +357,40 @@ impl ClosedTabs {
 }
 
 impl Store {
+    pub(super) fn record_closed_core_chat(
+        &mut self,
+        key: (Scope, String),
+        (chat, cwd): (ClosedChat, Option<String>),
+    ) {
+        self.record_chat(key, ClosedTab::CoreChat { chat, cwd });
+    }
+
+    fn record_chat(&mut self, key: (Scope, String), entry: ClosedTab) {
+        let entries = self.closed.workspace_mut(key);
+        if entries.len() >= MAX_CLOSED_TABS {
+            entries.remove(0);
+        }
+        entries.push(entry);
+    }
+
     pub(crate) fn record_closed_page(&mut self, tab: Tab) {
         self.closed.push_page(tab);
     }
 
     pub(crate) fn record_closed_herdr_tab(&mut self, scope: Scope, tab: ClosedHerdrTab) {
-        self.closed.push_herdr(scope, tab);
+        if tab.pane_only {
+            self.record_chat((scope, tab.workspace_id.clone()), ClosedTab::Herdr(tab));
+        } else {
+            self.closed.push_herdr(scope, tab);
+        }
     }
 
     pub(crate) fn restore_closed_herdr_tab(&mut self, scope: Scope, tab: ClosedHerdrTab) {
-        self.closed.restore_herdr(scope, tab);
+        if tab.pane_only {
+            self.record_closed_herdr_tab(scope, tab);
+        } else {
+            self.closed.restore_herdr(scope, tab);
+        }
     }
 
     pub(crate) fn peek_closed(&self, scope: &Scope, workspace_id: &str) -> Option<&ClosedTab> {
@@ -373,8 +449,13 @@ impl Store {
 impl SheprdWindow {
     /// Remembers a Herdr tab whose close was just sent to the daemon so it can
     /// be reopened right away and in the order it was closed.
-    pub(crate) fn record_closed_herdr_tab(&mut self, tab: ClosedHerdrTab, cx: &mut Context<Self>) {
+    pub(crate) fn record_closed_herdr_tab(
+        &mut self,
+        mut tab: ClosedHerdrTab,
+        cx: &mut Context<Self>,
+    ) {
         let scope = scope(&self.endpoints[self.selected_endpoint]);
+        tab.remember_chats(cx);
         Store::update(cx, |store| store.record_closed_herdr_tab(scope, tab));
     }
 
@@ -418,7 +499,7 @@ impl SheprdWindow {
             .iter()
             .map(|workspace| workspace.workspace_id.as_str())
             .collect();
-        let closed: Vec<ClosedHerdrTab> = seen
+        let mut closed: Vec<ClosedHerdrTab> = seen
             .tabs
             .iter()
             .filter(|tab| {
@@ -430,11 +511,85 @@ impl SheprdWindow {
         if closed.is_empty() {
             return;
         }
+        for tab in &mut closed {
+            tab.remember_chats(cx);
+        }
         Store::update(cx, |store| {
             for tab in closed {
                 store.record_closed_herdr_tab(scope.clone(), tab);
             }
         });
+    }
+
+    fn can_reopen_herdr(&self, workspace: &str) -> bool {
+        self.activation_deadline.is_none()
+            && self.endpoints[self.selected_endpoint].surface_requested()
+            && self.endpoints[self.selected_endpoint]
+                .connection
+                .handle
+                .is_some()
+            && self.live.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .workspaces
+                    .iter()
+                    .any(|candidate| candidate.workspace_id == workspace)
+            })
+    }
+
+    // Another page may have closed since the button appeared. Never
+    // substitute the latest close for the chat that offered Undo.
+    pub(crate) fn undo_saved_chat(
+        &mut self,
+        key: &(Scope, String),
+        endpoint: &EndpointId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let matches =
+            |entry: &ClosedTab| entry.chat().is_some_and(|chat| chat.endpoint() == endpoint);
+        let Some(entry) = store(cx)
+            .and_then(|store| {
+                store
+                    .closed
+                    .workspaces
+                    .iter()
+                    .find(|(saved, _)| saved == key)?
+                    .1
+                    .iter()
+                    .rev()
+                    .find(|entry| matches(entry))
+            })
+            .cloned()
+        else {
+            self.show_flash(
+                crate::window::Flash::hint(crate::i18n::fl!("chat-resume-undo-gone")),
+                cx,
+            );
+            return;
+        };
+        let Some(chat) = entry.chat() else { return };
+        let opened = match &entry {
+            ClosedTab::CoreChat { cwd, .. } => {
+                self.reopen_core_chat(chat, cwd.as_deref(), window, cx)
+            }
+            ClosedTab::Herdr(tab) => {
+                self.can_reopen_herdr(&key.1) && self.reopen_herdr_chat(tab, chat, window, cx)
+            }
+            ClosedTab::Page(_) => false,
+        };
+        if opened {
+            self.retire_chat_undo(endpoint, cx);
+            Store::update(cx, |store| {
+                if let Some((_, entries)) = store
+                    .closed
+                    .workspaces
+                    .iter_mut()
+                    .find(|(saved, _)| saved == key)
+                {
+                    entries.retain(|entry| !matches(entry));
+                }
+            });
+        }
     }
 
     /// Reopens the most recently closed tab of the focused workspace, whether
@@ -481,20 +636,14 @@ impl SheprdWindow {
                     window.focus(&page.focus, cx);
                 }
             }
+            ClosedTab::CoreChat { chat, .. }
+            | ClosedTab::Herdr(ClosedHerdrTab {
+                chat: Some(chat), ..
+            }) => {
+                self.undo_saved_chat(&(scope, workspace), chat.endpoint(), window, cx);
+            }
             ClosedTab::Herdr(_) => {
-                if self.activation_deadline.is_some()
-                    || !self.endpoints[self.selected_endpoint].surface_requested()
-                    || self.endpoints[self.selected_endpoint]
-                        .connection
-                        .handle
-                        .is_none()
-                    || !self.live.snapshot.as_ref().is_some_and(|snapshot| {
-                        snapshot
-                            .workspaces
-                            .iter()
-                            .any(|candidate| candidate.workspace_id == workspace)
-                    })
-                {
+                if !self.can_reopen_herdr(&workspace) {
                     return;
                 }
                 let Some(ClosedTab::Herdr(tab)) =
@@ -502,12 +651,6 @@ impl SheprdWindow {
                 else {
                     return;
                 };
-                if let Some(chat) = &tab.chat {
-                    if !self.reopen_herdr_chat(&tab, chat, window, cx) {
-                        Store::update(cx, |store| store.restore_closed_herdr_tab(scope, tab));
-                    }
-                    return;
-                }
                 let previous_group = self.browser.new_tab_group.clone();
                 if let Some(group) = self.active_group() {
                     self.expect_new_tab_in(group);

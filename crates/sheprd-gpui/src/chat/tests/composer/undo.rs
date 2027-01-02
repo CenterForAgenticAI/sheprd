@@ -123,6 +123,15 @@ fn focused_composer_keeps_history_keys_bound_to_daemon_commands(cx: &mut TestApp
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
     cx.simulate_input("keep this");
+    bind_history_commands(&view, cx);
+    let [undo, redo] = HISTORY_KEYS;
+    cx.simulate_keystrokes(undo);
+    assert_eq!(draft(&view, cx), "");
+    cx.simulate_keystrokes(redo);
+    assert_eq!(draft(&view, cx), "keep this");
+}
+
+fn bind_history_commands(view: &Entity<crate::SheprdWindow>, cx: &mut VisualTestContext) {
     view.update(cx, |view, _| {
         let commands = &mut Arc::make_mut(view.live.snapshot.as_mut().unwrap()).commands;
         commands[0].binding_labels = HISTORY_KEYS
@@ -139,9 +148,38 @@ fn focused_composer_keeps_history_keys_bound_to_daemon_commands(cx: &mut TestApp
             );
         }
     });
+}
+
+#[gpui::test]
+fn queue_edit_owns_history_shortcuts_and_menu_actions(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, editable_queue().0, cx);
+    cx.simulate_input("keep my draft");
+    bind_history_commands(&view, cx);
+    let pencil = cx.debug_bounds("chat-queue-edit-2").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    cx.simulate_input("A");
     let [undo, redo] = HISTORY_KEYS;
     cx.simulate_keystrokes(undo);
-    assert_eq!(draft(&view, cx), "");
+    poll(&view, &program, cx);
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&Redo, cx));
+        window.dispatch_action(Box::new(Redo), cx);
+    });
+    cx.run_until_parked();
+    poll(&view, &program, cx);
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&Undo, cx));
+        window.dispatch_action(Box::new(Undo), cx);
+    });
+    cx.run_until_parked();
     cx.simulate_keystrokes(redo);
-    assert_eq!(draft(&view, cx), "keep this");
+    cx.simulate_input("B");
+    cx.simulate_keystrokes("enter");
+    assert!(matches!(read(&mut stream), Some(ClientMessage::Command {
+        command: Command::EditQueued { text, .. }, ..
+    }) if text == "originalAB"));
+    assert_eq!(draft(&view, cx), "keep my draft");
 }

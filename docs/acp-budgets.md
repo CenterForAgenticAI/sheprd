@@ -83,6 +83,8 @@ only when they are set.
   Missing or all-zero usage is unknown and pauses a token cap. To continue,
   set limits excluding the unknown measure or turn budgets off.
 - Seconds count summed turn durations, including waits and concurrent work.
+  To stop a chat at a set time, mid-turn if need be, use a
+  [time limit](rich-chat.md#time-limit) instead.
   Token and time limits apply when results arrive, so active work can exceed
   them. A positive change in reported cumulative USD cost during a turn is
   shown as an estimate in millionths of a dollar. Other costs are unknown.
