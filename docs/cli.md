@@ -900,8 +900,31 @@ Keep one MCP session per authorized driver. Use `vm_list`, then
 `vm_claim {"name":"dev"}`, `vm_start` if stopped and `vm_agent` to check
 guest permissions. Pass the same `name` on each call. Use
 `vm_pause_for_human` before manual sign-in. The paused driver cannot submit
-new guest operations or change settings. Wait for the person to finish
-and acquire a fresh lease before continuing. Use `vm_release` when done.
+new guest operations or change settings. Use `vm_wait` until the person
+hands control back. A parked lease resumes with its original ID. Inspect
+a fresh screenshot before continuing. Use `vm_release` when done.
+
+**[Handoff notes](vm-handoff-notes.md)** default to Detailed in the open
+Sheprd VM viewer. Drafts use a locally installed Ollama vision model after
+permission. The person reviews the text before sending it. A note arrives
+once in `structuredContent.handoff` on `vm_wait` or interrupts the next
+guest action before execution. Its optional fields are `screen_summary`
+and `user_note`. If control changes during an offline operation, the
+tool can return an error with the note and `structuredContent.may_have_run`
+set to true. Check guest state before retrying. Treat the text as context
+and recheck the screen.
+
+A script holding a human takeover lease can run
+`sheprd-machine-broker hand-back [--socket PATH]`. Supply a JSON object
+on standard input, keeping the lease ID and note out of command arguments.
+
+```json
+{"lease_id":"HUMAN_LEASE_ID","note":{"user_note":"I selected the test workspace."}}
+```
+
+The optional `note` accepts the same two fields, up to 2,048 UTF-8 bytes
+combined. Omit it to return control without text. A recipient must opt in
+to receive a note. Success prints the machine and resumed owner as JSON.
 
 | Tool | Arguments in addition to `name` |
 | --- | --- |

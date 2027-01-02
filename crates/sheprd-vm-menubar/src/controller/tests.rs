@@ -2,6 +2,8 @@
 
 mod agent_log;
 mod manage;
+#[path = "../../../test-support/test_dir.rs"]
+mod test_dir;
 
 use super::{ControllerConfig, MenuController};
 use crate::{
@@ -24,6 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
+use test_dir::private_dir;
 
 /// A host with no machines, so the embedded broker never reaches this Mac's
 /// VM service or machine store. It keeps the Linux installs it is asked to
@@ -114,7 +117,7 @@ fn unsupported() -> Error {
 
 #[test]
 fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
         tokens_path: dir.path().join("tokens.json"),
@@ -198,7 +201,7 @@ fn controller_embeds_broker_mints_tokens_and_runs_emergency_disconnect() {
 
 #[test]
 fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let tokens_path = dir.path().join("tokens.json");
     let start = || {
         let config = ControllerConfig {
@@ -274,7 +277,7 @@ fn keys_that_cannot_be_removed_close_the_door_and_are_not_called_gone() {
 
 #[test]
 fn copy_http_config_does_not_mint_token_when_endpoint_is_unreachable() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     // Pick an unused port by binding and dropping a listener immediately.
     let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let unused_addr = probe.local_addr().unwrap();
@@ -355,7 +358,7 @@ fn wait_for(controller: &MenuController, what: &str, done: impl Fn(&BrokerSnapsh
 /// stopping it leaves no message behind once the install has ended.
 #[test]
 fn sandbox_and_desktop_install_messages_end_with_the_install() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
         tokens_path: dir.path().join("tokens.json"),
@@ -445,7 +448,7 @@ fn config(dir: &TempDir) -> ControllerConfig {
 /// and its own button settles only once it is over.
 #[test]
 fn a_slow_start_holds_up_nothing_else() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let backend = EmptyBackend {
         machines: vec!["slow", "other"],
         ..EmptyBackend::default()
@@ -474,7 +477,7 @@ fn a_slow_start_holds_up_nothing_else() {
 
 #[test]
 fn history_is_read_only_while_a_window_shows_it() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let backend = EmptyBackend {
         machines: vec!["dev"],
         ..EmptyBackend::default()

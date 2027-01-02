@@ -1,4 +1,4 @@
-//! Temporary directories for tests that keep keys, settings, or sockets.
+//! Private directories for broker and VM tests that keep keys, settings, or sockets.
 
 /// A temporary directory only its owner can write, whatever the umask: under
 /// 002 a plain one is group-writable, which the broker rightly refuses.

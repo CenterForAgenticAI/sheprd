@@ -79,3 +79,105 @@ fn an_agent_waits_for_a_person_and_keeps_its_lease() {
     assert!(format!("{settled:?}").contains("settled"), "{settled:?}");
     assert!(!call(&mut agent, "vm_agent", name).is_error);
 }
+
+#[test]
+fn handoff_interrupts_stale_input_and_is_private_to_one_resumed_call() {
+    use sheprd_machine_broker_client::protocol::HandoffNote;
+    let dir = crate::test_dir::private_dir();
+    let socket = dir.path().join("broker.sock");
+    let engine = Arc::new(BrokerEngine::new(MockBackend::new(2)));
+    let _server = crate::server::serve_on(&socket, Arc::clone(&engine)).unwrap();
+    let owner = Owner::new("test", "Agent", OwnerKind::Agent).unwrap();
+    let mut agent = BrokerMcpHandler::new(
+        SocketTransport::new(socket, owner.clone()),
+        owner,
+        false,
+        None,
+    );
+    let name = json!({"name":"dev-mac"});
+    assert!(!call(&mut agent, "vm_claim", name.clone()).is_error);
+    assert!(!call(&mut agent, "vm_start", name.clone()).is_error);
+    for tool in ["vm_wait", "vm_type"] {
+        let person = take_over(&engine);
+        let mut note = HandoffNote {
+            screen_summary: "seen-settings".into(),
+            user_note: "my-private-note".into(),
+        };
+        assert!(!format!("{note:?}").contains("seen-settings"));
+        note.user_note = "é".repeat(1025);
+        let back = |note| Request::HandBackWithNote {
+            lease_id: person.clone(),
+            note,
+        };
+        assert!(matches!(
+            engine.handle(back(note.clone())),
+            Err(Error::InvalidRequest(_))
+        ));
+        note.user_note = "my-private-note".into();
+        engine.handle(back(note.clone())).unwrap();
+        assert!(engine.handle(back(note)).is_err());
+        for request in [
+            Request::Status,
+            Request::Audit {
+                since: None,
+                limit: None,
+            },
+        ] {
+            let public = serde_json::to_string(&engine.handle(request).unwrap()).unwrap();
+            assert!(!public.contains("my-private-note") && !public.contains("seen-settings"));
+        }
+        let result = call(&mut agent, tool, json!({"name":"dev-mac","text":"stale"}));
+        assert_eq!(result.is_error, tool == "vm_type");
+        let data = result.structured_content.unwrap();
+        assert_eq!(data["handoff"]["user_note"], "my-private-note");
+        assert_eq!(data["handoff"]["screen_summary"], "seen-settings");
+        let after = call(&mut agent, "vm_agent", name.clone());
+        assert!(!after.is_error && !format!("{after:?}").contains("my-private-note"));
+    }
+}
+
+#[test]
+fn an_offline_command_crossing_handback_is_not_safe_to_replay() {
+    use crate::mcp::{BrokerTransport, TransportError};
+    use sheprd_machine_broker_client::protocol::{ErrorCode, HandoffNote};
+
+    struct Late;
+    impl BrokerTransport for Late {
+        fn call(&mut self, request: Request) -> Result<Reply, TransportError> {
+            match request {
+                Request::Agent {
+                    request: AgentRequest::Exec { .. },
+                    ..
+                } => Err(TransportError {
+                    code: Some(ErrorCode::HandoffAfterDispatch),
+                    message: Error::HandoffAfterDispatch.to_string(),
+                }),
+                Request::TakeHandoffNote { .. } => Ok(Reply::HandoffNote {
+                    note: HandoffNote {
+                        user_note: "Check the file".into(),
+                        ..Default::default()
+                    },
+                }),
+                Request::Release { .. } => Ok(Reply::Released {
+                    machine: "dev".into(),
+                    deleted: false,
+                }),
+                _ => panic!("unexpected request"),
+            }
+        }
+    }
+    let owner = Owner::new("test", "Agent", OwnerKind::Agent).unwrap();
+    let mut agent = BrokerMcpHandler::new(Late, owner, false, None);
+    agent.leases.insert("dev".into(), LeaseId::new("test"));
+    let result = call(
+        &mut agent,
+        "vm_exec",
+        json!({"name":"dev","command":["true"]}),
+    );
+    assert!(result.is_error);
+    let text = format!("{result:?}");
+    assert!(text.contains("may already have run") && !text.contains("not performed"));
+    let data = result.structured_content.unwrap();
+    assert_eq!(data["may_have_run"], true);
+    assert_eq!(data["handoff"]["user_note"], "Check the file");
+}

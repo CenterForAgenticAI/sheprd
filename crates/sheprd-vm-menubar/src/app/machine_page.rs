@@ -277,7 +277,11 @@ impl AppView {
             .bg(colors.line)
             .into_any_element();
 
-        vec![capture, expand, fs, divider]
+        let mut buttons = vec![capture, expand, fs, divider];
+        if let Some(mode) = self.note_button(machine, colors, cx) {
+            buttons.push(mode);
+        }
+        buttons
     }
 
     /// Full-window view of a running machine, hiding the sidebar, details
@@ -392,7 +396,10 @@ impl AppView {
             .rounded(radius)
             .overflow_hidden()
             .bg(frame_bg)
-            .child(div().size_full().child(live.element()))
+            .child(div().size_full().when(
+                !matches!(self.sheet, Some(super::sheets::Sheet::HandBack)),
+                |d| d.child(live.element()),
+            ))
             .children(live.status().map(|status| {
                 div()
                     .absolute()
@@ -545,7 +552,10 @@ impl AppView {
                 div()
                     .w_full()
                     .aspect_ratio(width as f32 / height.max(1) as f32)
-                    .child(live.element()),
+                    .when(
+                        !matches!(self.sheet, Some(super::sheets::Sheet::HandBack)),
+                        |d| d.child(live.element()),
+                    ),
             )
             .children(live.status().map(|status| {
                 div()

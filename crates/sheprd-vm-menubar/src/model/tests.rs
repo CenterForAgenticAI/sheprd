@@ -57,6 +57,7 @@ fn status_title_reflects_slots_external_vms_and_human_attention() {
         "macos-15",
         MachineState::Running,
         Some(LeaseSummary {
+            handoff_notes: false,
             owner: Owner::new("claude", "Claude Desktop", OwnerKind::Agent).unwrap(),
             role: LeaseRole::Driver,
             disposable: false,
@@ -77,6 +78,7 @@ fn a_machines_line_says_who_needs_the_person() {
         "dev-mac",
         MachineState::Running,
         Some(LeaseSummary {
+            handoff_notes: false,
             owner,
             role: LeaseRole::Driver,
             disposable: false,

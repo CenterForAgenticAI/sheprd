@@ -17,7 +17,7 @@ use sheprd_machine_broker_client::protocol::{
 use sheprd_machine_host::{Display, Limits};
 use sheprd_vm_menubar::{
     model::{MenuAction, PUT_AWAY, THIS_COMPUTER, format_bytes},
-    prefs::Pref,
+    prefs::{NoteMode, Pref, VisionModel},
 };
 use std::sync::LazyLock;
 
@@ -248,6 +248,48 @@ impl AppView {
                     cx,
                 ))
             })
+            .child(setting(
+                "Handoff notes",
+                "Detailed compares up to 12 VM screens. Summary compares two. Manual collects none.",
+                self.choices(
+                    "handoff-mode",
+                    &[
+                        (NoteMode::Manual, "Manual"),
+                        (NoteMode::Summary, "Summary"),
+                        (NoteMode::Detailed, "Detailed"),
+                    ],
+                    prefs.note_mode,
+                    |mode| MenuAction::SetPref(Pref::NoteMode(mode)),
+                    colors,
+                    cx,
+                ),
+                colors,
+            ))
+            .child(self.switch_row(
+                "Use local Ollama for drafts",
+                "Allow Ollama on this computer to see VM screens. They may contain private data.",
+                prefs.allow_ollama,
+                |on| MenuAction::SetPref(Pref::AllowOllama(on)),
+                colors,
+                cx,
+            ))
+            .child(setting(
+                "Qwen3-VL model",
+                "Install the selected model in Ollama on this computer.",
+                self.choices(
+                    "vision-model",
+                    &[
+                        (VisionModel::Small, "2B"),
+                        (VisionModel::Medium, "4B"),
+                        (VisionModel::Large, "8B"),
+                    ],
+                    prefs.vision_model,
+                    |model| MenuAction::SetPref(Pref::VisionModel(model)),
+                    colors,
+                    cx,
+                ),
+                colors,
+            ))
             .children(snapshot.settings.as_ref().map(|settings| {
                 self.switch_row(
                     "Record agent sessions",

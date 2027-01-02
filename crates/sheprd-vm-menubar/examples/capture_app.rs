@@ -445,6 +445,7 @@ mod capture {
 
     fn driven(owner: Owner, need: Option<&str>) -> Option<LeaseSummary> {
         Some(LeaseSummary {
+            handoff_notes: false,
             owner,
             role: LeaseRole::Driver,
             disposable: false,

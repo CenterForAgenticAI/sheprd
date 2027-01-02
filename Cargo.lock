@@ -14301,8 +14301,10 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "rustix",
  "serde",
  "serde_json",
+ "sheprd-client",
  "sheprd-machine-broker",
  "sheprd-machine-broker-client",
  "sheprd-machine-host",
@@ -14312,6 +14314,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]

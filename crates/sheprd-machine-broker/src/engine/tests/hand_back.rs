@@ -482,6 +482,67 @@ fn taking_over_does_not_wait_for_or_break_a_running_command() {
         .expect("the agent drives again");
 }
 
+#[test]
+fn notes_require_opt_in_and_cannot_survive_another_takeover_or_timeout() -> Result<()> {
+    use sheprd_machine_broker_client::protocol::HandoffNote;
+    let now = Instant::now();
+    let engine = engine();
+    let back = |lease_id| Request::HandBackWithNote {
+        lease_id,
+        note: HandoffNote {
+            screen_summary: "connected".into(),
+            ..Default::default()
+        },
+    };
+    let old = claim_dev(&engine, now);
+    let person = take_over(&engine, "dev", "person", true, now);
+    assert!(matches!(
+        engine.handle_at(back(person.clone()), now),
+        Err(crate::Error::Unsupported(_))
+    ));
+    hand_back(&engine, &person, now)?;
+    engine.handle_at(Request::Release { lease_id: old }, now)?;
+    let Reply::Claimed { lease } = engine.handle_at(
+        Request::Claim {
+            target: ClaimTarget::Machine { name: "dev".into() },
+            owner: owner("claude", OwnerKind::Agent),
+            policy: LeasePolicy {
+                handoff_notes: true,
+                ttl_seconds: 600,
+                ..Default::default()
+            },
+        },
+        now,
+    )?
+    else {
+        panic!("expected claim")
+    };
+    let read = || Request::TakeHandoffNote {
+        lease_id: lease.lease_id.clone(),
+    };
+    let first = take_over(&engine, "dev", "person", true, now);
+    let second = take_over(&engine, "dev", "person", true, now);
+    assert!(engine.handle_at(back(first), now).is_err());
+    engine.handle_at(back(second), now)?;
+    assert_eq!(
+        click(&engine, &lease.lease_id, now),
+        Some(ErrorCode::HandoffPending)
+    );
+    let third = take_over(&engine, "dev", "person", true, now);
+    hand_back(&engine, &third, now)?;
+    assert!(matches!(
+        engine.handle_at(read(), now),
+        Err(crate::Error::NotFound(_))
+    ));
+    let fourth = take_over(&engine, "dev", "person", true, now);
+    engine.handle_at(back(fourth), now)?;
+    assert!(matches!(
+        engine.handle_at(read(), at(now, 301)),
+        Err(crate::Error::NotFound(_))
+    ));
+    Ok(())
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn recording_stops_at_pause_and_takeover_even_for_a_restored_lease() {
