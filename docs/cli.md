@@ -1875,9 +1875,15 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | `lock [list] [--all] [--recent]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). With `--recent`, also include locks released in the last 60 minutes so sibling agents can see who recently edited files. Exits 4 when there are none. |
 | `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. Also reports recent lock releases by other panes on overlapping paths. |
 | `lock unlock --force PATH...` | Open a confirmation dialog in Sheprd to break another pane's lock on `PATH...` (breaks immediately if all matching locks belong to the caller). |
-| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 on deadlock/timeout, and blocks with a re-read reminder if a file changed while waiting. |
+| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 if the running app cannot confirm the claim (including deadlocks and timeouts), and asks for a re-read if a file changed during acquisition. |
 | `lock hook release-turn` | Managed `Stop` / `SessionEnd` hook handler: releases turn-scoped (`--hook`) locks for this pane while keeping manual leases. |
 | `lock hooks install claude\|codex\|opencode` | Install opt-in file-lock hooks for an agent without replacing user hooks. Enable automatic locking with `sheprd config set locks.auto_hooks true`. |
+
+During a burst of requests, `lock check`, `lock list`, and `lock release --all` retry an explicit busy refusal up to three times. A timed-out response (exit 7) leaves the outcome uncertain. Check `lock list` for your pane before retrying a change.
+
+Timed claims retry in whole seconds and return the last refusal when less than one second remains. After a five-second progress reply, the same pane has up to two seconds to reclaim its queue position for the same paths. This reserves priority only and grants no lease.
+
+Inside a Sheprd pane, an enabled edit hook blocks on a refused connection. A busy app can refuse a connection while another pane still holds a lock. A missing socket still allows the hook to proceed.
 
 ### Traces
 

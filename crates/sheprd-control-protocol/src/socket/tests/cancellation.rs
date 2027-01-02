@@ -15,7 +15,9 @@ fn disconnected_receivers_cancel_without_waiting_for_the_deadline() {
     let (sender, events) = mpsc::sync_channel(QUEUE);
     let (finished, done) = mpsc::channel();
     let worker = thread::spawn(move || {
-        serve(&server, &sender);
+        let waiting = AtomicUsize::new(0);
+        serve(&server, &sender, &waiting);
+        assert_eq!(waiting.load(Ordering::Relaxed), 0);
         finished.send(()).unwrap();
     });
     write_line(&client, &feedback_request()).unwrap();

@@ -53,7 +53,7 @@ fn tab_summary_reports_held_and_waiting_for_herdr_and_core_tabs() {
                 provenance: LockProvenance::Manual,
                 reason: Some("refactor".into()),
                 ttl: Duration::from_secs(300),
-                waiter_sequence: None,
+                waiter: None,
             },
             now
         ),
@@ -62,7 +62,7 @@ fn tab_summary_reports_held_and_waiting_for_herdr_and_core_tabs() {
     assert!(table.take_ui_changed());
     assert!(!table.take_ui_changed());
 
-    let (_guard, _) = table
+    let _guard = table
         .register_waiter(
             "local",
             core_owner("t7"),

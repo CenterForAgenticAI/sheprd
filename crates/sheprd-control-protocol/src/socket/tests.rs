@@ -5,6 +5,7 @@ use test_support::{Address, address};
 
 mod cancellation;
 mod framing;
+mod overload;
 #[cfg(windows)]
 mod pipe;
 #[cfg(unix)]
@@ -210,7 +211,7 @@ fn large_fleet_status_survives_a_slow_reader_across_socket_buffers() {
 
     let (_address, server, client) = pair();
     let (sender, events) = mpsc::sync_channel(QUEUE);
-    let worker = thread::spawn(move || serve(&server, &sender));
+    let worker = thread::spawn(move || serve(&server, &sender, &AtomicUsize::new(0)));
     let request = Request::Fleet(Call {
         caller: Caller::default(),
         op: FleetOp::Status,
