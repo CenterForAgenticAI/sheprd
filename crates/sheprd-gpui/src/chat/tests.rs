@@ -40,6 +40,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod core_undo;
 mod credit_day;
 mod delta_sync;
 #[cfg(feature = "diagram")]
@@ -106,6 +107,7 @@ mod rail_pull_requests;
 mod rail_resize;
 mod rail_shared;
 mod rail_tabs;
+mod reactions;
 mod recall;
 mod relocale;
 mod reopen;
@@ -135,6 +137,7 @@ mod team;
 mod team_cost;
 mod terminal_input;
 mod timeline;
+mod timer;
 mod titlebar_remote;
 mod tool_glance;
 mod tool_indent;
@@ -165,6 +168,7 @@ const WAIT: Duration = Duration::from_secs(5);
 /// The chat shows the agent's `::next` suggestions as chips, so it says so.
 const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     automated: false,
+    auto: false,
     device: sheprd_chat_protocol::Device::Desktop,
     via: sheprd_chat_protocol::Via::Local,
     phone: None,
@@ -219,6 +223,15 @@ fn append(id: u64, text: &str) -> Change {
     Change::Append {
         id: EntryId(id),
         text: text.into(),
+    }
+}
+
+/// An absolute project path for the host running the chat tests.
+pub(super) fn fixture_cwd(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
     }
 }
 
@@ -358,6 +371,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         viewed: false,
         reports: false,
         roles: false,
+        time_limits: false,
     }
 }
 

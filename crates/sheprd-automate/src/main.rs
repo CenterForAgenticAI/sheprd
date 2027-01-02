@@ -3,6 +3,10 @@
 //! commands read and change its state, as text for people or JSON for
 //! Sheprd.
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 mod agents;
 mod approve;
 mod bots;

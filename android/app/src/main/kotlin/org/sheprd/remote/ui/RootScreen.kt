@@ -53,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -73,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentScreen
 import org.sheprd.model.Created
@@ -80,6 +82,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
+import org.sheprd.remote.data.ChatCloses
 import org.sheprd.remote.data.CreationOutcome
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.PendingCreation
@@ -103,6 +106,8 @@ import org.sheprd.remote.ui.ssh.SshInstallSheet
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.FloatingTabBarInset
+import org.sheprd.remote.ui.design.Toast
+import org.sheprd.remote.ui.design.ToastLead
 import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
@@ -286,13 +291,36 @@ fun RootScreen(
         }
     }
     @Composable
-    fun Creations(modifier: Modifier) = CreationToasts(
-        items = creations.filterNot { it.hidden },
-        onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
-        onRetry = { item -> fleet.creations.retry(item.id, nav.place) },
-        onDismiss = { item -> fleet.creations.closeNotice(item.id) },
-        modifier = modifier,
-    )
+    fun Notices(modifier: Modifier) {
+        val pending by fleet.chatCloses.offers.collectAsState()
+        val close = pending.firstOrNull()
+        if (close != null) {
+            val remaining by produceState(1f, close) {
+                do {
+                    val left = close.due - android.os.SystemClock.elapsedRealtime()
+                    value = (left.toFloat() / ChatCloses.WINDOW_MS).coerceIn(0f, 1f)
+                    if (value > 0f) delay(250L)
+                } while (value > 0f)
+            }
+            Toast(
+                title = if (pending.size == 1) "Closing chat…" else "Closing ${pending.size} chats…",
+                progress = remaining,
+                detail = close.title,
+                lead = ToastLead.Glyph(Icons.Rounded.Forum, MaterialTheme.colorScheme.primary),
+                modifier = modifier.padding(horizontal = Tokens.Space.xl),
+                actionLabel = if (pending.size == 1) "Undo" else "Undo all",
+                onAction = { pending.forEach { fleet.chatCloses.undo(it) } },
+            )
+            return
+        }
+        CreationToasts(
+            items = creations.filterNot { it.hidden },
+            onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
+            onRetry = { item -> fleet.creations.retry(item.id, nav.place) },
+            onDismiss = { item -> fleet.creations.closeNotice(item.id) },
+            modifier = modifier,
+        )
+    }
 
     // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
     val agentBanner by fleet.driver.banner.collectAsState()
@@ -539,7 +567,7 @@ fun RootScreen(
                     VerticalDivider()
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         screenStates.SaveableStateProvider(StackLayer.Tab(nav.tab).stateKey) { TabRoot(nav.tab) }
-                        Creations(Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.l))
+                        Notices(Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.l))
                     }
                     VerticalDivider()
                     PushStackHost(
@@ -628,7 +656,7 @@ fun RootScreen(
             // Above the whole stack, so a creation stays in view on any screen:
             // over the tab bar at a tab's root, else under the top bar, clear of
             // a chat's composer.
-            Creations(
+            Notices(
                 if (tabBarShown) {
                     Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m)
                 } else {

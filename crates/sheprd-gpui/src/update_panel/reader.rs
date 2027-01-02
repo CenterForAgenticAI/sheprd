@@ -3,7 +3,7 @@
 //! that cannot be read, keeps the single column of `update_panel.rs`.
 // i18n: migrated
 
-use super::scroll_bar;
+use crate::direction::Logical;
 use crate::{
     SheprdWindow, ago,
     changelog::Changelog,
@@ -353,7 +353,7 @@ impl SheprdWindow {
 
     fn render_versions(&self, store: &Changelog, cx: &Context<Self>) -> Div {
         let theme = &self.theme;
-        let width = self.config.scrollbar_width.rest();
+        let width = self.config.scrollbar_width.hover();
         let font = &self.config.ui;
         let shown = self
             .shown_release(store)
@@ -462,15 +462,16 @@ impl SheprdWindow {
                             .min_h_0()
                             .gap(px(2.))
                             .p(px(8.))
-                            .pr(px(width + crate::scrollbar::INSET))
+                            .pe(px(width + crate::scrollbar::INSET))
                             .overflow_y_scroll()
                             .children(rows),
                     )
-                    .child(scroll_bar(
+                    .child(crate::scrollbar::overlay(
                         "changelog-versions-thumb",
                         &self.update_window.reader.versions,
                         theme,
                         &self.config,
+                        px(0.),
                     )),
             )
             .child(
@@ -491,7 +492,7 @@ impl SheprdWindow {
 
     fn render_changes(&self, release: &ReleaseChanges) -> Div {
         let theme = &self.theme;
-        let width = self.config.scrollbar_width.rest();
+        let width = self.config.scrollbar_width.hover();
         let font = &self.config.ui;
         let when = published(release);
         let rows = release.changes.iter().enumerate().map(|(index, change)| {
@@ -561,8 +562,8 @@ impl SheprdWindow {
                             .flex_col()
                             .min_h_0()
                             .gap(px(8.))
-                            .pl(px(16.))
-                            .pr(px(16. + width))
+                            .ps(px(16.))
+                            .pe(px(16. + width))
                             .pb(px(12.))
                             .overflow_y_scroll()
                             .when(release.changes.is_empty(), |list| {
@@ -583,11 +584,12 @@ impl SheprdWindow {
                                 )
                             }),
                     )
-                    .child(scroll_bar(
+                    .child(crate::scrollbar::overlay(
                         "changelog-changes-thumb",
                         &self.update_window.reader.changes,
                         theme,
                         &self.config,
+                        px(0.),
                     )),
             )
             .child(div().flex().flex_none().px(px(16.)).py(px(10.)).child(link(

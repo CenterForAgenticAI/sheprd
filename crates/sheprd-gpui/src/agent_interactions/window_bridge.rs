@@ -108,6 +108,8 @@ impl SheprdWindow {
             let needs_hud = !s.hud_open && !s.global_hud_items(now).is_empty();
             if any_changed || needs_hud {
                 sync_hud_deferred(cx);
+            }
+            if any_changed {
                 cx.notify();
             }
         });

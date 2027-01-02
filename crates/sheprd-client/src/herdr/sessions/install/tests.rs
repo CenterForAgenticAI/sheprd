@@ -143,3 +143,33 @@ fn carried_extension_agents_get_separately_named_producers() {
         true
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn agy_registers_a_separate_idempotent_plugin_without_changing_user_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join(".gemini/config");
+    std::fs::create_dir_all(&config).unwrap();
+    let user = config.join("hooks.json");
+    std::fs::write(&user, "user settings").unwrap();
+    let plugin = config.join("plugins/sheprd-session-report");
+    for _ in 0..2 {
+        run(AgentKind::Antigravity, dir.path(), |name| {
+            (name == "SHEPRD_ACP_BINARY").then(|| "/opt/chat helper".into())
+        })
+        .unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&user).unwrap(), "user settings");
+    assert_eq!(
+        read_json(&plugin.join("plugin.json")).unwrap()["name"],
+        "sheprd-session-report"
+    );
+    let hooks = read_json(&plugin.join("hooks.json")).unwrap();
+    for event in ["SessionStart", "PreInvocation", "Stop"] {
+        let handlers = hooks["sheprd-session-report"][event].as_array().unwrap();
+        assert_eq!(handlers.len(), 1);
+        let command = handlers[0]["command"].as_str().unwrap();
+        assert!(command.contains("'/opt/chat helper' session-report agy"));
+        assert_eq!(command.contains("printf"), event != "Stop");
+    }
+}

@@ -62,6 +62,8 @@ gets a temporary home with private config, data, state, cache, and runtime
 directories. Child processes inherit them. Cargo shares this home between
 tests in the same executable, so use explicit temporary paths for tests that
 need independent files. Nextest runs each test in its own process.
+The runner also drops inherited `GIT_CONFIG_*` settings, and files tests create
+are not writable by the group.
 
 CI compiles `.cargo/test-home.rs` once per job for nextest to avoid starting
 Python for every test. Local runs and doctests use `.cargo/test-home.py`.

@@ -154,7 +154,7 @@ struct FirstPromptComposer: View {
         case .camera: taking = true
         case .paste:
             for image in UIPasteboard.general.images ?? [] { add(image) }
-        case .context: break
+        case .context, .timer: break
         case .pick(let row): pick(row)
         }
     }

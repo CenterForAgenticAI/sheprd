@@ -320,7 +320,7 @@ jobs:
     name: Format, lint, and test (${{ matrix.runner }}, ${{ matrix.features }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # macOS 14, the oldest supported release, is off: every macOS job
         # shares one account-wide runner limit with the release. Add it back
@@ -423,8 +423,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: runner.environment != 'self-hosted'
         with:
-          key: checks-${{ matrix.features }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Restore common dependencies in both legs. Only the faster
+          # default leg spends time pruning and saving the multi-GB cache.
+          key: checks-default
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.features == 'default' }}
       # Linux runners (both hosted 16 GB VMs and self-hosted runners running
       # default/all legs concurrently) can OOM or lose runner heartbeats when
       # GNU ld links the workspace test targets in parallel. Use lld and bound
@@ -517,17 +519,22 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
-    name: Windows check (${{ matrix.runner }}, ${{ matrix.features }})
+    name: Windows ${{ matrix.task }} (${{ matrix.runner }}, ${{ matrix.features }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [windows-2025]
-        # Split as in the checks job: each test pass with one of the lints.
+        # Clippy's metadata build used to delay each test build by 6–12 minutes.
+        task: [check, lint]
         features: [default, all]
     runs-on: ${{ matrix.runner }}
     # One process per test: a green run on main took 58 minutes.
     timeout-minutes: 90
+    # Hosted runners start fresh and rust-cache drops incremental state.
+    # Avoid writing a dependency graph for thousands of short-lived targets.
+    env:
+      CARGO_INCREMENTAL: '0'
     permissions:
       contents: read
     steps:
@@ -539,20 +546,24 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ${{ matrix.runner }}-${{ matrix.features }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Keep the existing test cache. Clippy writes different artifacts.
+          # Each task shares its default cache across both feature sets.
+          key: ${{ matrix.runner }}${{ matrix.task == 'lint' && '-lint' || '' }}-default
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.features == 'default' }}
       - name: Lint every target and feature
-        if: matrix.features == 'all'
+        if: matrix.task == 'lint' && matrix.features == 'all'
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Lint without default features
-        if: matrix.features == 'default'
+        if: matrix.task == 'lint' && matrix.features == 'default'
         run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
       - name: Install cargo-nextest
+        if: matrix.task == 'check'
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest@0.9.152
           fallback: none
       - name: Run isolated tests and doctests
+        if: matrix.task == 'check'
         shell: bash
         env:
           FEATURES: ${{ matrix.features }}
@@ -560,12 +571,13 @@ jobs:
         run: bash .cargo/ci-tests.sh
       # The CLI integration tests already build sheprd.exe with this matrix's features.
       - name: Check the Moonframe layout
+        if: matrix.task == 'check'
         shell: bash
         run: ./target/debug/sheprd.exe --check
 
   # The native GUI tests (`just test-gui`, `just test-sidebar`) on a real
   # Windows desktop session against a pinned, checksummed Herdr daemon in the
-  # shared test sandbox, then the release-mode performance budget
+  # shared test sandbox, alongside the release-mode performance budget
   # (`just test-perf`). Hosted runners have no GPU, so Direct3D runs on WARP:
   # the budget is a regression tripwire, not a target for real hardware.
   # Pull requests run it only when what the tests launch changes
@@ -578,12 +590,17 @@ jobs:
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.actor == 'penso' && github.triggering_actor == 'penso' &&
         (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))))
-    name: Windows native GUI (${{ matrix.runner }})
+    name: Windows native ${{ matrix.task }} (${{ matrix.runner }})
     needs: commits
+    env:
+      CARGO_INCREMENTAL: '0'
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [windows-2025]
+        task: [GUI, performance]
+        # Release mode is expensive. Only main and manual CI measure it.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"task":"performance"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -600,7 +617,7 @@ jobs:
         run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: native-${{ matrix.runner }}
+          key: native-${{ matrix.runner }}-${{ matrix.task }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install the pinned Herdr daemon
         run: echo "HERDR_TEST_BINARY=$(python scripts/install-herdr-windows.py "$RUNNER_TEMP/herdr")" >> "$GITHUB_ENV"
@@ -609,17 +626,20 @@ jobs:
       - name: Raise the desktop resolution
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/set-display-resolution.ps1
       - name: Native window, input, and live-daemon tests
+        if: matrix.task == 'GUI'
         run: cargo test --locked -p sheprd-gpui --features integration-test --test live_gui -- --ignored --nocapture --test-threads=1
       # The updater's Authenticode check against a real signature: the pinned
       # archive's Microsoft-signed OpenConsole.exe, compared with PowerShell.
       - name: Update installer signer check
+        if: matrix.task == 'GUI'
         run: |
+          # Cargo exits successfully when a filter matches no tests.
           HERDR_TEST_SIGNED_FILE="$(dirname "$HERDR_TEST_BINARY")/conpty/x64/OpenConsole.exe" \
-            cargo test --locked -p sheprd-gpui signer_matches_what_powershell_reports -- --ignored --nocapture
-      # An optimized build, too slow for a pull request: main runs it, and
-      # a labeled pull request asking for every platform leaves it to main.
+            cargo test --locked -p sheprd-updater --lib -- windows::tests::signer_matches_what_powershell_reports --exact --ignored --nocapture \
+            | tee "$RUNNER_TEMP/signer-test.log"
+          grep -Fq 'test result: ok. 1 passed;' "$RUNNER_TEMP/signer-test.log"
       - name: Release-mode performance budget
-        if: github.event_name != 'pull_request'
+        if: matrix.task == 'performance'
         env:
           HERDR_PERF_P95_MS: '100'
         run: |
@@ -848,7 +868,7 @@ jobs:
     name: Release (${{ matrix.target }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -878,14 +898,11 @@ jobs:
       - name: Build optimized executable
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --locked --release -p sheprd-gpui --target "$TARGET"
-      # The full CLI suite in release mode, for this commit; the release
-      # workflow only smoke-tests the bytes it ships, since `cargo test`
-      # rebuilds the executable with dev-dependency features.
-      - name: Exercise release executable without opening a window
+        run: cargo build --locked --release -p sheprd-gpui --target "$TARGET" --message-format=json-render-diagnostics > "$RUNNER_TEMP/release.jsonl"
+      - name: Exercise the optimized executable without rebuilding it
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo test --locked --release -p sheprd-gpui --test cli --target "$TARGET"
+        run: bash .cargo/test-built-cli.sh "$TARGET" "$RUNNER_TEMP/release.jsonl"
 
   # sheprd-relay-agent as each release builds it for the machines Sheprd
   # shares as a fleet's plain host (scripts/release/build-agent.sh), before
@@ -901,7 +918,7 @@ jobs:
     name: Relay agent (${{ matrix.runner }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
         exclude: ${{ fromJSON(needs.commits.outputs.full != 'true' && '[{"runner":"macos-15"},{"runner":"ubuntu-24.04-arm"}]' || '[]') }}
@@ -948,7 +965,7 @@ jobs:
     name: Release (${{ matrix.target }})
     needs: commits
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # x86_64 macOS cross-compiles on Apple Silicon and runs under Rosetta,
         # as the release workflow builds it; Intel runners are scarce.
@@ -956,7 +973,6 @@ jobs:
     # Our own Macs when CI_MACOS_RUNNER names them, for members' code only,
     # as in the checks job.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && vars.CI_MACOS_RUNNER || '"macos-15"') }}
-    # A hosted runner without a warm cache builds the app twice, over an hour.
     timeout-minutes: 90
     permissions:
       contents: read
@@ -982,19 +998,11 @@ jobs:
       - name: Build optimized executable
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo build --locked --release -p sheprd-gpui --target "$TARGET"
-      # Rosetta translates an x86_64 executable on its first launch, which
-      # outlasts the CLI suite's 10 second limit when several tests start it
-      # at once. Build the suite's own executable (it differs from the one
-      # above) and launch it once, so the tests find it translated.
-      - name: Translate the x86_64 test executable once
+        run: cargo build --locked --release -p sheprd-gpui --target "$TARGET" --message-format=json-render-diagnostics > "$RUNNER_TEMP/release.jsonl"
+      - name: Translate the x86_64 executable once
         if: matrix.target == 'x86_64-apple-darwin'
+        run: target/x86_64-apple-darwin/release/sheprd --build-info
+      - name: Exercise the optimized executable without rebuilding it
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          cargo test --locked --release -p sheprd-gpui --test cli --target "$TARGET" --no-run
-          "target/$TARGET/release/sheprd" --build-info
-      - name: Exercise release executable without opening a window
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo test --locked --release -p sheprd-gpui --test cli --target "$TARGET"
+        run: bash .cargo/test-built-cli.sh "$TARGET" "$RUNNER_TEMP/release.jsonl"

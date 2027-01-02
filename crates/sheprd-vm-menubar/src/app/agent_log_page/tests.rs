@@ -126,6 +126,21 @@ fn a_cut_off_log_and_one_that_cannot_be_read_draw(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn setup_is_offered_only_while_something_can_be_logged(cx: &mut TestAppContext) {
+    let window = open(cx, vec![entry()]);
+    window
+        .update(cx, |view, _, cx| {
+            let colors = theme::Palette::new(false);
+            assert!(!view.log_header(&colors, cx).is_empty());
+            let mut shown = view.data.agent_log.as_deref().cloned().unwrap();
+            shown.log.problem = Some("older than this app".into());
+            view.data.agent_log = Some(Arc::new(shown));
+            assert!(view.log_header(&colors, cx).is_empty());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn setup_asks_for_a_host_only_for_another_computer(cx: &mut TestAppContext) {
     let window = open(cx, Vec::new());
     window

@@ -131,6 +131,19 @@ fn linked_runs(text: &str) -> Vec<(String, Option<String>)> {
 }
 
 #[test]
+fn bare_addresses_with_direction_controls_stay_plain_after_filtering() {
+    for prefix in ["https://example.org/", "sheprd://chat/"] {
+        let source = format!("{prefix}a\u{202e}b");
+        assert_eq!(linked_runs(&source), [(format!("{prefix}ab"), None)]);
+    }
+    let clean = "https://example.org/ab";
+    assert_eq!(
+        linked_runs(clean),
+        [(clean.to_owned(), Some(clean.to_owned()))]
+    );
+}
+
+#[test]
 fn bare_addresses_keep_the_characters_markdown_uses_for_marks() {
     for url in [
         "https://x.com/PaoloAuletta_/status/2137196916286824947?I9=YozOUTctc3kXpXuvEbk&s=20",

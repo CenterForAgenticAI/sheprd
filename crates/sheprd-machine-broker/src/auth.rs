@@ -456,7 +456,11 @@ pub(crate) fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     written
 }
 
-fn open_lock_file(store_path: &Path, lock_path: &Path, create: bool) -> Result<fs::File> {
+pub(crate) fn open_lock_file(
+    store_path: &Path,
+    lock_path: &Path,
+    create: bool,
+) -> Result<fs::File> {
     if create {
         let Some(parent) = store_path.parent() else {
             return Err(Error::InvalidRequest(
@@ -469,7 +473,7 @@ fn open_lock_file(store_path: &Path, lock_path: &Path, create: bool) -> Result<f
         && meta.file_type().is_symlink()
     {
         return Err(Error::InvalidRequest(format!(
-            "refusing symlinked token lock at {}",
+            "refusing symlinked lock at {}",
             lock_path.display()
         )));
     }

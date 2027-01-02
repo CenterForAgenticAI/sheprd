@@ -23,7 +23,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
-    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, Role, WorkerMessage,
+    Author, Automatic, Entry, EntryKind, Guest, MAX_GUEST_NAME, MAX_GUEST_TOOL, Relayed, Role,
 };
 
 /// Who sent a prompt the person did not type.
@@ -33,8 +33,9 @@ pub(super) enum Sender<'a> {
     Guest(&'a Guest),
     /// Sheprd itself, to tell the agent news.
     Sheprd(Automatic),
-    /// The agent of the chat that started this one, telling it more.
-    Creator,
+    /// An agent: the one of the chat that started this one, telling it more,
+    /// or the chat's own, asking another to answer once.
+    Agent(Relayed),
 }
 
 /// Who sent `kind`, when it is a prompt the person did not type.
@@ -43,10 +44,9 @@ pub(super) fn sender_of(kind: &EntryKind) -> Option<Sender<'_>> {
         EntryKind::User {
             guest: Some(guest), ..
         } => Some(Sender::Guest(guest)),
-        EntryKind::User { text, .. } if text.starts_with(WorkerMessage::HEADER) => {
-            Some(Sender::Creator)
-        }
-        EntryKind::User { text, .. } => Automatic::of(text).map(Sender::Sheprd),
+        EntryKind::User { text, .. } => Relayed::of(text)
+            .map(Sender::Agent)
+            .or_else(|| Automatic::of(text).map(Sender::Sheprd)),
         _ => None,
     }
 }
@@ -56,7 +56,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => "icons/user.svg",
             Self::Sheprd(Automatic::PullRequests) => "icons/pull-request.svg",
-            Self::Sheprd(Automatic::Workers) | Self::Creator => "icons/fan-out.svg",
+            Self::Sheprd(Automatic::Workers) | Self::Agent(_) => "icons/fan-out.svg",
             Self::Sheprd(Automatic::Cpu | Automatic::Memory) => "icons/cpu.svg",
             Self::Sheprd(Automatic::Disk) => "icons/disk.svg",
             Self::Sheprd(Automatic::Move) => "icons/teleport.svg",
@@ -69,7 +69,7 @@ impl Sender<'_> {
         match self {
             Self::Guest(_) => hues.purple,
             Self::Sheprd(Automatic::PullRequests) => hues.blue,
-            Self::Sheprd(Automatic::Workers) | Self::Creator => hues.green,
+            Self::Sheprd(Automatic::Workers) | Self::Agent(_) => hues.green,
             Self::Sheprd(Automatic::Cpu | Automatic::Memory | Automatic::Disk) => hues.yellow,
             Self::Sheprd(Automatic::Move) => hues.purple,
         }
@@ -88,7 +88,8 @@ impl Sender<'_> {
                 tool = crate::notifications::safe_text(&guest.tool, MAX_GUEST_TOOL)
             ),
             Self::Sheprd(kind) => super::automatic::name(kind),
-            Self::Creator => crate::i18n::fl!("chat-automatic-creator"),
+            Self::Agent(Relayed::Creator) => crate::i18n::fl!("chat-automatic-creator"),
+            Self::Agent(Relayed::Own) => crate::i18n::fl!("chat-automatic-own"),
         }
     }
 
@@ -96,7 +97,7 @@ impl Sender<'_> {
     pub(super) fn selector(self, id: u64) -> String {
         match self {
             Self::Guest(_) => format!("chat-guest-{id}"),
-            Self::Creator => format!("chat-creator-{id}"),
+            Self::Agent(_) => format!("chat-creator-{id}"),
             Self::Sheprd(_) => "chat-speaker".into(),
         }
     }
@@ -205,6 +206,8 @@ pub(super) struct Row<'a> {
     pub(super) expanded: bool,
     /// Where the entry stands, when it is a tool call.
     pub(super) tool: Option<ToolState>,
+    /// A reaction attached to the layout’s frame or speaker heading.
+    pub(super) reaction: Option<Stateful<Div>>,
     pub(super) content: Div,
 }
 
@@ -593,18 +596,20 @@ pub(super) fn bubble_row(row: Row<'_>, look: &Look<'_>, bubble: Bubble) -> AnyEl
             } else {
                 side.items_end()
             };
-            side.children(heading).child(
-                div()
-                    .debug_selector(move || format!("chat-bubble-{id}"))
-                    .max_w(relative(0.8))
-                    .min_w_0()
-                    .px(px(bubble.padding * 1.4))
-                    .py(px(bubble.padding))
-                    .rounded(px(bubble.radius))
-                    .bg(rgb(fill))
-                    .text_color(rgb(look.theme.text_on(fill)))
-                    .child(row.content),
-            )
+            side.children(heading)
+                .child(
+                    div()
+                        .debug_selector(move || format!("chat-bubble-{id}"))
+                        .max_w(relative(0.8))
+                        .min_w_0()
+                        .px(px(bubble.padding * 1.4))
+                        .py(px(bubble.padding))
+                        .rounded(px(bubble.radius))
+                        .bg(rgb(fill))
+                        .text_color(rgb(look.theme.text_on(fill)))
+                        .child(row.content),
+                )
+                .children(edge_reaction(row.reaction, 9.))
         }
         _ => div().min_w_0().child(row.content),
     };
@@ -618,6 +623,12 @@ pub(super) fn bubble_row(row: Row<'_>, look: &Look<'_>, bubble: Bubble) -> AnyEl
             .child(body),
     )
     .into_any_element()
+}
+
+/// Tuck the top of the badge into the padding, keeping the rest in
+/// the row's measured height so the next message clears it.
+fn edge_reaction(badge: Option<Stateful<Div>>, inset: f32) -> Option<Div> {
+    badge.map(|badge| div().flex().mt(-px(5.)).px(px(inset)).child(badge))
 }
 
 /// The shape of a tool call's inset in a layout.

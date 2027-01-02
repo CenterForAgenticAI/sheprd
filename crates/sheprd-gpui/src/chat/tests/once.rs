@@ -106,7 +106,7 @@ fn a_waiting_prompt_says_who_answers_it(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let row = |once| Queued {
-        edit_token: None,
+        edit_token: Some(CommandId::random()),
         attachments: Vec::new(),
         guest: None,
         held: false,
@@ -119,6 +119,11 @@ fn a_waiting_prompt_says_who_answers_it(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, queued, cx);
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-queued-once-0").is_none());
+    assert!(cx.debug_bounds("chat-queued-once-1").is_some());
+    let pencil = cx.debug_bounds("chat-queue-edit-1").unwrap().center();
+    cx.simulate_click(pencil, Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-queue-editor").is_some());
     assert!(cx.debug_bounds("chat-queued-once-1").is_some());
 }
 

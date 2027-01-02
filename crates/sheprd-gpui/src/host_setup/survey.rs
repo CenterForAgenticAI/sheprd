@@ -34,6 +34,7 @@ pub(crate) enum RepoState {
 pub(crate) struct Survey {
     pub(crate) system: String,
     pub(crate) tools: recipe::Tools,
+    pub(crate) missing_suite: bool,
     pub(crate) core: bool,
     pub(crate) chats: bool,
     pub(crate) agents: Vec<Agent>,
@@ -44,8 +45,8 @@ pub(crate) struct Survey {
     pub(crate) found: Vec<Repo>,
 }
 
-/// The script for a host: `repos` to look for under its home.
-pub(crate) fn script(repos: &[Repo]) -> String {
+/// Only the app and its companions, without third-party agents or repository checks.
+pub(crate) fn base_script() -> String {
     let mut script = String::from(
         // i18n: data
         r#"printf 'system\t%s %s\n' "$(uname -s)" "$(uname -m)"
@@ -64,6 +65,14 @@ done
         "{}\nif [ -n \"$daemon_acp\" ]; then printf 'chats\\n'; fi\n",
         crate::chat::remote_daemon_probe_script(),
     ));
+    script.push_str(&crate::host_setup::suite::discovery());
+    // i18n: data
+    script.push_str("if ! has_sheprd; then printf 'missing-suite\\n'; fi\n");
+    script
+}
+
+pub(crate) fn script(repos: &[Repo]) -> String {
+    let mut script = base_script();
     for agent in Agent::ALL {
         let program = recipe::program(*agent);
         script.push_str(&format!(
@@ -99,6 +108,7 @@ pub(crate) fn parse(report: &str) -> Survey {
             ["tool", "npm"] => survey.tools.npm = true,
             ["tool", "curl"] => survey.tools.curl = true,
             ["tool", "git"] => survey.tools.git = true,
+            ["missing-suite"] => survey.missing_suite = true,
             ["core"] => survey.core = true,
             ["chats"] => survey.chats = true,
             ["agent", key] => push_agent(&mut survey.agents, key),

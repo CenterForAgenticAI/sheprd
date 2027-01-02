@@ -90,8 +90,8 @@ pub(crate) fn shell_words(
     Some(words)
 }
 
-/// The line typed into a new tab on an SSH host: the first `herdr-acp`
-/// found there, `~/.herdr/bin` before the rest, else a message saying where
+/// The line typed into a new tab on an SSH host: the first `sheprd-acp`
+/// found there, managed builds first, else a message saying where
 /// to install it, which stays on screen.
 /// With `brief`, the program there reads the copy its tab's environment names.
 /// `pi_program` rides along as an `env` assignment, the way a local line

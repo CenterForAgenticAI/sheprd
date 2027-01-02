@@ -26,7 +26,7 @@ impl SheprdWindow {
         let Some(Body::Answers { text, parts }) = body.as_deref() else {
             return div().child(fl!("chat-answers-preparing"));
         };
-        let message = self.render_chat_message(
+        let (message, _) = self.render_chat_message(
             pane_id,
             entry.id,
             parts,

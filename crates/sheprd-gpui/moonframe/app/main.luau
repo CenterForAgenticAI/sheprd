@@ -1022,13 +1022,20 @@ return mod {
 			-- In one row that header lies over the activity bar and the list,
 			-- as wide as both, and the tabs start beside it.
 			local single_row = one_row(state, layout_id)
-			local function crumbs_at(left: number, width: number)
+			local function crumbs_at(left: number, right: number)
 				return ui.row {
 					height = state.header,
-					width = width,
-					float = { top = 0, left = left },
-					gap = "none",
-					ui.mount "crumbs",
+					float = { top = 0, left = left, right = right },
+					align = "center",
+					gap = "small",
+					-- Only the names scroll. Keep the worktree action in reach.
+					ui.column { grow = true, gap = "none", ui.mount "crumbs" },
+					ui.button {
+						label = if single_row then nil else "New worktree",
+						icon = "plus", small = true, variant = "outline",
+						tooltip = "New worktree",
+						to = "provider:sheprd", msg = { command = "new_worktree" },
+					},
 				}
 			end
 			local function header_with_crumbs(width: number?)
@@ -1039,7 +1046,8 @@ return mod {
 					style = { background = theme.sidebar },
 					ui.column { grow = true, gap = "none", ui.mount "header" },
 					if layout_id == "settled_stream" then
-						crumbs_at(state.header_lead, math.clamp((width or 640) - state.header_lead, 0, 480))
+						-- Only a separate header shares its right edge with the switcher.
+						crumbs_at(state.header_lead, if single_row then 0 else state.switcher_width + 6)
 					else false,
 				}
 			end
@@ -1115,7 +1123,7 @@ return mod {
 				if state.full_header and layout_id == "settled_stream" and sheprd.section ~= true then ui.row {
 					height = state.header, shrink = false, gap = "none",
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					crumbs_at(8, 480),
+					crumbs_at(8, 8),
 				} else false,
 				ui.row {
 					grow = true,

@@ -54,7 +54,11 @@ impl SheprdWindow {
         (selected, mark): (bool, wash::HostMark),
         look: SidebarLook,
         width: f32,
-        (pinned, count): (bool, usize),
+        (pinned, count, missing): (
+            bool,
+            usize,
+            &std::collections::HashSet<crate::automations::Machine>,
+        ),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let font = &self.config.sidebar;
@@ -123,7 +127,7 @@ impl SheprdWindow {
                 cx,
             )
         });
-        let update = self.update_pill(endpoint, prefix, font, cx);
+        let update = self.update_pill(endpoint, prefix, font, missing, cx);
         // The removal pulse, the count, the mute mark, the update pill, and
         // the gauges take their room from the label, not from the status.
         let label_width = (host_label_width
@@ -632,6 +636,7 @@ impl SheprdWindow {
         look: SidebarLook,
         width: f32,
         counts: &[usize],
+        missing: &std::collections::HashSet<crate::automations::Machine>,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let endpoint = self.endpoints.get(pinned.host)?;
@@ -642,7 +647,7 @@ impl SheprdWindow {
             (selected, host_mark(endpoint, selected)),
             look,
             width,
-            (true, counts[pinned.host]),
+            (true, counts[pinned.host], missing),
             cx,
         );
         Some(

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use super::{
+use crate::host_setup::{
     Answer, HostRow, Progress, Read, Row, Run, Stage,
     flow::{advance, ask_sign_ins, settle_check},
     install::clone_script,
@@ -198,10 +198,10 @@ fn run(hosts: Vec<HostRow>) -> Run {
     Run {
         id: 1,
         stage: Stage::Installing,
-        wanted: Some(Wanted {
+        scope: crate::host_setup::SetupScope::Mirror(Some(Arc::new(Wanted {
             agents: vec![Agent::Claude, Agent::Codex],
             repos: Vec::new(),
-        }),
+        }))),
         local_failed: None,
         hosts,
         sign_ins: Vec::new(),
@@ -522,7 +522,52 @@ fn setup_offers_a_daemon_build_when_only_legacy_chat_helpers_are_installed() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        let report = survey::parse(&String::from_utf8_lossy(&output.stdout));
+        let mut report = survey::parse(&String::from_utf8_lossy(&output.stdout));
+        // Isolate the individual chat repair on a host with an app.
+        report.missing_suite = false;
         assert!(plan::plan(&Wanted::default(), &report).contains(&(Item::Chats, expected)));
+    }
+}
+
+#[test]
+fn missing_desktop_offers_one_suite_without_duplicate_helper_installs() {
+    for system in ["Darwin arm64", "Linux x86_64", "Linux aarch64"] {
+        let survey = survey::parse(&format!("system\t{system}\nmissing-suite\ncore\n"));
+        let wanted = Wanted::default();
+        let rows = Row::choices(&wanted, &survey);
+        let selected: Vec<_> = rows
+            .iter()
+            .filter(|row| row.picked)
+            .map(|row| row.item)
+            .collect();
+        assert_eq!(selected, [Item::Suite]);
+        let present = survey::parse(&format!("system\t{system}\ncore\nchats\n"));
+        assert_eq!(
+            plan::plan(&wanted, &present),
+            [(Item::Core, Cell::Have), (Item::Chats, Cell::Have)]
+        );
+    }
+}
+
+#[test]
+fn linux_setup_can_choose_standalone_tools_instead_of_the_desktop() {
+    for system in ["Linux x86_64", "Linux aarch64"] {
+        let survey = survey::parse(&format!("system\t{system}\nmissing-suite\ntool\tcurl\n"));
+        let mut rows = Row::choices(&Wanted::default(), &survey);
+        let selected = |rows: &[Row]| {
+            rows.iter()
+                .filter(|row| row.picked)
+                .map(|row| row.item)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(selected(&rows), [Item::Suite]);
+        assert!(Row::toggle(&mut rows, 2));
+        assert_eq!(selected(&rows), [Item::Chats]);
+        assert!(Row::toggle(&mut rows, 1));
+        assert_eq!(selected(&rows), [Item::Core, Item::Chats]);
+        assert!(Row::toggle(&mut rows, 0));
+        assert_eq!(selected(&rows), [Item::Suite]);
+        assert!(Row::toggle(&mut rows, 0));
+        assert!(selected(&rows).is_empty());
     }
 }

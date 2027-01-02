@@ -478,6 +478,8 @@ pub(crate) struct FleetHosts {
     /// even when a window reaches it.
     hosts: BTreeMap<String, Option<ConnectTarget>>,
     names: BTreeMap<String, String>,
+    /// Direct tunnels advertised by the same signed records as the relay routes.
+    direct: BTreeMap<String, ConnectTarget>,
 }
 
 impl FleetHosts {
@@ -487,7 +489,10 @@ impl FleetHosts {
             .iter()
             .map(|(id, target)| {
                 let name = self.names.get(id).unwrap_or(id).clone();
-                (id.clone(), (name, target.clone()))
+                let signing = target
+                    .as_ref()
+                    .map(|relay| self.direct.get(id).unwrap_or(relay).clone());
+                (id.clone(), (name, signing))
             })
             .collect()
     }
@@ -503,6 +508,7 @@ impl FleetHosts {
         let hosts: BTreeMap<_, _> = hosts.into_iter().collect();
         Self {
             fleet: Some(fleet.to_owned()),
+            direct: BTreeMap::new(),
             names: hosts.keys().map(|id| (id.clone(), id.clone())).collect(),
             hosts,
         }
@@ -519,28 +525,35 @@ pub(crate) fn fleet_hosts(view: Option<&View>, covered: &BTreeMap<String, String
     let Some(view) = view else {
         return FleetHosts::default();
     };
-    let distrusted =
-        |member: &String| view.suspended.contains(member) || view.equivocating.contains(member);
     let mut out = FleetHosts {
         fleet: Some(view.fleet.clone()),
         ..FleetHosts::default()
     };
-    for host in &view.hosts {
-        let Some(device) = crate::fleet::saved::device_id(&host.id) else {
-            continue;
-        };
-        let id = crate::endpoint::saved_endpoint_id(covered.get(&device).unwrap_or(&device));
-        let target = if host.held || host.flagged || distrusted(&host.added_by) {
-            None
-        } else {
-            let Some(target) = host.target.clone() else {
-                continue;
-            };
-            Some(ConnectTarget::Ssh {
-                target,
+    for (device, (host, withheld)) in crate::fleet::saved::preferred_hosts(view, covered) {
+        let id = crate::endpoint::saved_endpoint_id(&device);
+        let target = host
+            .target
+            .as_ref()
+            .filter(|_| !withheld)
+            .map(|target| ConnectTarget::Ssh {
+                target: target.clone(),
                 session: crate::fleet::saved::SESSION.to_owned(),
-            })
-        };
+            });
+        if let Some(ConnectTarget::Ssh {
+            target: relay,
+            session,
+        }) = &target
+            && let Some(direct) = &host.direct_target
+            && sheprd_client::relay_host::relay_target_for_direct(direct).as_ref() == Some(relay)
+        {
+            out.direct.insert(
+                id.clone(),
+                ConnectTarget::Ssh {
+                    target: direct.clone(),
+                    session: session.clone(),
+                },
+            );
+        }
         out.names.insert(id.clone(), host.name.clone());
         out.hosts.insert(id, target);
     }

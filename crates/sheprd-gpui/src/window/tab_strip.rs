@@ -515,7 +515,7 @@ impl SheprdWindow {
     ) {
         match pick {
             Pick::Herdr(tab) => self.open_tab_close(&tab, window, cx),
-            Pick::Page(id) => self.close_browser_tab(id, window, cx),
+            Pick::Page(id) => self.close_user_page(id, window, cx),
         }
     }
 

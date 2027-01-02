@@ -25,6 +25,17 @@ pub(crate) enum SendButton {
 }
 
 impl super::ChatPane {
+    /// What takes the user's typing for this chat.
+    pub(crate) fn input(&self) -> ChatInput {
+        if self.target.existing.is_some() {
+            ChatInput::Terminal
+        } else if self.session.transcript().read_only {
+            ChatInput::ReadOnly
+        } else {
+            ChatInput::Composer
+        }
+    }
+
     /// What the composer's round button does with `text` in the field: as in
     /// the phone app, it stops a running turn while nothing is written or
     /// attached, and sends only once something is.

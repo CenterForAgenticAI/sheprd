@@ -17,6 +17,7 @@ fn only_absent_discovery_has_exit_status_three() {
 fn installation_cli_accepts_only_supported_agents_and_help() {
     use crate::cli::{Parsed, parse};
     for (name, agent) in [
+        ("agy", AgentKind::Antigravity),
         ("claude", AgentKind::Claude),
         ("codex", AgentKind::Codex),
         ("copilot", AgentKind::Copilot),
@@ -45,6 +46,7 @@ fn installation_cli_accepts_only_supported_agents_and_help() {
         Parsed::Help
     );
     assert!(parse(["session-install".into(), "droid".into()]).is_err());
+    assert!(parse(["session-install".into(), "agy".into(), "--locks".into()]).is_err());
     assert!(parse(["session-install".into()]).is_err());
     assert!(parse(["session-install".into(), "codex".into(), "extra".into()]).is_err());
 }

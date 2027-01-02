@@ -174,6 +174,10 @@ chat-composer-restart = { $agent } exited — send a prompt to start it again
 chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
+chat-run-confirm = Run this command in the chat’s folder without sending it to the agent?
+chat-run-button = Run command
+chat-run-too-long = Shorten the command to { $max } characters or fewer so you can review it in full.
+chat-run-invalid = Use a single command with visible characters and no attachments.
 chat-run-unsupported = This chat cannot run commands; start a new chat to use that
 chat-next-label = Next
 chat-next-hint = Hold or Alt-click to add to draft
@@ -226,6 +230,15 @@ chat-you = You
 chat-delivered = Delivered
 chat-typing = typing…
 chat-queued = Queued
+chat-queue-edit = Edit queued message
+chat-queue-cancel = Cancel
+chat-queue-save = Save
+chat-queue-saving = Saving…
+chat-queue-unconfirmed = Reconnecting… Save not yet confirmed.
+chat-queue-stale = This message changed or left the queue. Copy your edits before closing.
+chat-queue-slash = Queued messages can’t start with a slash.
+chat-queue-editing = Editing
+chat-queue-edit-note = The original stays queued until you save.
 chat-steering = Steering
 chat-held = Held
 chat-send-now = Send now
@@ -273,6 +286,10 @@ chat-poll-hours = { $hours }h
 chat-answer-cut = The rest of this answer is too long to show here; Copy takes all of it.
 
 # Copy buttons and what their flash says.
+chat-agree = Agree and proceed
+chat-agree-button = 👍 Proceed
+chat-agent-reaction = Agent reacted { $emoji }
+chat-your-reaction = You agreed to proceed
 chat-copy = Copy
 chat-copy-message-done = Copied the message
 chat-copy-answers-label = Copy answers

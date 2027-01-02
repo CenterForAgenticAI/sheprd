@@ -8,5 +8,6 @@ error-remote-core-install-no-checksum-tool = the machine has no sha256sum or sha
 error-remote-core-install-no-curl = the machine has no curl to download herdr-core
 # $target is herdr-core's name for a build, such as linux-x86_64.
 error-remote-core-install-no-pinned-build = the pinned herdr-core has no usable { $target } build
+error-remote-core-install-occupied = An existing herdr-core entry blocks installation. Move it aside to try again.
 error-remote-core-install-pinned = the pinned herdr-core release is unreadable
 error-remote-core-install-unfinished = the herdr-core installer did not finish

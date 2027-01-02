@@ -32,7 +32,9 @@ fn change(engine: &BrokerEngine<FakeBackend>, change: SettingsChange) -> BrokerS
         .handle(Request::UpdateSettings { owner, change })
         .expect("update")
     {
-        Reply::BrokerSettings { settings, problem } => {
+        Reply::BrokerSettings {
+            settings, problem, ..
+        } => {
             assert_eq!(problem, None);
             settings
         }
@@ -42,7 +44,9 @@ fn change(engine: &BrokerEngine<FakeBackend>, change: SettingsChange) -> BrokerS
 
 fn settings(engine: &BrokerEngine<FakeBackend>) -> (BrokerSettings, Option<String>) {
     match engine.handle(Request::Settings).expect("settings") {
-        Reply::BrokerSettings { settings, problem } => (settings, problem),
+        Reply::BrokerSettings {
+            settings, problem, ..
+        } => (settings, problem),
         other => panic!("expected settings, got {other:?}"),
     }
 }
@@ -93,6 +97,10 @@ fn only_a_person_changes_the_settings() {
     refused(engine.handle(Request::UpdateSettings {
         owner: agent(),
         change: SettingsChange::Power { allowed: true },
+    }));
+    refused(engine.handle(Request::UpdateSettings {
+        owner: agent(),
+        change: SettingsChange::RecordAgents { enabled: true },
     }));
     assert_eq!(settings(&engine), (BrokerSettings::default(), None));
 }
@@ -268,6 +276,7 @@ fn settings_outlive_the_broker() {
     let path = dir.path().join("settings.json");
     let first = engine();
     first.keep_settings(path.clone()).expect("a new file");
+    change(&first, SettingsChange::RecordAgents { enabled: true });
     change(&first, SettingsChange::Power { allowed: false });
     let saved = change(
         &first,
@@ -275,7 +284,7 @@ fn settings_outlive_the_broker() {
             value: OnQuit::Suspend,
         },
     );
-    assert!(!saved.agents.power);
+    assert!(!saved.agents.power && saved.record_agents);
 
     let second = engine();
     second.keep_settings(path).expect("read");

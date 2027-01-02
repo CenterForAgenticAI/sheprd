@@ -67,3 +67,37 @@ fn editing_a_query_reveals_the_reset_selection(cx: &mut gpui::TestAppContext) {
         );
     });
 }
+
+#[gpui::test]
+fn dragging_results_leaves_worktrees_alone_and_narrowing_removes_overflow(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::MouseButton;
+    let (view, cx) = cx.add_window_view(connected);
+    cx.simulate_resize(size(px(800.), px(400.)));
+    type_query(&view, "sidebar-child", cx);
+    let (results, spaces) = view.read_with(cx, |view, _| {
+        (
+            view.sidebar_search.scroll.clone(),
+            view.sidebar_scroll[0].clone(),
+        )
+    });
+    let before = spaces.offset();
+    let list = cx.debug_bounds("sidebar-search-results").unwrap();
+    let resize = cx.debug_bounds("sidebar-resize").unwrap();
+    let from = point(resize.left() - px(5.), list.top() + px(5.));
+    let to = point(from.x, list.bottom());
+    assert!(results.max_offset().y > px(0.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    assert_eq!(results.offset().y, -results.max_offset().y);
+    assert_eq!(spaces.offset(), before);
+    type_query(&view, "-no-such-worktree", cx);
+    assert_eq!(results.max_offset().y, px(0.));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("spaces-scroll").is_some());
+    assert_eq!(spaces.offset(), before);
+}

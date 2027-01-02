@@ -215,7 +215,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane(pane_id) else {
             return;
         };
-        if pane.session.transcript().runs_commands {
+        if pane.session.transcript().runs_private_commands() {
             self.chat_send(pane_id, Command::RunCommand { line }, cx);
         } else {
             self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);

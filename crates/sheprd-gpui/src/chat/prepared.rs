@@ -5,7 +5,7 @@
 //! call's output and file changes summarized.
 
 use super::{
-    rich::{Breaks, Fence},
+    rich::{Fence, Markdown},
     visual::{Source, VisualId, Visuals},
 };
 use crate::{
@@ -49,13 +49,8 @@ fn cut_note() -> String {
 
 /// Markdown prose as rich blocks, or as lines when it is too large to be
 /// rich.
-fn prose(text: &str, visuals: &mut Visuals) -> Part {
-    prose_with(text, Breaks::Soft, visuals)
-}
-
-/// [`prose`], choosing what a single newline becomes.
-fn prose_with(text: &str, breaks: Breaks, visuals: &mut Visuals) -> Part {
-    match super::rich::parse_with(text, breaks, visuals) {
+fn prose(text: &str, markdown: Markdown, visuals: &mut Visuals) -> Part {
+    match super::rich::parse_with(text, markdown, visuals) {
         Some(blocks) => Part::Rich(blocks.into()),
         None => Part::Text(message_lines(text)),
     }
@@ -528,10 +523,11 @@ impl Prepared {
                 }
                 EntryKind::Notice { answers, .. } if !answers.is_empty() => {
                     let text: Rc<str> = answers_text(answers).into();
-                    let parts = vec![prose(&text, visuals)];
+                    let parts = vec![prose(&text, Markdown::Answers, visuals)];
                     Body::Answers { text, parts }
                 }
                 EntryKind::Agent { text } => {
+                    let (_, text) = sheprd_chat_protocol::reaction::split(text);
                     let (lines, cut) = release_notes::parse_within(text, MESSAGE);
                     match super::summary::summary(&lines) {
                         Some(mut summary) => {
@@ -697,9 +693,8 @@ pub(super) fn answers_text(answers: &[QuestionAnswer]) -> String {
 }
 
 /// A message as Markdown text with its diagrams, pages, and
-/// pictures between it. Only a closed fence becomes a diagram or a page, so
-/// one still streaming shows as code, but for a page the agent is still
-/// `writing`, which shows as a card. A user's own text is shown as Markdown,
+/// pictures between it. Closed fences become diagrams or pages. An open
+/// page shows a card while streaming. A user's text is shown as Markdown,
 /// but only an agent's reply can become a live card or a page preview:
 /// pasting an earlier reply must not turn the user's bubble into a form that
 /// sends prompts.
@@ -719,9 +714,9 @@ fn message(
     let cut = end < text.len();
     let text = &text[..end];
     // A person's newline is a line they meant; an agent's may only wrap.
-    let breaks = match author {
-        Author::User => Breaks::Hard,
-        Author::Agent => Breaks::Soft,
+    let mode = match author {
+        Author::User => Markdown::Lines,
+        Author::Agent => Markdown::Reply,
     };
     let mut parts = Vec::new();
     let mut markdown = String::new();
@@ -732,7 +727,7 @@ fn message(
     };
     let mut flush = |text: &mut String, parts: &mut Vec<Part>, visuals: &mut Visuals| {
         if !text.trim().is_empty() {
-            match super::rich::parse_with(text, breaks, visuals) {
+            match super::rich::parse_with(text, mode, visuals) {
                 Some(blocks) => parts.extend(files::split(blocks, &mut remaining)),
                 None => parts.push(Part::Text(message_lines(text))),
             }
@@ -813,7 +808,7 @@ fn message(
                     bubbles += 1;
                     let inner = super::effects::bubble_text(opening, &mut lines);
                     if !inner.trim().is_empty() {
-                        parts.push(match prose(&inner, visuals) {
+                        parts.push(match prose(&inner, Markdown::Reply, visuals) {
                             Part::Rich(blocks) => Part::Bubble(opening.effect, blocks),
                             // Too large to be rich: shown, but without its effect.
                             text => text,
@@ -921,7 +916,7 @@ fn message(
     }
     flush(&mut markdown, &mut parts, visuals);
     if parts.is_empty() {
-        parts.push(prose_with("", breaks, visuals));
+        parts.push(prose("", mode, visuals));
     }
     parts.extend(screen.map(Part::Screen));
     if cut {
