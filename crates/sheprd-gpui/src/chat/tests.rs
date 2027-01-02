@@ -40,6 +40,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod core_undo;
 mod credit_day;
 mod delta_sync;
 #[cfg(feature = "diagram")]
@@ -221,6 +222,15 @@ fn append(id: u64, text: &str) -> Change {
     Change::Append {
         id: EntryId(id),
         text: text.into(),
+    }
+}
+
+/// An absolute project path for the host running the chat tests.
+pub(super) fn fixture_cwd(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
     }
 }
 

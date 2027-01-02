@@ -68,6 +68,7 @@ use sidebar::SidebarIntent;
 pub(crate) use sidebar::{apply_loaded_sidebar, sidebar_load_revision};
 pub(crate) mod themes;
 mod ui;
+mod updates;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
 pub(crate) use native::{verify_native, verify_native_close};
 #[cfg(any(target_os = "linux", test))]
@@ -114,6 +115,10 @@ struct SettingsWindow {
     /// What to show instead of closing, once `closing` has saved.
     next: Option<host::NextPlace>,
     _guidance: Option<Subscription>,
+    lagging_host: Option<updates::LaggingHost>,
+    missing_hosts: Vec<String>,
+    _helper_updates: Subscription,
+    confirm_helpers: Vec<crate::commit_keys::Helper>,
     config: Config,
     /// The config as the last successful load read it, which sidebar saves
     /// diff against; previews change only `config`.
@@ -311,6 +316,16 @@ impl SettingsWindow {
             places_listed: Vec::new(),
             next: None,
             _guidance: None,
+            missing_hosts: source
+                .upgrade()
+                .map(|owner| Self::missing_hosts(owner.read(cx), cx))
+                .unwrap_or_default(),
+            lagging_host: source
+                .upgrade()
+                .and_then(|owner| Self::lagging_host(owner.read(cx))),
+            _helper_updates: cx
+                .observe_global::<crate::commit_keys::CommitKeys>(|_, cx| cx.notify()),
+            confirm_helpers: Vec::new(),
             loaded_config: config.clone(),
             config,
             theme,
@@ -458,6 +473,16 @@ impl SettingsWindow {
 
     fn source_changed(&mut self, source: Entity<SheprdWindow>, cx: &mut Context<Self>) {
         self.sync_places(cx);
+        let missing = Self::missing_hosts(source.read(cx), cx);
+        if self.missing_hosts != missing {
+            self.missing_hosts = missing;
+            cx.notify();
+        }
+        let lagging = Self::lagging_host(source.read(cx));
+        if self.lagging_host != lagging {
+            self.lagging_host = lagging;
+            cx.notify();
+        }
         if self.host.is_some() {
             if self.section == Section::Chat {
                 self.sync_chat_agents(&source, cx);
@@ -498,6 +523,8 @@ impl SettingsWindow {
             return;
         };
         self._source = Some(cx.observe(&owner, Self::source_changed));
+        self.lagging_host = Self::lagging_host(owner.read(cx));
+        self.missing_hosts = Self::missing_hosts(owner.read(cx), cx);
         self.source = source;
         self._guidance = None;
         self.new_window_target = owner

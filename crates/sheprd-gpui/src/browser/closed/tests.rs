@@ -11,11 +11,13 @@ fn web(value: &str) -> Option<Location> {
 
 fn herdr(tab: &str, workspace: &str) -> ClosedHerdrTab {
     ClosedHerdrTab {
+        pane_only: false,
         tab_id: tab.into(),
         workspace_id: workspace.into(),
         label: None,
         cwd: None,
         chat: None,
+        siblings: Vec::new(),
     }
 }
 

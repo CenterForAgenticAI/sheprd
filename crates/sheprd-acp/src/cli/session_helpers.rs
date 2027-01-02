@@ -13,7 +13,8 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
             let name = utf8(args.next(), "AGENT")?;
             let agent = match AgentKind::parse(&name) {
                 Some(
-                    agent @ (AgentKind::Claude
+                    agent @ (AgentKind::Antigravity
+                    | AgentKind::Claude
                     | AgentKind::Codex
                     | AgentKind::Copilot
                     | AgentKind::Opencode
@@ -25,7 +26,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
             };
             let locks = match args.next() {
                 None => false,
-                Some(flag) if flag == "--locks" => true,
+                Some(flag) if flag == "--locks" && agent != AgentKind::Antigravity => true,
                 Some(extra) => return Err(Error::UnknownOption(extra)),
             };
             Command::Install { agent, locks }

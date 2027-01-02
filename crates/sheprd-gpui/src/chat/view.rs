@@ -46,8 +46,7 @@ mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod queue;
-pub(crate) use queue::QueueOpen;
+pub(crate) mod queue;
 pub(crate) mod rail;
 mod resume;
 mod rich;
@@ -462,6 +461,15 @@ impl SheprdWindow {
                 this.chat_key_down(&key_pane, event, window, cx);
             }))
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                // Save and Cancel return focus to the composer before key-up.
+                if event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
                 this.chat_capture_key(&capture_pane, event, window, cx);
             }))
             .capture_action(cx.listener({
@@ -572,11 +580,7 @@ impl SheprdWindow {
                                 self.render_chat_team(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
                             )
-                            .children(
-                                self.render_chat_queue(chat, cx)
-                                    .into_iter()
-                                    .map(|content| self.chat_column(content)),
-                            )
+                            .children(self.render_chat_queue(chat, cx))
                             .when(chat.input() != ChatInput::Terminal, |view| {
                                 let composer = self.render_chat_composer(
                                     chat,

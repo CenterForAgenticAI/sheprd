@@ -213,7 +213,19 @@ pub fn report(core: &Core, terminal: &str, agent: AgentKind, input: &[u8]) -> Re
         match report_once(core, terminal, agent, input) {
             Err(crate::Error::Refused {
                 kind: Some(kind), ..
-            }) if kind == "conflict" && attempt < 2 => continue,
+            }) if kind == "conflict" && attempt < 2 => {
+                // A delayed Stop must never republish a selection after
+                // another invocation has cleared it. Retry only to clear.
+                if agent == AgentKind::Antigravity {
+                    return report_once(
+                        core,
+                        terminal,
+                        agent,
+                        br#"{"hookEventName":"PreInvocation"}"#,
+                    );
+                }
+                continue;
+            }
             result => return result,
         }
     }
@@ -245,10 +257,16 @@ fn report_once(core: &Core, terminal: &str, agent: AgentKind, input: &[u8]) -> R
     let name = document(terminal);
     let previous = core.doc_get(&name)?;
     let previous_binding = serde_json::from_value::<Binding>(previous.value).ok();
-    let sequence = payload
-        .get("sequence")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0);
+    let sequence = if agent == AgentKind::Antigravity {
+        // These hooks are synchronous. Bump the revision even when two
+        // consecutive turns of one process select the same conversation.
+        previous.version.checked_add(1).ok_or(Error::Sequence)?
+    } else {
+        payload
+            .get("sequence")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    };
     if sequenced(agent)
         && sequence > 0
         && previous_binding.as_ref().is_some_and(|old| {
@@ -271,7 +289,8 @@ fn report_once(core: &Core, terminal: &str, agent: AgentKind, input: &[u8]) -> R
     // SessionStart hooks have no monotonic selection revision. Conflicting
     // events in one process cannot be ordered safely: permanently clear that
     // process's evidence, rather than letting a delayed hook restore an old ID.
-    if !sequenced(agent)
+    if agent != AgentKind::Antigravity
+        && !sequenced(agent)
         && previous_binding.as_ref().is_some_and(|old| {
             old.identity == expected && (old.session.is_none() || old.session != selection)
         })
@@ -312,6 +331,42 @@ fn select_session(
     payload: &serde_json::Value,
     codex_thread: Option<&str>,
 ) -> Result<Option<sheprd_client::herdr::snapshot::AgentSession>> {
+    if agent == AgentKind::Antigravity {
+        // SessionStart and PreInvocation revoke any previous idle proof.
+        // PostInvocation may precede a tool, permission request or another
+        // invocation. Only a top-level Stop names a completed conversation.
+        match payload
+            .get("hookEventName")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("SessionStart" | "PreInvocation") => return Ok(None),
+            Some("Stop") => {}
+            _ => return Err(Error::Event.into()),
+        }
+        let id = payload
+            .get("conversationId")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| sheprd_chat_protocol::restore::session_id_is_plain(id))
+            .ok_or(Error::Event)?;
+        if payload
+            .get("rootConversationId")
+            .and_then(serde_json::Value::as_str)
+            != Some(id)
+        {
+            return Err(Error::Event.into());
+        }
+        // The loop can stop while asynchronous work continues.
+        if payload
+            .get("fullyIdle")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+        {
+            return Ok(None);
+        }
+        return Ok(Some(
+            sessions::reference(agent, SessionKind::Id, id.to_owned()).map_err(Error::Evidence)?,
+        ));
+    }
     if matches!(agent, AgentKind::Pi | AgentKind::Omp) {
         return match payload.get("session_path") {
             Some(serde_json::Value::Null) => Ok(None),

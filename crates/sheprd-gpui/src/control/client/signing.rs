@@ -96,7 +96,7 @@ fn computers(reply: &Reply) -> impl Iterator<Item = String> + '_ {
             (State::New, _) => {
                 "joined after the key was made; the person can copy it there in Settings > Commit signing"
             }
-            (State::Old, _) => "needs a newer Sheprd",
+            (State::Old, _) => "sheprd-remote-control is missing or too old for signing",
             (State::Other, _) => "has a newer key from another computer",
             (State::Phone, _) => "asks the person's phone",
             (State::Phoneless, _) => "has no paired phone that signs, so commits there fail",

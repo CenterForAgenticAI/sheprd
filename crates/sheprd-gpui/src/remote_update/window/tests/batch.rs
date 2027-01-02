@@ -494,6 +494,27 @@ fn batch_dialog_closes_when_every_target_disconnects(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn only_the_selected_missing_route_can_offer_setup(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Fleet::install(cx));
+    view.update_in(cx, |view, _, cx| {
+        let id = "bb".repeat(32);
+        let relay = add_ssh(view, "ssh:relay", "Studio", "me@relay", Err(Error::Missing));
+        add_ssh(
+            view,
+            "ssh:direct",
+            "Studio",
+            "me@studio.local",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        assert!(view.missing_suite_machines(cx).contains(&relay));
+        Fleet::set_link_host(cx, "ssh:relay", Some(id.clone()));
+        Fleet::set_link_host(cx, "ssh:direct", Some(id));
+        assert!(view.missing_suite_machines(cx).is_empty());
+    });
+}
+
+#[gpui::test]
 fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui::TestAppContext) {
     use crate::remote_update::FleetHostUpdateState;
     use std::time::Duration;

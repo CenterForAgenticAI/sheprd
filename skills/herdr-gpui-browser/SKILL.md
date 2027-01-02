@@ -733,7 +733,7 @@ what Sheprd shows or keeps.
 | Run tests or other checks so the user sees them live in the right sidebar, green or red, with the tests that failed (output and exit status pass through) | `sheprd chat rail run --name "client tests" -- cargo test -p client`; one `run` per check, all in the same panel |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
 | Continue from a particular completed response on mobile | Hold the answer and choose **Fork from this response**. Check the preview before sharing text with another agent. Both chats see current files. Use Agent history for links or recovery. |
-| Continue an earlier agent session of this project as a chat (a session a chat already runs is not started twice) | `sheprd chat resume` lists them, `sheprd chat resume SESSION` continues one |
+| Continue an earlier agent session of this project as a chat (a session a chat already runs is not started twice) | `sheprd chat resume` lists them, `sheprd chat resume --all --search TEXT` searches saved chats across projects, `sheprd chat resume SESSION` continues one |
 | Render existing Linux Codex/Claude conversations in their current panes | `sheprd config set chat.render_existing true` (needs `features.acp_chats`, on by default); `chat status --json` reports the session and input mode |
 | List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab list --workspace`, `sheprd tab focus ID` |
 | Close only definitively finished Herdr 2 agent tabs in your workspace without changing focus | `sheprd tab close-finished [ID...] [--dry-run]` |

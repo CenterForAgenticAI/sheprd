@@ -29,6 +29,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Agent, EndpointId, PiProgram};
 
+/// The agent and session to resume. While another agent answers a single
+/// prompt, the current thread segment still names the chat's own session.
+pub fn own_session(t: &crate::Transcript) -> Option<(Agent, Option<&str>)> {
+    if let Some((agent, session)) = t.thread.as_ref().and_then(|thread| thread.continues()) {
+        return Some((agent, Some(session)));
+    }
+    let agent = t
+        .harnesses
+        .as_ref()
+        .and_then(|h| h.current)
+        .or_else(|| t.thread.as_ref()?.current().map(|s| s.agent))
+        .or_else(|| t.agent.parse().ok())
+        .or_else(|| {
+            Agent::ALL
+                .iter()
+                .copied()
+                .find(|a| a.display_name() == t.agent)
+        })?;
+    Some((agent, t.session.as_ref().map(|info| info.id.as_str())))
+}
+
 /// The record format this program writes and reads.
 pub const VERSION: u32 = 1;
 /// The most bytes a record or a seen stamp may hold.

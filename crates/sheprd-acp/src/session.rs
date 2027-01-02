@@ -310,6 +310,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     sign_in: sign_in::State,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
+    /// ACP also allows resuming a session without replaying its messages.
+    can_resume_session: bool,
     /// Whether this harness takes prompts into a running turn.
     can_steer: bool,
     /// The whole commands of shell calls, which their titles cut short.
@@ -521,6 +523,7 @@ impl<R: FnMut(Update)> Session<R> {
             budget,
             sign_in: sign_in::State::Idle,
             can_load_session: false,
+            can_resume_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
             compacting: false,

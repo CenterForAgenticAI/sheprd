@@ -5,10 +5,10 @@
 //! constantly, so the regular rescan picks changes up.
 use super::{Batch, MAX_RECORD, PreparedUpdate, Root, open, session_id};
 use crate::{
-    Host, Store,
+    Host,
     parse::{MAX_FIELD, Parser, bounded},
     redact::Redactor,
-    store::{Cursor, cursor_head},
+    store::Cursor,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
@@ -36,6 +36,8 @@ const PART: u64 = 64;
 const PIECE: usize = 1024;
 /// Names this way of reading; a new one reads every session again.
 const IDENT: &str = "stored:2";
+/// Antigravity's completed cursor also tracks the separate transcript file.
+const AGY_IDENT: &str = "stored:2:agy:";
 /// Kept while a session's later pieces are still to come. A scan that stops
 /// between two leaves it, and the next one reads the session again. Which
 /// reading and which of its pieces follow: another process may be reading the
@@ -74,6 +76,7 @@ fn connect(path: &Path) -> rusqlite::Result<Option<Connection>> {
     )?;
     connection.busy_timeout(Duration::from_millis(250))?;
     connection.pragma_update(None, "query_only", true)?;
+    connection.pragma_update(None, "trusted_schema", false)?;
     Ok(Some(connection))
 }
 
@@ -82,7 +85,8 @@ fn connect(path: &Path) -> rusqlite::Result<Option<Connection>> {
 fn list(connection: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Listed>> {
     if agent == AgentKind::Antigravity {
         let mut statement = connection.prepare(
-            "SELECT conversation_id, title, workspace_uris, last_modified_time
+            "SELECT conversation_id, substr(coalesce(title, ''), 1, 512),
+                    substr(coalesce(workspace_uris, '[]'), 1, 16384), last_modified_time
              FROM conversation_summaries
              WHERE coalesce(parent_conversation_id, '') = '' AND step_count > 0
              ORDER BY last_modified_time DESC LIMIT ?1",
@@ -260,6 +264,7 @@ fn newest(file: &mut (impl Read + Seek), length: u64, most: u64) -> std::io::Res
 fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
     root: &Root,
     into: &mut Reading<'_, S>,
+    saved: Option<Cursor>,
 ) -> Result<(), Halt> {
     let path = root
         .dir
@@ -270,9 +275,43 @@ fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
         return Err(Halt::Missing);
     };
     // Only what is there now: the agent may be writing as fast as this reads.
-    let length = file.metadata()?.len();
+    let metadata = file.metadata()?;
+    let length = metadata.len();
     if length == 0 {
         return Err(Halt::Missing);
+    }
+    // A transcript can grow without the catalog timestamp advancing, and
+    // a catalog rename or move need not touch the transcript at all.
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default()
+        .as_nanos();
+    let ident = format!("{AGY_IDENT}{length}:{modified}");
+    if let Some(saved) = saved.filter(|cursor| cursor.ident == ident) {
+        let title = into.cursor.parser.meta.title.take();
+        into.cursor.parser = saved.parser;
+        let meta = &mut into.cursor.parser.meta;
+        let cwd = into
+            .session
+            .cwd
+            .as_deref()
+            .map(|cwd| bounded(cwd, MAX_FIELD));
+        if saved.offset == into.cursor.offset
+            && meta.cwd == cwd
+            && title
+                .as_ref()
+                .is_none_or(|t| Some(t) == meta.title.as_ref())
+        {
+            return Ok(());
+        }
+        if title.is_some() {
+            meta.title = title;
+        }
+        into.restart = false;
+        into.hand_on(ident);
+        return Ok(());
     }
     let mut offset = newest(&mut file, length, MAX_SESSION)?;
     let mut transcript = BufReader::new(file.take(length - offset));
@@ -283,6 +322,7 @@ fn antigravity<S: FnMut(&mut Batch) -> crate::Result<bool>>(
             .take(MAX_RECORD as u64)
             .read_until(b'\n', &mut line)?;
         if read == 0 {
+            into.hand_on(ident);
             return Ok(());
         }
         let skipped = if read == MAX_RECORD && !line.ends_with(b"\n") {
@@ -381,7 +421,7 @@ pub(super) fn scan(
     now: i64,
     batch: &mut Batch,
     mut step: impl FnMut(&mut Batch) -> crate::Result<bool>,
-    head: impl Fn(&str) -> crate::Result<Option<(String, u64)>>,
+    cursor: impl Fn(&str) -> crate::Result<Option<Cursor>>,
 ) -> crate::Result<()> {
     let path = database(root);
     let read = connect(&path).and_then(|found| {
@@ -405,12 +445,15 @@ pub(super) fn scan(
         batch.report.files += 1;
         let key = format!("{}#{}", path.display(), session.id);
         let updated = u64::try_from(session.updated).unwrap_or_default();
-        let previous = head(&key)?;
-        if let Some((ident, offset)) = &previous
-            && ident == IDENT
-            && (*offset == updated || now.saturating_sub(session.updated) < QUIET)
-        {
-            continue;
+        let saved = cursor(&key)?.filter(|c| c.counted);
+        let previous = saved.as_ref().map(|c| (c.ident.clone(), c.offset));
+        if let Some((ident, offset)) = &previous {
+            let quiet = now.saturating_sub(session.updated) >= QUIET;
+            match root.agent {
+                AgentKind::Antigravity if ident.starts_with(AGY_IDENT) && !quiet => continue,
+                AgentKind::Opencode if ident == IDENT && (*offset == updated || !quiet) => continue,
+                _ => {}
+            }
         }
         let mut parser = Parser::new();
         parser.name(&session.title, redactor);
@@ -435,11 +478,11 @@ pub(super) fn scan(
             step: &mut step,
         };
         let ended = match root.agent {
-            AgentKind::Antigravity => antigravity(root, &mut read),
-            _ => opencode(&connection, &mut read),
+            AgentKind::Antigravity => antigravity(root, &mut read, saved),
+            _ => opencode(&connection, &mut read).map(|()| read.hand_on(IDENT.to_owned())),
         };
         match ended {
-            Ok(()) => read.hand_on(IDENT.to_owned()),
+            Ok(()) => {}
             Err(Halt::Stopped) => return Ok(()),
             Err(Halt::Index(error)) => return Err(error),
             Err(Halt::Missing) => {}
@@ -447,10 +490,6 @@ pub(super) fn scan(
         }
     }
     Ok(())
-}
-
-pub(super) fn head(store: &Store, host: &Host, key: &str) -> crate::Result<Option<(String, u64)>> {
-    cursor_head(&store.connection, &host.id, key)
 }
 
 #[cfg(test)]
@@ -485,7 +524,7 @@ mod tests {
             user: "u".into(),
         };
         // Scans until `pieces` were handed on, from where `head` says.
-        let read = |pieces: usize, head: Option<(String, u64)>| {
+        let read = |pieces: usize, head: Option<Cursor>| {
             let mut batch = Batch::default();
             scan(
                 &root,
@@ -501,7 +540,7 @@ mod tests {
         };
         let left = read(1, None).pop().unwrap().cursor;
         assert!(left.ident.starts_with(PARTIAL) && left.offset == 2);
-        let whole = read(usize::MAX, Some((left.ident, left.offset)));
+        let whole = read(usize::MAX, Some(left));
         // Each piece goes only after the one before it, of the same reading:
         // the index refuses the rest of a reading another one replaced.
         let other = read(usize::MAX, None);
@@ -526,7 +565,7 @@ mod tests {
         );
         let done = &whole[2].cursor;
         assert_eq!(done.ident, IDENT);
-        assert!(read(usize::MAX, Some((done.ident.clone(), done.offset))).is_empty());
+        assert!(read(usize::MAX, Some(done.clone())).is_empty());
     }
 
     #[test]

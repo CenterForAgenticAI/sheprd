@@ -423,8 +423,10 @@ chat never retries a tool or moves a draft or pending send. From the session men
 the source turn when it is still loaded.
 
 Open **Agent history** in a workspace or type `/resume` in a chat for
-recent indexed Claude and Codex sessions on that computer across the
-project's worktrees. An open session takes you to its chat. Resume a closed
+saved sessions from every built-in chat agent on that computer across the
+project's worktrees. Search matches titles, folders, branches, prompts and
+replies across the index before returning up to 200 sessions. An older host
+only supports filtering the most recent page. An open session takes you to its chat. Resume a closed
 one in its original folder, or hand off its last recorded reply or indexed
 conversation in a new chat in the current workspace. History can lag behind
 the agent. Check partial edits before asking it to continue. On a lost
@@ -508,12 +510,62 @@ session as a restored chat does.
 
 ## Resuming an earlier session
 
+On iPhone, iPad and Android, confirming **Close Chat** starts a ten-second
+countdown. Tap **Undo** or open the chat again to keep the same agent running.
+**Undo all** cancels all chat closes still counting down. A lost connection
+can cancel a pending close. Closing an ordinary terminal tab does not wait.
+
+On desktop, click **Undo** in the **Chat closed** notification, or use
+**Reopen Closed Tab** in the same workspace.
+With **Undo closing a tab** enabled, this can bring back the still-running tab
+during the undo window (10 seconds by default). This includes the last
+Herdr 2 chat tab in a space. After the timer expires, or with undo disabled,
+**Reopen Closed Tab** can still resume a supported local chat on its original
+backend in its original folder. Closing one chat pane of a split ends the
+pane immediately. Reopening its saved chat creates a separate tab.
+
+### Recently Closed Chats
+
+On desktop, open **Agent → Chat History → Recently Closed Chats**. On iPhone,
+iPad or Android, open a workspace, choose **Agent history** and turn on
+**Recently Closed Chats**. Desktop covers all local projects. A paired phone
+shows the current project and its worktrees on the selected computer. Select
+a conversation to resume it. The search field also works in this list.
+
+The computer remembers the latest close of up to 256 distinct chats in its
+local Traces database. These timestamps stay on that computer. The list
+survives restarts, skips open chats and uses close time, even if the last
+reply was much earlier. A chat can appear after its next index scan. For
+chats closed before the feature was installed, search the full history.
+On mobile the paired computer needs the update too.
+
+Run `sheprd chat resume --closed --all` to list recent closes across projects.
+Add `--search TEXT` to narrow the list, then use `sheprd chat resume SESSION`
+with the session ID to restore it.
+
+### Search all saved chats
+
+On desktop, **Agent → Chat History** and the **Chat History** button on
+**Traces** search this computer's persistent session index across projects,
+even with no chat open. The first 100 results are shown. Search looks through
+indexed titles, agents, folders, branches, models, session IDs and redacted
+prompts and replies, including sessions older than the recent list. A matched
+message shows an excerpt. Tool output and thinking are excluded. Choose
+**Resume** to open the original session, or **Open** to return to a live chat.
+
+Antigravity's top-level conversations come from its local summary catalog and
+JSONL transcripts. A periodic scan picks up new messages without watching
+the whole Antigravity folder. The index survives a restart and follows
+[Traces indexing and sharing settings](traces.md#controlling-indexing-and-sharing).
+Restoring a chat requires the original provider session and working directory. It never
+replays a prompt or restores pending approvals.
+
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
 from the palette with a chat focused, to list the earlier agent sessions of
 the chat's project: its folder's Git repository and every worktree of it.
 The list comes from this computer's traces index, newest first, with each
 session's title, agent, branch, message count, and age; type to filter it by
-title, branch, agent, folder, or id. Enter or a click continues the session
+title, branch, agent, folder, ID or message text. Enter or a click continues the session
 in a new chat tab beside this one, running `sheprd-acp --resume` in the
 session's own folder, so the current chat keeps running.
 
@@ -521,15 +573,25 @@ A session a chat already runs is marked **Open**, and picking it shows that
 chat, in this window or another, rather than starting a second one on the same
 session; a chat just started for a session holds it until it shows.
 
-The list includes Claude, Codex, and Pi sessions. Pi continues with the
-session's context, but the new chat doesn't display earlier Pi messages.
+Every built-in chat agent uses the same history, including agents added later.
+Sheprd indexes its own saved threads even when the agent has no readable
+session logs. It keeps up to 64 KiB of recent visible prompt and reply text
+per chat for local search, redacted and excluded from Traces replication.
+Older threads appear in batches. Only an actual close adds a timestamp to
+Recently Closed Chats. Imported agent logs can supply additional matches.
+
+Sheprd prefers ACP `session/load` to replay history and also supports
+agents that advertise only `session/resume`. The agent must retain the
+original session and support one of these operations. If it cannot load,
+Sheprd reports the failure and leaves the saved chat in history. Some agents continue with
+context but do not replay earlier messages.
 Sheprd searches the whole index for the project's sessions, however many
 newer sessions other projects have.
 Only sessions on this computer are listed, so a chat on an SSH host or
 another machine's Herdr 2 does not offer it.
 
 ```sh
-sheprd chat resume [--pane ID] [--cwd PATH | --all]   # list
+sheprd chat resume [--pane ID] [--cwd PATH | --all] [--closed] [--search TEXT]
 sheprd chat resume [--pane ID] SESSION                # continue one
 ```
 
@@ -549,6 +611,7 @@ and the chat opens with the conversation so far and its context window use.
 
 | Agent | Moves | Earlier messages come from |
 | --- | --- | --- |
+| Antigravity | Herdr 2 only, after a completed turn with the session integration | The agent, through ACP's `session/load` |
 | Claude | Yes, with its command line's flags, such as `--model` | Its session log, read by `sheprd-acp` |
 | Codex | Yes | Its rollout log, read by `sheprd-acp` |
 | Copilot | Yes | The agent, through ACP's `session/load` |
@@ -556,7 +619,14 @@ and the chat opens with the conversation so far and its context window use.
 | Gemini | No: Herdr reports no session for it | |
 | Pi | No: nothing shows its earlier messages yet | |
 
-Herdr must know the agent's session, which takes its integration: run
+For **Antigravity** on Herdr 2, run `sheprd-acp session-install agy` once on the
+agent host. Start `agy --no-server` or `agy --no-server --resume ID` in a shell.
+After a turn finishes, right-click the terminal tab and choose **Move Agent
+into Chat**. If the terminal was already running without the integration,
+exit agy and run `sheprd-acp --resume ID antigravity` in the same directory
+to continue directly in chat.
+
+On **Herdr 1**, install the integration for a supported agent with
 `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then
 restart the agent. Without it the move is refused and the agent keeps running.
 
@@ -1432,6 +1502,13 @@ repository: its checkout, or one of the worktrees Herdr makes for it.
 
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
+
+Click the pencil to edit a queued or held message. **Enter** saves, **Shift+Enter**
+adds a line and **Escape** cancels. Saving keeps the message’s place, attachments
+and held status. Your composer draft stays separate. Editing doesn’t pause
+delivery. If the message leaves the queue or changes on another device, you
+can still copy your edits. If the connection drops while saving, **Copy**
+keeps the revised text available while the chat waits for confirmation.
 
 When the agent supports steering, each queued row has a curved arrow. Hover
 over it for **Steer the current turn with this message**. Click it to send

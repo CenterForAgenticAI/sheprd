@@ -20,6 +20,7 @@ impl Localize for Error {
                     target = *target
                 )
             }
+            Self::Occupied => fl!("error-remote-core-install-occupied"),
             Self::Pinned(_) => fl!("error-remote-core-install-pinned"),
             Self::Run(error) => error.localize(),
             Self::Unfinished => fl!("error-remote-core-install-unfinished"),

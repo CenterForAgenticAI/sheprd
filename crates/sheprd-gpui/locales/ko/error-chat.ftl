@@ -45,6 +45,7 @@ error-chat-convert-moved = 에이전트가 멈추기 전에 패인이 바뀌었�
 error-chat-convert-no-agent = 패인에서 실행 중인 에이전트가 없습니다
 error-chat-convert-no-arguments = WSL에서처럼 Herdr가 { $agent }의 시작 방식을 알려 주지 않아, 옮기면 실행 옵션을 잃을 수 있습니다
 error-chat-convert-no-core-session = { $agent }의 확인된 세션이 없습니다. Sheprd 세션 통합을 설치하고 에이전트를 다시 시작하세요
+error-chat-convert-no-core-session-agy = Sheprd에서 이 Antigravity 세션을 확인할 수 없습니다. `sheprd-acp session-install agy`를 실행하고 `agy --no-server`로 다시 시작한 다음 한 턴을 완료하세요.
 error-chat-convert-no-home = 에이전트의 세션을 찾을 홈 폴더가 없습니다
 error-chat-convert-core = herdr-core: { $error }
 error-chat-convert-tmux = tmux: { $error }

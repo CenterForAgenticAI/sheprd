@@ -13,6 +13,7 @@ commands-close-window = Close Window
 commands-close-workspace = Close Workspace
 commands-command-palette = Command Palette
 commands-convert-to-chat = Move Agent into Chat
+commands-chat-history = Chat History
 commands-resume-chat = Resume a Chat in This Project…
 commands-copy-mode = Copy Mode
 commands-cycle-windows = Cycle Through Windows

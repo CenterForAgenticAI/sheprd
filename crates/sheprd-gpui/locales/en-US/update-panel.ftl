@@ -70,3 +70,6 @@ update-panel-check-install = Check and update…
 update-panel-installing-host = Installing…
 update-panel-review = Review updates
 update-panel-changed = A host’s status changed. Go back and review the available updates.
+
+update-panel-behind = { $host } is running an older version of Sheprd. Check all computers for updates?
+update-panel-behind-error = { $host } is running an older version of Sheprd. { $detail }

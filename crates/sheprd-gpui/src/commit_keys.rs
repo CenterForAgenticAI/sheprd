@@ -14,6 +14,7 @@
 //! as one that may have it. Files, keychains, and SSH run on the background
 //! executor.
 
+mod helpers;
 mod ledger;
 mod mode;
 mod plan;
@@ -73,6 +74,8 @@ type Original = Store<Arc<dyn Keeper + Send + Sync>>;
 
 #[derive(Clone, Debug, Default)]
 struct Link {
+    /// The route that answered the last signing probe, for helper installs.
+    answered_by: Option<ConnectTarget>,
     state: Option<State>,
     last: Option<Instant>,
     running: bool,
@@ -102,7 +105,16 @@ pub(crate) enum NotFirst {
     Unread,
 }
 
+/// The exact fleet destination reviewed in Settings.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Helper {
+    id: String,
+    pub(crate) name: String,
+    target: ConnectTarget,
+}
+
 pub(crate) struct CommitKeys {
+    helper_batch: helpers::Batch,
     original: Option<Arc<Original>>,
     /// The folder of this computer's copy, which another computer's Sheprd
     /// may have sent.
@@ -169,6 +181,7 @@ impl CommitKeys {
             .as_ref()
             .map(|dir| Arc::new(Book::new(dir.join(LEDGER))));
         Self {
+            helper_batch: helpers::Batch::default(),
             original: dir.map(|dir| Arc::new(Store::new(dir, keeper))),
             agents,
             carrier,
@@ -327,6 +340,9 @@ impl CommitKeys {
             let now = this.hosts.as_ref();
             this.links.retain(|id, link| {
                 let same = now.and_then(|now| now.get(id)) == before.get(id);
+                if !same {
+                    link.answered_by = None;
+                }
                 link.due |= link.running && !same;
                 link.running || id == HERE || (same && before.contains_key(id))
             });
@@ -590,14 +606,34 @@ impl CommitKeys {
             link.last = Some(now);
             this.carrier.clone()
         });
-        let target = Arc::new(target);
         let task = {
-            let (carrier, target) = (carrier.clone(), target.clone());
-            cx.background_executor()
-                .spawn(async move { carrier.standing(target.as_ref().as_ref()) })
+            let carrier = carrier.clone();
+            let first = target.clone();
+            cx.background_executor().spawn(async move {
+                let result = carrier.standing(first.as_ref());
+                if matches!(result, Err(link::Error::Transport(_)))
+                    && let Some(relay) = first.as_ref().and_then(relay_fallback)
+                {
+                    let result = carrier.standing(Some(&relay));
+                    return (Some(relay), result);
+                }
+                (first, result)
+            })
         };
         cx.spawn(async move |cx| {
-            let standing = match task.await {
+            // Only the status read can fall back. An offer is sent once,
+            // through the same authenticated route that answered it.
+            let (route, result) = task.await;
+            cx.update(|cx| {
+                cx.update_global::<Self, _>(|this, _| {
+                    if let Some(link) = this.links.get_mut(&id)
+                        && !link.due
+                    {
+                        link.answered_by = route.clone();
+                    }
+                })
+            });
+            let standing = match result {
                 Ok(standing) => standing,
                 Err(error) => {
                     cx.update(|cx| Self::settle(cx, &id, failed(&id, &error)));
@@ -610,7 +646,7 @@ impl CommitKeys {
             let gone = |cx: &mut App| {
                 let this = cx.global::<Self>();
                 let changed = this.busy.is_some() || this.links.get(&id).is_none_or(|l| l.due);
-                let still = !changed && this.reachable().get(&id) == Some(&*target);
+                let still = !changed && this.reachable().get(&id) == Some(&target);
                 if !still {
                     Self::settle(cx, &id, State::Unreachable);
                 }
@@ -659,7 +695,7 @@ impl CommitKeys {
             }
             let task = cx
                 .background_executor()
-                .spawn(async move { carrier.offer(target.as_ref().as_ref(), &offer) });
+                .spawn(async move { carrier.offer(route.as_ref(), &offer) });
             let answer = task.await;
             cx.update(|cx| {
                 let state = match answer {
@@ -764,6 +800,16 @@ impl Link {
             .is_none_or(|last| now.duration_since(last) >= wait);
         !self.running && (self.due || since)
     }
+}
+
+fn relay_fallback(first: &ConnectTarget) -> Option<ConnectTarget> {
+    let ConnectTarget::Ssh { target, session } = first else {
+        return None;
+    };
+    Some(ConnectTarget::Ssh {
+        target: sheprd_client::relay_host::relay_target_for_direct(target)?,
+        session: session.clone(),
+    })
 }
 
 fn failed(id: &str, error: &link::Error) -> State {

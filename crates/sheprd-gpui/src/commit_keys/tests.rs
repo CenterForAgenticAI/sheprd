@@ -676,3 +676,19 @@ fn removing_the_key_only_here_is_not_removing_it(cx: &mut TestAppContext) {
     act(cx, CommitKeys::follow_here);
     assert!(!fake.signs("me@one"));
 }
+
+#[test]
+fn signing_probe_falls_back_only_to_the_same_tunnel_and_account() {
+    let ssh = |target: &str| ConnectTarget::Ssh {
+        target: target.into(),
+        session: "session".into(),
+    };
+    let relay = ssh("me@r-0123456789abcdef.sheprd.invalid");
+    assert_eq!(
+        relay_fallback(&ssh("me@d-0123456789abcdef.sheprd.invalid")),
+        Some(relay.clone())
+    );
+    assert_eq!(relay_fallback(&relay), None);
+    assert_eq!(relay_fallback(&ssh("me@framework.local")), None);
+    assert_eq!(relay_fallback(&ConnectTarget::Local), None);
+}
