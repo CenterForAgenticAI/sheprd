@@ -71,6 +71,12 @@ impl Here {
         self.held.as_deref().unwrap_or_default()
     }
 
+    /// Whether the composer may still hold a code or key, until
+    /// [`SheprdWindow::follow_chat_sign_ins`] settles a sign-in that ended.
+    pub(in crate::chat) fn asking(&self) -> bool {
+        self.asking
+    }
+
     /// Replaces or clears the held message set aside while the sign-in asks.
     pub(in crate::chat) fn set_held(&mut self, text: String) {
         self.held = (!text.trim().is_empty()).then_some(text);

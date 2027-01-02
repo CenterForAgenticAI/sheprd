@@ -154,6 +154,7 @@ impl Chat {
                 viewed: false,
                 reports: false,
                 roles: false,
+                time_limits: false,
             },
         )
         .unwrap();

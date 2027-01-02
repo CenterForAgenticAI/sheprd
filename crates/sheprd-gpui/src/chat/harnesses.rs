@@ -186,6 +186,10 @@ impl Harnesses {
     #[cfg(test)]
     pub(crate) fn record_inventory(&mut self, endpoint: &str, inventory: HostAgents) {
         self.begin(endpoint, Duration::ZERO, Instant::now());
+        // This is the answer itself, also to a probe still running.
+        if let Some(probe) = self.probes.get_mut(endpoint) {
+            probe.rerun = false;
+        }
         self.finish(endpoint, Some(inventory));
     }
 

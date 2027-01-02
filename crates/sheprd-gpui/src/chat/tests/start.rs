@@ -586,7 +586,7 @@ fn local_and_ssh_moltis_launch_ignores_a_shells_simple_profile_without_affecting
     let bin = root.path().join(".herdr/bin");
     std::fs::create_dir_all(&bin).unwrap();
     crate::test_executable::write(
-        &bin.join("sheprd-acp"),
+        bin.join("sheprd-acp"),
         r#"#!/bin/sh
 printf '%s %s' "$SHEPRD_PROVIDER_PROFILE" "$*"
 "#,

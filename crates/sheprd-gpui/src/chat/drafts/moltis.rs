@@ -42,6 +42,25 @@ impl Drafts {
         }
     }
 
+    /// The chat at `place` goes on under another key: its draft follows, as
+    /// stored, so a key typed for a sign-in is never read from the composer.
+    fn rekey(cx: &mut App, place: &Place, old: &str, new: &str) {
+        let held = cx
+            .try_global::<Self>()
+            .is_some_and(|drafts| drafts.text(place, old).is_some());
+        if !held || old == new {
+            return;
+        }
+        let drafts = cx.global_mut::<Self>();
+        for draft in &mut drafts.drafts {
+            if draft.place == *place && draft.chat == old {
+                new.clone_into(&mut draft.chat);
+            }
+        }
+        drafts.dirty = true;
+        Self::save_soon(cx);
+    }
+
     pub(super) fn restore_thread(
         cx: &mut App,
         place: &Place,
@@ -101,6 +120,30 @@ impl ChatPane {
         Some(transcript.session.as_ref()?.id.as_str())
     }
 
+    /// The binding for the conversation this pane shows now, when it is a
+    /// local Moltis session.
+    fn thread_binding(&self) -> Option<Binding> {
+        let id = self.local_thread()?;
+        if Uuid::try_parse(id).map_or(true, |id| id.is_nil()) {
+            return None;
+        }
+        let thread = self.session.transcript().thread.as_ref().map(|t| t.id);
+        let key = match thread {
+            Some(thread) => format!("moltis:local:{PROFILE}:{thread}:{id}"),
+            None => format!("moltis:local:{PROFILE}:{id}"),
+        };
+        Some(Binding { key, id: thread })
+    }
+
+    /// Whether the bound conversation goes on here, with another agent or
+    /// session holding it: a thread keeps its id across both.
+    fn draft_thread_continues(&self) -> bool {
+        self.draft_thread.as_ref().is_some_and(|binding| {
+            binding.id.is_some()
+                && binding.id == self.session.transcript().thread.as_ref().map(|t| t.id)
+        })
+    }
+
     pub(in crate::chat) fn draft_matches_thread(&self) -> bool {
         self.draft_thread.as_ref().is_none_or(|binding| {
             binding.id == self.session.transcript().thread.as_ref().map(|t| t.id)
@@ -112,6 +155,7 @@ impl ChatPane {
 impl SheprdWindow {
     pub(in crate::chat) fn bind_chat_draft_threads(&mut self, cx: &mut App) {
         let mut early_edits = Vec::new();
+        let mut rekeyed = Vec::new();
         for pane in self.chats.panes_mut() {
             if !pane.attached() || !pane.session.catch_up.current() {
                 continue;
@@ -126,24 +170,30 @@ impl SheprdWindow {
                 if is_moltis(t) && t.session.is_none() {
                     continue;
                 }
+                if pane.draft_thread_continues() {
+                    // Same conversation, so what is typed and attached stays.
+                    let old = pane.draft_chat().to_owned();
+                    pane.draft_thread = pane.thread_binding();
+                    pane.sign_in.models = None;
+                    let new = pane.draft_chat().to_owned();
+                    rekeyed.push((pane.target.clone(), old, new));
+                    continue;
+                }
                 pane.draft_thread = None;
                 pane.composer = None;
                 pane.composer_typed = None;
                 pane.attachments.clear();
                 pane.sign_in = Default::default();
             }
-            let Some(id) = pane.local_thread() else {
+            let Some(binding) = pane.thread_binding() else {
                 continue;
             };
-            if Uuid::try_parse(id).map_or(true, |id| id.is_nil()) {
+            pane.draft_thread = Some(binding);
+            // A sign-in just ended: its key is cleared, and the message set
+            // aside put back and saved, once the sign-in is followed.
+            if pane.sign_in.asking() && !wants_code(pane) {
                 continue;
             }
-            let thread = pane.session.transcript().thread.as_ref().map(|t| t.id);
-            let key = match thread {
-                Some(thread) => format!("moltis:local:{PROFILE}:{thread}:{id}"),
-                None => format!("moltis:local:{PROFILE}:{id}"),
-            };
-            pane.draft_thread = Some(Binding { key, id: thread });
             // A user may have begun typing while the worker started. Keep
             // what they typed and migrate the endpoint-only draft in place.
             if let Some(input) = &pane.composer {
@@ -153,6 +203,11 @@ impl SheprdWindow {
                     pane.composer = None;
                     pane.composer_typed = None;
                 }
+            }
+        }
+        for (target, old, new) in rekeyed {
+            if let Some(place) = self.chat_draft_place(&target) {
+                Drafts::rekey(cx, &place, &old, &new);
             }
         }
         for pane_id in early_edits {

@@ -47,6 +47,14 @@ fn the_menu_offers_a_chat_per_installed_agent(cx: &mut TestAppContext) {
         [Agent::Copilot, Agent::Opencode]
     );
     installed(&view, cx, Agent::ALL);
+    // Lumen waits for its Labs switch.
+    let without_lumen: Vec<Agent> = Agent::ALL
+        .iter()
+        .copied()
+        .filter(|agent| *agent != Agent::Moltis)
+        .collect();
+    assert_eq!(chats(&actions(&view, cx, group)), without_lumen);
+    view.update(cx, |view, _| view.config.features.lumen = true);
     let listed = actions(&view, cx, group);
     assert_eq!(chats(&listed), Agent::ALL);
     let first = listed

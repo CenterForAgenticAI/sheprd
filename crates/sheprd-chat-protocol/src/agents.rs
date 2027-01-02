@@ -65,7 +65,7 @@ agents! {
     Copilot => "run `copilot` and use /login, or for GitHub Enterprise `copilot login --host HOST` with GH_HOST set";
     Gemini => "run `gemini` once to sign in";
     Kimi => "run `kimi login`";
-    Moltis => "connect a provider in Settings > Models";
+    Moltis => "configure a provider on the chat host with `sheprd-acp providers --json`";
     Muse => "run `muse login`";
     Omp => "run `omp login` or set your provider's API key";
     Opencode => "run `opencode auth login`";
