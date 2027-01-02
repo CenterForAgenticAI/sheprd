@@ -132,8 +132,8 @@ fn the_rail_leads_to_the_sheet_and_the_number_to_github(cx: &mut TestAppContext)
     assert!(!open(cx));
 
     // One only mentioned opens here once it was read, else its page.
-    scroll_past_branch_pr(&view, &program, cx);
-    click("chat-rail-pull-request-1", cx);
+    let mentioned = visible_control("chat-rail-pull-request-1", &view, &program, cx);
+    cx.simulate_click(mentioned.center(), Modifiers::default());
     assert_eq!(cx.opened_url().as_deref(), Some(URL));
     assert!(!open(cx));
     cx.update(|_, cx| Descriptions::seed(URL, "Another.", cx));
