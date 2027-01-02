@@ -261,7 +261,9 @@ struct WorkspacesListState {
 
     /// Builds a fresh snapshot from the current model state.
     @MainActor
-    static func build(model: AppModel, sort: WorktreeSort = .standard) -> WorkspacesListState {
+    static func build(
+        model: AppModel, sort: WorktreeSort = .standard, hostRows: ((Computer) -> [HostLink])? = nil
+    ) -> WorkspacesListState {
         let shown = model.tagFilter.shown(among: model.shownComputers)
         let machines = model.fleet.machines.filter { shown.contains($0.computer.device) }
         var state = WorkspacesListState()
@@ -383,7 +385,7 @@ struct WorkspacesListState {
 
             var sectionRows: [String] = []
             if !collapsed {
-                let hostLinks = model.hostLinks.rows(machine.computer)
+                let hostLinks = hostRows?(machine.computer) ?? model.hostLinks.rows(machine.computer)
                 for host in hostLinks {
                     let waiting = model.hostLinks.pairings[machine.computer.fingerprint]?.pending[host.host] != nil
                     let actionTitle: String? = if waiting {
@@ -410,7 +412,7 @@ struct WorkspacesListState {
                     sectionRows.append(row.id)
                     state.rows[row.id] = .host(row)
                 }
-                if sectionRows.isEmpty, workspaceCount == 0 {
+                if machine.workspaceState.failed || (sectionRows.isEmpty && workspaceCount == 0) {
                     let emptyRow = Self.emptyMachineRow(for: machine, displayName: displayName)
                     sectionRows.append(emptyRow.id)
                     state.rows[emptyRow.id] = .emptyMachine(emptyRow)
@@ -464,10 +466,11 @@ struct WorkspacesListState {
         return state
     }
 
-    private static func emptyMachineRow(for machine: Fleet.Machine, displayName: String) -> EmptyMachineRowData {
+    static func emptyMachineRow(for machine: Fleet.Machine, displayName: String) -> EmptyMachineRowData {
         let id = "empty/\(machine.id)"
-        switch machine.presentedStatus {
-        case .online:
+        let report = machine.workspaceState
+        switch (machine.presentedStatus, report) {
+        case (.online, .current):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -476,7 +479,17 @@ struct WorkspacesListState {
                 action: .newWorkspace(device: machine.id),
                 accessibilityLabel: "\(displayName), No workspaces yet, tap to open a chat or terminal"
             )
-        case .connecting:
+        case (.online, .unreachable), (.online, .refused):
+            let detail = report == .refused ? "Workspace request declined" : "Can’t reach Herdr"
+            return EmptyMachineRowData(
+                id: id,
+                device: machine.id,
+                title: "Workspaces unavailable",
+                subtitle: detail,
+                action: .openDetails(device: machine.id),
+                accessibilityLabel: "\(displayName), Workspaces unavailable, \(detail), tap for connection details"
+            )
+        case (.connecting, _), (.online, .waiting):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -485,7 +498,7 @@ struct WorkspacesListState {
                 action: .openDetails(device: machine.id),
                 accessibilityLabel: "\(displayName), Connecting, tap for connection details"
             )
-        case .offline:
+        case (.offline, _):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -494,7 +507,7 @@ struct WorkspacesListState {
                 action: .openDetails(device: machine.id),
                 accessibilityLabel: "\(displayName), Offline, tap for connection details"
             )
-        case .revoked:
+        case (.revoked, _):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -503,7 +516,7 @@ struct WorkspacesListState {
                 action: .pairAgain,
                 accessibilityLabel: "\(displayName), Unpaired, tap to pair again"
             )
-        case .relayBanned:
+        case (.relayBanned, _):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
@@ -512,7 +525,7 @@ struct WorkspacesListState {
                 action: .openDetails(device: machine.id),
                 accessibilityLabel: "\(displayName), Relay ban, tap for connection details"
             )
-        case .outdated:
+        case (.outdated, _):
             return EmptyMachineRowData(
                 id: id,
                 device: machine.id,
