@@ -5,7 +5,7 @@ use crate::{chat::chats::Menu, i18n::fl};
 use gpui::Context;
 use sheprd_chat_protocol::{
     Command, CommandId, ConfigOption, OptionCategory, OptionKind, OptionValue, Status, Transcript,
-    providers::Snapshot,
+    providers::{ModelStatus, Snapshot},
 };
 use std::time::{Duration, Instant};
 
@@ -71,7 +71,7 @@ fn available(saved: &Snapshot, id: &str) -> bool {
             && p.enabled
             && p.models
                 .iter()
-                .any(|m| m.choice == id && m.enabled && m.status != "unsupported")
+                .any(|m| m.choice == id && m.enabled && m.status != ModelStatus::Unsupported)
     })
 }
 
