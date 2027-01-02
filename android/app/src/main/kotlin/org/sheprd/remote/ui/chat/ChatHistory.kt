@@ -27,7 +27,9 @@ import org.sheprd.model.ChatHistoryPage
 import org.sheprd.model.Entry
 import org.sheprd.model.FirstPrompt
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ParentJump
 import org.sheprd.model.Roles
+import org.sheprd.model.SessionInfo
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.net.RemoteStatusException
@@ -171,6 +173,35 @@ internal fun EarlierMessages.Header(enabled: Boolean, promptsOnly: Boolean = fal
     }
 }
 
+internal sealed interface ParentTarget {
+    data class Expand(val turnId: Long) : ParentTarget
+    data class Row(val index: Int) : ParentTarget
+}
+
+/** Use display IDs throughout, including entries hidden in folded updates. */
+internal fun ParentJump.target(key: PaneKey, session: SessionInfo?, rows: List<ChatListItem>): ParentTarget? {
+    val entry = displayEntry(key, session) ?: return null
+    var lastBlock = -1
+    rows.forEachIndexed { index, row ->
+        when (row) {
+            is ChatListItem.Update -> if (entry in row.line.folded) return ParentTarget.Expand(row.turnId)
+            is ChatListItem.Prompt -> if (row.turnId == entry) return ParentTarget.Row(index)
+            is ChatListItem.TurnFooter -> if (row.point?.through == entry) return ParentTarget.Row(index)
+            is ChatListItem.MarkdownRow -> if (row.point?.through == entry) lastBlock = index
+            else -> Unit
+        }
+    }
+    // An update's turn can omit its footer.
+    return if (lastBlock >= 0) ParentTarget.Row(lastBlock) else null
+}
+
+private data class RenderedRows(
+    val items: List<ChatListItem> = emptyList(),
+    val oldest: Long? = null,
+    val jump: ParentJump? = null,
+    val target: ParentTarget? = null,
+)
+
 @Composable
 internal fun rememberChatRows(
     fleet: FleetController,
@@ -181,55 +212,48 @@ internal fun rememberChatRows(
     oldest: Long?,
     headerCount: Int,
     openedRuns: MutableState<Set<Long>>,
+    session: SessionInfo?,
     roles: Roles? = null,
 ): List<ChatListItem> {
     // Split turns and parse Markdown blocks off the UI thread so streaming multi-MB transcripts
     // never block frames, and flatten into per-block LazyColumn items for silky 120Hz scrolling.
-    val rendered by produceState<Pair<List<ChatListItem>, Long?>>(emptyList<ChatListItem>() to null, displayed, promptsOnly, oldest, openedRuns.value, roles) {
+    val rendered by produceState(
+        RenderedRows(), key, displayed, promptsOnly, oldest, openedRuns.value, roles, session?.restoredEntries,
+    ) {
         val opened = openedRuns.value
-        val rows = withContext(Dispatchers.Default) {
-            flattenChatTurns(displayed, promptsOnly, opened, roles) { AutomaticUpdates.of(it.text)?.digest }
+        val jump = fleet.parentJump
+        value = withContext(Dispatchers.Default) {
+            val rows = flattenChatTurns(displayed, promptsOnly, opened, roles) { AutomaticUpdates.of(it.text)?.digest }
+            RenderedRows(rows, oldest, jump, jump?.target(key, session, rows))
         }
-        value = rows to oldest
     }
-    val (flatItems, oldestLoaded) = rendered
+    val (flatItems, oldestLoaded, jump, destination) = rendered
     var lastLoaded by remember(key) { mutableStateOf<Long?>(null) }
     var jumpedInitially by remember(key) { mutableStateOf(false) }
 
-    LaunchedEffect(flatItems.size, oldestLoaded) {
-        // Prepends are reading history, even when a short list is close to the live tail.
+    LaunchedEffect(key, flatItems.size, oldestLoaded, destination) {
         val prepended = oldestLoaded != null && oldestLoaded != lastLoaded
         lastLoaded = oldestLoaded
+        // A history page or an expanded run can supply a pending jump.
+        if (jump != null && fleet.parentJump === jump) {
+            when (destination) {
+                is ParentTarget.Expand -> {
+                    openedRuns.value += destination.turnId
+                    return@LaunchedEffect
+                }
+                is ParentTarget.Row -> {
+                    jumpedInitially = true
+                    listState.scrollToItem(headerCount + (destination.index - 1).coerceAtLeast(0))
+                    if (fleet.parentJump === jump) fleet.parentJump = null
+                    return@LaunchedEffect
+                }
+                null -> Unit
+            }
+        }
+        // Other prepends are reading history, even near the live tail.
         if (prepended) {
             jumpedInitially = true
             return@LaunchedEffect
-        }
-        val jump = fleet.responseJump?.takeIf { it.first == key }
-        if (jump != null && flatItems.isNotEmpty()) {
-            val run = flatItems.firstNotNullOfOrNull { row ->
-                (row as? ChatListItem.Update)?.takeIf { jump.second in it.line.folded }
-            }
-            if (run != null) {
-                // Its rows come with the next list, which jumps to them.
-                openedRuns.value += run.turnId
-                return@LaunchedEffect
-            }
-            // An update's turn has no footer when its line says it all.
-            val index = flatItems.indexOfFirst {
-                when (it) {
-                    is ChatListItem.Prompt -> it.turnId == jump.second
-                    is ChatListItem.TurnFooter -> it.point?.through == jump.second
-                    else -> false
-                }
-            }
-                .takeIf { it >= 0 }
-                ?: flatItems.indexOfLast { it is ChatListItem.MarkdownRow && it.point?.through == jump.second }
-            if (index >= 0) {
-                jumpedInitially = true
-                listState.scrollToItem(headerCount + (index - 1).coerceAtLeast(0))
-                fleet.responseJump = null
-                return@LaunchedEffect
-            }
         }
         if (flatItems.isNotEmpty()) {
             val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(flatItems.lastIndex + headerCount)

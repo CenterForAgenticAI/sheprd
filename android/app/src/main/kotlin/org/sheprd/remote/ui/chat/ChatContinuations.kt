@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.ContinueReply
 import org.sheprd.model.ContinueRequest
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ParentJump
 import org.sheprd.model.ResponsePoint
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
@@ -259,7 +260,7 @@ internal fun ChatContinuations(
                         if (!closed) items(links, key = { "link:${it.pane}" }) { link ->
                             TextButton(onClick = {
                                 val target = PaneKey(workspace.device, link.pane)
-                                if (link.parent) fleet.responseJump = target to link.through
+                                fleet.parentJump = if (link.parent) ParentJump(target, link.through) else null
                                 go(target, link.title)
                             }) { Text((if (link.parent) "From " else "Fork · ") + link.title) }
                         }
