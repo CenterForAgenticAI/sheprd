@@ -150,12 +150,15 @@ fn settled_stream_filters_agents_by_host() {
     ] {
         assert!(shows(&menu, expected), "missing `{expected}` in {menu:?}");
     }
-    // Agent rows also name the project. Opening the menu should add just
-    // one project choice, wherever the sort button sits.
-    let project_count = |texts: &[String]| texts.iter().filter(|text| *text == "sheprd").count();
+    // The menu ends with its projects, before the first group of rows, which
+    // name their project too.
     assert_eq!(
-        project_count(&menu),
-        project_count(&all) + 1,
+        menu.iter()
+            .skip_while(|text| *text != "Projects")
+            .take_while(|text| *text != "Working")
+            .filter(|text| *text == "sheprd")
+            .count(),
+        1,
         "one sheprd project across hosts: {menu:?}"
     );
 
