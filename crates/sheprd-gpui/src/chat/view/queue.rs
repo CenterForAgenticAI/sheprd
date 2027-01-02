@@ -17,6 +17,13 @@ const QUEUE_ROWS: f32 = 3.5;
 const QUEUED: usize = 160;
 /// The most an opened message takes before it scrolls.
 const OPEN_HEIGHT: f32 = 240.;
+/// The least of it a short pane shows; the whole area scrolls from there.
+const OPEN_LEAST: f32 = 60.;
+/// The most of the pane the queue takes.
+const SHARE: f32 = 0.5;
+/// What the opened message's box adds to its text and its foot: padding,
+/// border, margin, the gap between them, and the foot's own padding.
+const OPEN_FRAME: f32 = 40.;
 /// Lines, and characters of each, shown of an opened message.
 const OPEN_LINES: usize = 500;
 const OPEN_LINE: usize = 2000;
@@ -39,6 +46,7 @@ impl SheprdWindow {
     pub(super) fn render_chat_queue(
         &self,
         chat: &ChatPane,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let theme = &self.theme;
@@ -57,11 +65,15 @@ impl SheprdWindow {
             .enumerate()
             .map(|(index, queued)| self.chat_queue_row(chat, index, queued, steer, cx))
             .collect();
+        let row = self.chat_text_size() * 1.5 + 10.;
+        // The opened message gives way, so its foot shows without scrolling.
+        let list = row * (queued.len() as f32).min(QUEUE_ROWS);
+        let room = f32::from(height) * SHARE - list - row - OPEN_FRAME;
+        let body = px(room.clamp(OPEN_LEAST, OPEN_HEIGHT));
         let opened = chat.queue.open.and_then(|open| {
             let index = queued.iter().position(|queued| queued.id == open.id)?;
-            Some(self.chat_queue_open(chat, index, queued.get(index)?, open, cx))
+            Some(self.chat_queue_open(chat, index, queued.get(index)?, open, body, cx))
         });
-        let row = self.chat_text_size() * 1.5 + 10.;
         let content = div()
             .flex()
             .flex_col()
@@ -87,7 +99,7 @@ impl SheprdWindow {
                 .flex()
                 .flex_col()
                 .min_h_0()
-                .max_h(relative(0.5))
+                .max_h(relative(SHARE))
                 .overflow_y_scroll()
                 .when_some(chat.queue.edit.as_ref(), |area, edit| {
                     area.track_scroll(&edit.viewport)
@@ -269,6 +281,7 @@ impl SheprdWindow {
         index: usize,
         queued: &Queued,
         open: QueueOpen,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -371,7 +384,7 @@ impl SheprdWindow {
             .child(
                 div()
                     .id("chat-queue-body")
-                    .max_h(px(OPEN_HEIGHT))
+                    .max_h(height)
                     .overflow_y_scroll()
                     .child(body),
             )
