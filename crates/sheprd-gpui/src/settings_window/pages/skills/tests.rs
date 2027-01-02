@@ -158,3 +158,23 @@ fn a_hundred_skills_support_filter_pivot_and_review_without_writing(cx: &mut Tes
         assert!(v.skills.review.is_empty());
     });
 }
+
+#[gpui::test]
+fn skills_search_fields_follow_appearance_updates(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update_in(cx, |view, window, cx| {
+        view.select_section(Section::Skills, window, cx)
+    });
+    cx.run_until_parked();
+    let updated = crate::config::Theme::builtin("Catppuccin Latte").unwrap(); // i18n: data
+    view.update(cx, |view: &mut SettingsWindow, cx| {
+        assert_ne!(view.theme, updated);
+        view.theme = updated.clone();
+        view.refresh_control_appearance(cx);
+    });
+    view.read_with(cx, |view, cx| {
+        let search = view.skills.search.as_ref().unwrap();
+        assert_eq!(search.left.read(cx).theme(), &updated);
+        assert_eq!(search.right.read(cx).theme(), &updated);
+    });
+}

@@ -1,6 +1,11 @@
 //! Settings > Agents & chat > Skills. The local catalog is the source.
 //! Scanning is read-only. A reviewed change pins both digests and the SSH target.
-use crate::{i18n::fl, search_input::SearchInput, settings_window::SettingsWindow};
+use crate::{
+    config::{FontConfig, Theme},
+    i18n::fl,
+    search_input::SearchInput,
+    settings_window::SettingsWindow,
+};
 use gpui::{App, AppContext, Context, Entity, Subscription};
 use sheprd_client::ConnectTarget;
 use std::collections::BTreeSet;
@@ -192,6 +197,21 @@ impl Page {
             }
         }
     }
+
+    pub(in crate::settings_window) fn refresh_appearance(
+        &self,
+        font: &FontConfig,
+        theme: &Theme,
+        cx: &mut App,
+    ) {
+        if let Some(inputs) = &self.search {
+            for input in [&inputs.left, &inputs.right] {
+                input.update(cx, |field, cx| {
+                    field.set_appearance(font.clone(), theme.clone(), cx);
+                });
+            }
+        }
+    }
 }
 
 impl SettingsWindow {
@@ -226,9 +246,11 @@ impl SettingsWindow {
             return;
         }
         let mut search = |hosts| {
+            let font = self.ui_font().clone();
+            let theme = self.theme.clone();
             cx.new(|cx| {
                 let mut field = SearchInput::new(cx);
-                field.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+                field.set_appearance(font, theme, cx);
                 field.set_placeholder_with(move || placeholder(hosts), cx);
                 field
             })

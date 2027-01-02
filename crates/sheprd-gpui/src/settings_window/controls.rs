@@ -238,6 +238,8 @@ impl SettingsWindow {
         });
         self.plugins
             .refresh_appearance(&self.config, &self.theme, cx);
+        self.skills
+            .refresh_appearance(self.ui_font(), &self.theme, cx);
         self.refresh_code_appearance(cx);
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);

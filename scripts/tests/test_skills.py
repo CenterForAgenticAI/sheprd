@@ -118,6 +118,67 @@ class Skills(unittest.TestCase):
         for home in (self.remote, self.local):
             self.assertFalse((home / "executed").exists())
 
+    def invoke_with_fault(self, home, setup_code, **keys):
+        request = dict(action="install", local=False, **keys)
+        harness = (
+            "import importlib.util, json, sys\n"
+            f"spec = importlib.util.spec_from_file_location('worker', {str(WORKER)!r})\n"
+            "worker = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(worker)\n"
+            f"{setup_code}\n"
+            "try:\n"
+            "    print(json.dumps(worker.main(json.load(sys.stdin))))\n"
+            "except (OSError, ValueError, KeyError, TypeError) as error:\n"
+            "    sys.exit(str(error))\n"
+        )
+        command = "exec " + shlex.join([sys.executable, "-I", "-c", harness])
+        return subprocess.run(
+            ["/bin/sh", "-c", command], text=True, timeout=10,
+            env=dict(os.environ, HOME=str(home)), input=json.dumps(request),
+            capture_output=True,
+        )
+
+    def test_failed_replacement_restores_destination_and_cleans_staging(self):
+        first = self.plan()
+        self.invoke(self.remote, "install", **first)
+        (self.src / "SKILL.md").write_text("v2")
+        update = self.plan(first["digest"])
+
+        # 1. Final verification on the moved backup fails after destination.rename(backup).
+        p = self.invoke_with_fault(
+            self.remote,
+            "real_bundle = worker.bundle\n"
+            "def fake_bundle(path, *args, **kwargs):\n"
+            "    if worker.BACKUPS in path.parents:\n"
+            "        return '0' * 64, {}\n"
+            "    return real_bundle(path, *args, **kwargs)\n"
+            "worker.bundle = fake_bundle\n",
+            **update,
+        )
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("Destination changed", p.stderr)
+        self.assertTrue((self.remote / ".agents/.sheprd-backups").is_dir())
+        self.assertEqual((self.dst / "SKILL.md").read_text(), "v1")
+        self.assertEqual(list((self.remote / ".agents/skills").glob(".incoming-*")), [])
+        self.assertEqual(list((self.remote / ".agents/.sheprd-backups").iterdir()), [])
+
+        # 2. Moving staged replacement into place fails after destination.rename(backup).
+        p = self.invoke_with_fault(
+            self.remote,
+            "real_rename = worker.Path.rename\n"
+            "def fake_rename(self, target):\n"
+            "    if self.parent.name.startswith('.incoming-'):\n"
+            "        raise OSError('simulated rename failure')\n"
+            "    return real_rename(self, target)\n"
+            "worker.Path.rename = fake_rename\n",
+            **update,
+        )
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("simulated rename failure", p.stderr)
+        self.assertEqual((self.dst / "SKILL.md").read_text(), "v1")
+        self.assertEqual(list((self.remote / ".agents/skills").glob(".incoming-*")), [])
+        self.assertEqual(list((self.remote / ".agents/.sheprd-backups").iterdir()), [])
+
     def test_hundred_skills(self):
         for i in range(99):
             path = self.src.parent / f"tool-{i}"
