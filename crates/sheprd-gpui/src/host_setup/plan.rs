@@ -2,11 +2,11 @@
 //! found it, minus what the host has already. Pure, so the choices the
 //! window offers are tested without a host.
 
-use super::{
+use crate::cloud_setup::Agent;
+use crate::host_setup::{
     recipe,
     survey::{RepoState, Survey},
 };
-use crate::cloud_setup::Agent;
 use sheprd_remote::teleport::remote::RemoteId;
 
 /// A repository, by its folder under the home folder and its `origin`.
@@ -72,6 +72,7 @@ pub(crate) fn without_credentials(url: &str) -> String {
 /// One thing a host can be given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
+    Suite,
     /// herdr-core, the terminal server.
     Core,
     /// `sheprd-acp`, which chats on the host run.
@@ -86,6 +87,7 @@ pub(crate) enum Item {
 pub(crate) enum Method {
     /// The release's pinned, checked build: herdr-core.
     Pinned,
+    SignedSuite,
     /// This app's own build, or the release's for the host: `sheprd-acp`.
     Bundled,
     Mise,
@@ -117,8 +119,17 @@ pub(crate) enum Cell {
 /// Every item `wanted` names, and where it stands on the host `survey`
 /// describes, in the window's order: herdr-core, chats, agents, repos.
 pub(crate) fn plan(wanted: &Wanted, survey: &Survey) -> Vec<(Item, Cell)> {
-    let mut cells = vec![
-        (
+    let mut cells = Vec::new();
+    let suite = crate::host_build::Platform::parse(&survey.system)
+        .ok()
+        .filter(|_| survey.missing_suite);
+    if suite.is_some() {
+        cells.push((Item::Suite, Cell::Install(Method::SignedSuite)));
+    }
+    // A Linux host can run the standalone tools even when it lacks the
+    // desktop runtime or a package extractor.
+    if suite.is_none_or(|platform| platform.os == "linux") {
+        cells.push((
             Item::Core,
             if survey.core {
                 Cell::Have
@@ -127,16 +138,16 @@ pub(crate) fn plan(wanted: &Wanted, survey: &Survey) -> Vec<(Item, Cell)> {
             } else {
                 Cell::Blocked(Need::Curl)
             },
-        ),
-        (
+        ));
+        cells.push((
             Item::Chats,
             if survey.chats {
                 Cell::Have
             } else {
                 Cell::Install(Method::Bundled)
             },
-        ),
-    ];
+        ));
+    }
     for agent in &wanted.agents {
         let cell = if survey.agents.contains(agent) {
             Cell::Have

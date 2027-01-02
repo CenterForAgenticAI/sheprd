@@ -9,6 +9,8 @@ mod host_agent;
 mod host_chat;
 mod packed;
 mod repository;
+mod suite;
+pub use suite::{SuiteArchive, download_host_suite};
 mod vm;
 pub mod vm_install;
 use super::error::{Error, Result};

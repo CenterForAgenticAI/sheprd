@@ -139,6 +139,16 @@ impl SheprdWindow {
         self.refresh_remote_updates(cx);
     }
 
+    /// Review the same targets as the Update all button in App Updates.
+    pub(crate) fn review_host_updates(&mut self, cx: &mut Context<Self>) {
+        let batch =
+            self.plan_batch_remote_update(crate::remote_update::Scope::Everywhere, None, cx);
+        self.show_host_updates(cx);
+        if !batch.is_empty() {
+            self.update_window.confirming = Some(batch);
+        }
+    }
+
     fn raise_updates(&mut self, cx: &mut Context<Self>) {
         // Reserve the window before deferring. A burst of requests can arrive
         // before GPUI has returned a handle for the first one.
