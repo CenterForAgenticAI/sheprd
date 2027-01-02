@@ -1,5 +1,3 @@
-mod window;
-
 use crate::chat::next_steps::{Chip, asks, chips, offer, steps};
 use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Status, Transcript};
 use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
@@ -279,6 +277,8 @@ fn a_suggestion_with_a_command_runs_it_where_the_chat_can() {
     // Editing it keeps the command.
     assert_eq!(text(&transcript), format!("Merge PR #8 `$ {merge}`"));
 }
+
+mod window;
 
 #[test]
 fn live_recommendations_follow_the_checkout_without_a_new_reply() {

@@ -31,6 +31,24 @@ fn recording_refuses_shared_and_symlinked_directories_before_creating_any_files(
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn recordings_open_behind_a_linked_parent_but_never_through_a_linked_root() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let parent = dir.path().join("parent");
+    symlink(&real, &parent).unwrap();
+    drop(Writer::new(&parent.join(FILE_NAME), 256 << 20).unwrap());
+    assert!(list(&parent.join(FILE_NAME)).unwrap().is_empty());
+
+    let linked = dir.path().join("linked");
+    symlink(real.join(FILE_NAME), &linked).unwrap();
+    assert!(open(&linked, OpenFlags::SQLITE_OPEN_READ_ONLY).is_err());
+}
+
 #[test]
 fn local_mp4_replay_survives_restart_and_preserves_variable_frame_times() {
     let dir = tempfile::tempdir().unwrap();

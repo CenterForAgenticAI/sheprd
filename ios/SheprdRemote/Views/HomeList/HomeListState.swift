@@ -12,15 +12,69 @@ final class HomeSummary {
     private(set) var unread: [PaneKey] = []
     /// The sections' `ChatList.key`s, which Collapse All folds.
     private(set) var sectionKeys: [String] = []
-    /// No computer runs a chat or an agent, and none unpaired this phone.
-    private(set) var listsNothing = false
+    enum EmptyState: Equatable {
+        case loading, unavailable, noChats, noUnread, noScopeMatches, onlineOnly
+        case label(String)
+    }
+    private(set) var emptyState: EmptyState?
     /// Some computer is listed, so new work has somewhere to go.
     private(set) var hasMachines = false
 
-    func update(unread: [PaneKey], sectionKeys: [String], listsNothing: Bool, hasMachines: Bool) {
+    /// The list already applied inbox, label, scope and unread filters.
+    /// Never infer its contents a second time from the raw workspaces.
+    static func presentation(
+        model: AppModel, visible: [Fleet.Machine], hasRows: Bool, unreadOnly: Bool
+    ) -> EmptyState? {
+        guard !hasRows, !visible.contains(where: { $0.status == .revoked }) else { return nil }
+        // The pairing recovery or first-launch view owns an empty fleet.
+        guard !model.fleet.machines.isEmpty else { return nil }
+        let scope = model.agentScope
+        func included(_ machine: Fleet.Machine) -> Bool {
+            if case let .workspace(device, _) = scope { return machine.id == device }
+            return true
+        }
+        let selected = visible.filter { included($0) }
+        let filters = model.agentScopeStore
+        if selected.isEmpty, filters.onlineOnly {
+            let tagged = model.tagFilter.shown(among: model.shownComputers)
+            let hidden = model.fleet.machines.filter { tagged.contains($0.id) && included($0) }
+            guard !hidden.isEmpty else { return nil }
+            return hidden.contains { $0.status == .connecting } ? .loading : .onlineOnly
+        }
+        guard let state = emptyState(for: selected) else { return nil }
+        guard state == .noChats else { return state }
+        if unreadOnly { return .noUnread }
+        if let label = filters.label { return .label(label) }
+        if scope != nil { return .noScopeMatches }
+        return .noChats
+    }
+
+    /// Only a fresh report from every selected computer confirms an empty list.
+    static func emptyState(for machines: [Fleet.Machine]) -> EmptyState? {
+        guard !machines.isEmpty else { return nil }
+        var state = EmptyState.noChats
+        for machine in machines {
+            switch machine.status {
+            case .revoked: return nil
+            case .connecting: state = .loading
+            case .online:
+                switch machine.workspaceState {
+                case .waiting: state = .loading
+                case .current: continue
+                case .unreachable, .refused:
+                    if state != .loading { state = .unavailable }
+                }
+            case .offline, .outdated, .relayBanned:
+                if state != .loading { state = .unavailable }
+            }
+        }
+        return state
+    }
+
+    func update(unread: [PaneKey], sectionKeys: [String], emptyState: EmptyState?, hasMachines: Bool) {
         if self.unread != unread { self.unread = unread }
         if self.sectionKeys != sectionKeys { self.sectionKeys = sectionKeys }
-        if self.listsNothing != listsNothing { self.listsNothing = listsNothing }
+        if self.emptyState != emptyState { self.emptyState = emptyState }
         if self.hasMachines != hasMachines { self.hasMachines = hasMachines }
     }
 }

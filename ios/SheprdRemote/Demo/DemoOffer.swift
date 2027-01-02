@@ -1,6 +1,18 @@
 import SafariServices
 import SwiftUI
 
+/// A failed Keychain read cannot tell us whether this is a first launch.
+@MainActor
+func unavailablePairings(_ model: AppModel) -> some View {
+    ContentUnavailableView {
+        Label("Paired computers unavailable", systemImage: "lock")
+    } description: {
+        Text("Sheprd couldn’t read your saved computers. Unlock your device and try again.")
+    } actions: {
+        Button("Try Again") { model.retryPairings() }
+    }
+}
+
 /// With no computer paired, the first list says so and offers pairing one
 /// or exploring the demo (`DemoFleet`); while the demo runs, a bar along
 /// its bottom says the computers are made up and leads to pairing.
@@ -17,7 +29,9 @@ private struct DemoOffer: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if model.shownComputers.isEmpty {
+                if model.pairingsUnavailable {
+                    unavailablePairings(model)
+                } else if !model.hasComputers {
                     ContentUnavailableView {
                         Label("Get started with Sheprd", systemImage: "desktopcomputer")
                     } description: {

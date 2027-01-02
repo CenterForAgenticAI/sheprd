@@ -1,4 +1,4 @@
-"""Publishing contracts for website/site, the page Netlify serves at sheprd.org."""
+"""Publishing contracts for website/site, the page Cloudflare serves at sheprd.org."""
 from html.parser import HTMLParser
 import importlib.util
 import json
@@ -7,8 +7,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import re
 import struct
-import subprocess
-import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,19 +60,16 @@ class WebsiteTests(unittest.TestCase):
         self.assertEqual(document["token_endpoint_auth_method"], "none")
         self.assertIn(path + "\n  Content-Type: application/json", (WEBSITE / "_headers").read_text())
 
-    def test_netlify_builds_website_site_from_its_own_config(self):
-        config = tomllib.loads((ROOT / "website/netlify.toml").read_text())
-        self.assertEqual(config["build"]["publish"], "site")
-        self.assertNotIn("base", config["build"])
-        result = subprocess.run(["bash", "-c", config["build"]["ignore"]], timeout=5)
-        self.assertNotEqual(result.returncode, 0, "exit 0 would skip the build")
-        canonical = [r for r in config["redirects"] if r["status"] == 301]
-        self.assertEqual({r["from"] for r in canonical}, {
-            "http://www.sheprd.org/*", "https://www.sheprd.org/*"})
-        self.assertTrue(all(r["to"] == "https://sheprd.org/:splat" for r in canonical))
+    def test_the_worker_publishes_only_website_site_at_sheprd_org(self):
+        text = (ROOT / "website/wrangler.jsonc").read_text()
+        config = json.loads(re.sub(r"^\s*//.*$", "", text, flags=re.M))
+        self.assertEqual(config["assets"]["directory"], "site")
+        self.assertEqual(config["routes"], [{"pattern": "sheprd.org", "custom_domain": True}])
+        # A Worker script would make every request count against a quota.
+        self.assertNotIn("main", config)
 
     def test_private_files_stay_out_of_the_published_folder(self):
-        for name in ("README.md", "netlify.toml"):
+        for name in ("README.md", "wrangler.jsonc"):
             with self.subTest(file=name):
                 self.assertFalse((WEBSITE / name).exists())
 
@@ -224,6 +219,8 @@ class WebsiteTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/site.yml").read_text()
         checkout = workflow.split("\n  deploy:\n", 1)[1].split("actions/checkout@", 1)[1].split("- uses:", 1)[0]
         self.assertIn("lfs: true", checkout)
+        recipe = (ROOT / "justfile").read_text().split("\nsite-deploy *flags:", 1)[1]
+        self.assertLess(recipe.index("git-lfs.github.com/spec/v1"), recipe.index('"${deploy[@]}"'))
 
     def test_scripts_are_served_as_text(self):
         headers = (WEBSITE / "_headers").read_text()

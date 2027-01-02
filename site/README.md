@@ -1,44 +1,24 @@
 # Sheprd website
 
 The landing page that stays with herdrui.dev. The sheprd.org page is separate:
-see [`website/README.md`](../website/README.md). The Netlify project for
-sheprd.org uses base directory `website` and reads `website/netlify.toml`.
-
-The root `netlify.toml` still names `site/` and keeps automatic builds paused
-with `build.ignore = "exit 0"`, for production, branches, and pull requests.
+see [`website/README.md`](../website/README.md). No workflow deploys this folder.
 The site is plain HTML, CSS and JavaScript: no dependency install or build tool
 is needed.
-
-The ignore command skips Git-triggered builds; it does not disconnect the
-Netlify GitHub integration, remove existing failed checks, or stop build-hook
-deploys. To stop all builds and integration checks, disable builds/disconnect
-the repository in the Netlify project's settings as well. Connecting the
-successor repository `sheprd-labs/sheprd`, selecting its production branch,
-and changing DNS remain separate rollout steps.
 
 ```sh
 python3 -m http.server -d site 8000
 ```
 
-Open <http://localhost:8000/>. Python's server does not emulate Netlify headers
-or redirects. `_headers` supplies security and cache headers, including
+Open <http://localhost:8000/>. Python's server does not emulate `_headers`. `_headers` supplies security and cache headers, including
 `text/plain` for both installer scripts. The only external page request is the
 GitHub star count; failure leaves a plain GitHub link.
 
-## Hosting and redirects
+## Redirects
 
-- Only `www.sheprd.org` redirects to `sheprd.org`; deploy-preview domains do
-  not redirect to production.
-- The retired Cloudflare Worker, Wrangler config, and `.assetsignore` are
-  removed. Netlify does not interpret `.assetsignore`. Forced 404 rules block
-  internal `README.md`, `tests/*`, and the retired Worker/config paths even
-  if such files reappear. Keep these rules in sync when adding internal files.
-- The former `.github/workflows/site.yml` Worker deploy workflow must be
-  removed when switching hosting. Netlify handles static publishing.
-- Redirecting `herdrui.dev` and `www.herdrui.dev` requires separate old-host
-  configuration, domain verification, and DNS work. Preserve path and query
-  string in a permanent redirect to `https://sheprd.org`; nothing here changes
-  those hosts. Any old `pen.so/herdr-gpui/` proxy is also configured separately.
+Redirecting `herdrui.dev` and `www.herdrui.dev` requires separate old-host
+configuration, domain verification, and DNS work. Preserve path and query
+string in a permanent redirect to `https://sheprd.org`; nothing here changes
+those hosts. Any old `pen.so/herdr-gpui/` proxy is also configured separately.
 
 ## Layout and copy
 
@@ -86,12 +66,12 @@ node --check site/assets/kit.js
 sh -n site/install.sh
 python3 -m unittest discover -s site/tests
 python3 -m unittest discover -s scripts/release/tests -p test_install_ps1.py
-git diff --check -- site netlify.toml
+git diff --check -- site
 ```
 
 Windows execution/registry checks need Windows PowerShell. Check desktop and
 narrow layouts, theme switching, install tabs, copy buttons, links, and console
-errors in a browser; Netlify response headers/redirects need a Netlify preview.
+errors in a browser.
 With Playwright available, `node site/tests/browser-check.cjs` checks the page
 at desktop and phone widths using an isolated local server. `NODE_PATH` can
 point to an existing Playwright installation; `SHEPRD_TEST_CHROMIUM` can select
