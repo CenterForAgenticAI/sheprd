@@ -199,10 +199,16 @@ impl Link {
     }
 }
 
-impl Drop for Link {
-    fn drop(&mut self) {
+impl Link {
+    pub(super) fn cancel(&self) {
         self.mailbox.stop.store(true, Ordering::Release);
         self.wake();
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }
 
@@ -240,7 +246,9 @@ fn run<B: Backend>(
         tracing::info!(%error, terminal = %id, "herdr-core terminal stopped");
         mailbox.update(|pending| pending.failure = Some(error.to_string()));
     };
-    let mut terminal = match backend.attach(id, size, role) {
+    let mut terminal = match backend
+        .attach_cancellable(id, size, role, &|| mailbox.stop.load(Ordering::Acquire))
+    {
         Ok(terminal) => terminal,
         Err(error) => return fail(&error),
     };
@@ -260,29 +268,36 @@ fn run<B: Backend>(
     let mut images = sheprd_client::ImageStore::default();
     while !mailbox.stop.load(Ordering::Acquire) {
         let mut wait = poll_wait;
-        for command in queue.try_iter() {
-            // A resize rewraps the text: its screen is shown before any
-            // later request is answered, as an output's is, so an answer
-            // never names rows of a text the view has not seen.
-            let resized = matches!(command, Command::Resize(_));
-            let applied = match command {
-                Command::CellPixels(width, height) => terminal.cell_pixels(width, height),
-                Command::Focus(focused) => terminal.focus(focused),
-                Command::History { id, request } => {
-                    answer(&mut terminal, id, &request, mailbox);
-                    Ok(())
+        // Keep commands in the bounded channel until the new emulator
+        // has loaded its modes and history. A dropped link discards them.
+        if !terminal.replay_pending() {
+            for command in queue.try_iter() {
+                if mailbox.stop.load(Ordering::Acquire) {
+                    return;
                 }
-                Command::Input(input) => terminal.input(&input),
-                Command::Resize(size) => terminal.resize(size),
-            };
-            if let Err(error) = applied {
-                return fail(&error);
-            }
-            // What it changed here (a scroll, a clear) is shown now: its wake
-            // is spent, and the program may have nothing to say about it.
-            wait = Duration::ZERO;
-            if resized {
-                break;
+                // A resize rewraps the text: its screen is shown before any
+                // later request is answered, as an output's is, so an answer
+                // never names rows of a text the view has not seen.
+                let resized = matches!(command, Command::Resize(_));
+                let applied = match command {
+                    Command::CellPixels(width, height) => terminal.cell_pixels(width, height),
+                    Command::Focus(focused) => terminal.focus(focused),
+                    Command::History { id, request } => {
+                        answer(&mut terminal, id, &request, mailbox);
+                        Ok(())
+                    }
+                    Command::Input(input) => terminal.input(&input),
+                    Command::Resize(size) => terminal.resize(size),
+                };
+                if let Err(error) = applied {
+                    return fail(&error);
+                }
+                // What it changed here (a scroll, a clear) is shown now: its wake
+                // is spent, and the program may have nothing to say about it.
+                wait = Duration::ZERO;
+                if resized {
+                    break;
+                }
             }
         }
         match terminal.next(wait) {

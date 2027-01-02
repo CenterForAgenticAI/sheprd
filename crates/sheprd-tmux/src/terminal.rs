@@ -16,7 +16,7 @@ use std::{
         Arc,
         mpsc::{self, Receiver, SyncSender},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Client {
@@ -43,7 +43,7 @@ pub struct TmuxTerminal {
     emulator: Emulator,
     surface: Surface,
     role: Role,
-    seeded: bool,
+    replay_deadline: Option<Instant>,
     ended: bool,
     pending_exit: Option<sheprd_backend::Exit>,
     /// The server this client attached, by its PID, and the session, asked
@@ -240,7 +240,7 @@ impl TmuxTerminal {
             emulator,
             surface: Surface::default(),
             role,
-            seeded: false,
+            replay_deadline: Some(Instant::now() + Duration::from_secs(15)),
             ended: false,
             pending_exit: None,
             session: None,
@@ -261,7 +261,7 @@ impl TmuxTerminal {
             commands,
             output,
             wake: None,
-            seeded: true,
+            replay_deadline: None,
             emulator: Emulator::new(size, 100).answering_status(),
             surface: Surface::default(),
             role: Role::Active,
@@ -279,7 +279,7 @@ impl TmuxTerminal {
         let mut msg = self.output.recv_timeout(timeout);
         for index in 0..128 {
             match msg {
-                Ok(Message::Seeded) => self.seeded = true,
+                Ok(Message::Seeded) => self.replay_deadline = None,
                 Ok(Message::Bytes(bytes)) => self.emulator.feed(&bytes),
                 Ok(Message::Resize(size)) => self.emulator.resize(size),
                 Ok(Message::Exit(exit)) => {
@@ -443,11 +443,28 @@ impl sheprd_backend::Terminal for TmuxTerminal {
         Ok(())
     }
 
+    fn replay_pending(&self) -> bool {
+        self.replay_deadline.is_some() && !self.ended
+    }
+
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
-        self.drain_output(self.surface.timeout(timeout))?;
+        let mut wait = self.surface.timeout(timeout);
+        if let Some(deadline) = self.replay_deadline {
+            wait = wait.min(deadline.saturating_duration_since(Instant::now()));
+        }
+        self.drain_output(wait)?;
         // Captured history is a snapshot. Do not paint each intermediate
         // screen as if the user were scrolling through the entire buffer.
-        if !self.seeded && !self.ended {
+        if let Some(deadline) = self.replay_deadline
+            && !self.ended
+        {
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "tmux capture timed out",
+                )
+                .into());
+            }
             return Ok(Vec::new());
         }
         if self.role == Role::Active {
@@ -494,18 +511,43 @@ pub(super) fn ended_on(answer: &str, server: u32, id: &TerminalId) -> bool {
 #[allow(clippy::unwrap_used)]
 fn a_partial_capture_is_not_published_before_the_cursor() {
     use sheprd_backend::Terminal as _;
-    let (commands, _reader) = mpsc::sync_channel(4);
+    let (commands, reader) = mpsc::sync_channel(4);
     let (sender, output) = mpsc::sync_channel(4);
     let mut term = TmuxTerminal::for_test(commands, output, Size::new(80, 24).unwrap());
-    term.seeded = false;
+    term.replay_deadline = Some(Instant::now() + Duration::from_secs(5));
     sender.send(Message::Bytes(b"old".to_vec())).unwrap();
     assert!(term.next(Duration::ZERO).unwrap().is_empty());
-    sender.send(Message::Bytes(b"\rnew".to_vec())).unwrap();
+    assert!(term.replay_pending());
+    sender
+        .send(Message::Bytes(b"\rnew\x1b[?2004h".to_vec()))
+        .unwrap();
     sender.send(Message::Seeded).unwrap();
     let updates = term.next(Duration::ZERO).unwrap();
+    assert!(!term.replay_pending());
+    term.input(&ClientPaneInputEvent::Paste("a\nb".into()))
+        .unwrap();
+    assert!(
+        matches!(reader.try_recv(), Ok(Command::Keys(bytes)) if bytes == b"\x1b[200~a\nb\x1b[201~")
+    );
+    assert!(
+        matches!(term.history(&History::Text), Ok(HistoryAnswer::Text(text)) if text.contains("new"))
+    );
     assert!(
         updates
             .iter()
             .any(|u| matches!(u, SurfaceUpdate::Frame(f) if f.cells[0].symbol == "n"))
+    );
+}
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn an_incomplete_capture_cannot_wait_forever() {
+    use sheprd_backend::Terminal as _;
+    let (commands, _reader) = mpsc::sync_channel(1);
+    let (_sender, output) = mpsc::sync_channel(1);
+    let mut term = TmuxTerminal::for_test(commands, output, Size::new(80, 24).unwrap());
+    term.replay_deadline = Some(Instant::now());
+    assert!(
+        matches!(term.next(Duration::from_secs(60)), Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut)
     );
 }

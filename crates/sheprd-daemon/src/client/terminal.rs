@@ -58,7 +58,7 @@ pub struct SheprdTerminal {
     ended: bool,
     disconnected: bool,
     pending_exit: Option<Exit>,
-    awaiting_scrollback: bool,
+    replay_deadline: Option<Instant>,
     scrollback_buf: Vec<u8>,
     client: DaemonClient,
     id: TerminalId,
@@ -202,7 +202,7 @@ impl SheprdTerminal {
             ended: false,
             disconnected: false,
             pending_exit: None,
-            awaiting_scrollback: true,
+            replay_deadline: Some(Instant::now() + Duration::from_secs(15)),
             scrollback_buf: Vec::new(),
             client: client.clone(),
             id: id.clone(),
@@ -251,7 +251,7 @@ impl SheprdTerminal {
                     self.scrollback_buf.extend_from_slice(&bytes[..take]);
                 }
                 if eof {
-                    self.awaiting_scrollback = false;
+                    self.replay_deadline = None;
                     let replay = std::mem::take(&mut self.scrollback_buf);
                     if !replay.is_empty() {
                         let sanitized = sanitize_live_scrollback(&replay);
@@ -264,7 +264,7 @@ impl SheprdTerminal {
                 // single event loop before servicing `ReadScrollback`, so any
                 // live `Output` frames arriving before `ScrollbackChunk` EOF
                 // are already contained in the replay.
-                if !self.awaiting_scrollback {
+                if self.replay_deadline.is_none() {
                     self.emulator.feed(&bytes);
                 }
             }
@@ -381,6 +381,10 @@ impl sheprd_backend::Terminal for SheprdTerminal {
         Ok(())
     }
 
+    fn replay_pending(&self) -> bool {
+        self.replay_deadline.is_some() && !self.ended
+    }
+
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
         if self.disconnected {
             return Err(Error::Disconnected);
@@ -397,12 +401,20 @@ impl sheprd_backend::Terminal for SheprdTerminal {
             // The new size is shown now, not after a wait for output.
             effective_timeout = Duration::ZERO;
         }
+        if let Some(deadline) = self.replay_deadline {
+            effective_timeout =
+                effective_timeout.min(deadline.saturating_duration_since(Instant::now()));
+        }
         self.drain_messages(effective_timeout);
         // A wake for focus or layout can precede the final replay chunk.
         // Keep the previous screen until the new emulator has its history.
-        if self.awaiting_scrollback && !self.ended {
+        if let Some(deadline) = self.replay_deadline
+            && !self.ended
+        {
             return if self.disconnected {
                 Err(Error::Disconnected)
+            } else if Instant::now() >= deadline {
+                Err(Error::Timeout)
             } else {
                 Ok(Vec::new())
             };

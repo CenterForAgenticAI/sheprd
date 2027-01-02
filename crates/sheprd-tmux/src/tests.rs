@@ -387,7 +387,11 @@ mod osc;
 #[test]
 fn long_capture_batches_rows_and_finishes_before_live_output() {
     let row = "x".repeat(70);
-    let capture = format!("{row}\n").repeat(1200);
+    let capture = format!(
+        "{}\n{}",
+        "w".repeat(70_000),
+        format!("{row}\n").repeat(1199)
+    );
     let wire = format!(
         "%begin 1 2 1\n1200 24 80 0\n%end 1 2 1\n%begin 1 3 1\n%end 1 3 1\n%begin 2 2 1\n{capture}%end 2 2 1\n%begin 2 3 1\nnonce\n%end 2 3 1\n%begin 3 3 1\n0 0\n%end 3 3 1\n%output %1 live\n%exit\n"
     );
@@ -406,7 +410,8 @@ fn long_capture_batches_rows_and_finishes_before_live_output() {
     }
     assert!(matches!(messages.next(), Some(control::Message::Bytes(bytes)) if bytes == b"live"));
     batches.pop(); // Cursor restoration.
-    assert_eq!(batches.len(), 3);
+    assert_eq!(batches.len(), 5);
+    assert!(batches.iter().all(|batch| batch.len() <= 32 * 1024));
     assert_eq!(
         batches.concat(),
         capture.trim_end().replace('\n', "\r\n").as_bytes()

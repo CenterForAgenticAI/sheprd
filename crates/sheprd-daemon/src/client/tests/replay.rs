@@ -48,6 +48,7 @@ fn a_layout_wake_before_replay_eof_cannot_publish_a_blank_frame() {
         .unwrap();
     view.waker().unwrap()();
     assert!(view.next(Duration::ZERO).unwrap().is_empty());
+    assert!(view.replay_pending());
     send.send(()).unwrap();
     let updates = view.next(Duration::from_secs(3)).unwrap();
     assert!(
@@ -55,6 +56,7 @@ fn a_layout_wake_before_replay_eof_cannot_publish_a_blank_frame() {
             .iter()
             .any(|u| matches!(u, SurfaceUpdate::Frame(f) if f.cells[0].symbol == "o"))
     );
+    assert!(!view.replay_pending());
     drop(send);
     holder.join().unwrap();
 }

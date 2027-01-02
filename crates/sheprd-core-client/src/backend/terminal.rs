@@ -15,6 +15,9 @@ const SIZE_CHECK: Duration = Duration::from_millis(500);
 /// An attached herdr-core terminal, emulated here: its raw output becomes
 /// cells, and semantic input becomes bytes for its program's modes.
 pub struct CoreTerminal {
+    // The protocol has no end-of-replay message. A silent, genuinely empty
+    // shell must still become interactive without waiting for its first key.
+    first_output_until: Option<Instant>,
     attachment: Attachment,
     emulator: Emulator,
     end: Option<End>,
@@ -58,6 +61,7 @@ impl CoreTerminal {
             Role::Observer => Emulator::new(emulated, scrollback),
         };
         Ok(Self {
+            first_output_until: Some(Instant::now() + Duration::from_millis(150)),
             attachment,
             emulator,
             end: None,
@@ -151,6 +155,10 @@ impl sheprd_backend::Terminal for CoreTerminal {
         self.attachment.focus(focused)
     }
 
+    fn replay_pending(&self) -> bool {
+        self.first_output_until.is_some()
+    }
+
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
         match &self.end {
             Some(End::Lost) => return Err(Error::Lost),
@@ -171,7 +179,16 @@ impl sheprd_backend::Terminal for CoreTerminal {
             // The new size is shown now, not after a wait for output.
             timeout = Duration::ZERO;
         }
+        if let Some(deadline) = self.first_output_until {
+            timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
+        }
         let chunk = self.attachment.read(timeout)?;
+        if let Some(deadline) = self.first_output_until {
+            if chunk.bytes.is_empty() && chunk.end.is_none() && Instant::now() < deadline {
+                return Ok(Vec::new());
+            }
+            self.first_output_until = None;
+        }
         self.emulator.feed(&chunk.bytes);
         let replies = self.emulator.take_replies();
         // A lost connection shows on the next read; what arrived still shows.

@@ -3,7 +3,6 @@
 //! tab once a change settles.
 
 mod restore;
-use restore::Restore;
 
 use super::{
     CoreTerminalView, Host, Start, TabPanes,
@@ -153,10 +152,15 @@ impl SheprdWindow {
     /// once the hub is connected, and drops the views of closed tabs and
     /// panes.
     pub(crate) fn sync_core_views(&mut self, cx: &mut Context<Self>) {
+        let missing = self.missing_core_views(cx);
+        self.restore_core_views(missing, cx);
+    }
+
+    fn missing_core_views(&mut self, cx: &mut Context<Self>) -> Vec<(TabId, TerminalId)> {
         let Some(store) = cx.try_global::<Store>() else {
             self.core_terminals.views.clear();
             self.core_terminals.tabs.clear();
-            return;
+            return Vec::new();
         };
         let terminals = &mut self.core_terminals;
         // A tab closed before its layout was saved holds panes its saved
@@ -193,12 +197,12 @@ impl SheprdWindow {
             Store::update(cx, |store| store.end_terminals(closed));
         }
         let Some(store) = cx.try_global::<Store>() else {
-            return;
+            return Vec::new();
         };
         let Some((scope, workspace)) = self.browser_key() else {
-            return;
+            return Vec::new();
         };
-        let mut missing: Vec<(TabId, TerminalId, Role, Host)> = Vec::new();
+        let mut missing = Vec::new();
         let mut overflow = Vec::new();
         let mut emptied = Vec::new();
         for tab in store.in_workspace(&scope, &workspace) {
@@ -237,20 +241,8 @@ impl SheprdWindow {
                     .panes
                     .terminals()
                     .into_iter()
-                    .filter(|terminal| {
-                        !self
-                            .core_terminals
-                            .views
-                            .contains_key(&(tab.id, (*terminal).clone()))
-                    })
-                    .map(|terminal| {
-                        let role = if shown.observe {
-                            Role::Observer
-                        } else {
-                            Role::Active
-                        };
-                        (tab.id, terminal.clone(), role, shown.host.clone())
-                    }),
+                    .map(|terminal| (tab.id, terminal.clone()))
+                    .filter(|key| !self.core_terminals.views.contains_key(key)),
             );
         }
         // Each window closed the other's last pane: the tab goes, as one
@@ -275,10 +267,7 @@ impl SheprdWindow {
             };
             self.show_flash(Flash::warning(said), cx);
         }
-        if !missing.is_empty() {
-            let plan = Restore::new(self, cx);
-            self.attach_core_views(missing, plan, cx);
-        }
+        missing
     }
 
     /// A setup script must have its exit collected even off screen.
@@ -289,145 +278,89 @@ impl SheprdWindow {
         host: Host,
         cx: &mut Context<Self>,
     ) {
-        self.attach_core_views(
-            vec![(tab, terminal, Role::Active, host)],
-            Restore::default(),
-            cx,
-        );
+        self.start_core_view(Some(tab), terminal, host, None, cx);
     }
 
-    fn attach_core_views(
+    /// A missing view starts its local backend if needed. A disconnected
+    /// view joins its previous backend. Both share a single admission queue.
+    fn start_core_view(
         &mut self,
-        mut missing: Vec<(TabId, TerminalId, Role, Host)>,
-        mut plan: Restore,
+        tab: Option<TabId>,
+        terminal: TerminalId,
+        host: Host,
+        previous: Option<Size>,
         cx: &mut Context<Self>,
-    ) {
-        missing.sort_by_key(|(tab, ..)| plan.background(*tab));
-        let look = self.core_look();
-        let previous = self.core_terminals.last_single_size(cx);
-        let before = self.core_terminals.views.len();
-        for (tab, terminal, role, host) in missing {
-            // A restored tab starts this computer's core when none runs, as
-            // after a reboot, while another host's bridge starts its own.
-            let Some(backend) =
-                self.core_terminals
-                    .owner(&host, &terminal, self.config.herdr_2_scrollback)
-            else {
-                if terminal.is_sheprd() {
-                    self.ensure_sheprd_connected(&host);
-                } else if !terminal.is_tmux()
-                    && let Some(hub) = self.core_hub(&host)
-                {
+    ) -> bool {
+        let existing = match tab {
+            Some(tab) => self
+                .core_terminals
+                .views
+                .get(&(tab, terminal.clone()))
+                .cloned(),
+            None => self.core_fallback_view(),
+        };
+        let Some(backend) =
+            self.core_terminals
+                .owner(&host, &terminal, self.config.herdr_2_scrollback)
+        else {
+            if terminal.is_sheprd() {
+                self.ensure_sheprd_connected(&host);
+            } else if !terminal.is_tmux()
+                && let Some(hub) = self.core_hub(&host)
+            {
+                if existing.is_some() {
+                    hub.connect(Start::Join);
+                } else {
                     hub.connect_restored();
                 }
-                continue;
-            };
-            if !plan.start(tab, &host) {
-                continue;
             }
-            let size = previous
-                .filter(|_| {
-                    !plan.background(tab)
-                        && !self.is_split()
-                        && role == Role::Active
-                        && self
-                            .core_terminals
-                            .tabs
-                            .get(&tab)
-                            .is_some_and(|t| t.panes.count() == 1)
-                })
-                .or_else(|| Size::new(FIRST_SIZE.0, FIRST_SIZE.1).ok());
-            let Some(size) = size else {
-                continue;
-            };
-            let link = match backend.link(terminal.clone(), size, role) {
-                Ok(link) => link,
-                Err(error) => {
-                    tracing::warn!(%error, "Could not start a herdr-core terminal worker");
-                    continue;
-                }
-            };
-            let painter = self.painter.clone();
-            let look = look.clone();
-            let observe = role == Role::Observer;
-            let target = self.core_terminals.link_target(&host).cloned();
-            let paste_target = target.clone();
-            let to_window = super::asks::window_call(cx, host.clone(), target);
-            let view = cx.new(|cx| {
-                let mut view =
-                    CoreTerminalView::new(terminal.clone(), link, look, painter, observe, cx)
-                        .with_window(to_window);
-                view.set_remote(host != Host::Local, cx);
-                view.set_paste_target(paste_target);
-                view
-            });
-            self.core_terminals.views.insert((tab, terminal), view);
-        }
-        // Waiting for a restore slot should not invalidate a window.
-        if self.core_terminals.views.len() != before {
-            cx.notify();
-        }
-    }
-
-    /// Attaches the terminals of views left stale by a dropped connection
-    /// once the core answers again, joining it meanwhile.
-    pub(super) fn relink_stale_core_views(&mut self, cx: &mut Context<Self>) {
-        // The stand-in shell has no tab and always types.
-        let fallback = self.core_fallback_view().map(|view| (None, view));
-        let mut stale: Vec<(Option<TabId>, Entity<CoreTerminalView>)> = self
-            .core_terminals
-            .views
-            .iter()
-            .filter(|(_, view)| view.read(cx).ready_to_relink())
-            .map(|((tab, _), view)| (Some(*tab), view.clone()))
-            .chain(fallback.filter(|(_, view)| view.read(cx).ready_to_relink()))
-            .collect();
-        if stale.is_empty() {
-            return;
-        }
-        let mut plan = Restore::new(self, cx);
-        stale.sort_by_key(|(tab, _)| tab.is_some_and(|tab| plan.background(tab)));
-        for (tab, view) in stale {
-            let host = tab.map_or(Host::Local, |tab| self.core_terminals.host_of(tab));
-            let terminal = view.read(cx).terminal().clone();
-            let Some(backend) =
-                self.core_terminals
-                    .owner(&host, &terminal, self.config.herdr_2_scrollback)
-            else {
-                if terminal.is_sheprd() {
-                    self.ensure_sheprd_connected(&host);
-                } else if !terminal.is_tmux()
-                    && let Some(hub) = self.core_hub(&host)
-                {
-                    hub.connect(Start::Join);
-                }
-                continue;
-            };
-            if tab.is_some_and(|tab| !plan.start(tab, &host)) {
-                continue;
+            return false;
+        };
+        let shown = tab.and_then(|tab| self.core_terminals.tabs.get(&tab));
+        let observe = shown.is_some_and(|shown| shown.observe);
+        let role = if observe {
+            Role::Observer
+        } else {
+            Role::Active
+        };
+        let size = match &existing {
+            Some(view) => view.read(cx).size(),
+            None => previous.filter(|_| {
+                !self.is_split() && !observe && shown.is_some_and(|t| t.panes.count() == 1)
+            }),
+        };
+        let Some(size) = size.or_else(|| Size::new(FIRST_SIZE.0, FIRST_SIZE.1).ok()) else {
+            return false;
+        };
+        let link = match backend.link(terminal.clone(), size, role) {
+            Ok(link) => link,
+            Err(error) => {
+                tracing::warn!(%error, "Could not start a terminal worker");
+                return false;
             }
-            let observe = tab
-                .and_then(|tab| self.core_terminals.tabs.get(&tab))
-                .is_some_and(|shown| shown.observe);
-            let role = if observe {
-                Role::Observer
-            } else {
-                Role::Active
-            };
-            let size = view
-                .read(cx)
-                .size()
-                .or_else(|| Size::new(FIRST_SIZE.0, FIRST_SIZE.1).ok());
-            let Some(size) = size else {
-                continue;
-            };
-            match backend.link(terminal, size, role) {
-                Ok(link) => view.update(cx, |view, cx| view.relink(link, cx)),
-                Err(error) => {
-                    tracing::warn!(%error, "Could not start a herdr-core terminal worker")
-                }
-            }
+        };
+        if let Some(view) = existing {
+            view.update(cx, |view, cx| view.relink(link, cx));
+            return true;
         }
+        let Some(tab) = tab else {
+            return false;
+        };
+        let painter = self.painter.clone();
+        let look = self.core_look();
+        let target = self.core_terminals.link_target(&host).cloned();
+        let to_window = super::asks::window_call(cx, host.clone(), target.clone());
+        let view = cx.new(|cx| {
+            let mut view =
+                CoreTerminalView::new(terminal.clone(), link, look, painter, observe, cx)
+                    .with_window(to_window);
+            view.set_remote(host != Host::Local, cx);
+            view.set_paste_target(target);
+            view
+        });
+        self.core_terminals.views.insert((tab, terminal), view);
+        cx.notify();
+        true
     }
 
     /// Takes every pane's new screen, follows the pane the keyboard moved

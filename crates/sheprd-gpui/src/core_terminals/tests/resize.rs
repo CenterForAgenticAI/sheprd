@@ -82,6 +82,23 @@ fn relinking_at_the_measured_grid_sends_pixels_without_an_extra_resize(
             .any(|cmd| matches!(cmd, Command::CellPixels(..)))
             .then_some(())
     });
+    // A command after layout establishes a FIFO barrier. Seeing only
+    // CellPixels can race a redundant Resize immediately behind it.
+    use gpui::EntityInputHandler as _;
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_text_in_range(None, "barrier", window, cx)
+        })
+    });
+    until(|| {
+        backend
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Input(_)))
+            .then_some(())
+    });
     let commands = backend.received.lock().unwrap();
     assert_eq!(
         commands

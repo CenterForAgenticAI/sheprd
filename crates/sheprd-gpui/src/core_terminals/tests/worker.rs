@@ -24,6 +24,7 @@ pub(super) struct Scripted {
     /// Answers to history requests other than a clear, first in first out;
     /// with none left, a request is done.
     pub(super) answers: Arc<Mutex<Vec<HistoryAnswer>>>,
+    replaying: Arc<std::sync::atomic::AtomicBool>,
     fail_attach: bool,
     /// Held by a test to keep the worker waiting in `next`.
     pub(super) gate: Arc<Mutex<()>>,
@@ -113,11 +114,20 @@ impl Terminal for ScriptedTerminal {
         Ok(())
     }
 
+    fn replay_pending(&self) -> bool {
+        self.0.replaying.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>, Failure> {
         drop(self.0.gate.lock().unwrap());
         let batch = self.0.updates.lock().unwrap().pop();
-        match batch {
-            Some(_) => {
+        match &batch {
+            Some(updates) => {
+                if updates.iter().any(|u| matches!(u, SurfaceUpdate::Frame(_))) {
+                    self.0
+                        .replaying
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
                 let received = self.0.received.lock().unwrap().len();
                 self.0.handed.lock().unwrap().push(received);
             }
@@ -373,3 +383,40 @@ fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
 mod history;
 mod idle;
 mod mailbox;
+
+#[test]
+fn replay_holds_paste_and_history_in_order_until_the_first_frame() {
+    let backend = Scripted::default();
+    backend
+        .replaying
+        .store(true, std::sync::atomic::Ordering::Release);
+    let gate = backend.gate.lock().unwrap();
+    let link = worker::spawn(
+        backend.clone(),
+        TerminalId::new("t1").unwrap(),
+        size(80, 24),
+        Role::Active,
+    )
+    .unwrap();
+    let paste = Command::Input(ClientPaneInputEvent::Paste("first\nsecond".into()));
+    link.send(paste.clone());
+    link.send(Command::History {
+        id: 7,
+        request: History::Text,
+    });
+    backend.push(vec![SurfaceUpdate::Title("loading".into())]);
+    backend.push(vec![SurfaceUpdate::Frame(super::history::frame(80, 24))]);
+    drop(gate);
+    until(|| (backend.received.lock().unwrap().len() == 3).then_some(()));
+    assert_eq!(*backend.handed.lock().unwrap(), [1, 1]);
+    assert_eq!(
+        backend.received.lock().unwrap()[1..],
+        [
+            paste,
+            Command::History {
+                id: 0,
+                request: History::Text
+            }
+        ]
+    );
+}

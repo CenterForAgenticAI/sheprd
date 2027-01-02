@@ -210,8 +210,9 @@ HERDR_TEST_BINARY=/path/to/tmux cargo test --locked --release -p sheprd-tmux --f
 The [shared workload](../test-support/terminal_switch.rs) seeds each PTY with
 6,000 colored rows and a unique marker before timing. Each client requests
 10,000 lines of scrollback. Backend history limits still apply. The test checks
-the visible marker, so it measures a usable screen without asserting identical
-history depth. It reports median, p95, p99 and maximum elapsed milliseconds.
+the visible marker on the requested grid. A resize requires a new full frame
+at the target size before row updates count. History depth can differ by backend.
+The test reports median, p95, p99 and maximum elapsed milliseconds.
 
 - Attach at 80×24, resize to 140×42 and report both phases and their sum.
 - Keep all 120 views attached. Visit each once in a fixed permutation and time
@@ -220,8 +221,16 @@ history depth. It reports median, p95, p99 and maximum elapsed milliseconds.
 - Reattach all 120 at once, then repeat in groups of four. Measure from the
   start of each trial, including queueing. Compare the maximum for the same
   first four IDs as well as the time to finish all 120. The desktop admits
-  another pane as a slot opens and prioritizes visible tabs on every poll.
+  another pane as a slot opens and prioritizes drawn panes on every poll.
+  Background retries go behind panes still waiting on the same host.
   Fixed groups approximate that policy without requiring a display.
+
+The desktop worker holds commands in its bounded queue during replay. A
+native holder must send scrollback EOF and tmux must complete its cursor
+reply within 15 seconds of attachment. Herdr 2 lacks an explicit replay
+boundary, so it waits for the first output or 150 ms for a silent shell.
+Dropping a link cancels queued commands. A reconnected view keeps its
+previous frame until it receives a replacement.
 
 The [native daemon](../sheprd-daemon/README.md) persists inventory in SQLite.
 Each independent PTY holder keeps two rotating 4 MiB logs. A local view connects

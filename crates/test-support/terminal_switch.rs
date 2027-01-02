@@ -15,13 +15,21 @@ struct Sessions<'a, B: Backend> {
     ids: Vec<TerminalId>,
 }
 
+impl<B: Backend> Sessions<'_, B> {
+    fn cleanup(&mut self) {
+        self.ids.retain(|id| match self.backend.kill(id) {
+            Ok(()) => false,
+            Err(error) => {
+                eprintln!("benchmark cleanup failed for {id}: {error}");
+                true
+            }
+        });
+    }
+}
+
 impl<B: Backend> Drop for Sessions<'_, B> {
     fn drop(&mut self) {
-        for id in &self.ids {
-            if let Err(error) = self.backend.kill(id) {
-                eprintln!("benchmark cleanup failed for {id}: {error}");
-            }
-        }
+        self.cleanup();
     }
 }
 
@@ -39,7 +47,18 @@ fn report(phase: &str, mut samples: Vec<Duration>) {
 }
 
 // A blank first frame, a prompt, or the PTY echo of the input is not a result.
-fn wait_for(term: &mut impl Terminal, marker: &str, start: Instant) -> Duration {
+enum Goal {
+    // An old frame or a patch from before the resize cannot satisfy this.
+    NewGrid(Size),
+    // A warm view has already delivered a frame at this size.
+    Reply(Size),
+}
+
+fn wait_for(term: &mut impl Terminal, marker: &str, goal: Goal, start: Instant) -> Duration {
+    let (size, mut correct_grid) = match goal {
+        Goal::NewGrid(size) => (size, false),
+        Goal::Reply(size) => (size, true),
+    };
     let mut text = String::new();
     let mut wait = Duration::ZERO;
     while start.elapsed() < TIMEOUT {
@@ -49,11 +68,15 @@ fn wait_for(term: &mut impl Terminal, marker: &str, start: Instant) -> Duration 
             text.clear();
             match update {
                 SurfaceUpdate::Frame(frame) => {
+                    correct_grid = (frame.width, frame.height) == (size.cols(), size.rows());
+                    if !correct_grid {
+                        continue;
+                    }
                     for cell in frame.cells {
                         text.push_str(&cell.symbol);
                     }
                 }
-                SurfaceUpdate::Rows { rows, .. } => {
+                SurfaceUpdate::Rows { rows, .. } if correct_grid => {
                     for row in rows {
                         for cell in row.cells {
                             text.push_str(&cell.symbol);
@@ -68,7 +91,7 @@ fn wait_for(term: &mut impl Terminal, marker: &str, start: Instant) -> Duration 
             }
         }
     }
-    panic!("timed out waiting for {marker}");
+    panic!("timed out waiting for {marker} at {size:?}");
 }
 
 pub fn run(backend: impl Backend, dir: &Path) {
@@ -119,11 +142,11 @@ while read -r line; do printf 'reply-{i:03}-%s\n' "$line"; done"#
         let marker = format!("ready-{i:03}");
         let start = Instant::now();
         let mut term = backend.attach(id, small, Role::Active).unwrap();
-        cold.push(wait_for(&mut term, &marker, start));
+        cold.push(wait_for(&mut term, &marker, Goal::NewGrid(small), start));
         let attach = start;
         let start = Instant::now();
         term.resize(actual).unwrap();
-        resize.push(wait_for(&mut term, &marker, start));
+        resize.push(wait_for(&mut term, &marker, Goal::NewGrid(actual), start));
         total.push(attach.elapsed());
         views.push(term);
     }
@@ -138,7 +161,7 @@ while read -r line; do printf 'reply-{i:03}-%s\n' "$line"; done"#
         let start = Instant::now();
         views[i].focus(true).unwrap();
         views[i].input(&input).unwrap();
-        warm.push(wait_for(&mut views[i], &marker, start));
+        warm.push(wait_for(&mut views[i], &marker, Goal::Reply(actual), start));
         views[i].focus(false).unwrap();
     }
     report("warm focus + input to reply", warm);
@@ -149,7 +172,7 @@ while read -r line; do printf 'reply-{i:03}-%s\n' "$line"; done"#
         let marker = format!("reply-{i:03}-switch");
         let start = Instant::now();
         let mut term = backend.attach(id, actual, Role::Active).unwrap();
-        reattach.push(wait_for(&mut term, &marker, start));
+        reattach.push(wait_for(&mut term, &marker, Goal::NewGrid(actual), start));
         views.push(term);
     }
     report("reattach 140x42", reattach);
@@ -173,7 +196,7 @@ while read -r line; do printf 'reply-{i:03}-%s\n' "$line"; done"#
                         scope.spawn(move || {
                             let marker = format!("reply-{i:03}-switch");
                             let mut term = backend.attach(id, actual, Role::Active).unwrap();
-                            wait_for(&mut term, &marker, Instant::now());
+                            wait_for(&mut term, &marker, Goal::NewGrid(actual), Instant::now());
                             (term, start.elapsed())
                         })
                     })
@@ -191,4 +214,10 @@ while read -r line; do printf 'reply-{i:03}-%s\n' "$line"; done"#
         );
         report(&format!("restore width={width} all"), elapsed);
     }
+    sessions.cleanup();
+    assert!(
+        sessions.ids.is_empty(),
+        "{} benchmark sessions failed to close",
+        sessions.ids.len()
+    );
 }

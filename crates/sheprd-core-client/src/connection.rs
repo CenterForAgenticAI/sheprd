@@ -613,3 +613,24 @@ fn a_restored_terminal_retries_when_the_local_rpc_queue_is_full() {
         attach.join().unwrap().unwrap();
     });
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_cancelled_restore_does_not_retry_a_full_queue() {
+    use sheprd_backend::{Backend, Role, Size, TerminalId};
+    let (core, _server) = crate::tests::connected();
+    let backend = crate::CoreBackend::new(core, 100);
+    let core = backend.core();
+    let first = core.next_id.load(Ordering::Relaxed);
+    for i in 0..MAX_IN_FLIGHT {
+        locked(&core.shared.pending).insert(1000 + i as u64, crossbeam_channel::bounded(1).0);
+    }
+    let result = backend.attach_cancellable(
+        &TerminalId::new("t1").unwrap(),
+        Size::new(80, 24).unwrap(),
+        Role::Active,
+        &|| true,
+    );
+    assert!(matches!(result, Err(Error::Busy)));
+    assert_eq!(core.next_id.load(Ordering::Relaxed), first + 1);
+}

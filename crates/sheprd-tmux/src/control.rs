@@ -135,15 +135,19 @@ impl CaptureBlock {
         // Thousands of captured rows otherwise wake the worker once per
         // line. Keep a bounded batch, with CRLF even across batch edges.
         const BATCH: usize = 32 * 1024;
-        if self.batch.len() + line.len() + 2 > BATCH && !self.flush(send) {
-            return Ok(false);
-        }
-        if *captured_row {
-            self.batch.extend_from_slice(b"\r\n");
-        }
+        let separator: &[u8] = if *captured_row { b"\r\n" } else { b"" };
         *captured_row = true;
-        self.batch.extend_from_slice(line);
-        Ok(self.batch.len() < BATCH || self.flush(send))
+        for mut bytes in [separator, line] {
+            while !bytes.is_empty() {
+                let (part, rest) = bytes.split_at(bytes.len().min(BATCH - self.batch.len()));
+                self.batch.extend_from_slice(part);
+                if self.batch.len() == BATCH && !self.flush(send) {
+                    return Ok(false);
+                }
+                bytes = rest;
+            }
+        }
+        Ok(true)
     }
 
     fn flush(&mut self, send: &SyncSender<Message>) -> bool {
