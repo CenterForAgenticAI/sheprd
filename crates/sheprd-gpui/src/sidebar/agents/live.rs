@@ -318,7 +318,7 @@ impl SheprdWindow {
     fn listed_chat_key(&self, index: usize, agent: &Listed<'_>) -> Option<String> {
         match self.listed_draft_place(index, agent)? {
             Place::Herdr { pane, .. } if index == self.selected_endpoint => Some(pane),
-            Place::Herdr { .. } => None,
+            Place::Herdr { .. } | Place::LocalMoltis { .. } => None,
             Place::Core { key } => Some(key),
         }
     }

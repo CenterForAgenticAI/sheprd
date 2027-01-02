@@ -25,12 +25,16 @@ pub(crate) fn args(id: ThreadId) -> Vec<String> {
     vec![COMMAND.to_owned(), "--thread".to_owned(), id.to_string()]
 }
 
+pub(crate) fn handler(id: ThreadId) -> anyhow::Result<Reader> {
+    let dir = thread::threads_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
+    Ok(Reader {
+        path: thread::transcript_path(&dir, &id),
+    })
+}
+
 /// Serves thread `id`'s file on standard input and output.
 pub(crate) fn run(id: ThreadId) -> anyhow::Result<()> {
-    let dir = thread::threads_dir().ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-    let handler = Reader {
-        path: thread::transcript_path(&dir, &id),
-    };
+    let handler = handler(id)?;
     let info = ServerInfo {
         name: NAME.to_owned(),
         title: Some("Sheprd thread".to_owned()),

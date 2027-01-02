@@ -26,6 +26,8 @@ const FILE: &str = "chat-drafts.json";
 /// How long typing must pause before the drafts are written.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
+mod moltis;
+pub(super) use moltis::Binding;
 pub(crate) mod navigate;
 pub(crate) mod shared;
 
@@ -39,6 +41,8 @@ pub(crate) enum Place {
     /// A herdr-core terminal, by the host-scoped key the window gives its
     /// chat (`core_pane::key_on`).
     Core { key: String },
+    /// A local Sheprd thread whose terminal was reused during restart.
+    LocalMoltis { thread: uuid::Uuid },
 }
 
 impl Place {
@@ -46,6 +50,7 @@ impl Place {
         let fields: &[&str] = match self {
             Self::Herdr { endpoint, pane } => &[endpoint, pane],
             Self::Core { key } => &[key],
+            Self::LocalMoltis { thread } => return !thread.is_nil(),
         };
         fields
             .iter()
@@ -68,7 +73,7 @@ pub(crate) struct DraftMeta {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Draft {
     pub(crate) place: Place,
-    /// The chat's endpoint id, so another chat in the pane does not get it.
+    /// The endpoint, or for local Moltis the profile-scoped thread key.
     pub(crate) chat: String,
     pub(crate) text: String,
     /// Which edit this is, so a composer that never saw it cannot clear it.
@@ -103,11 +108,20 @@ impl Draft {
 #[derive(Serialize, Deserialize)]
 struct Saved {
     drafts: Vec<Draft>,
+    // Older apps can still load the regular drafts after a rollback.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    detached: Vec<Draft>,
 }
 
 fn parse(bytes: &[u8]) -> crate::Result<Vec<Draft>> {
     let saved: Saved = serde_json::from_slice(bytes)?;
-    let mut drafts: Vec<Draft> = saved.drafts.into_iter().filter(Draft::valid).collect();
+    let mut drafts: Vec<Draft> = saved
+        .drafts
+        .into_iter()
+        .chain(saved.detached)
+        .filter(Draft::valid)
+        .collect();
+    drafts.sort_by_key(|d| d.version);
     // One draft per place, the latest edit winning, within the bound.
     let mut seen = BTreeSet::new();
     drafts.reverse();
@@ -287,6 +301,7 @@ impl Drafts {
         if let Some(held) = self.unchanged(place, chat, text, seen) {
             return held;
         }
+        self.detach_other_thread(place, chat);
         let previous = self
             .drafts
             .iter()
@@ -355,9 +370,12 @@ impl Drafts {
             return;
         }
         if let Some(writer) = &self.writer {
-            writer.save(Saved {
-                drafts: self.drafts.clone(),
-            });
+            let (detached, drafts) = self
+                .drafts
+                .iter()
+                .cloned()
+                .partition(|draft| matches!(draft.place, Place::LocalMoltis { .. }));
+            writer.save(Saved { drafts, detached });
         }
     }
 
@@ -529,6 +547,14 @@ impl Drafts {
     }
 
     #[cfg(test)]
+    pub(in crate::chat) fn reopen(path: PathBuf, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>().finish();
+        }
+        cx.set_global(Self::at(Some(path)));
+    }
+
+    #[cfg(test)]
     fn finish(&mut self) {
         self.flush();
         if let Some(writer) = self.writer.take() {
@@ -577,9 +603,12 @@ impl SheprdWindow {
     /// The draft a new composer for the chat in `pane_id` starts with, and
     /// its version.
     pub(super) fn restored_chat_draft(&self, pane_id: &str, cx: &mut App) -> Option<(String, u64)> {
-        let target = &self.chats.pane(pane_id)?.target;
-        let place = self.chat_draft_place(target)?;
-        Drafts::restore(cx, &place, target.endpoint.as_str())
+        let pane = self.chats.pane(pane_id)?;
+        let place = self.chat_draft_place(&pane.target)?;
+        if let Some(key) = &pane.draft_thread {
+            return Drafts::restore_thread(cx, &place, &key.key, pane.target.endpoint.as_str());
+        }
+        Drafts::restore(cx, &place, pane.target.endpoint.as_str())
     }
 
     /// Keeps what the composer of the chat in `pane_id` now holds.
@@ -600,13 +629,13 @@ impl SheprdWindow {
         } else {
             composer.read(cx).text().to_owned()
         };
-        let chat = pane.target.endpoint.as_str().to_owned();
+        let chat = pane.draft_chat();
         let meta = DraftMeta {
             agent: Some(pane.session.agent().to_owned()),
             workspace: self.draft_workspace_label(&place, cx),
             updated_ms: Some(super::now_ms()),
         };
-        let seen = Drafts::record_with_meta(cx, &place, &chat, &text, pane.draft_seen, meta);
+        let seen = Drafts::record_with_meta(cx, &place, chat, &text, pane.draft_seen, meta);
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.draft_seen = seen;
         }

@@ -48,6 +48,7 @@ impl SheprdWindow {
                 continue;
             }
             if !pane.attached()
+                || !pane.draft_matches_thread()
                 || input.is_composing()
                 || crate::chat::view::sign_in::wants_code(pane)
             {

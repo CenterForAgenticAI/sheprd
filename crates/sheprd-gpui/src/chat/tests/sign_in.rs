@@ -8,6 +8,10 @@ use gpui::{Entity, EntityInputHandler, Modifiers, TestAppContext, VisualTestCont
 use sheprd_chat_protocol::{AuthMethodKind, AuthOption, AuthPrompt, AuthState, Command};
 use sheprd_client::ConnectTarget;
 
+mod reconnect;
+mod refresh;
+pub(super) use refresh::moltis_models;
+
 fn needs(state: AuthState) -> ServerMessage {
     let ServerMessage::Snapshot {
         cursor,

@@ -16,11 +16,23 @@ fn only_agents_with_their_own_command_are_installed() {
         [
             Agent::Antigravity,
             Agent::Codex,
+            #[cfg(feature = "moltis")]
+            Agent::Moltis,
             Agent::Muse,
             Agent::Opencode
         ]
     );
-    assert!(installed(None).is_empty());
+}
+
+#[test]
+fn worker_needs_no_external_program() {
+    assert_eq!(
+        installed(None).contains(&Agent::Moltis),
+        cfg!(feature = "moltis")
+    );
+    for adapter in [true, false] {
+        assert_eq!(launch(Agent::Moltis, None, adapter, None), Launch::Worker);
+    }
 }
 
 #[test]

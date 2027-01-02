@@ -44,7 +44,7 @@ impl From<Landing> for Saved {
         let (agent, chat) = match landing {
             Landing::Terminal => (None, false),
             Landing::Agent(kind) => (Some(kind.name()), false),
-            Landing::Chat(agent) => (Some(agent.name()), true),
+            Landing::Chat(agent) => (Some(agent.wire_name()), true),
         };
         Self {
             agent: agent.map(str::to_owned),

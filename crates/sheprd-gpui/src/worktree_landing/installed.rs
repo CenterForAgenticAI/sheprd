@@ -23,7 +23,12 @@ impl Installed {
         Self {
             herdr1: AgentKind::ALL.to_vec(),
             others: AgentKind::ALL.to_vec(),
-            chats: Agent::ALL.to_vec(),
+            // Built-in availability must come from this host’s ACP probe.
+            chats: Agent::ALL
+                .iter()
+                .copied()
+                .filter(|agent| *agent != Agent::Moltis)
+                .collect(),
         }
     }
 

@@ -184,6 +184,8 @@ moonkit-agents       = { branch = "main", git = "https://github.com/moonframehq/
 moonkit-github       = { branch = "main", default-features = false, features = ["sqlite"], git = "https://github.com/moonframehq/moonkit" }
 moonkit-host         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+# The default build only shares Lumen's provider control protocol.
+moonkit-lumen        = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-machine      = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-memory       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-voice        = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

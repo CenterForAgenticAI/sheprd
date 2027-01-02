@@ -6,7 +6,13 @@ pub(crate) struct Icons;
 /// Declares each agent mark once: its variant, Herdr's canonical
 /// `agent_label` identity, and the embedded asset named after that identity.
 macro_rules! agent_icons {
-    ($($variant:ident => $label:literal, $extension:literal,)+) => {
+    (@bytes $label:literal, $extension:literal, $path:literal) => {
+        include_bytes!($path)
+    };
+    (@bytes $label:literal, $extension:literal) => {
+        include_bytes!(concat!("../../../assets/icons/agent-", $label, ".", $extension))
+    };
+    ($($variant:ident => $label:literal, $extension:literal $(=> $path:literal)?,)+) => {
         /// Canonical daemon identities, independent of editable display names.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) enum AgentIcon {
@@ -22,6 +28,7 @@ macro_rules! agent_icons {
             pub(crate) fn from_identity(identity: Option<&str>) -> Self {
                 match identity {
                     Some("antigravity") => Self::Antigravity,
+                    Some("moltis") => Self::Moltis,
                     $(Some($label) => Self::$variant,)+
                     _ => Self::Generic,
                 }
@@ -47,9 +54,7 @@ macro_rules! agent_icons {
 
             fn bytes(self) -> &'static [u8] {
                 match self {
-                    $(Self::$variant => include_bytes!(concat!(
-                        "../../../assets/icons/agent-", $label, ".", $extension
-                    )),)+
+                    $(Self::$variant => agent_icons!(@bytes $label, $extension $(, $path)?),)+
                     Self::Coordinator => {
                         include_bytes!("../../../assets/icons/agent-coordinator.svg")
                     }
@@ -91,6 +96,8 @@ agent_icons! {
     Letta => "letta", "svg",
     Maki => "maki", "svg",
     Muse => "muse", "svg",
+    // A chat-only agent bundled with Sheprd.
+    Moltis => "lumen", "svg" => "icons/moltis.svg",
 }
 
 /// Raster marks retain their source colors; SVG glyphs use the caller's ink.
@@ -520,9 +527,9 @@ mod tests {
             assert!(!seen.contains(&icon), "{label}");
             seen.push(icon);
         }
-        // No marks for labels Herdr does not emit, beyond the coordinator's
-        // and the fallback.
-        assert_eq!(AgentIcon::ALL.len(), HERDR_AGENT_LABELS.len() + 2);
+        assert_eq!(AgentIcon::from_identity(Some("lumen")), AgentIcon::Moltis);
+        assert_eq!(AgentIcon::from_identity(Some("moltis")), AgentIcon::Moltis);
+        assert!(Icons.load(AgentIcon::Moltis.path()).unwrap().is_some());
         assert_eq!(listed.len(), AgentIcon::ALL.len());
     }
 

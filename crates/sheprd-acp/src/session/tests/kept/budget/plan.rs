@@ -364,7 +364,10 @@ fn agents_that_spend_many_plans_have_none_to_limit() {
         let found = crate::session::budget::plan::provider(*agent).is_some();
         assert_eq!(
             found,
-            !matches!(agent, Agent::Omp | Agent::Opencode | Agent::Pi),
+            !matches!(
+                agent,
+                Agent::Moltis | Agent::Omp | Agent::Opencode | Agent::Pi
+            ),
             "{agent:?}"
         );
     }

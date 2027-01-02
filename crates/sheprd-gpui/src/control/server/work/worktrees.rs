@@ -74,8 +74,7 @@ impl Create {
         if !view.config.features.acp_chats
             || !view
                 .config
-                .chat
-                .agents_for_host(key.as_deref())
+                .chat_agents_for_host(key.as_deref())
                 .allows(agent)
             || self
                 .backend

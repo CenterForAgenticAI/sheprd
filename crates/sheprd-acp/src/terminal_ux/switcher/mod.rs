@@ -410,6 +410,9 @@ fn build_agent_list(check_local_installed: bool) -> Vec<(Agent, bool)> {
     let mut list: Vec<(Agent, bool)> = Agent::ALL
         .iter()
         .copied()
+        .filter(|agent| {
+            *agent != Agent::Moltis || (check_local_installed && installed.contains(agent))
+        })
         .map(|agent| (agent, installed.contains(&agent)))
         .collect();
     list.sort_by_key(|(agent, is_installed)| (!*is_installed, agent.name()));

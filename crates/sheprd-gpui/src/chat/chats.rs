@@ -106,6 +106,8 @@ pub(crate) struct ChatPane {
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
+    /// Stable local Moltis identity, bound only after live session confirmation.
+    pub(super) draft_thread: Option<super::drafts::Binding>,
     /// The composer's share of the draft the chat's program keeps.
     pub(crate) shared_draft: super::drafts::shared::SharedDraft,
     /// The message effects met and playing.
@@ -327,6 +329,7 @@ impl ChatPane {
             dialed: None,
             dictation: Default::default(),
             draft_seen: None,
+            draft_thread: None,
             shared_draft: Default::default(),
             effects: Default::default(),
             error: None,
@@ -442,9 +445,8 @@ impl ChatPane {
         self.generation
     }
 
-    /// Queues `command` for the program and returns its correlation id. It
-    /// waits for its acknowledgement either way, so a command sent while
-    /// reconnecting goes out with the next connection.
+    /// The delivery policy is recorded alongside the command, before the
+    /// link can detach or switch agents.
     pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
         let command = self.with_space(command);
         self.session.submit_to(command, |message| match &self.link {

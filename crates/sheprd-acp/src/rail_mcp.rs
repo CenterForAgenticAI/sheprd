@@ -44,11 +44,15 @@ pub(crate) fn args(id: &EndpointId) -> Vec<String> {
     vec![COMMAND.to_owned(), "--endpoint".to_owned(), id.to_string()]
 }
 
-/// Serves right-sidebar panel tools for chat endpoint `id` on stdio.
-pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
+pub(crate) fn handler(id: EndpointId) -> anyhow::Result<RailHandler> {
     let address = endpoint_address(&id).ok_or_else(|| anyhow::anyhow!("no chat endpoint dir"))?;
     let tabs = sheprd_chat_protocol::rail_tab::dir(&id);
-    let handler = RailHandler { address, tabs };
+    Ok(RailHandler { address, tabs })
+}
+
+/// Serves right-sidebar panel tools for chat endpoint `id` on stdio.
+pub(crate) fn run(id: EndpointId) -> anyhow::Result<()> {
+    let handler = handler(id)?;
     let info = ServerInfo {
         name: NAME.to_owned(),
         title: Some("Sheprd chat views and right sidebar".to_owned()),

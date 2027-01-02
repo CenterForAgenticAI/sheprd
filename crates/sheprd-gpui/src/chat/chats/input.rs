@@ -44,7 +44,9 @@ impl super::ChatPane {
         let status = &self.session.transcript().status;
         match (drafted, status) {
             (false, sheprd_chat_protocol::Status::Working) => SendButton::Stop,
-            (true, status) if status.accepts_prompts() => SendButton::Send,
+            (true, status) if status.accepts_prompts() && self.model_warning().is_none() => {
+                SendButton::Send
+            }
             (true, _) if crate::chat::view::sign_in::wants_code(self) => SendButton::Send,
             _ => SendButton::Off,
         }

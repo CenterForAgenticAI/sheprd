@@ -24,6 +24,7 @@ impl SheprdWindow {
         let pane = match self.listed_draft_place(index, agent)? {
             Place::Herdr { pane, .. } => pane,
             Place::Core { key } => key,
+            Place::LocalMoltis { .. } => return None,
         };
         let chat = self.chats.pane(&pane)?;
         let key = crate::remote::share_pane_key(&chat.target);

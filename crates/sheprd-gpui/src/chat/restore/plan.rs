@@ -326,7 +326,11 @@ pub(in crate::chat) fn line(program: &Path, record: &restore::Record) -> Option<
     let program = program.to_str()?;
     let thread = record.thread.map(|thread| thread.to_string());
     let mut words: Vec<String> = Vec::new();
-    if let Some(pi_program) = record.pi_program {
+    if record.agent == sheprd_chat_protocol::Agent::Moltis {
+        use crate::chat::start::{PROFILE, PROFILE_ENV};
+        words.push("env".to_owned());
+        words.push(format!("{PROFILE_ENV}={PROFILE}"));
+    } else if let Some(pi_program) = record.pi_program {
         words.push("env".to_owned());
         words.push(format!("{PI_PROGRAM_ENV}={}", pi_program.name()));
     }

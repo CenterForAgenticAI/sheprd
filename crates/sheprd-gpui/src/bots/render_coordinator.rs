@@ -12,7 +12,6 @@ use super::{
 use crate::{SheprdWindow, config::corners, i18n::fl, multiline_input::MultilineInput};
 use gpui::{prelude::*, *};
 use sheprd_bots::ItemStatus;
-use sheprd_chat_protocol::Agent;
 
 impl SheprdWindow {
     pub(super) fn render_coordinator_bots(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -258,7 +257,7 @@ impl SheprdWindow {
                 .child(input_box(t.surface, min_h, input))
         };
         let mut agent_row = wrap_row();
-        for &agent in Agent::ALL {
+        for agent in self.config.features.enabled_chat_agents() {
             agent_row = agent_row.child(self.coord_button(
                 format!("coord-new-agent-{}", agent.name()),
                 agent.display_name(),

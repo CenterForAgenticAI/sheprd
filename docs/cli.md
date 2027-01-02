@@ -2666,6 +2666,11 @@ Native chat views are on by default: turn off **ACP chats** in Settings >
 General (`acp_chats = false` under `[features]`) to go without them. While it
 is off, chat panes show their terminal and `chat new` exits 8.
 
+Lumen is off by default. To use `sheprd chat new lumen` on a local or SSH
+host, enable **Settings > Labs > Lumen** on the desktop or set
+`lumen = true` under `[features]`. The host also needs a
+[`sheprd-acp` build with Lumen support](../crates/sheprd-acp/README.md#built-in-lumen-chat).
+
 Set the reading width with `sheprd config set chat.max_width 1200`, or use
 `0` for the full available width. Bounded widths range from 320 to 4000 logical
 pixels; the default is 800. Settings > Chat offers the same width slider and

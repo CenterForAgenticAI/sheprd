@@ -176,7 +176,7 @@ fn proxy_providers(agent: Agent) -> &'static [Backend] {
         Agent::Omp | Agent::Opencode | Agent::Pi => {
             &[Backend::Openai, Backend::Anthropic, Backend::Gemini]
         }
-        Agent::Copilot | Agent::Kimi | Agent::Muse => &[],
+        Agent::Copilot | Agent::Kimi | Agent::Moltis | Agent::Muse => &[],
     }
 }
 
@@ -378,6 +378,7 @@ pub(super) fn stage_agent_oauth(
                 let _ = sandbox.stage_auth_file(&home.join(rel), Path::new(rel))?;
             }
         }
+        Agent::Moltis => {}
         Agent::Muse => {
             let xdg_cfg = host_env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
             if sandbox.stage_auth_file(

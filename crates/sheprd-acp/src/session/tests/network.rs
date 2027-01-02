@@ -49,6 +49,24 @@ fn network_recovery_preserves_turn_and_queue() {
 }
 
 #[test]
+fn moltis_owns_retries_even_when_the_worker_reports_a_network_error() {
+    for progress in [false, true] {
+        let mut h = ready();
+        h.session.config.harness = Some(Agent::Moltis);
+        let first = prompt(&mut h, 0, "one request only");
+        if progress {
+            h.agent_says("Partial");
+        }
+        h.fail(first, dns());
+        assert_eq!(h.transcript().status, Status::Idle);
+        assert!(h.session.recovery.deadline().is_none());
+        h.session
+            .tick(std::time::Instant::now() + Duration::from_secs(120));
+        assert!(h.sent().is_empty());
+    }
+}
+
+#[test]
 fn network_disconnect_before_any_update_guards_each_retry_once() {
     let mut h = ready();
     let original = "tag v2 and push";

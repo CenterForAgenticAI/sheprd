@@ -1,12 +1,46 @@
 //! Interactive agent authentication flow wired into [`Session`].
 
-use sheprd_chat_protocol::{AuthPrompt, AuthState, Change, NoticeLevel, Rejection};
+use acp::v1 as wire;
+use sheprd_chat_protocol::{Agent, AuthPrompt, AuthState, Change, NoticeLevel, Rejection};
 
 use crate::agent_auth::{self, AuthEvent, AuthRunner};
 
 use super::{Flow, Session, Update};
 
+/// A configured ACP auth method. Never read or copy the agent's credential store.
+fn auth_method(methods: &[wire::AuthMethod], requested: &str) -> Option<wire::AuthMethodId> {
+    methods.iter().find_map(|method| match method {
+        wire::AuthMethod::Agent(method) if method.id.0.as_ref() == requested => {
+            Some(method.id.clone())
+        }
+        _ => None,
+    })
+}
+
 impl<R: FnMut(Update)> Session<R> {
+    pub(super) fn auth_method_for(&self, agent: Agent) -> Option<wire::AuthMethodId> {
+        let requested = match agent {
+            Agent::Antigravity => self.config.antigravity_auth_method.as_deref(),
+            Agent::Gemini => self.config.gemini_auth_method.as_deref(),
+            _ => None,
+        }?;
+        auth_method(&self.auth_methods, requested)
+    }
+
+    pub(super) fn auth_failed_message(&self, error: &wire::Error) -> String {
+        let base = match &self.config.login_hint {
+            Some(hint) => format!("{} needs you to sign in: {hint}", self.config.agent),
+            None => format!("{} needs you to sign in first.", self.config.agent),
+        };
+        let detail = error.message.trim();
+        let plain = detail.trim_end_matches('.');
+        if plain.is_empty() || plain.eq_ignore_ascii_case("Authentication required") {
+            base
+        } else {
+            format!("{base} ({detail})")
+        }
+    }
+
     pub(super) fn auth_poll_deadline(&self) -> Option<std::time::Instant> {
         self.auth_runner
             .as_ref()
@@ -160,17 +194,13 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    pub(crate) fn apply_saved_api_key_method(
-        &mut self,
-        agent: crate::agents::Agent,
-        var_name: &str,
-    ) {
+    pub(crate) fn apply_saved_api_key_method(&mut self, agent: Agent, var_name: &str) {
         if var_name == "GEMINI_API_KEY" {
             match agent {
-                crate::agents::Agent::Gemini => {
+                Agent::Gemini => {
                     self.config.gemini_auth_method = Some("gemini-api-key".to_owned());
                 }
-                crate::agents::Agent::Antigravity => {
+                Agent::Antigravity => {
                     self.config.antigravity_auth_method = Some("gemini-api-key".to_owned());
                 }
                 _ => {}

@@ -120,6 +120,7 @@ impl SheprdWindow {
                     .find(|workspace| workspace.workspace_id == workspace_id)
                     .map(|workspace| workspace.label.clone())
             }
+            Place::LocalMoltis { .. } => None,
             Place::Core { key } => {
                 let (host, terminal) = core_pane::parse_key(key)?;
                 let index = self.core_endpoint_index(&host)?;
@@ -204,6 +205,16 @@ impl SheprdWindow {
     ) -> ResolvedDraft {
         let current = current_place.is_some_and(|place| *place == draft.place);
         match &draft.place {
+            Place::LocalMoltis { .. } => ResolvedDraft {
+                place: draft.place,
+                text: draft.text,
+                workspace: draft.workspace,
+                agent: draft.agent,
+                host: None,
+                updated_ms: draft.updated_ms,
+                current: false,
+                target: None,
+            },
             Place::Herdr { endpoint, pane } => {
                 let endpoint = endpoint.clone();
                 let pane = pane.clone();
@@ -497,13 +508,13 @@ impl SheprdWindow {
         let Some(place) = self.chat_draft_place(&pane.target) else {
             return;
         };
-        let chat = pane.target.endpoint.as_str().to_owned();
+        let chat = pane.draft_chat();
         let meta = super::DraftMeta {
             agent: Some(pane.session.agent().to_owned()),
             workspace: self.draft_workspace_label(&place, cx),
             updated_ms: Some(super::super::now_ms()),
         };
-        let seen = Drafts::recover_into(cx, source, &place, &chat, text, pane.draft_seen, meta);
+        let seen = Drafts::recover_into(cx, source, &place, chat, text, pane.draft_seen, meta);
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.draft_seen = seen;
         }

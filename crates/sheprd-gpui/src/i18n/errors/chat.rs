@@ -152,6 +152,7 @@ impl Localize for StartError {
             Self::EditUnsupported => fl!("error-chat-start-edit-unsupported"),
             Self::FindUnsupported => fl!("error-chat-start-find-unsupported"),
             Self::Line => fl!("error-chat-start-line"),
+            Self::LumenDisabled => fl!("error-chat-start-lumen-disabled"),
             Self::NotConnected => fl!("error-chat-start-not-connected"),
             Self::NotLocal => fl!("error-chat-start-not-local"),
             Self::NoWorkspace => fl!("error-chat-start-no-workspace"),

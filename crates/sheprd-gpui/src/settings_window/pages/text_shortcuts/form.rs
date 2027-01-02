@@ -223,6 +223,18 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    // Keep an existing shortcut's choice visible even when Labs hides it
+    // from new shortcuts. The picker and the saved index must agree.
+    fn shortcut_agents(
+        features: &crate::config::Features,
+        current: Option<Agent>,
+    ) -> impl Iterator<Item = Agent> {
+        Agent::ALL
+            .iter()
+            .copied()
+            .filter(move |&agent| current == Some(agent) || features.chat_agent_enabled(agent))
+    }
+
     /// The first entry of the agent list follows the chat.
     pub(in crate::settings_window) fn pick_shortcut_agent(
         &mut self,
@@ -230,9 +242,9 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(editing) = &mut self.text_shortcuts.editing {
-            editing.agent = index
-                .checked_sub(1)
-                .and_then(|index| Agent::ALL.get(index).copied());
+            editing.agent = index.checked_sub(1).and_then(|index| {
+                Self::shortcut_agents(&self.config.features, editing.agent).nth(index)
+            });
         }
         cx.notify();
     }
@@ -287,12 +299,13 @@ impl SettingsWindow {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         const FIELD: DropdownField = DropdownField::ShortcutAgent;
+        let agents = || Self::shortcut_agents(&self.config.features, agent);
         let options: Vec<SharedString> =
             std::iter::once(fl!("settings-text-shortcuts-agent-same").into())
-                .chain(Agent::ALL.iter().map(|agent| agent.display_name().into()))
+                .chain(agents().map(|agent| agent.display_name().into()))
                 .collect();
         let selected = agent
-            .and_then(|agent| Agent::ALL.iter().position(|own| *own == agent))
+            .and_then(|agent| agents().position(|own| own == agent))
             .map_or(0, |index| index + 1);
         let label = options.get(selected).cloned().unwrap_or_default();
         let view = cx.entity().downgrade();

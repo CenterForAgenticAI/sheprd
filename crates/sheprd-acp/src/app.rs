@@ -19,9 +19,11 @@ use crate::{
 
 mod auth_method;
 mod native;
+mod relaunch;
 mod resume_lock;
 
 use native::{native, native_history};
+use relaunch::Relaunch;
 
 /// Inputs waiting for the session thread.
 const INPUTS: usize = 1024;
@@ -66,6 +68,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 Some(cwd),
                 (options.gateway, servers),
                 options.pi_program,
+                options.headless,
             );
             built.start.args.extend(extra.iter().cloned());
             if let Some(name) = &options.name {
@@ -119,6 +122,7 @@ fn builtin(
     history_dir: Option<&std::path::Path>,
     (gateway, servers): (bool, &[crate::mcp::Server]),
     pi_program: Option<PiProgram>,
+    headless: bool,
 ) -> Agent {
     use crate::mcp::Given;
     let servers = &crate::mcp::with_gateway(gateway, servers, agent.name());
@@ -129,6 +133,18 @@ fn builtin(
     let selected = pi_program.or_else(crate::pi::selected);
     let (program, args, reach): (_, _, Box<dyn Reach>) =
         match crate::agents::launch(agent, Some(&path), adapter, selected) {
+            Launch::Worker => {
+                if !headless {
+                    env.push(("SHEPRD_PROVIDER_PROFILE", "sheprd".to_owned()));
+                }
+                given = in_session(servers);
+                // Resolve at spawn so a failed current_exe cannot fall back to PATH.
+                (
+                    Default::default(),
+                    vec!["moltis-worker".into()],
+                    Box::new(Acp),
+                )
+            }
             Launch::Native(program) => {
                 let launched = native(agent, load, servers);
                 if launched.given {
@@ -201,17 +217,21 @@ fn choices_from(
 /// reach the session through `inputs`, marked as this harness's. The agent
 /// is told the endpoint of `chat`, the chat it runs in, when it listens.
 fn start(
-    start: Start,
+    mut start: Start,
     cwd: &std::path::Path,
     inputs: &Sender<Input>,
     harness: HarnessId,
     chat: Option<&EndpointId>,
     sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
+    if start.builtin == Some(crate::agents::Agent::Moltis) {
+        start.program = std::env::current_exe()?.into_os_string();
+    }
     let lock_env = crate::locks::child_env(sheprd);
     let signing_env = crate::signing::agent_env(cwd);
     let saved_auth_env = start
         .builtin
+        .filter(|agent| *agent != crate::agents::Agent::Moltis)
         .map(crate::agent_auth::saved_env)
         .unwrap_or_default();
     let mut env: Vec<(&str, &str)> = start
@@ -332,6 +352,7 @@ pub(crate) fn run_owned(
     claimed: Option<crate::restore::core::Claimed>,
     options: Options,
 ) -> anyhow::Result<()> {
+    options.check_availability()?;
     crate::memory::bound();
     let cwd = match options.cwd.clone() {
         Some(cwd) => cwd,
@@ -843,6 +864,7 @@ pub(crate) fn run_owned(
                             None, // The live chat already has its transcript.
                             (options.gateway, &servers),
                             options.pi_program,
+                            options.headless,
                         );
                         next.start.args.extend(relaunch.args(agent));
                         match start(
@@ -912,40 +934,6 @@ pub(crate) fn run_owned(
     }
     eprintln!("{}", result?);
     Ok(())
-}
-
-/// The arguments given after a built-in agent's name, which it keeps when
-/// it starts again after exiting. An agent the chat switches to never gets
-/// them: they were written for the first.
-struct Relaunch {
-    /// The agent running now, and the arguments it was started with.
-    running: Option<crate::agents::Agent>,
-    args: Vec<std::ffi::OsString>,
-}
-
-impl Relaunch {
-    fn new(choice: &AgentChoice) -> Self {
-        match choice {
-            AgentChoice::Builtin { agent, args } => Self {
-                running: Some(*agent),
-                args: args.clone(),
-            },
-            AgentChoice::Command { .. } => Self {
-                running: None,
-                args: Vec::new(),
-            },
-        }
-    }
-
-    /// The extra arguments for `agent`, starting next: those it ran with
-    /// when it starts again, none after a switch.
-    fn args(&mut self, agent: crate::agents::Agent) -> Vec<std::ffi::OsString> {
-        if self.running != Some(agent) {
-            self.running = Some(agent);
-            self.args.clear();
-        }
-        self.args.clone()
-    }
 }
 
 /// Headless, the chat program's exit status is the agent's. A failed or

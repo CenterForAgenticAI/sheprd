@@ -1085,7 +1085,7 @@ usage_suggestions = true
 # back when it ends. Unset keeps the current size.
 # font_size = 24
 
-# Optional behaviors, also under Settings > General.
+# Optional behaviors, also under Settings > Labs.
 # [features]
 # Show sheprd-acp chats as native chat views and offer new chats with the
 # agents installed on the host. Off, chat panes keep their terminal.
@@ -1103,6 +1103,10 @@ usage_suggestions = true
 # cloud_opensandbox, cloud_railway, and cloud_sprites. Read when Sheprd starts.
 # cloud_providers = true
 # cloud_daytona = true
+#
+# Offer Lumen in new chats.
+# Requires a sheprd-acp build with Lumen support on the chat host.
+# lumen = false
 #
 # Open Sheprd in the window Moonframe lays out in Luau (the default on macOS and
 # Linux); false opens the classic window (the default on Windows). Read when

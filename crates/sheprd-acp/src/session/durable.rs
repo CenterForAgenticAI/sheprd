@@ -255,7 +255,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// A broken transport cannot tell us whether the agent acted.
-    fn interrupt_dispatch(&mut self) -> bool {
+    pub(super) fn interrupt_dispatch(&mut self) -> bool {
         if self.journal.store.is_none() {
             return false;
         }

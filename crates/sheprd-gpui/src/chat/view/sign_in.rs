@@ -3,7 +3,7 @@
 //! login gives, until the program reconnects signed in. The page opens and
 //! the code is copied on their own (`window::sign_in`), so one click signs in.
 
-use super::super::chats::ChatPane;
+use super::super::chats::{ChatPane, Menu};
 use super::Hues;
 use crate::config::mix;
 use crate::i18n::fl;
@@ -21,6 +21,42 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if let Some(warning) = chat.model_warning() {
+            return Some(
+                div()
+                    .debug_selector(|| "chat-model-status".into())
+                    .when(matches!(chat.menu, Some(Menu::Setting(_))), |row| {
+                        row.invisible()
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mx(px(12.))
+                    .mb(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.sign_in_note(&warning.message(), self.theme.foreground)),
+                    )
+                    .when(!chat.updating_models() && chat.menu.is_none(), |row| {
+                        row.children(self.model_menu_actions(chat, cx))
+                    }),
+            );
+        }
+        if chat.needs_models() {
+            return Some(
+                div()
+                    .debug_selector(|| "chat-setup-models".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .mx(px(12.))
+                    .mb(px(6.))
+                    .child(self.sign_in_note(&fl!("settings-models-setup"), self.theme.foreground))
+                    .children(self.model_menu_actions(chat, cx)),
+            );
+        }
         let auth = chat.session.transcript().auth.as_ref()?;
         let theme = &self.theme;
         let hues = Hues::of(theme);
@@ -131,6 +167,42 @@ impl SheprdWindow {
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .children(body),
         )
+    }
+
+    pub(super) fn model_menu_actions(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !chat.attached()
+            || !chat.session.catch_up.current()
+            || chat.updating_models()
+            || chat.session.transcript().read_only
+        {
+            return None;
+        }
+        let target = chat.target.clone();
+        let cursor = chat.session.since();
+        let can_reload = chat
+            .session
+            .transcript()
+            .options
+            .iter()
+            .any(crate::chat::models::refresh_option);
+        can_reload.then(|| {
+            div().child(
+                self.sign_in_button("chat-models-refresh", fl!("settings-models-reload"), false)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(chat) = this.chats.pane_mut(&target.pane_id)
+                            && chat.is_current(&target, cursor)
+                        {
+                            chat.request_models(None, std::time::Instant::now());
+                            cx.notify();
+                        }
+                    })),
+            )
+        })
     }
 
     fn sign_in_note(&self, text: &str, color: u32) -> AnyElement {

@@ -42,6 +42,8 @@ fn exact(path: Option<&OsStr>) -> SearchPath {
 /// How an agent is reached.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Launch {
+    /// Private ACP mode of this executable.
+    Worker,
     /// The agent's own program, through a translator of its protocol
     /// ([`crate::claude`], [`crate::codex`], [`crate::pi`]).
     Native(PathBuf),
@@ -59,6 +61,9 @@ pub(crate) fn launch(
     adapter: bool,
     pi_program: Option<PiProgram>,
 ) -> Launch {
+    if agent == Agent::Moltis {
+        return Launch::Worker;
+    }
     let search = exact(path);
     if !adapter && let Some(entry) = agent.entry() {
         let found = if agent == Agent::Pi {
@@ -74,6 +79,20 @@ pub(crate) fn launch(
     Launch::Acp(program, args)
 }
 
+/// The host can withdraw Moltis between launches without removing profiles.
+pub(crate) fn require_moltis() -> Result<(), crate::cli::Error> {
+    if !cfg!(feature = "moltis") {
+        return Err(crate::cli::Error::MoltisDisabled);
+    }
+    if ["SHEPRD_DISABLE_LUMEN", "SHEPRD_DISABLE_MOLTIS"]
+        .iter()
+        .any(|key| std::env::var_os(key).as_deref() == Some(OsStr::new("1")))
+    {
+        return Err(crate::cli::Error::MoltisPaused);
+    }
+    Ok(())
+}
+
 /// Only direct ACP and native programs count. A fetcher alone is insufficient.
 pub(crate) fn installed(path: Option<&OsStr>) -> Vec<Agent> {
     let search = exact(path);
@@ -81,6 +100,9 @@ pub(crate) fn installed(path: Option<&OsStr>) -> Vec<Agent> {
         .iter()
         .copied()
         .filter(|agent| {
+            if *agent == Agent::Moltis {
+                return require_moltis().is_ok();
+            }
             matches!(agent.entry().map(|entry| entry.programs()), Some(Programs::Any(names))
             if search.first(names.iter().copied()).is_some())
         })

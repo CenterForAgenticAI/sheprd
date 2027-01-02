@@ -20,7 +20,16 @@ use sheprd_chat_protocol::{
     picks::{MAX_FILE, picked_path, read_json},
 };
 
-pub(crate) use sheprd_chat_protocol::picks::{dir, picked};
+pub(crate) use sheprd_chat_protocol::picks::dir;
+
+// Moltis settings belong to an application profile. Never restore another
+// application's model or reasoning choice from the shared CLI cache.
+pub(crate) fn picked(dir: &Path, agent: Agent) -> Option<sheprd_chat_protocol::Settings> {
+    if agent == Agent::Moltis {
+        return None;
+    }
+    sheprd_chat_protocol::picks::picked(dir, agent)
+}
 
 /// What an agent lets a client set, as its session reported it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -48,6 +57,7 @@ fn path(dir: &Path, agent: Agent) -> PathBuf {
 pub(crate) fn load(dir: &Path) -> Known {
     Agent::ALL
         .iter()
+        .filter(|&&agent| agent != Agent::Moltis)
         .filter_map(|&agent| Some((agent, read(&path(dir, agent))?)))
         .collect()
 }
@@ -84,6 +94,9 @@ fn read(path: &Path) -> Option<Settings> {
 /// never sees half of it. None, or more than a file holds, forgets the
 /// agent's, so no setting it dropped shows again.
 pub(crate) fn save(dir: &Path, agent: Agent, settings: &Settings) -> crate::Result<()> {
+    if agent == Agent::Moltis {
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(settings).map_err(crate::Error::Encode)?;
     if settings.is_empty() || bytes.len() as u64 > MAX_FILE {
         return match fs::remove_file(path(dir, agent)) {
@@ -101,6 +114,9 @@ pub(crate) fn save_picked(
     agent: Agent,
     settings: &sheprd_chat_protocol::Settings,
 ) -> crate::Result<()> {
+    if agent == Agent::Moltis {
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(settings).map_err(crate::Error::Encode)?;
     if bytes.len() as u64 > MAX_FILE {
         return Ok(());

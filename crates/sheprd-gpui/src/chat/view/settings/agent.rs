@@ -58,9 +58,9 @@ impl SheprdWindow {
     /// The agent allowlist for `chat`: local chats follow `[chat] agents`;
     /// remote chats follow that host's `[chat.host_agents]` entry or allow
     /// every agent installed on the host.
-    fn chat_agents_allowed(&self, chat: &ChatPane) -> &ChatAgents {
+    fn chat_agents_allowed(&self, chat: &ChatPane) -> ChatAgents {
         let host = crate::config::chat::route_host_key(&chat.target.route);
-        self.config.chat.agents_for_host(host.as_deref())
+        self.config.chat_agents_for_host(host.as_deref())
     }
 
     /// The button that opens the agent menu, while the chat offers one.
@@ -70,7 +70,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let transcript = chat.session.transcript();
-        let (_, current) = offered(transcript, self.chat_agents_allowed(chat))?;
+        let (_, current) = offered(transcript, &self.chat_agents_allowed(chat))?;
         let next = pending(chat);
         let (shown, name, hint) = match next {
             Some(agent) => {
@@ -127,7 +127,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let transcript = chat.session.transcript();
-        let Some((agents, current)) = offered(transcript, self.chat_agents_allowed(chat)) else {
+        let Some((agents, current)) = offered(transcript, &self.chat_agents_allowed(chat)) else {
             return Vec::new();
         };
         let current = pending(chat).or(current);
@@ -169,7 +169,8 @@ impl SheprdWindow {
         if !self.config.chat.usage_suggestions {
             return None;
         }
-        let (agents, current) = offered(chat.session.transcript(), self.chat_agents_allowed(chat))?;
+        let (agents, current) =
+            offered(chat.session.transcript(), &self.chat_agents_allowed(chat))?;
         let current = current?;
         let rooms = self.chat_agent_rooms(&agents, std::time::SystemTime::now());
         let transcript = chat.session.transcript();
@@ -276,6 +277,9 @@ impl SheprdWindow {
         let turn = transcript
             .turn
             .filter(|_| transcript.status == Status::Working);
+        if current != Some(agent) && !self.config.features.chat_agent_enabled(agent) {
+            return;
+        }
         if current == Some(agent) && turn.is_none() {
             return;
         }

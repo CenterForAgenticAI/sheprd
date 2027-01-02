@@ -14,16 +14,6 @@ use sheprd_chat_protocol::{
 use super::{Asked, Pending, Session, Update, now_ms};
 use crate::{harness::steer, project, rpc::Inbound};
 
-/// A configured ACP auth method. Never read or copy the agent's credential store.
-fn auth_method(methods: &[wire::AuthMethod], requested: &str) -> Option<wire::AuthMethodId> {
-    methods.iter().find_map(|method| match method {
-        wire::AuthMethod::Agent(method) if method.id.0.as_ref() == requested => {
-            Some(method.id.clone())
-        }
-        _ => None,
-    })
-}
-
 impl<R: FnMut(Update)> Session<R> {
     pub(super) fn agent(&mut self, inbound: Inbound) {
         match inbound {
@@ -41,6 +31,21 @@ impl<R: FnMut(Update)> Session<R> {
                 if self.thread.replaying() || (!self.ready && self.idle.waking.is_some()) => {}
             Inbound::Notification { method, params } => match method.as_str() {
                 "session/update" => self.session_update(params),
+                // A stopped child can withdraw its outstanding permission
+                // while the parent and its siblings are still working.
+                "$/cancel_request" if self.config.harness == Some(Agent::Moltis) => {
+                    let Ok(cancel) =
+                        serde_json::from_value::<wire::CancelRequestNotification>(params)
+                    else {
+                        return;
+                    };
+                    let pending = self.asked.iter().find_map(|(&id, asked)| {
+                        (asked.request == cancel.request_id).then_some(id)
+                    });
+                    if let Some(id) = pending {
+                        self.resolve(id, None);
+                    }
+                }
                 "sheprd/codexLimit"
                     if self.config.harness == Some(Agent::Codex) && self.turn.is_none() =>
                 {
@@ -155,29 +160,6 @@ impl<R: FnMut(Update)> Session<R> {
                 );
                 self.emit(notice);
             }
-        }
-    }
-
-    fn auth_method_for(&self, agent: Agent) -> Option<wire::AuthMethodId> {
-        let requested = match agent {
-            Agent::Antigravity => self.config.antigravity_auth_method.as_deref(),
-            Agent::Gemini => self.config.gemini_auth_method.as_deref(),
-            _ => None,
-        }?;
-        auth_method(&self.auth_methods, requested)
-    }
-
-    fn auth_failed_message(&self, error: &wire::Error) -> String {
-        let base = match &self.config.login_hint {
-            Some(hint) => format!("{} needs you to sign in: {hint}", self.config.agent),
-            None => format!("{} needs you to sign in first.", self.config.agent),
-        };
-        let detail = error.message.trim();
-        let plain = detail.trim_end_matches('.');
-        if plain.is_empty() || plain.eq_ignore_ascii_case("Authentication required") {
-            base
-        } else {
-            format!("{base} ({detail})")
         }
     }
 
@@ -774,6 +756,15 @@ impl<R: FnMut(Update)> Session<R> {
         let quota = (!self.lent())
             .then(|| self.quota_failure(result.as_ref().err()))
             .flatten();
+        // During shutdown the provider can disappear before the daemon.
+        // Advancing the queue would overwrite the interrupted reply.
+        let interrupted = self.config.harness == Some(Agent::Moltis)
+            && result.as_ref().is_err_and(|error| {
+                error
+                    .data
+                    .as_ref()
+                    .is_some_and(|data| data["sheprd_moltis_interrupted"] == true)
+            });
         self.resolve_all();
         self.end_agent_text();
         self.projector.close();
@@ -892,7 +883,14 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(job) = arrived {
             self.finish_arrival(job);
         }
-        self.finish_dispatch();
+        if interrupted {
+            self.budget.plan.sending.clear();
+            if !self.interrupt_dispatch() {
+                self.hold_queue();
+            }
+        } else {
+            self.finish_dispatch();
+        }
         self.turn_ended_steering();
         if let Some(failure) = quota {
             // Queue changes wake the inbox. Publish the limit last so it
@@ -900,7 +898,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.hold_queue();
             self.record_quota_failure(failure);
         }
-        if self.run_pending_switch(end == TurnEnd::Cancelled) || quota.is_some() {
+        if self.run_pending_switch(end == TurnEnd::Cancelled) || quota.is_some() || interrupted {
             return;
         }
         self.next_queued();

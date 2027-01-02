@@ -206,8 +206,12 @@ fn remote_key_script_uses_the_hosts_config_root() -> Result<(), Box<dyn std::err
 }
 
 #[test]
-fn every_builtin_agent_has_at_least_one_auth_method() {
+fn only_external_agents_have_cli_auth_methods() {
     for agent in Agent::ALL {
+        if *agent == Agent::Moltis {
+            assert!(methods_for(*agent).is_empty());
+            continue;
+        }
         assert!(
             !methods_for(*agent).is_empty(),
             "agent {} missing auth methods",
@@ -393,8 +397,11 @@ fn supplied_path_limits_lookup_and_only_agent_resolution_prefers_standalone_agy(
 fn every_installer_is_valid_sh_and_missing_pins_fail_before_download() {
     for agent in Agent::ALL {
         let Some(script) = unix_install_script(*agent) else {
-            // Installed by hand: no recipe is pinned for them.
-            assert!(matches!(agent, Agent::Muse | Agent::Omp), "{agent}");
+            // Built in or installed by hand.
+            assert!(
+                matches!(agent, Agent::Moltis | Agent::Muse | Agent::Omp),
+                "{agent}"
+            );
             continue;
         };
         assert!(

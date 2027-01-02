@@ -28,12 +28,12 @@ pub fn dir() -> Option<PathBuf> {
 
 /// The file with what `agent` offered when it last opened a session.
 pub fn offered_path(dir: &Path, agent: Agent) -> PathBuf {
-    dir.join(format!("{}.json", agent.name()))
+    dir.join(format!("{}.json", agent.wire_name()))
 }
 
 /// The file with the person's last picks for `agent`.
 pub fn picked_path(dir: &Path, agent: Agent) -> PathBuf {
-    dir.join(format!("{}.picked.json", agent.name()))
+    dir.join(format!("{}.picked.json", agent.wire_name()))
 }
 
 /// The value `path` holds, or `None` when it is missing, too large, or no

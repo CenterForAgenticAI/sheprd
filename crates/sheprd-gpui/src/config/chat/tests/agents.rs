@@ -3,6 +3,34 @@ use crate::config::{Config, preferences::Preference};
 use sheprd_chat_protocol::Agent;
 
 #[test]
+fn lumen_requires_labs_even_when_a_host_explicitly_lists_it() {
+    let mut config = Config::parse("[chat.host_agents]\n\"ssh:box\" = [\"moltis\"]\n").unwrap();
+    let installed = [Agent::Codex, Agent::Moltis];
+    let remote = Some("ssh:box");
+    assert!(!config.features.lumen);
+    assert_eq!(
+        config.chat_agents_for_host(None).filter(&installed),
+        [Agent::Codex]
+    );
+    assert!(
+        config
+            .chat_agents_for_host(remote)
+            .filter(&installed)
+            .is_empty()
+    );
+
+    config.features.lumen = true;
+    assert_eq!(
+        config.chat_agents_for_host(None).filter(&installed),
+        installed
+    );
+    assert_eq!(
+        config.chat_agents_for_host(remote).filter(&installed),
+        [Agent::Moltis]
+    );
+}
+
+#[test]
 fn every_agent_is_offered_until_a_list_names_some() {
     assert_eq!(Config::parse("").unwrap().chat.agents, ChatAgents::All);
     let config = Config::parse("[chat]\nagents = [\"pi\", \"claude\"]\n").unwrap();

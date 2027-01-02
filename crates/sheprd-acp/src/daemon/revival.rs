@@ -279,6 +279,7 @@ fn reattach_same_boot_chats(
                     ChatWorkerHandle::connect_and_snapshot(chat.thread_id, attached, false, None)
                 {
                     let initial_state = handshaken.initial_state;
+                    let current_agent = initial_state.agent.unwrap_or(chat.agent);
                     let registered = daemon.register_revived_chat(
                         &chat.thread_id,
                         &chat.endpoint_id,
@@ -295,6 +296,7 @@ fn reattach_same_boot_chats(
                     if registered {
                         let _ = handshaken.observer.start(chat_events.clone());
                         if has_pending_recovery
+                            && current_agent != sheprd_chat_protocol::Agent::Moltis
                             && chat.run_state != RunState::Blocked
                             && config.auto_continue_on_reboot
                             && chat.auto_continue
@@ -305,6 +307,10 @@ fn reattach_same_boot_chats(
                 }
             }
             Ok(None) | Err(_) => {
+                if chat.agent == sheprd_chat_protocol::Agent::Moltis {
+                    park_lumen(daemon, chat);
+                    continue;
+                }
                 // Release launch guard before calling `attempt_chat_auto_continue`
                 // which acquires the per-chat launch guard itself.
                 drop(_launch_guard);
@@ -369,6 +375,20 @@ fn reattach_same_boot_chats(
     }
 }
 
+// A replacement worker needs an explicit resume. Never send the
+// daemon's generic continuation prompt to a Lumen provider.
+fn park_lumen(daemon: &SharedDaemon, chat: &ChatRecord) -> bool {
+    daemon.update_revived_chat_if_active(&chat.thread_id, |rec| {
+        rec.worker_pid = None;
+        rec.last_boot_id = Some(daemon.boot_id.clone());
+        rec.updated_at = now_unix_ms();
+        if rec.run_state == RunState::Blocked {
+            rec.blocked_reason = Some(INTERRUPTED_APPROVAL_NOTICE.to_owned());
+        }
+        rec.run_state = RunState::Idle;
+    })
+}
+
 fn revive_reboot_chats(
     daemon: &SharedDaemon,
     chats: Vec<ChatRecord>,
@@ -382,6 +402,12 @@ fn revive_reboot_chats(
     for chat in chats {
         if daemon.is_shutting_down() {
             return;
+        }
+        if chat.agent == sheprd_chat_protocol::Agent::Moltis {
+            let _guard = daemon.claim_chat_launch(chat.thread_id);
+            let restored = park_lumen(daemon, &chat);
+            bump_progress(daemon, progress, restored);
+            continue;
         }
         if chat.run_state == RunState::Blocked {
             recovery_queue::clear(&daemon.lock_state().store, &chat.thread_id);
@@ -501,6 +527,13 @@ fn attempt_chat_auto_continue(
     // strand saved prompts behind a spent loop-breaker claim.
     let claim_result = {
         let mut state = daemon.lock_state();
+        // A user can switch agents during the network wait. Never inject
+        // an older agent's recovery prompt into an unrelated session.
+        if !matches!(state.store.get_chat(&chat.thread_id), Ok(Some(ref current))
+            if current.agent == chat.agent && current.agent != sheprd_chat_protocol::Agent::Moltis)
+        {
+            return true;
+        }
         let prior_pending = recovery_queue::get(&state.store, &chat.thread_id);
         let claimed = if prior_pending.continuation_claimed {
             true

@@ -1,6 +1,6 @@
 //! Permission requests, between the entries and the composer.
 
-use crate::chat::{chats::ChatPane, view::Hues};
+use crate::chat::{chats::ChatPane, models, view::Hues};
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Command, PermissionKind};
@@ -13,11 +13,20 @@ impl SheprdWindow {
     ) -> Vec<Div> {
         let theme = &self.theme;
         let hues = Hues::of(theme);
-        chat.session
-            .transcript()
+        let transcript = chat.session.transcript();
+        if transcript.permissions.is_empty() {
+            return Vec::new();
+        }
+        let moltis = models::is_moltis(transcript);
+        if moltis && (!chat.attached() || !chat.session.catch_up.current()) {
+            return Vec::new();
+        }
+        transcript
             .permissions
             .iter()
             .map(|permission| {
+                let review =
+                    moltis.then(|| std::rc::Rc::new(models::Review::shown(chat, permission)));
                 let buttons = permission
                     .options
                     .iter()
@@ -29,6 +38,7 @@ impl SheprdWindow {
                             _ => theme.foreground,
                         };
                         let pane_id = chat.target.pane_id.clone();
+                        let review = review.clone();
                         let command = Command::Answer {
                             option: option.id.clone(),
                             permission: permission.id,
@@ -49,6 +59,14 @@ impl SheprdWindow {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
+                                if let Some(review) = &review
+                                    && !this
+                                        .chats
+                                        .pane(&pane_id)
+                                        .is_some_and(|pane| review.current(pane))
+                                {
+                                    return;
+                                }
                                 this.chat_send(&pane_id, command.clone(), cx);
                             }))
                     });

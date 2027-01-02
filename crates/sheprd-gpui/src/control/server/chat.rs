@@ -828,6 +828,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
         | StartError::ResumeRemote
         | StartError::Disabled
         | StartError::Line
+        | StartError::LumenDisabled
         | StartError::NotLocal
         | StartError::ProgramMissing => ErrorCode::Unsupported,
         StartError::NoWorkspace | StartError::PaneClosed => ErrorCode::NotFound,

@@ -222,6 +222,7 @@ impl SheprdWindow {
             route.as_ref(),
         );
         self.settle_chat_modes(cx);
+        self.bind_chat_draft_threads(cx);
         self.follow_chat_sign_ins(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
         changed |= self.list_chat_origin_pulls();

@@ -50,13 +50,43 @@ pub(crate) fn route_host_key(route: &crate::chat::Route) -> Option<String> {
     }
 }
 
+impl crate::config::Features {
+    pub(crate) fn chat_agent_enabled(&self, agent: Agent) -> bool {
+        agent != Agent::Moltis || self.lumen
+    }
+
+    pub(crate) fn enabled_chat_agents(&self) -> impl Iterator<Item = Agent> {
+        Agent::ALL
+            .iter()
+            .copied()
+            .filter(|&agent| self.chat_agent_enabled(agent))
+    }
+}
+
+impl crate::config::Config {
+    /// Apply Labs to the saved allowlist without changing it or the host's
+    /// cached inventory. An explicit Lumen-only list can offer no agents.
+    pub(crate) fn chat_agents_for_host(&self, host: Option<&str>) -> ChatAgents {
+        let allowed = self.chat.agents_for_host(host);
+        if self.features.lumen {
+            return allowed.clone();
+        }
+        ChatAgents::Only(
+            self.features
+                .enabled_chat_agents()
+                .filter(|&agent| allowed.allows(agent))
+                .collect(),
+        )
+    }
+}
+
 /// The agents chats are offered with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ChatAgents {
     /// Every agent found on the host.
     #[default]
     All,
-    /// Only these, in [`Agent::ALL`] order and never empty.
+    /// Only these, in [`Agent::ALL`] order. Saved lists are never empty.
     Only(Vec<Agent>),
 }
 

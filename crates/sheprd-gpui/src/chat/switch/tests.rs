@@ -47,6 +47,34 @@ fn gemini_transcript(working: bool) -> Transcript {
 }
 
 #[test]
+fn lumen_switches_require_labs_but_the_current_agent_stays_available() {
+    let mut transcript = gemini_transcript(false);
+    transcript
+        .harnesses
+        .as_mut()
+        .unwrap()
+        .available
+        .push(Agent::Moltis);
+    let mut disabled = transcript.clone();
+    filter_agents(&mut disabled, &Default::default());
+    assert!(validate_agent(&disabled, Agent::Moltis).is_err());
+    assert!(validate_agent(&disabled, Agent::Codex).is_ok());
+
+    let mut enabled = transcript.clone();
+    filter_agents(
+        &mut enabled,
+        &crate::config::Features {
+            lumen: true,
+            ..Default::default()
+        },
+    );
+    assert!(validate_agent(&enabled, Agent::Moltis).is_ok());
+    transcript.harnesses.as_mut().unwrap().current = Some(Agent::Moltis);
+    filter_agents(&mut transcript, &Default::default());
+    assert!(validate_agent(&transcript, Agent::Moltis).is_ok());
+}
+
+#[test]
 fn listing_reports_current_agent_available_agents_and_models() {
     let dir = tempfile::tempdir().unwrap();
     let address = private_address(dir.path());

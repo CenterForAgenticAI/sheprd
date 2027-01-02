@@ -403,7 +403,7 @@ impl SheprdWindow {
         if page.backend == Backend::Acp {
             let current_agent = page.inputs[AGENT].read(cx).text().trim().to_owned();
             let mut agent_row = row();
-            for &agent in sheprd_chat_protocol::Agent::ALL {
+            for agent in self.config.features.enabled_chat_agents() {
                 let installed = v
                     .agents
                     .iter()

@@ -487,8 +487,7 @@ impl SheprdWindow {
             env: self.app_chat_env(),
             agents: self
                 .config
-                .chat
-                .agents
+                .chat_agents_for_host(None)
                 .filter(sheprd_chat_protocol::Agent::ALL),
         })
     }

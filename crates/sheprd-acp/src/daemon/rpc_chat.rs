@@ -9,11 +9,32 @@ use sheprd_daemon::protocol::{
 };
 
 use super::{
-    chat::{ChatWorkerHandle, SpawnChatSpec},
+    chat::{ChatWorkerHandle, SessionOpenOutcome, SpawnChatSpec},
     pending::{claim_pending_chat, update_pending_chat},
     rpc::{internal_err, resolve_daemon_cwd},
     server::{SharedDaemon, now_unix_ms},
 };
+
+fn open_worker(
+    thread_id: ThreadId,
+    attached: super::chat::AttachedChat,
+    strict: bool,
+    expected: Option<&str>,
+) -> StdResult<super::chat::HandshakenChat, RpcError> {
+    let worker = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, strict, expected)
+        .map_err(|error| RpcError::new(RpcErrorCode::Unavailable, error.to_string()))?;
+    if strict
+        && (worker.open_outcome != SessionOpenOutcome::Opened
+            || worker.initial_state.session_id.is_none())
+    {
+        worker.handle.detach_preserving_worker();
+        return Err(RpcError::new(
+            RpcErrorCode::Unavailable,
+            "Could not open the Lumen session. Retry from the original chat.",
+        ));
+    }
+    Ok(worker)
+}
 
 impl SharedDaemon {
     #[allow(clippy::too_many_arguments)]
@@ -94,6 +115,16 @@ impl SharedDaemon {
             update_pending_chat(&state.store, command_id, &claim)?;
         }
         let pi_program = claim.pi_program;
+        let resume_session_id = match &claim.moltis_prompt_session {
+            Some(saved) if agent == Agent::Moltis => Some(saved.clone()),
+            Some(_) => {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    "a pending Lumen prompt cannot move to another agent",
+                ));
+            }
+            None => resume_session_id,
+        };
         let spec = SpawnChatSpec {
             thread_id,
             endpoint_id: endpoint_id.clone(),
@@ -106,10 +137,10 @@ impl SharedDaemon {
             pi_program,
             title: title.clone(),
         };
-        let attached = if recovered_claim
+        let (attached, spawned_fresh) = if recovered_claim
             && let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&endpoint_id)
         {
-            live
+            (live, false)
         } else {
             let spawned = self
                 .chat_launcher
@@ -120,12 +151,14 @@ impl SharedDaemon {
             claim.auto_accept_acked = false;
             claim.mode_acked = false;
             claim.model_acked = false;
-            claim.prompt_acked = false;
+            if claim.moltis_prompt_session.is_none() {
+                claim.prompt_acked = false;
+            }
             {
                 let state = self.lock_state();
                 let _ = update_pending_chat(&state.store, command_id, &claim);
             }
-            spawned
+            (spawned, true)
         };
         let claimed_same_boot_pid = (claim.boot_id.as_ref() == Some(&self.boot_id))
             .then_some(claim.worker_pid)
@@ -137,15 +170,15 @@ impl SharedDaemon {
             daemon: self,
             pid,
             endpoint_id: endpoint_id.clone(),
-            armed: true,
+            armed: spawned_fresh,
         };
         let attached = super::chat::AttachedChat {
             pid,
             connection: attached.connection,
         };
+        let strict = agent == Agent::Moltis;
         let mut handshaken =
-            ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
-                .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
+            open_worker(thread_id, attached, strict, resume_session_id.as_deref())?;
 
         // Deliver every requested startup command and await its worker Ack
         // before marking it completed in the durable claim so crash-retries
@@ -190,12 +223,29 @@ impl SharedDaemon {
             && !claim.prompt_acked
         {
             if !handshaken.initial_state.has_user_activity {
+                // Bind the retry to the same native session before writing
+                // the prompt. Its ACP journal deduplicates the same ID even
+                // if the daemon never received the first acknowledgement.
+                let id = if agent == Agent::Moltis {
+                    let session = handshaken.initial_state.session_id.clone().ok_or_else(|| {
+                        RpcError::new(RpcErrorCode::Unavailable, "missing Lumen session identity")
+                    })?;
+                    claim.moltis_prompt_session = Some(session);
+                    let state = self.lock_state();
+                    update_pending_chat(&state.store, command_id, &claim)?;
+                    command_id
+                } else {
+                    CommandId::random()
+                };
                 let rejected = handshaken
-                    .send_command_await_ack(ChatCommand::Prompt {
-                        text,
-                        attachments: Vec::new(),
-                        origin: None,
-                    })
+                    .send_with_id(
+                        id,
+                        ChatCommand::Prompt {
+                            text,
+                            attachments: Vec::new(),
+                            origin: None,
+                        },
+                    )
                     .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
                 if let Some(reason) = rejected {
                     handshaken.handle.detach_preserving_worker();
@@ -282,38 +332,65 @@ impl SharedDaemon {
         if already_live {
             return Ok(ReplyBody::Chat(Box::new(record)));
         }
+        self.wake_chat_locked(record)
+    }
+
+    /// Caller owns the launch guard and checked for an existing registration.
+    pub(super) fn wake_chat_locked(
+        &self,
+        mut record: ChatRecord,
+    ) -> StdResult<ReplyBody, RpcError> {
+        let thread_id = record.thread_id;
         // Probe the existing endpoint BEFORE spawning so waking an archived or
         // detached chat reattaches to its live worker and preserves the real PID.
-        let (attached, spawned_fresh) =
-            match self.chat_launcher.probe_and_attach(&record.endpoint_id) {
-                Ok(Some(live)) => (live, false),
-                Ok(None) | Err(_) => {
-                    let spec = SpawnChatSpec {
-                        thread_id: record.thread_id,
-                        endpoint_id: record.endpoint_id.clone(),
-                        cwd: record.cwd.clone(),
-                        agent: record.agent,
-                        adapter: record.adapter,
-                        resume_session_id: record.session_id.clone(),
-                        continue_from: None,
-                        find_file: None,
-                        pi_program: record.pi_program,
-                        title: record.title.clone(),
-                    };
-                    let spawned = self
-                        .chat_launcher
-                        .spawn(&spec)
-                        .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
-                    (spawned, true)
+        let (attached, spawned_fresh) = match self
+            .chat_launcher
+            .probe_and_attach(&record.endpoint_id)
+        {
+            Ok(Some(live)) => (live, false),
+            Ok(None) | Err(_) => {
+                super::chat::identity::recover(&mut record, self.threads_dir.as_deref())
+                    .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+                if record.agent == Agent::Moltis && record.session_id.is_none() {
+                    return Err(RpcError::new(
+                        RpcErrorCode::Unavailable,
+                        "Missing saved Lumen session ID. Restore the original thread and retry.",
+                    ));
                 }
-            };
+                let spec = SpawnChatSpec {
+                    thread_id: record.thread_id,
+                    endpoint_id: record.endpoint_id.clone(),
+                    cwd: record.cwd.clone(),
+                    agent: record.agent,
+                    adapter: record.adapter,
+                    resume_session_id: record.session_id.clone(),
+                    continue_from: None,
+                    find_file: None,
+                    pi_program: record.pi_program,
+                    title: record.title.clone(),
+                };
+                let spawned = self
+                    .chat_launcher
+                    .spawn(&spec)
+                    .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+                (spawned, true)
+            }
+        };
 
         let same_boot_pid = (record.last_boot_id.as_ref() == Some(&self.boot_id))
             .then_some(record.worker_pid)
             .flatten();
         let pid = attached.pid.or(same_boot_pid);
-        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
-            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
+        // A fresh Moltis worker must confirm the original session before its
+        // snapshot can replace the last usable record. Never kill a live peer.
+        let strict = spawned_fresh && record.agent == Agent::Moltis;
+        let mut abort_guard = StopChatOnAbort {
+            daemon: self,
+            pid: attached.pid,
+            endpoint_id: record.endpoint_id.clone(),
+            armed: spawned_fresh,
+        };
+        let handshaken = open_worker(thread_id, attached, strict, record.session_id.as_deref())?;
 
         // Re-check the current stored record under the state lock so a
         // concurrent `DeleteChat` can never be resurrected by a stale wake.
@@ -322,9 +399,6 @@ impl SharedDaemon {
             let Some(mut latest) = state.store.get_chat(&thread_id).map_err(internal_err)? else {
                 drop(state);
                 handshaken.handle.detach_preserving_worker();
-                if spawned_fresh {
-                    self.chat_launcher.stop_worker(pid, &record.endpoint_id);
-                }
                 return Err(RpcError::new(
                     RpcErrorCode::NotFound,
                     format!("chat `{thread_id}` not found"),
@@ -334,7 +408,8 @@ impl SharedDaemon {
             // storage before replacing `latest.queued_prompts` with the live
             // worker's queue so a daemon restart during network wait never
             // loses them and reboot recovery never replays live prompts.
-            if latest.last_boot_id.as_ref() != Some(&self.boot_id)
+            if latest.agent != Agent::Moltis
+                && latest.last_boot_id.as_ref() != Some(&self.boot_id)
                 && !latest.queued_prompts.is_empty()
             {
                 super::recovery_queue::stash(
@@ -348,7 +423,11 @@ impl SharedDaemon {
             latest.archived = false;
             latest.last_boot_id = Some(self.boot_id.clone());
             latest.updated_at = now_unix_ms();
-            let _ = state.store.upsert_chat(&latest);
+            state.store.upsert_chat(&latest).map_err(internal_err)?;
+            if latest.agent == Agent::Moltis {
+                super::recovery_queue::clear(&state.store, &thread_id);
+            }
+            abort_guard.armed = false;
             state
                 .chats
                 .insert(latest.thread_id, Arc::clone(&handshaken.handle));

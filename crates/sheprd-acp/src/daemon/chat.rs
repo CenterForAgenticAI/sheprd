@@ -8,6 +8,8 @@
 //! `last_tool`, `blocked_reason`, `queued_prompts`, and new user turns into
 //! SQLite and Stream 0 events.
 
+pub(super) mod identity;
+
 use std::{
     collections::HashMap,
     io::{self, BufReader, BufWriter},
@@ -73,6 +75,8 @@ impl SpawnChatSpec {
             .arg("--thread")
             .arg(self.thread_id.to_string())
             .env(ENDPOINT_ENV, self.endpoint_id.as_str())
+            // A detached chat can switch to Moltis even if it starts with another agent.
+            .env("SHEPRD_PROVIDER_PROFILE", "sheprd")
             // Detached daemon workers are not owned by a Herdr or tmux pane.
             .env_remove("HERDR_PANE_ID")
             .env_remove("HC_TERMINAL_ID")
@@ -122,6 +126,7 @@ pub(crate) enum SessionOpenOutcome {
 #[derive(Clone, Debug)]
 pub(crate) struct ChatStateUpdate {
     pub thread_id: ThreadId,
+    pub agent: Option<Agent>,
     pub session_id: Option<String>,
     pub run_state: RunState,
     pub last_tool: Option<String>,
@@ -138,6 +143,16 @@ impl ChatStateUpdate {
     /// Merges observed worker state into `record` without clobbering fields
     /// that the worker did not report.
     pub(crate) fn apply_to(&self, record: &mut ChatRecord) {
+        if let Some(agent) = self.agent
+            && agent != record.agent
+        {
+            // Session IDs and launch options belong to the previous harness.
+            record.agent = agent;
+            record.pi_program = None;
+            record.adapter = 0;
+            record.session_id = None;
+            record.last_tool = None;
+        }
         if self.session_id.is_some() {
             record.session_id.clone_from(&self.session_id);
         }
@@ -199,6 +214,11 @@ impl ChatLauncher for ProcessChatLauncher {
     }
 
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat> {
+        if spec.agent == Agent::Moltis {
+            crate::agents::require_moltis().map_err(|error| Error::ChatLaunch {
+                source: io::Error::new(io::ErrorKind::Unsupported, error),
+            })?;
+        }
         let exe = std::env::current_exe().map_err(|source| Error::ChatLaunch { source })?;
         let mut command = spec.worker_command(&exe);
         let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
@@ -435,7 +455,15 @@ impl HandshakenChat {
     /// [`ServerMessage::Ack`] before the background observer thread starts,
     /// folding any interleaved worker updates into `initial_state`.
     pub(crate) fn send_command_await_ack(&mut self, command: Command) -> Result<Option<Rejection>> {
-        let cmd_id = self.handle.send_command(command)?;
+        self.send_with_id(CommandId::random(), command)
+    }
+
+    pub(super) fn send_with_id(
+        &mut self,
+        cmd_id: CommandId,
+        command: Command,
+    ) -> Result<Option<Rejection>> {
+        self.handle.write_command(cmd_id, command)?;
         let deadline = Instant::now() + CHAT_WELCOME_TIMEOUT;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -676,15 +704,13 @@ impl ChatWorkerHandle {
         *state
     }
 
-    pub(crate) fn send_command(&self, command: Command) -> Result<CommandId> {
-        let id = CommandId::random();
-        let frame = ClientMessage::Command { command, id };
+    fn write_command(&self, id: CommandId, command: Command) -> Result<()> {
         let mut writer = self
             .writer
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        write_frame(&mut *writer, &frame)?;
-        Ok(id)
+        write_frame(&mut *writer, &ClientMessage::Command { command, id })?;
+        Ok(())
     }
 
     pub(crate) fn send_command_await_ack(&self, command: Command) -> Result<Option<Rejection>> {
@@ -694,20 +720,12 @@ impl ChatWorkerHandle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id, tx);
-        let frame = ClientMessage::Command { command, id };
-        let write_result = {
-            let mut writer = self
-                .writer
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            write_frame(&mut *writer, &frame)
-        };
-        if let Err(err) = write_result {
+        if let Err(err) = self.write_command(id, command) {
             self.pending_acks
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(&id);
-            return Err(err.into());
+            return Err(err);
         }
         match rx.recv_timeout(CHAT_WELCOME_TIMEOUT) {
             Ok(result) => result,
@@ -781,6 +799,7 @@ pub(crate) fn build_handoff_fallback(
 /// Tracks the minimal subset of a chat worker's [`Transcript`] needed by the daemon.
 struct WorkerTracker {
     thread_id: ThreadId,
+    agent: Option<Agent>,
     session_id: Option<String>,
     run_state: RunState,
     last_tool: Option<String>,
@@ -795,6 +814,7 @@ impl WorkerTracker {
     fn new(thread_id: ThreadId) -> Self {
         Self {
             thread_id,
+            agent: None,
             session_id: None,
             run_state: RunState::Idle,
             last_tool: None,
@@ -822,14 +842,7 @@ impl WorkerTracker {
     }
 
     fn apply_snapshot(&mut self, transcript: &Transcript) -> ChatStateUpdate {
-        // Between two agents no session is open, but the thread's record
-        // still names the one to continue.
-        self.session_id = transcript
-            .session
-            .as_ref()
-            .map(|session| session.id.as_str())
-            .or_else(|| Some(transcript.thread.as_ref()?.continues()?.1))
-            .map(str::to_owned);
+        (self.agent, self.session_id) = identity::snapshot(transcript);
         self.title = transcript.session.as_ref().and_then(|s| s.title.clone());
         self.permissions_count = transcript.permissions.len();
         self.blocked_reason = transcript.permissions.first().map(|p| p.title.clone());
@@ -855,6 +868,15 @@ impl WorkerTracker {
     fn apply_change(&mut self, change: Change) -> Option<ChatStateUpdate> {
         let mut new_user_turn_id = None;
         match change {
+            Change::Harnesses { harnesses } => {
+                let current = harnesses?.current?;
+                if self.agent == Some(current) {
+                    return None;
+                }
+                self.agent = Some(current);
+                self.session_id = None;
+                self.last_tool = None;
+            }
             Change::Status { status } => {
                 self.run_state = derive_run_state(&status, self.permissions_count > 0);
             }
@@ -907,6 +929,7 @@ impl WorkerTracker {
     fn snapshot_update(&self, new_user_turn_id: Option<String>) -> ChatStateUpdate {
         ChatStateUpdate {
             thread_id: self.thread_id,
+            agent: self.agent,
             session_id: self.session_id.clone(),
             run_state: self.run_state,
             last_tool: self.last_tool.clone(),

@@ -36,7 +36,15 @@ fn codex_and_pi_are_reached_directly_too() {
         launch(Agent::Pi, Some(path), false, None),
         Launch::Native(dir.path().join("pi"))
     );
-    assert_eq!(installed(Some(path)), [Agent::Codex, Agent::Pi]);
+    assert_eq!(
+        installed(Some(path)),
+        [
+            Agent::Codex,
+            #[cfg(feature = "moltis")]
+            Agent::Moltis,
+            Agent::Pi
+        ]
+    );
     assert!(matches!(
         launch(Agent::Pi, Some(path), true, None),
         Launch::Acp(..)
@@ -101,7 +109,15 @@ fn omp_uses_its_own_acp_server_regardless_of_the_pi_program() {
     install(dir.path(), "pi-acp");
     assert!(!installed(path).contains(&Agent::Omp));
     install(dir.path(), "omp");
-    assert_eq!(installed(path), [Agent::Omp, Agent::Pi]);
+    assert_eq!(
+        installed(path),
+        [
+            #[cfg(feature = "moltis")]
+            Agent::Moltis,
+            Agent::Omp,
+            Agent::Pi
+        ]
+    );
     for adapter in [false, true] {
         assert_eq!(
             launch(Agent::Omp, path, adapter, Some(PiProgram::PiBolt)),
@@ -154,5 +170,12 @@ fn the_standalone_antigravity_cli_beats_an_ide_launcher_on_path() {
 fn claude_alone_counts_as_installed() {
     let dir = tempfile::tempdir().unwrap();
     install(dir.path(), "claude");
-    assert_eq!(installed(Some(dir.path().as_os_str())), [Agent::Claude]);
+    assert_eq!(
+        installed(Some(dir.path().as_os_str())),
+        [
+            Agent::Claude,
+            #[cfg(feature = "moltis")]
+            Agent::Moltis
+        ]
+    );
 }

@@ -754,8 +754,7 @@ impl SheprdWindow {
         if !self.config.features.acp_chats
             || !self
                 .config
-                .chat
-                .agents_for_host(key.as_deref())
+                .chat_agents_for_host(key.as_deref())
                 .allows(agent)
         {
             return Err(unavailable());

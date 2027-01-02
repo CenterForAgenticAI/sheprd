@@ -29,6 +29,31 @@ use std::{
 
 /// The environment variable the typed line runs the program from.
 pub(crate) const PROGRAM_ENV: &str = "HERDR_ACP";
+/// Profile managed by the desktop Models page, independent of the
+/// environment inherited from a parent shell or another app.
+pub(super) const PROFILE_ENV: &str = "SHEPRD_PROVIDER_PROFILE";
+pub(super) const PROFILE: &str = "sheprd";
+
+fn profile_assignment(agent: Agent) -> String {
+    if agent == Agent::Moltis {
+        format!("{PROFILE_ENV}={PROFILE} ")
+    } else {
+        String::new()
+    }
+}
+
+pub(super) fn launch_env(
+    agent: Agent,
+    extra: &BTreeMap<String, String>,
+) -> impl Iterator<Item = (&str, &str)> {
+    let moltis = agent == Agent::Moltis;
+    extra
+        .iter()
+        .filter(move |(key, _)| !moltis || !key.eq_ignore_ascii_case(PROFILE_ENV))
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .chain(moltis.then_some((PROFILE_ENV, PROFILE)))
+}
+
 /// The program's file name on this platform.
 const PROGRAM: &str = if cfg!(windows) {
     "herdr-acp.exe"
@@ -85,6 +110,8 @@ pub enum Error {
     FindUnsupported,
     #[error("the chat's command cannot be typed into a shell")]
     Line,
+    #[error("Enable Lumen in Settings > Labs to start a Lumen chat")]
+    LumenDisabled,
     #[error("Sheprd is not connected")]
     NotConnected,
     #[error("this pane has no supported chat route")]
@@ -267,6 +294,9 @@ impl SheprdWindow {
         if !self.config.features.acp_chats {
             return Err(Error::Disabled);
         }
+        if !self.config.features.chat_agent_enabled(agent) {
+            return Err(Error::LumenDisabled);
+        }
         if self.chat_agent_missing(agent) {
             return Err(Error::AgentMissing(agent));
         }
@@ -385,10 +415,13 @@ impl SheprdWindow {
             .as_ref()
             .and_then(|harnesses| harnesses.current)
             .or_else(|| {
-                Agent::ALL
-                    .iter()
-                    .copied()
-                    .find(|agent| agent.display_name() == transcript.agent)
+                // Older transcripts without a typed harness use the former
+                // display name, which is also the stable wire ID.
+                Agent::ALL.iter().copied().find(|agent| {
+                    agent.display_name() == transcript.agent
+                        || (*agent == Agent::Moltis
+                            && transcript.agent.eq_ignore_ascii_case(agent.wire_name()))
+                })
             })
     }
 
@@ -498,6 +531,9 @@ impl SheprdWindow {
     ) -> Result<(), Error> {
         if !self.config.features.acp_chats {
             return Err(Error::Disabled);
+        }
+        if !self.config.features.chat_agent_enabled(agent) {
+            return Err(Error::LumenDisabled);
         }
         if self.chat_agent_missing_on(endpoint_index, agent) {
             return Err(Error::AgentMissing(agent));

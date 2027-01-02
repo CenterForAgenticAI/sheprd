@@ -315,7 +315,10 @@ pub(crate) fn spawn_deferred_flush(
                     .ok()
                     .flatten()
                     .filter(|rec| {
-                        !rec.archived && rec.auto_continue && rec.run_state != RunState::Blocked
+                        !rec.archived
+                            && rec.agent != sheprd_chat_protocol::Agent::Moltis
+                            && rec.auto_continue
+                            && rec.run_state != RunState::Blocked
                     })
                 else {
                     return;
