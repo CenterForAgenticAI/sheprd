@@ -413,7 +413,7 @@ fn repeat_key(cx: &mut gpui::VisualTestContext, key: &str) {
 fn queue_edit_actions_and_multiline_composer_stay_reachable_in_a_short_pane(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+    use gpui::{px, size};
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut stream = attach_with(&view, &program, editable_queue().0, cx);
@@ -439,12 +439,7 @@ fn queue_edit_actions_and_multiline_composer_stay_reachable_in_a_short_pane(
         "{area:?} above {composer:?}"
     );
     assert!(cx.debug_bounds("chat-queue-editor").unwrap().size.height > area.size.height);
-    // Scroll the margin so the field's own text scrolling doesn't consume the wheel.
-    cx.simulate_event(ScrollEvent {
-        position: point(area.left() + px(4.), area.center().y),
-        delta: ScrollDelta::Pixels(point(px(0.), px(-800.))),
-        ..Default::default()
-    });
+    overlay::scroll_queue_to_bottom(cx, area);
     poll(&view, &program, cx);
     for button in ["chat-queue-cancel", "chat-queue-save"] {
         let bounds = cx.debug_bounds(button).unwrap();

@@ -2,7 +2,7 @@
 //! in flight at a time; a superseded batch is dropped by generation rather
 //! than cancelled mid-flight, and dropping the handle retires the generation.
 
-use super::{Input, Origin, Origins, PullRequest, batch::Batch, batch::fetch_batch};
+use super::{Input, Origin, Origins, PullRequest, batch::Batch, batch::fetch_batch, store::Pause};
 use crate::Tokens;
 use std::{
     sync::{
@@ -14,9 +14,9 @@ use std::{
     time::Instant,
 };
 
-/// A batch's generation, checkouts, device, tokens, and the logins of the
-/// accounts paused when it was sent.
-pub(super) type Request = (u64, Vec<Input>, Origin, Tokens, Vec<String>);
+/// A batch's generation, checkouts, device, tokens, and the pauses in force
+/// when it was sent, including whether saved status may be shown.
+pub(super) type Request = (u64, Vec<Input>, Origin, Tokens, Vec<Pause>);
 
 pub(super) struct Worker {
     pub(super) requests: mpsc::SyncSender<Request>,
@@ -50,7 +50,7 @@ pub(super) struct Prefetch {
     pub(super) worker: Option<Worker>,
     pub(super) generation: Arc<AtomicU64>,
     pub(super) busy: bool,
-    waiting: Option<(Vec<Input>, Origin, Tokens, Vec<String>)>,
+    waiting: Option<(Vec<Input>, Origin, Tokens, Vec<Pause>)>,
 }
 
 impl Drop for Prefetch {
@@ -77,7 +77,7 @@ impl Prefetch {
         inputs: Vec<Input>,
         origin: Origin,
         tokens: impl Into<Tokens>,
-        paused: Vec<String>,
+        paused: Vec<Pause>,
     ) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.waiting = Some((inputs, origin, tokens.into(), paused));

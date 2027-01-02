@@ -45,6 +45,14 @@ fn check(jpeg: &[u8]) -> Result<(u32, u32)> {
 }
 
 fn open(root: &Path, flags: OpenFlags) -> Result<Connection> {
+    // SQLite refuses a link anywhere in the path, and macOS keeps temporary
+    // folders behind one. Resolve what leads to `root`, never `root` itself.
+    let root = match (root.parent(), root.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+            fs::canonicalize(parent)?.join(name)
+        }
+        _ => root.to_owned(),
+    };
     let db = Connection::open_with_flags(
         root.join("index.sqlite3"),
         flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,

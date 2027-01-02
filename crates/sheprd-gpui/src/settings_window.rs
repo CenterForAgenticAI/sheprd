@@ -150,6 +150,7 @@ struct SettingsWindow {
     vault: pages::vault::VaultPage,
     voice: pages::voice::VoicePage,
     roles: pages::roles::RolesPage,
+    skills: pages::skills::Page,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
     #[cfg(feature = "mcp")]
     gateway: gateway::Page,
@@ -353,6 +354,7 @@ impl SettingsWindow {
             vault: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             roles: Default::default(),
+            skills: Default::default(),
             text_shortcuts: Default::default(),
             #[cfg(feature = "mcp")]
             gateway: Default::default(),

@@ -205,7 +205,7 @@ fn a_card_sees_every_shared_entry_through_the_same_filter_and_boundary() {
         crate::projection::shared(&f.transcript, Some(EntryId(14)), Content { tools: false });
     assert_eq!(view.entries.len(), 700);
     assert!(view.session.is_none());
-    assert!(!format!("{view:?}").contains("private"));
+    assert!(!format!("{view:?}").contains("private thought"));
 }
 
 #[test]

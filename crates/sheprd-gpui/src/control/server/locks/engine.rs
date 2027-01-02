@@ -12,13 +12,13 @@ pub(crate) use types::{
 };
 pub(super) use types::{LockRecord, WaitEntry};
 
-use super::{
-    history::LockHistory,
-    path::{NormalizedPath, collapse_paths},
-};
 use crate::control::protocol::locks::{
     LockConflict, LockEntry, LockOwnerInfo, LockProvenance, LockReleaseKind, LockWaiterInfo,
     MAX_ACTIVE_LOCKS, RecentLockEntry,
+};
+use crate::control::server::locks::{
+    history::LockHistory,
+    path::{NormalizedPath, collapse_paths},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -42,7 +42,6 @@ pub(crate) struct LockTable {
     pub(super) waiters: Vec<WaitEntry>,
     next_waiter_id: u64,
     next_sequence: u64,
-    recent_sequences: BTreeMap<(String, OwnerKey, Vec<NormalizedPath>), (u64, Instant)>,
     last_statuses: BTreeMap<OwnerKey, String>,
     events: VecDeque<LockEvent>,
     history: LockHistory,
@@ -84,13 +83,10 @@ impl LockTable {
 
     pub(super) fn prune_cancelled_waiters(&mut self, now: Instant) {
         let before = self.waiters.len();
-        self.waiters
-            .retain(|waiter| waiter.alive.load(Ordering::Acquire));
+        self.waiters.retain(|waiter| waiter.holds_place(now));
         if self.waiters.len() != before {
             self.bump_revision();
         }
-        self.recent_sequences
-            .retain(|_, (_, expires)| *expires > now);
     }
 
     /// Removes locks whose idle TTL has elapsed.
@@ -118,6 +114,35 @@ impl LockTable {
         before - self.locks.len()
     }
 
+    /// Skip the window and terminal scan entirely while there are no owners.
+    pub(super) fn needs_owner_sync(&mut self) -> bool {
+        if self.locks.is_empty() && self.waiters.is_empty() {
+            self.last_statuses.clear();
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn waiter(&self, guard: &WaiterGuard) -> Option<&WaitEntry> {
+        self.waiters
+            .iter()
+            .find(|w| w.retry_until.is_none() && Arc::ptr_eq(&w.alive, &guard.alive))
+    }
+
+    /// Called after pruning. Parallel claims share priority but have separate
+    /// guards. A continuing claim also inherits its prior chunk's priority.
+    fn prior_sequence(
+        &self,
+        endpoint: &str,
+        owner: &OwnerKey,
+        paths: &[NormalizedPath],
+    ) -> Option<u64> {
+        self.waiters
+            .iter()
+            .find(|w| w.endpoint == endpoint && w.owner == *owner && w.paths == paths)
+            .map(|w| w.sequence)
+    }
+
     /// Removes all locks and waiters owned by panes/terminals that are no longer live.
     pub(crate) fn prune_dead_owners(
         &mut self,
@@ -134,7 +159,11 @@ impl LockTable {
                 false
             }
         });
+        let before = self.waiters.len();
         self.waiters.retain(|waiter| is_live(&waiter.owner));
+        if before != self.waiters.len() {
+            self.bump_revision();
+        }
         self.last_statuses.retain(|owner, _| is_live(owner));
         for lock in &released {
             self.history.record(lock, LockReleaseKind::PaneClosed, now);
@@ -207,7 +236,7 @@ impl LockTable {
 
     /// Computes both direct lock conflicts and FIFO barrier waiters blocking
     /// `requester` for `paths` on `endpoint`.
-    fn blockers_for(
+    pub(super) fn blockers_for(
         &self,
         endpoint: &str,
         requester: &OwnerKey,
@@ -245,9 +274,7 @@ impl LockTable {
         // never starve. Requesters that already hold something W is waiting on
         // bypass the barrier on free paths so they can finish without a fake cycle.
         for waiter in &self.waiters {
-            if !waiter.alive.load(Ordering::Acquire)
-                || waiter.endpoint != endpoint
-                || waiter.owner == *requester
+            if !waiter.holds_place(now) || waiter.endpoint != endpoint || waiter.owner == *requester
             {
                 continue;
             }
@@ -282,6 +309,7 @@ impl LockTable {
         let snapshot: Vec<(u64, String, OwnerKey, Vec<NormalizedPath>, u64)> = self
             .waiters
             .iter()
+            .filter(|w| w.retry_until.is_none())
             .map(|w| {
                 (
                     w.id,
@@ -301,15 +329,13 @@ impl LockTable {
     }
 
     /// Attempts an atomic all-or-nothing claim of `req.paths`.
-    pub(crate) fn try_claim(&mut self, req: ClaimRequest, now: Instant) -> ClaimOutcome {
+    pub(crate) fn try_claim(&mut self, req: ClaimRequest<'_>, now: Instant) -> ClaimOutcome {
         self.prune_expired(now);
         let paths = collapse_paths(req.paths);
-        let effective_seq = req.waiter_sequence.or_else(|| {
-            self.recent_sequences
-                .get(&(req.endpoint.clone(), req.owner.clone(), paths.clone()))
-                .filter(|(_, exp)| *exp > now)
-                .map(|(seq, _)| *seq)
-        });
+        let effective_seq = req
+            .waiter
+            .map(|guard| guard.sequence)
+            .or_else(|| self.prior_sequence(&req.endpoint, &req.owner, &paths));
 
         let (conflicts, _, queued_behind) =
             self.blockers_for(&req.endpoint, &req.owner, &paths, effective_seq, now);
@@ -383,11 +409,12 @@ impl LockTable {
             });
         }
 
-        self.recent_sequences
-            .remove(&(req.endpoint.clone(), req.owner.clone(), paths.clone()));
-        if let Some(seq) = req.waiter_sequence {
+        if let Some(sequence) = effective_seq {
             self.waiters.retain(|w| {
-                !(w.endpoint == req.endpoint && w.owner == req.owner && w.sequence == seq)
+                !(w.sequence == sequence && w.retry_until.is_some()
+                    || req
+                        .waiter
+                        .is_some_and(|guard| Arc::ptr_eq(&w.alive, &guard.alive)))
             });
         }
         self.refresh_waiter_edges(now);
@@ -423,16 +450,13 @@ impl LockTable {
         owner_meta: OwnerMeta,
         paths: Vec<NormalizedPath>,
         now: Instant,
-    ) -> Result<(WaiterGuard, u64), Box<DeadlockReport>> {
+    ) -> Result<WaiterGuard, Box<DeadlockReport>> {
         self.prune_expired(now);
         self.refresh_waiter_edges(now);
         let paths = collapse_paths(paths);
 
         let sequence = self
-            .recent_sequences
-            .get(&(endpoint.to_owned(), owner.clone(), paths.clone()))
-            .filter(|(_, exp)| *exp > now)
-            .map(|(seq, _)| *seq)
+            .prior_sequence(endpoint, &owner, &paths)
             .unwrap_or_else(|| {
                 self.next_sequence += 1;
                 self.next_sequence
@@ -481,44 +505,37 @@ impl LockTable {
         self.next_waiter_id += 1;
         let id = self.next_waiter_id;
         let alive = Arc::new(AtomicBool::new(true));
+        self.waiters
+            .retain(|w| w.sequence != sequence || w.retry_until.is_none());
         self.waiters.push(WaitEntry {
             id,
             sequence,
             endpoint: endpoint.to_owned(),
-            owner: owner.clone(),
+            owner,
             owner_meta,
-            paths: paths.clone(),
+            paths,
             blocked_by,
             since: now,
             alive: Arc::clone(&alive),
+            retry_until: None,
         });
-        self.recent_sequences.insert(
-            (endpoint.to_owned(), owner, paths),
-            (sequence, now + WAIT_SEQUENCE_GRACE),
-        );
         self.bump_revision();
         self.refresh_waiter_edges(now);
-        Ok((WaiterGuard { alive }, sequence))
+        Ok(WaiterGuard { alive, sequence })
     }
 
-    /// Refreshes the 2s FIFO grace window when a 5s progress chunk expires so
-    /// the caller keeps its queue slot on the immediate retry.
-    pub(crate) fn touch_waiter_grace(
-        &mut self,
-        endpoint: &str,
-        owner: &OwnerKey,
-        paths: &[NormalizedPath],
-        seq: u64,
-        now: Instant,
-    ) {
-        self.recent_sequences.insert(
-            (
-                endpoint.to_owned(),
-                owner.clone(),
-                collapse_paths(paths.to_vec()),
-            ),
-            (seq, now + WAIT_SEQUENCE_GRACE),
-        );
+    /// Keep only FIFO priority across progress replies. Never extend the
+    /// window because of a late UI tick or retain stale wait-for edges.
+    pub(super) fn keep_place_for_retry(&mut self, guard: &WaiterGuard, deadline: Instant) {
+        if let Some(waiter) = self
+            .waiters
+            .iter_mut()
+            .find(|w| Arc::ptr_eq(&w.alive, &guard.alive))
+        {
+            waiter.retry_until = Some(deadline + WAIT_SEQUENCE_GRACE);
+            waiter.blocked_by.clear();
+            self.bump_revision();
+        }
     }
 
     /// BFS from `initial_blockers` across all active waiters' `blocked_by` edges.

@@ -306,6 +306,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_remote_work.py
+      # Settings > Skills runs this worker locally and over SSH.
+      - name: Test skill copy worker
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_skills.py
       - name: Test share viewer Markdown and Luau runtime
         run: node --test scripts/test-share-viewer-markdown.mjs scripts/test-share-viewer-luau.mjs scripts/test-share-viewer-tools.mjs
 

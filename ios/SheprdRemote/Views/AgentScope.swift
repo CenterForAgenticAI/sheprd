@@ -41,15 +41,21 @@ extension AppModel {
         AgentScope.active(agentScopeStore.scope, among: shownHomes)
     }
 
-    /// Whether the agent lists show what runs in `workspace` on `computer`:
-    /// a computer the tag filter leaves, in the chosen repository or
-    /// workspace. Read once per list, not per row.
-    func agentListFilter() -> (Computer, Home.Workspace, [String]?) -> Bool {
-        // Keep the selected workspace in force while its computer reconnects.
+    /// The same computers supply Home's rows, unpaired cards and empty state.
+    var agentListDevices: Set<String> {
         var shown = tagFilter.shown(among: shownComputers)
         if agentScopeStore.onlineOnly {
             shown.formIntersection(fleet.signals.connections.filter(\.isOnline).map(\.id))
         }
+        return shown
+    }
+
+    /// Whether the agent lists show what runs in `workspace` on `computer`:
+    /// a computer the tag filter leaves, in the chosen repository or
+    /// workspace. Read once per list, not per row.
+    func agentListFilter() -> (Computer, Home.Workspace, [String]?) -> Bool {
+        let shown = agentListDevices
+        // Keep the selected workspace in force while its computer reconnects.
         let scope = agentScope
         let label = agentScopeStore.label
         return { computer, workspace, labels in

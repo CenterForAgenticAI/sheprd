@@ -109,6 +109,7 @@ pub(super) struct HiddenRepository {
 }
 
 /// An account GitHub refused, until when, and the failure that paused it.
+#[derive(Clone)]
 pub(super) struct Pause {
     pub(super) login: String,
     pub(super) until: Instant,
@@ -231,6 +232,7 @@ impl Store {
         if self.confirmed.contains(&key) {
             return;
         }
+        super::shared::invalidate_pull(url);
         if self.confirmed.len() == CACHE_LIMIT {
             self.confirmed.pop_front();
         }
@@ -252,6 +254,7 @@ impl Store {
         status: MergeState,
         now: Instant,
     ) {
+        super::shared::invalidate_pull(&target.url);
         let write = DraftWrite {
             url: target.url.to_ascii_lowercase(),
             number: target.number,
@@ -335,6 +338,7 @@ impl Store {
             let Some(entry) = self.entries.get_mut(index) else {
                 continue;
             };
+            super::shared::invalidate_checkout(&entry.view.origin, &entry.input);
             let key = (entry.view.clone(), entry.input.clone());
             if self.asking.contains(&key) {
                 if !self.again.contains(&key) {

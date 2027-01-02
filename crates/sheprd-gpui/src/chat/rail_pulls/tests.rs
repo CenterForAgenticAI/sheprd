@@ -264,7 +264,7 @@ fn a_late_read_cannot_publish_after_sign_out_or_token_replacement(cx: &mut gpui:
             view.menu.github = auth;
             view.finish_rail_read(
                 key.clone(),
-                Some(fixture().unwrap()),
+                Ok(Some(fixture().unwrap())),
                 Instant::now(),
                 &requested,
             );
@@ -272,4 +272,35 @@ fn a_late_read_cannot_publish_after_sign_out_or_token_replacement(cx: &mut gpui:
             assert!(view.rail_pulls.borrow().due(&key, false, Instant::now()));
         }
     });
+}
+
+#[test]
+fn a_refresh_in_progress_rejoins_soon_without_bypassing_account_pacing() {
+    let mut pulls = RailPulls::default();
+    let now = Instant::now();
+    pulls.start(&key(URL));
+    pulls.complete(
+        key(URL),
+        Err(sheprd_github::pull_request::Error::Refreshing.into()),
+        now,
+    );
+    assert!(!pulls.due(&key(URL), false, now));
+    assert!(pulls.due(&key(URL), false, now + REJOIN));
+    assert!(!pulls.due_at(
+        &key(URL),
+        false,
+        Pace {
+            refused: Some(EVERY),
+            ..Pace::default()
+        },
+        now + REJOIN
+    ));
+    pulls.start(&key(URL));
+    pulls.complete(
+        key(URL),
+        Err(sheprd_github::Error::Status(500)),
+        now + REJOIN,
+    );
+    assert!(!pulls.due(&key(URL), false, now + EVERY));
+    assert!(pulls.due(&key(URL), false, now + REJOIN + RETRY));
 }

@@ -51,7 +51,7 @@ SOA for its own subdomain, so it is a courtesy). Send mail to each from an
 outside account and confirm it arrives.
 
 **A3. Serve the apex over HTTPS.** Put a small static site at
-`https://sheprd-relay.dev` (Netlify, as sheprd.org, or any host) with:
+`https://sheprd-relay.dev` (Cloudflare, as sheprd.org, or any host) with:
 
 - `/`: what the domain is, linking to `/abuse`;
 - `/abuse`: the approved text of the [abuse policy](web-share-abuse-policy.md);

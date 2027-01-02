@@ -204,7 +204,7 @@ fn identical_paths_and_terminal_ids_on_distinct_hosts_do_not_contend() {
             provenance: LockProvenance::Manual,
             reason: None,
             ttl: ClaimRequest::default_ttl(),
-            waiter_sequence: None,
+            waiter: None,
         };
         assert!(matches!(
             table.try_claim(req, now),
