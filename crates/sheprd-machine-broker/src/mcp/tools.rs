@@ -371,7 +371,7 @@ pub(super) fn catalog() -> Vec<Tool> {
         tool(
             "vm_wait",
             "Wait for a VM's screen to settle",
-            "Polls guest frames until two consecutive screen frames match (or timeout_seconds elapses). While a person has the VM paused, waits for them to hand it back first; the result says paused if they have not. Requires an active driver lease.",
+            "Polls guest frames until two consecutive screen frames match (or timeout_seconds elapses). While a person has the VM paused, waits for them to hand it back first; the result says paused if they have not. A reviewed handoff note may arrive instead of a frame. Inspect the current screen before continuing. Requires an active driver lease.",
             Effect::Read,
             json!({
                 "name": name_prop("Claimed VM name."),

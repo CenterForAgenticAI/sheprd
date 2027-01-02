@@ -217,6 +217,39 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
         }
     }
 
+    fn hand_back(
+        &mut self,
+        name: String,
+        expected: Option<LeaseId>,
+        note: Option<sheprd_machine_broker_client::protocol::HandoffNote>,
+    ) {
+        let Some(lease_id) = self
+            .human_leases
+            .get(&name)
+            .filter(|id| expected.as_ref().is_none_or(|expected| expected == *id))
+            .cloned()
+        else {
+            self.last_error = Some("This takeover has ended".into());
+            return;
+        };
+        let suffix = if note.is_some() { " with a note" } else { "" };
+        let request = match note {
+            Some(note) => Request::HandBackWithNote { lease_id, note },
+            None => Request::HandBack { lease_id },
+        };
+        match self.call_broker(request) {
+            Ok(Reply::HandedBack { owner, .. }) => {
+                self.human_leases.remove(&name);
+                self.notice = Some(format!(
+                    "Handed {name} back to {}{suffix}",
+                    owner.display_name()
+                ));
+            }
+            Ok(_) => self.last_error = Some("unexpected reply to hand_back".into()),
+            Err(error) => self.last_error = Some(error),
+        }
+    }
+
     fn caller(&self) -> Caller<B> {
         Caller {
             engine: self.embedded_engine.clone(),
@@ -527,19 +560,12 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                     }
                 }
             }
-            MenuAction::HandBackVm(name) => {
-                if let Some(lease_id) = self.human_leases.get(&name).cloned() {
-                    match self.call_broker(Request::HandBack { lease_id }) {
-                        Ok(Reply::HandedBack { owner, .. }) => {
-                            self.human_leases.remove(&name);
-                            self.notice =
-                                Some(format!("Handed {name} back to {}", owner.display_name()));
-                        }
-                        Ok(_) => self.last_error = Some("unexpected reply to hand_back".into()),
-                        Err(error) => self.last_error = Some(error),
-                    }
-                }
-            }
+            MenuAction::HandBackVm(name) => self.hand_back(name, None, None),
+            MenuAction::ReturnReviewed {
+                name,
+                lease_id,
+                note,
+            } => self.hand_back(name, Some(lease_id), note),
             MenuAction::InstallMachine { image, name } => {
                 let (owner, name) = (human_owner(), Some(name));
                 let request = if image == MACOS_INSTALL {

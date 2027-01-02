@@ -25,6 +25,14 @@ pub(super) struct GuestSession {
     pub(super) viewer: Option<std::os::fd::OwnedFd>,
 }
 
+/// Held only on the receiving lease. Neither the text nor its presence
+/// belongs in status, history, or the agent log.
+#[derive(Debug, Default)]
+pub(super) struct Handoff {
+    pub(super) enabled: bool,
+    pub(super) pending: Option<(Instant, sheprd_machine_broker_client::protocol::HandoffNote)>,
+}
+
 #[derive(Debug)]
 pub(super) struct ActiveLease {
     pub(super) id: LeaseId,
@@ -38,6 +46,7 @@ pub(super) struct ActiveLease {
     pub(super) expires_at: Instant,
     /// A lease ID can survive both a cold boot and a human taking control.
     pub(super) guest: GuestSession,
+    pub(super) handoff: Handoff,
     pub(super) paused_for_human: Option<String>,
 }
 
@@ -85,6 +94,7 @@ impl ActiveLease {
 
     pub(super) fn to_summary(&self, now: Instant) -> LeaseSummary {
         LeaseSummary {
+            handoff_notes: self.handoff.enabled,
             owner: self.owner.clone(),
             role: self.role,
             disposable: self.disposable,
@@ -224,7 +234,7 @@ impl LeaseState {
         // the lease immediately expired.
         if let Some(lease) = self.find_parked_mut(lease_id) {
             lease.expires_at = lease.expires_at.max(now + lease.ttl);
-        } else if let Ok(lease) = self.find_lease_mut(lease_id) {
+        } else if let Ok(lease) = self.lease_for_maintenance(lease_id) {
             lease.expires_at = lease.expires_at.max(now + lease.ttl);
         }
     }
@@ -237,6 +247,16 @@ impl LeaseState {
     /// disposable clones into `pending_deletes` (never discarding them).
     /// Returns true if any new pending deletes were queued.
     pub(super) fn prune_expired(&mut self, now: Instant) -> bool {
+        for lease in self.drivers.values_mut() {
+            if lease
+                .handoff
+                .pending
+                .as_ref()
+                .is_some_and(|(until, _)| *until <= now)
+            {
+                lease.handoff.pending = None;
+            }
+        }
         let mut queued_delete = false;
         // Before the drivers, so a lapsed person never resumes an agent that
         // has left. Its clone stays: the person drives it, and their lease
@@ -383,6 +403,15 @@ impl LeaseState {
     }
 
     pub(super) fn find_lease_mut(&mut self, lease_id: &LeaseId) -> Result<&mut ActiveLease> {
+        let lease = self.lease_for_maintenance(lease_id)?;
+        if lease.handoff.pending.is_some() {
+            return Err(Error::HandoffPending);
+        }
+        Ok(lease)
+    }
+
+    /// Renewals and note retrieval must remain possible while guest input is gated.
+    pub(super) fn lease_for_maintenance(&mut self, lease_id: &LeaseId) -> Result<&mut ActiveLease> {
         if let Some(reason) = self.lookup_preempted(lease_id) {
             return Err(Error::Preempted(reason.to_owned()));
         }
@@ -501,6 +530,7 @@ mod tests {
                 ttl: Duration::from_secs(30),
                 expires_at: now,
                 guest: Default::default(),
+                handoff: Default::default(),
                 paused_for_human: None,
             };
             state.drivers.insert(machine.clone(), lease);

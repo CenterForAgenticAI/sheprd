@@ -14,6 +14,7 @@ fn machine(name: &str, state: MachineState, driven: bool, disposable: bool) -> M
         ready: true,
         disk_bytes: 0,
         driver: driven.then(|| LeaseSummary {
+            handoff_notes: false,
             owner: Owner::new("codex", "Codex", OwnerKind::Agent).unwrap(),
             role: LeaseRole::Driver,
             disposable,

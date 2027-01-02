@@ -6,6 +6,7 @@
 
 mod agent_log;
 mod context;
+mod handoff;
 mod history;
 mod install;
 mod settings;
@@ -16,6 +17,7 @@ pub use agent_log::{
     validate_ssh_host,
 };
 pub use context::OwnerContext;
+pub use handoff::{HandoffNote, MAX_HANDOFF_BYTES};
 pub use history::{History, MAX_HISTORY_LIMIT, Turn, TurnEnd};
 pub use install::{DEFAULT_LINUX_IMAGE, InstallInfo, InstallPhase, MACOS_INSTALL, SANDBOX_IMAGE};
 pub use settings::{
@@ -225,6 +227,9 @@ pub struct ProjectShare {
 /// Parameters controlling how a [`Request::Claim`] lease behaves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeasePolicy {
+    /// The caller can handle both handoff refusals and retrieve a reviewed note.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub handoff_notes: bool,
     /// Requested lease duration in seconds; renewed on heartbeat or use.
     #[serde(default = "default_ttl_seconds")]
     pub ttl_seconds: u64,
@@ -247,6 +252,7 @@ const fn default_ttl_seconds() -> u64 {
 impl Default for LeasePolicy {
     fn default() -> Self {
         Self {
+            handoff_notes: false,
             ttl_seconds: DEFAULT_LEASE_TTL_SECONDS,
             wait_seconds: 0,
             disposable: false,
@@ -259,6 +265,7 @@ impl LeasePolicy {
     /// Policy for claiming a fresh disposable clone of an image.
     pub fn disposable(ttl_seconds: u64) -> Self {
         Self {
+            handoff_notes: false,
             ttl_seconds,
             wait_seconds: 0,
             disposable: true,
@@ -325,6 +332,8 @@ impl MachineState {
 /// Public summary of a machine's active driver lease (never exposes `LeaseId`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeaseSummary {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub handoff_notes: bool,
     pub owner: Owner,
     pub role: LeaseRole,
     pub disposable: bool,
@@ -441,6 +450,8 @@ pub enum ErrorCode {
     AlreadyExists,
     Busy,
     CapacityFull,
+    HandoffAfterDispatch,
+    HandoffPending,
     Internal,
     InvalidRequest,
     LeaseExpired,
@@ -466,6 +477,8 @@ impl fmt::Display for ErrorCode {
             Self::AlreadyExists => "already_exists",
             Self::Busy => "busy",
             Self::CapacityFull => "capacity_full",
+            Self::HandoffAfterDispatch => "handoff_after_dispatch",
+            Self::HandoffPending => "handoff_pending",
             Self::Internal => "internal",
             Self::InvalidRequest => "invalid_request",
             Self::LeaseExpired => "lease_expired",
@@ -547,6 +560,13 @@ pub enum Request {
     /// End a person's lease and return the machine to the agent waiting for
     /// it. Refused with `not_found`, keeping the lease, when no agent waits.
     HandBack { lease_id: LeaseId },
+    /// Separate request so old brokers cannot silently discard a note.
+    HandBackWithNote {
+        lease_id: LeaseId,
+        note: HandoffNote,
+    },
+    /// Consume the note once using the restored driver's capability.
+    TakeHandoffNote { lease_id: LeaseId },
     /// Mark a lease as waiting on human intervention (e.g. sign-in or 2FA).
     PauseForHuman { lease_id: LeaseId, reason: String },
     /// Transfer a running machine's lease to another owner.
@@ -732,6 +752,9 @@ fn is_false(value: &bool) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
+    HandoffNote {
+        note: HandoffNote,
+    },
     RestartReady,
     OfflineViewer {
         ticket: String,

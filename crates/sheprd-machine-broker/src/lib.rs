@@ -52,4 +52,5 @@ pub fn version() -> &'static str {
 }
 
 #[cfg(test)]
+#[path = "../../test-support/test_dir.rs"]
 mod test_dir;

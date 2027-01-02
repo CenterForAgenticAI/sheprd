@@ -9,6 +9,13 @@ use std::{
     process::Output,
 };
 
+#[path = "../../../../test-support/executable.rs"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Unix-only fixture writer runs /bin/sh"
+)]
+mod executable;
+
 fn git(dir: &Path, args: &[&str]) {
     let status = sheprd_client::new_command("/usr/bin/git")
         .current_dir(dir)
@@ -61,16 +68,15 @@ fn packing_uses_the_supplied_host_tools_only() {
     let git = dir.join("host git");
     // Invoke Apple's developer-tool launcher by its real name. A symlink
     // named "host python" can make it look for a tool with that name.
-    fs::write(
+    executable::write(
         &python,
         "#!/bin/sh\n: > python-called\nexec /usr/bin/python3 \"$@\"\n",
+        0o700,
     )
     .unwrap();
-    fs::set_permissions(&python, fs::Permissions::from_mode(0o700)).unwrap();
     // An empty index produces error 15. Invoking the system Git in this
     // non-repository instead would fail with error 12.
-    fs::write(&git, "#!/bin/sh\n: > git-called\nexit 0\n").unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+    executable::write(&git, "#!/bin/sh\n: > git-called\nexit 0\n", 0o700).unwrap();
     let Err(error) = snapshot::read_with(dir, &python, &git) else {
         panic!("an empty index must not produce a snapshot");
     };

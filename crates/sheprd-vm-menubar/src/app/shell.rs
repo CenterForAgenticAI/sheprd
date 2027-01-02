@@ -113,6 +113,7 @@ pub(crate) struct AppView {
     pub(crate) screens: Screens,
     /// The open machine page's screen.
     pub(crate) live: Option<LiveScreen>,
+    pub(super) handoff: Option<super::handoff::Session>,
     /// What the page last drew of it, to draw again when it changes.
     live_shown: Option<LiveShown>,
     /// By machine, or empty for actions about all of them.
@@ -200,6 +201,7 @@ impl AppView {
             recordings: Default::default(),
             screens: Screens::default(),
             live: None,
+            handoff: None,
             live_shown: None,
             pending: HashMap::new(),
             toast: None,
@@ -305,6 +307,7 @@ impl AppView {
         }
 
         self.follow_live(&controller, window, cx);
+        self.follow_handoff(window, cx);
         // The open page has its own live screen; the small ones rest.
         let shown: Vec<String> = overview::machines(&self.data.snapshot)
             .into_iter()
@@ -336,6 +339,9 @@ impl AppView {
             _ => false,
         };
         if !current {
+            if self.live.is_some() {
+                self.clear_handoff(window, cx);
+            }
             self.live = wanted.and_then(|machine| {
                 LiveScreen::open(
                     &machine,
@@ -469,11 +475,17 @@ impl AppView {
                 true,
                 colors,
             )
-            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+                if let MenuAction::HandBackVm(name) = &action
+                    && !view.is_panel()
+                    && view.review_handoff(name, window, cx)
+                {
+                    return;
+                }
                 view.act(action.clone(), cx);
                 // Driving needs the screen, which the panel only pictures.
                 if let MenuAction::TakeOverVm(name) = &action
-                    && view.is_panel()
+                    && (view.is_panel() || view.page == Page::Overview)
                 {
                     view.open(Page::Machine(name.clone()), cx);
                 }

@@ -172,7 +172,7 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        let dir = TempDir::new().unwrap();
+        let dir = private_dir();
         let shelf = Shelf::default();
         shelf.disks().images.push("base".into());
         let controller = Self::start(&dir, &shelf, false);
@@ -184,7 +184,7 @@ impl Bench {
     }
 
     fn ending_with_app() -> Self {
-        let (dir, shelf) = (TempDir::new().unwrap(), Shelf::default());
+        let (dir, shelf) = (private_dir(), Shelf::default());
         shelf.disks().images.push("base".into());
         let controller = Self::start(&dir, &shelf, true);
         Self {

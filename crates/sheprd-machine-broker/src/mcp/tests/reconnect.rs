@@ -79,7 +79,9 @@ fn a_call_after_the_broker_restarted_goes_through_once() {
                 machines: Vec::new(),
             });
             write_frame(&stream, &machines, MAX_RESPONSE_BYTES).unwrap();
-            drop(stream);
+            // A concurrent fork can briefly hold a copy of the descriptor.
+            // Make the hangup observable before signaling the client.
+            stream.shutdown(std::net::Shutdown::Both).unwrap();
             gone.send(()).unwrap();
         }
         calls
