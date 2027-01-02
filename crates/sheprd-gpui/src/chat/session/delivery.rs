@@ -10,7 +10,7 @@ use sheprd_chat_protocol::{ClientMessage, Command, CommandId, Rejection};
 /// drops the connection on a command it cannot read would otherwise get it
 /// again on every reconnect and never come back. Only connections the
 /// program greeted count, so an outage alone never drops a prompt.
-const SENDS: u8 = 2;
+pub(super) const SENDS: u8 = 2;
 
 impl Session {
     /// A disconnected writer leaves the command for reconnect. A writer

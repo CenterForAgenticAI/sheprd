@@ -20,6 +20,7 @@ use sheprd_client::private_endpoint::Connection;
 use sheprd_mcp::{Annotations, Call, Handler, ServerInfo, Tool, ToolResult, UnknownTool};
 
 mod merge;
+mod review;
 mod schema;
 mod show;
 mod tab;
@@ -79,6 +80,11 @@ impl Handler for RailHandler {
              Pass `\"scope\": \"worktree\"` to share panels (such as security findings or review \
              checklists) across every chat tab in the same worktree; omit `scope` (or pass \
              `\"tab\"`) for this chat tab only. Use `rail_remove` when finished. \
+             When performing a code review or security review of the worktree, publish structured \
+             findings with `review_publish` instead of a generic panel so they merge directly \
+             into the unified **Review issues** section of the right sidebar across every tab in \
+             this worktree (alongside connected review services like Greptile); use \
+             `review_resolve` when fixing a finding or `review_clear` to remove a stale report. \
              To show tests live while they run, which a tool call between commands \
              cannot, run them with `sheprd chat rail run --name NAME -- COMMAND` instead."
                 .to_owned(),
@@ -98,7 +104,7 @@ impl Handler for RailHandler {
             idempotent_hint: true,
             open_world_hint: false,
         });
-        vec![
+        let mut list = vec![
             show::tool(),
             tab::tool(self.tabs.as_deref()),
             merge::tool(),
@@ -155,7 +161,9 @@ impl Handler for RailHandler {
                 }),
                 annotations: read_only,
             },
-        ]
+        ];
+        list.extend(review::tools());
+        list
     }
 
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool> {
@@ -163,6 +171,9 @@ impl Handler for RailHandler {
             merge::NAME => Ok(self.request_merge(&call.arguments)),
             show::NAME => Ok(self.show(&call.arguments)),
             tab::NAME => Ok(self.write_tab(&call.arguments)),
+            review::PUBLISH => Ok(self.publish_review(&call.arguments)),
+            review::RESOLVE => Ok(self.resolve_review(&call.arguments)),
+            review::CLEAR => Ok(self.clear_review(&call.arguments)),
             UPSERT => Ok(self.upsert(&call.arguments)),
             REMOVE => Ok(self.remove(&call.arguments)),
             LIST => Ok(self.list(&call.arguments)),

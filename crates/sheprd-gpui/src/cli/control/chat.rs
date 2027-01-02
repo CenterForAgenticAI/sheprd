@@ -1,5 +1,5 @@
 //! `chat`: the native views of `herdr-acp` chats over their panes.
-use super::{Args, ChatRailCommand, CliError, Switch, duration, unknown};
+use super::{Args, ChatRailCommand, ChatReviewCommand, CliError, Switch, duration, unknown};
 use sheprd_chat_protocol::{
     Once, OnceContext, disk_watch,
     load_watch::{self, Metric},
@@ -135,6 +135,8 @@ pub enum ChatCommand {
     Watch(ChatWatchCommand),
     /// Agent-authored panels in the caller's chat right sidebar.
     Rail(ChatRailCommand),
+    /// Worktree-scoped agent review reports merged into Review issues.
+    Review(ChatReviewCommand),
     /// Open voice mode over a pane's chat (`On`), or end it (`Off`).
     Voice {
         switch: Switch,
@@ -316,6 +318,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("pr") => return pull_requests(args).map(ChatCommand::PullRequests),
         Some("watch") => return watch(args).map(ChatCommand::Watch),
         Some("rail") => return super::rail::rail(args).map(ChatCommand::Rail),
+        Some("review") => return super::chat_review::review(args).map(ChatCommand::Review),
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let space = args.text_option("--new-space")?;

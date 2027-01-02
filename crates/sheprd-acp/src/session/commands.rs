@@ -334,6 +334,13 @@ impl<R: FnMut(Update)> Session<R> {
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
+            Command::UpsertWorktreeReview { report } => self.upsert_worktree_review(*report),
+            Command::SetWorktreeReviewStatus {
+                report_id,
+                finding_id,
+                status,
+            } => self.set_worktree_review_status(&report_id, &finding_id, status),
+            Command::RemoveWorktreeReview { id } => self.remove_worktree_review(&id),
             Command::SyncHandoff { .. } => Err(Rejection::Unsupported),
             // Answered above.
             Command::LoadHistory { .. }

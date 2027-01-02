@@ -119,6 +119,10 @@ pub enum Change {
     WorktreeRailPanels {
         panels: Vec<crate::WorktreeRailPanel>,
     },
+    /// The worktree's shared agent review reports changed (revision 25).
+    WorktreeReviews {
+        reports: Vec<crate::WorktreeReviewReport>,
+    },
     /// The agent wrote a tab in the chat right sidebar (revision 19).
     RailTabWrite {
         tab: Box<crate::RailTab>,
@@ -294,6 +298,15 @@ impl Transcript {
                     entry.validate()?;
                 }
                 self.worktree_rail_panels.clone_from(panels);
+            }
+            Change::WorktreeReviews { reports } => {
+                if reports.len() > crate::MAX_WORKTREE_REVIEW_REPORTS {
+                    return Err(Error::ReviewReportLimit);
+                }
+                for report in reports {
+                    report.validate()?;
+                }
+                self.worktree_reviews.clone_from(reports);
             }
             Change::RailTabWrite { tab } => self.rail_tabs.write(tab)?,
             Change::RailTabClose { id } => self.rail_tabs.close(id),

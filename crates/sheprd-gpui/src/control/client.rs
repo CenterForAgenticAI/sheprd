@@ -4,6 +4,7 @@
 mod app;
 mod browser;
 mod chat;
+mod chat_review;
 mod display;
 mod events;
 mod fleet;
@@ -421,10 +422,16 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::NoRailTarget
         | Error::Panel(_)
         | Error::PanelJson(_)
-        | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
-            exit::USAGE
-        }
-        Error::NoPaneChat(_) | Error::NoPullRequest => exit::NOT_FOUND,
+        | Error::Review(_)
+        | Error::ReviewJson(_)
+        | Error::Rejected(
+            Rejection::InvalidPullRequest | Rejection::InvalidRailPanel | Rejection::InvalidReview,
+        ) => exit::USAGE,
+        Error::NoPaneChat(_)
+        | Error::NoPullRequest
+        | Error::NoReviewFinding { .. }
+        | Error::NoReviewReport(_)
+        | Error::Rejected(Rejection::UnknownReview) => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout | Error::GitHub(sheprd_client::gh::Error::Timeout) => exit::TIMEOUT,
         Error::Rejected(

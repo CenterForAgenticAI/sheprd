@@ -65,6 +65,8 @@ impl Element {
                 "draft_all_reviews",
                 "refresh_reviews",
                 "trigger_review",
+                "toggle_review_resolved",
+                "clear_local_reviews",
                 "draft_greptile",
                 "refresh_greptile",
                 "trigger_greptile",
@@ -89,6 +91,8 @@ impl Element {
                 "draft_all_reviews",
                 "refresh_reviews",
                 "trigger_review",
+                "toggle_review_resolved",
+                "clear_local_reviews",
                 "draft_greptile",
                 "refresh_greptile",
                 "trigger_greptile",
@@ -260,6 +264,10 @@ pub enum Action {
     ChatRefreshReviews,
     /// Queue a new review of the active chat's pull request.
     ChatTriggerReview,
+    /// Toggle resolved/open on a local worktree review finding (`report_id:finding_id`).
+    ChatToggleReviewResolved(String),
+    /// Clear all local worktree agent review reports for the active chat.
+    ChatClearLocalReviews,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -80,6 +80,7 @@ mod watchdog;
 mod woken;
 mod workers;
 mod worktree_rail;
+mod worktree_reviews;
 
 type Reports = Rc<RefCell<Vec<Standing>>>;
 type Prompts = Rc<RefCell<Vec<String>>>;

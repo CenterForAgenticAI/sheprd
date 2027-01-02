@@ -7,6 +7,7 @@ mod delivery;
 pub(super) mod first_prompt;
 mod idle;
 pub(crate) mod notifications;
+mod reviews;
 mod revisions;
 
 use super::{Error, MAX_PENDING, Result};
@@ -834,8 +835,8 @@ impl Session {
                         self.conversation_started = true;
                     }
                     edit = matches!(pending.command, Command::EditQueued { .. });
-                    mode_changed =
-                        super::modes::chosen(&self.transcript, &pending.command).is_some();
+                    mode_changed = reviews::is_change(&pending.command)
+                        || super::modes::chosen(&self.transcript, &pending.command).is_some();
                     false
                 });
                 self.record_ack(id, rejected);

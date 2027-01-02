@@ -218,3 +218,75 @@ fn merge_request_offers_only_a_native_confirmation_for_the_exact_pr() {
         assert!(merge::merge_panel(invalid).is_none(), "{invalid}");
     }
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn review_publish_tools_document_schema_and_parse_flexible_inputs() {
+    use sheprd_chat_protocol::{ReviewKind, ReviewSeverity, ReviewStatus};
+
+    let mut handler = RailHandler {
+        address: PathBuf::new(),
+        tabs: None,
+    };
+    let names: Vec<String> = handler.tools().into_iter().map(|t| t.name).collect();
+    assert!(names.iter().any(|n| n == "review_publish"));
+    assert!(names.iter().any(|n| n == "review_resolve"));
+    assert!(names.iter().any(|n| n == "review_clear"));
+
+    let args = json!({
+        "id": "security-review",
+        "findings": [
+            {
+                "title": "SQL injection in query builder",
+                "severity": "critical",
+                "file": "src/db.rs",
+                "line": 42,
+                "rule": "CWE-89",
+                "body": "Untrusted user input concatenated into SQL."
+            },
+            {
+                "id": "sec-2",
+                "title": "Missing rate limit",
+                "severity": "medium",
+                "status": "resolved",
+                "file_path": "src/api.rs",
+                "line_start": 10
+            }
+        ]
+    });
+    let report = review::parse_report(args.as_object().unwrap()).expect("valid report");
+    assert_eq!(report.id, "security-review");
+    assert_eq!(report.name, "Security review");
+    assert_eq!(report.short_tag(), "SR");
+    assert_eq!(report.findings.len(), 2);
+    assert_eq!(report.findings[0].id, "f-1");
+    assert_eq!(report.findings[0].severity, ReviewSeverity::P0);
+    assert_eq!(report.findings[0].kind, ReviewKind::Security);
+    assert_eq!(report.findings[0].file_path.as_deref(), Some("src/db.rs"));
+    assert_eq!(report.findings[0].line_start, Some(42));
+    assert_eq!(report.findings[1].id, "sec-2");
+    assert_eq!(report.findings[1].severity, ReviewSeverity::P2);
+    assert_eq!(report.findings[1].status, ReviewStatus::Resolved);
+
+    // The agent learns the ids it left out, which `review_resolve` needs.
+    let reply = review::published(&report);
+    assert!(reply.contains("1 open, 2 total"), "{reply}");
+    assert!(reply.contains("- `f-1`: SQL injection"), "{reply}");
+    assert!(reply.contains("- `sec-2`: Missing rate limit"), "{reply}");
+
+    // An unknown severity is refused, not published as Info.
+    let blocker = json!({ "findings": [{ "title": "A", "severity": "blocker" }] });
+    let error = review::parse_report(blocker.as_object().unwrap()).unwrap_err();
+    assert!(error.contains("severity `blocker`"), "{error}");
+
+    // Clean report (empty findings) is valid.
+    let clean = json!({ "findings": [] });
+    let clean_report = review::parse_report(clean.as_object().unwrap()).expect("clean report");
+    assert_eq!(clean_report.id, "code-review");
+    assert_eq!(clean_report.name, "Review agent");
+    assert!(clean_report.findings.is_empty());
+
+    // Missing findings array is rejected.
+    let bad = json!({ "id": "code-review" });
+    assert!(review::parse_report(bad.as_object().unwrap()).is_err());
+}

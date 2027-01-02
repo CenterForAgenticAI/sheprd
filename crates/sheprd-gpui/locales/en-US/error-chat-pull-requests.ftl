@@ -18,12 +18,16 @@ error-chat-pull-requests-no-pane-chat = No running chat was found in pane { $pan
 error-chat-pull-requests-no-pull-request = GitHub does not show that pull request to this account
 # --pane and --cwd are command-line flags; do not translate them.
 error-chat-pull-requests-no-rail-target = Not run by a Sheprd chat's agent: name a chat with --pane ID, or a worktree with --cwd PATH
+error-chat-pull-requests-no-review-finding = No review finding { $report }:{ $finding } exists for this worktree
+error-chat-pull-requests-no-review-report = No review report { $report } exists for this worktree
 # $path is a file or folder, $reason the system's error.
 error-chat-pull-requests-open = Could not open { $path }: { $reason }
 # $reason says which part of the panel is wrong, in English.
 error-chat-pull-requests-panel = The panel is not valid: { $reason }
 # $reason is the JSON error, with its line and column, in English.
 error-chat-pull-requests-panel-json = The panel JSON is not valid: { $reason }
+error-chat-pull-requests-review = The review report is not valid: { $reason }
+error-chat-pull-requests-review-json = The review JSON is not valid: { $reason }
 error-chat-pull-requests-protocol = The chat sent a message this version cannot read
 error-chat-pull-requests-refused = The chat refused the connection
 # $reason is the chat's own reason, already in the reader's language.

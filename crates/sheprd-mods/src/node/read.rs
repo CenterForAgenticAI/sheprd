@@ -427,6 +427,8 @@ impl Props {
         let draft_all_reviews = self.bool("draft_all_reviews")?;
         let refresh_reviews = self.bool("refresh_reviews")?;
         let trigger_review = self.bool("trigger_review")?;
+        let toggle_review_resolved = self.text("toggle_review_resolved", MAX_TEXT)?;
+        let clear_local_reviews = self.bool("clear_local_reviews")?;
         let draft_greptile = self.text("draft_greptile", MAX_TEXT)?;
         let refresh_greptile = self.bool("refresh_greptile")?;
         let trigger_greptile = self.bool("trigger_greptile")?;
@@ -496,6 +498,18 @@ impl Props {
             if trigger == Some(true) {
                 pick(key, Action::ChatTriggerReview)?;
             }
+        }
+        if let Some(resolve_id) = toggle_review_resolved {
+            if resolve_id.trim().is_empty() {
+                return Err((self.at("toggle_review_resolved"), Problem::Empty));
+            }
+            pick(
+                "toggle_review_resolved",
+                Action::ChatToggleReviewResolved(resolve_id),
+            )?;
+        }
+        if clear_local_reviews == Some(true) {
+            pick("clear_local_reviews", Action::ChatClearLocalReviews)?;
         }
         Ok(chosen.map(|(_, action)| action))
     }

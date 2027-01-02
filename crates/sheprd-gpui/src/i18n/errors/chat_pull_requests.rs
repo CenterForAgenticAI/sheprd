@@ -38,6 +38,18 @@ impl Localize for Error {
             ),
             Self::NoPullRequest => fl!("error-chat-pull-requests-no-pull-request"),
             Self::NoRailTarget => fl!("error-chat-pull-requests-no-rail-target"),
+            Self::NoReviewFinding {
+                report_id,
+                finding_id,
+            } => fl!(
+                "error-chat-pull-requests-no-review-finding",
+                report = report_id.as_str(),
+                finding = finding_id.as_str()
+            ),
+            Self::NoReviewReport(report) => fl!(
+                "error-chat-pull-requests-no-review-report",
+                report = report.as_str()
+            ),
             Self::Open { path, source } => fl!(
                 "error-chat-pull-requests-open",
                 path = path.as_str(),
@@ -53,6 +65,14 @@ impl Localize for Error {
             Self::Rejected(rejection) => fl!(
                 "error-chat-pull-requests-rejected",
                 reason = rejection.localize()
+            ),
+            Self::Review(error) => fl!(
+                "error-chat-pull-requests-review",
+                reason = error.to_string()
+            ),
+            Self::ReviewJson(error) => fl!(
+                "error-chat-pull-requests-review-json",
+                reason = error.to_string()
             ),
             Self::Timeout => fl!("error-chat-pull-requests-timeout"),
             // keep-sorted end

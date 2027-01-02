@@ -346,6 +346,14 @@ impl Worker {
                         Effect::ChatTriggerReview if from_user => {
                             chat_effects.push(super::chat_rail::RailEffect::ChatTriggerReview);
                         }
+                        Effect::ChatToggleReviewResolved(resolve_id) if from_user => {
+                            chat_effects.push(
+                                super::chat_rail::RailEffect::ChatToggleReviewResolved(resolve_id),
+                            );
+                        }
+                        Effect::ChatClearLocalReviews if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatClearLocalReviews);
+                        }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
                             text: "sheprd.run ignored: only a click or a palette command may run app commands".to_owned(),
@@ -355,7 +363,9 @@ impl Worker {
                         | Effect::OpenUrl(_)
                         | Effect::ChatDraftReview(_)
                         | Effect::ChatRefreshReviews
-                        | Effect::ChatTriggerReview => {
+                        | Effect::ChatTriggerReview
+                        | Effect::ChatToggleReviewResolved(_)
+                        | Effect::ChatClearLocalReviews => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),

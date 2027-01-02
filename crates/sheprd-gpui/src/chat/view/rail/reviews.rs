@@ -69,8 +69,14 @@ impl SheprdWindow {
         if !has_content && !(reviews.signed_in() && primary_pr.is_some()) {
             return None;
         }
-        let triggering = self.review_services.is_triggering(&key);
+        let triggering = key
+            .as_ref()
+            .is_some_and(|k| self.review_services.is_triggering(k));
         let can_review = reviews.can_review();
+        let has_local = reviews.has_local_reviews();
+        let clearing = reviews.clearing;
+        let has_remote = reviews.has_remote_services();
+        let can_fix_all = reviews.can_fix_all();
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let small = self.chat_small_text();
@@ -95,11 +101,10 @@ impl SheprdWindow {
             rgb(theme.muted)
         };
         // Leave room for the action and badge as the rail narrows or text grows.
-        let compact = !incomplete
-            && !findings.is_empty()
+        let compact = can_fix_all
             && self.chat_rail_width.width(self.viewport_width) < 48. + 15. * f32::from(small);
         let (title, summary) = if compact {
-            (fl!("reviews-rail-compact"), findings.len().to_string())
+            (fl!("reviews-rail-compact"), reviews.short_summary())
         } else {
             (fl!("reviews-rail-issues"), reviews.summary_label())
         };
@@ -141,7 +146,7 @@ impl SheprdWindow {
             0.
         };
         let folds = usize::from(!reviews.resolved.is_empty()) as f32 + resolved_rows;
-        let fix_all = (!incomplete && !findings.is_empty()).then(|| {
+        let fix_all = can_fix_all.then(|| {
             let pane = pane_id.clone();
             let label = fl!("reviews-rail-fix-all");
             div()
@@ -166,6 +171,12 @@ impl SheprdWindow {
         let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
         let trigger_pane = pane_id.clone();
+        let clear_pane = pane_id.clone();
+        let clear_label = if clearing {
+            fl!("reviews-rail-clearing")
+        } else {
+            fl!("reviews-rail-clear")
+        };
         let trigger_label = if triggering {
             fl!("reviews-rail-triggering")
         } else {
@@ -223,23 +234,54 @@ impl SheprdWindow {
                                     )
                                 },
                             )
-                            .child(
-                                div()
-                                    .id("chat-rail-review-refresh")
-                                    .debug_selector(|| "chat-rail-review-refresh".into())
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .text_color(rgb(theme.primary()))
-                                    .hover(|el| el.underline())
-                                    .child(fl!("reviews-rail-refresh"))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        this.refresh_chat_reviews(&refresh_pane, cx);
-                                    })),
-                            ),
+                            .when(has_remote, |actions| {
+                                actions.child(
+                                    div()
+                                        .id("chat-rail-review-refresh")
+                                        .debug_selector(|| "chat-rail-review-refresh".into())
+                                        .flex_none()
+                                        .cursor_pointer()
+                                        .text_color(rgb(theme.primary()))
+                                        .hover(|el| el.underline())
+                                        .child(fl!("reviews-rail-refresh"))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.refresh_chat_reviews(&refresh_pane, cx);
+                                            },
+                                        )),
+                                )
+                            })
+                            .when(has_local, |actions| {
+                                actions.child(
+                                    div()
+                                        .id("chat-rail-review-clear")
+                                        .debug_selector(|| "chat-rail-review-clear".into())
+                                        .role(Role::Button)
+                                        .aria_label(clear_label.clone())
+                                        .flex_none()
+                                        .text_color(rgb(theme.muted))
+                                        .when(clearing, |el| el.opacity(0.55))
+                                        .when(!clearing, |el| {
+                                            el.cursor_pointer().hover(|el| {
+                                                el.text_color(rgb(theme.foreground)).underline()
+                                            })
+                                        })
+                                        .child(clear_label)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.clear_local_reviews(&clear_pane, cx);
+                                            },
+                                        )),
+                                )
+                            }),
                     ),
             );
 
@@ -380,7 +422,7 @@ impl SheprdWindow {
         let resolved = group == Group::Resolved;
         let theme = &self.theme;
         let hues = Hues::of(theme);
-        let finding = merged.finding;
+        let finding = &merged.finding;
         let sev_color = severity_color(finding.severity, theme);
         let tags = several.then(|| merged.tags.join("+"));
         let sources = fl!("reviews-rail-sources", services = merged.names.join(", "));
@@ -390,16 +432,60 @@ impl SheprdWindow {
             let short = short_path(&loc);
             safe_text(short, 120)
         });
-        let rule = finding.rule.as_deref().map(|r| safe_text(r, 48));
+        let rule = finding.rule.map(|r| safe_text(r, 48));
         let fix_pane = pane_id.to_owned();
         let fix_id = merged.qualified_id();
-        let url = finding.url.clone();
+        let resolve_toggle = merged.resolve_id().map(|resolve_id| {
+            let toggle_pane = pane_id.to_owned();
+            let updating = merged.updating;
+            let toggle_label = if updating {
+                fl!("reviews-rail-updating")
+            } else if resolved {
+                fl!("reviews-rail-reopen")
+            } else {
+                fl!("reviews-rail-resolve")
+            };
+            let icon = if resolved {
+                "icons/refresh.svg"
+            } else {
+                "icons/check.svg"
+            };
+            let btn_id = format!("{}-toggle-{index}", group.id());
+            div()
+                .id(SharedString::from(btn_id.clone()))
+                .debug_selector(move || btn_id.clone())
+                .role(Role::Button)
+                .aria_label(toggle_label.clone())
+                .flex_none()
+                .p(px(2.))
+                .rounded(px(corners::SMALL))
+                .text_color(rgb(theme.muted))
+                .when(!updating, |el| {
+                    el.cursor_pointer()
+                        .hover(|el| el.text_color(rgb(theme.foreground)).bg(rgb(theme.surface)))
+                })
+                .child(svg().path(icon).size(px(11.)).text_color(rgb(theme.muted)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| crate::menu::SettingsHint {
+                        text: toggle_label.clone().into(),
+                        foreground,
+                        surface,
+                    })
+                    .into()
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_local_review_resolved(&toggle_pane, &resolve_id, cx);
+                }))
+        });
+        let url = finding.url.map(str::to_owned);
         let source_id = SharedString::from(format!("{}-source-{index}", group.id()));
 
         div()
             .id(SharedString::from(format!("{}-{index}", group.id())))
             .debug_selector(move || format!("{}-{index}", group.id()))
-            .when(resolved, |row| row.opacity(0.55))
+            .when(resolved || merged.updating, |row| row.opacity(0.55))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -435,7 +521,7 @@ impl SheprdWindow {
                             .min_w_0()
                             .truncate()
                             .text_color(rgb(theme.foreground))
-                            .child(safe_text(&finding.title, 200)),
+                            .child(safe_text(finding.title, 200)),
                     )
                     .children(tags.map(|tags| {
                         div()
@@ -452,7 +538,8 @@ impl SheprdWindow {
                                 })
                                 .into()
                             })
-                    })),
+                    }))
+                    .children(resolve_toggle),
             )
             .when(location.is_some() || rule.is_some(), |row| {
                 row.child(

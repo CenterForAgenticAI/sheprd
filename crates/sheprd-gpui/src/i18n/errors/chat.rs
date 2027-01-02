@@ -244,6 +244,12 @@ impl Localize for sheprd_chat_protocol::Rejection {
                 "error-chat-rejection-too-many-rail-panels",
                 count = sheprd_chat_protocol::MAX_RAIL_PANELS
             ),
+            Self::InvalidReview => fl!("error-chat-rejection-invalid-review"),
+            Self::UnknownReview => fl!("error-chat-rejection-unknown-review"),
+            Self::TooManyReviews => fl!(
+                "error-chat-rejection-too-many-reviews",
+                count = sheprd_chat_protocol::MAX_WORKTREE_REVIEW_REPORTS
+            ),
             Self::TooManyAttachments => fl!(
                 "error-chat-rejection-too-many-attachments",
                 count = sheprd_chat_protocol::MAX_ATTACHMENTS

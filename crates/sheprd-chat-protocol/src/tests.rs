@@ -44,6 +44,7 @@ mod threads;
 mod watch;
 mod wire;
 mod worktree_rail;
+mod worktree_reviews;
 
 fn text(id: u64, kind: fn(String) -> EntryKind, value: &str) -> Entry {
     Entry {

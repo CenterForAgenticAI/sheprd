@@ -6,6 +6,7 @@ mod app;
 mod batch;
 mod browser;
 mod chat;
+mod chat_review;
 mod day;
 mod demo;
 mod display;
@@ -45,6 +46,7 @@ pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatWatchCommand, LinkSelector};
+pub use chat_review::{ChatReviewCommand, ReviewTarget};
 pub use day::{Date, DayCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]

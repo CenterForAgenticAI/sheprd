@@ -453,6 +453,7 @@ impl SheprdWindow {
                         tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
                         locale: locale.clone(),
                         reviews_rev,
+                        reviews_pending: chat.session.pending_reviews(),
                         own_pull,
                     };
                     Some((pane_id, stamp))
@@ -578,6 +579,30 @@ impl SheprdWindow {
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane) = target {
                         self.trigger_chat_review(&pane, cx);
+                    }
+                }
+            }
+            chat_rail::RailEffect::ChatToggleReviewResolved(resolve_id) => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.toggle_local_review_resolved(&pane, &resolve_id, cx);
+                    }
+                }
+                #[cfg(not(feature = "reviews"))]
+                let _ = resolve_id;
+            }
+            chat_rail::RailEffect::ChatClearLocalReviews => {
+                #[cfg(feature = "reviews")]
+                {
+                    let target = pane_id
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane) = target {
+                        self.clear_local_reviews(&pane, cx);
                     }
                 }
             }
