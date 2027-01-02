@@ -95,6 +95,10 @@ pub(crate) enum Error {
     #[error("the host's settings changed; reload before saving")]
     RemoteConflict,
     #[error(
+        "could not lock the host’s settings. Try again or check that flock or Perl is installed on the host"
+    )]
+    RemoteLock,
+    #[error(
         "the host's settings file is not a regular file, or is reached through a link that cannot be followed"
     )]
     RemoteUnsafePath,

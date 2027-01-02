@@ -42,28 +42,7 @@ pub enum Error {
     },
 }
 
-/// Where a notice that passes the policy is presented.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    Off,
-    /// In-app toasts, while a window runs.
-    App,
-    /// The OS notification center.
-    #[default]
-    System,
-}
-
-impl Delivery {
-    /// As the config file writes it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::App => "app",
-            Self::System => "system",
-        }
-    }
-}
+pub use sheprd_client::settings_files::notifications::{Delivery, legacy_delivery};
 
 /// The `[notifications]` table. Each key overrides on its own; a missing
 /// one keeps its default.
@@ -99,14 +78,7 @@ impl Settings {
     /// `system`; without either, Herdr's shared delivery decides. Only a
     /// setup that never chose gets the OS.
     pub fn delivery(&self) -> Delivery {
-        match (self.delivery, self.enabled, self.legacy) {
-            (Some(delivery), _, _) => delivery,
-            (None, Some(true), _) => Delivery::App,
-            (None, Some(false), Some(Delivery::System)) => Delivery::System,
-            (None, Some(false), _) => Delivery::Off,
-            (None, None, Some(legacy)) => legacy,
-            (None, None, None) => Delivery::System,
-        }
+        Delivery::resolve(self.delivery, self.enabled, self.legacy)
     }
 
     /// The delay set, if any.
@@ -264,21 +236,6 @@ fn read(path: &Path) -> Result<Option<String>, Error> {
             path: path.to_owned(),
             source,
         }),
-    }
-}
-
-/// Where Herdr's shared `[ui.toast]` in `herdr_config` sent notices, which
-/// decided for Sheprd before it had a `delivery` of its own: `system` is the
-/// OS, `herdr` (or the older `enabled = true`) in-app toasts, and `off` or
-/// `terminal` nothing Sheprd shows. `None` when it says nothing.
-pub fn legacy_delivery(herdr_config: &toml::Table) -> Option<Delivery> {
-    let toast = herdr_config.get("ui")?.get("toast")?;
-    match toast.get("delivery").and_then(toml::Value::as_str) {
-        Some("system") => Some(Delivery::System),
-        Some("herdr") => Some(Delivery::App),
-        Some("off" | "terminal") => Some(Delivery::Off),
-        _ => (toast.get("enabled").and_then(toml::Value::as_bool) == Some(true))
-            .then_some(Delivery::App),
     }
 }
 
