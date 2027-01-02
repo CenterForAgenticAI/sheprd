@@ -197,6 +197,7 @@ impl SheprdWindow {
                 current: false,
                 expanded: fold.open,
                 tool: None,
+                reaction: None,
                 content: layout.turn(header.into_any_element(), &look),
             },
             &look,

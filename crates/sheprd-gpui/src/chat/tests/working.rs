@@ -40,7 +40,10 @@ fn every_layout_shows_the_agent_working(cx: &mut TestAppContext) {
             view.set_chat_layout_with(layout, |_| Ok(()), cx)
         });
         poll(&view, &program, cx);
-        // iMessage says it its own way, as Messages does.
+        let dots = cx.debug_bounds("chat-thinking-dots").unwrap();
+        let prompt = cx.debug_bounds("chat-copy-1").unwrap();
+        assert!(dots.top() >= prompt.bottom(), "{layout:?}");
+        assert!(dots.top() - prompt.bottom() < gpui::px(110.), "{layout:?}");
         let sign = if layout == ChatLayoutMode::IMessage {
             "chat-typing"
         } else {
@@ -68,6 +71,10 @@ fn the_sign_is_gone_between_turns(cx: &mut TestAppContext) {
         });
         poll(&view, &program, cx);
         assert!(cx.debug_bounds("chat-working").is_none(), "{layout:?}");
+        assert!(
+            cx.debug_bounds("chat-thinking-dots").is_none(),
+            "{layout:?}"
+        );
         assert!(cx.debug_bounds("chat-typing").is_none(), "{layout:?}");
     }
 }
@@ -102,6 +109,7 @@ fn the_row_opens_and_closes_the_steps_in_full(cx: &mut TestAppContext) {
     let program = Program::new();
     let _stream = attach_with(&view, &program, running_steps(1), cx);
     assert!(cx.debug_bounds("chat-steps").is_none());
+    assert!(cx.debug_bounds("chat-thinking-dots").is_none());
     let row = cx.debug_bounds("chat-working").unwrap();
     cx.simulate_click(row.center(), Modifiers::default());
     // Once it has grown all the way in: the time is read before the frame

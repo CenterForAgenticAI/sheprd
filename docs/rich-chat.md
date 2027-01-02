@@ -723,11 +723,11 @@ Turn on **Automatically rename spaces** in Settings > Chat, or run
 the background once an attached agent chat completes a round trip with enough
 context. It is off by default.
 
-- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`)
-  over a bounded excerpt of the space's chat transcripts: Codex for a Codex
-  chat (no shell, no user configuration or MCP servers, falling back to Claude
-  when it cannot answer), Claude otherwise. Nothing is sent to the ACP agent or
-  its conversation.
+- Naming runs a standalone background process (`sheprd_client::one_shot::ask_agent`).
+  The first chat with a nonempty excerpt selects the naming agent. Only
+  excerpts from chats with that same agent go into the naming prompt. If the
+  agent cannot answer, Sheprd does not forward the prompt to another provider.
+  Nothing is added to the ACP conversation.
 - A new worktree's space is named from its first prompt as it is sent, and
   then by [its own agent](#space-titles). The first prompt's name stands in
   until an agent answers, so the space is still renamed then; a name the
@@ -958,7 +958,9 @@ remain required; unit tests alone do not establish full parity.
 
 ## What the agent is doing
 
-While a turn runs, the row above the composer says what the agent is doing.
+While the agent thinks, three dots appear after the latest message where
+the reply will land. Hover for elapsed time or click for details. When the
+agent starts writing or runs a step, the row above the composer shows it.
 A step that names a file says what it does to it (`Editing server/purpose.ts`);
 any other step shows its title, usually the command. After it come how long
 that step has run and how many others run beside it, and the turn's own time
@@ -966,8 +968,7 @@ stays at the far right, as in `Editing server/purpose.ts… · 42s +1 more 11m 1
 Click the row to list the running steps in full, each with its own time; click
 again to close the list. It keeps the newest 16 and says how many more run. A chat from an older `sheprd-acp` has no step times.
 
-The row's dot pulses in a color for what the agent does: thinking, writing, or
-running a step. When the agent stops on your answer, the dot gives way to a
+The row's dot pulses while the agent writes or runs a step. When the agent stops on your answer, the dot gives way to a
 still mark and the row says where to answer. The header gives the same state in
 a word and a mark: **Working**, **Needs input**, and once the agent is idle how
 its last turn ended, **Completed**, **Stopped** (cancelled, refused, or out of
@@ -1769,6 +1770,33 @@ The catalog is application-specific, not an A2UI implementation or MCP Apps
 host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
+
+### Desktop reactions
+
+Click 👍 Proceed on the latest completed reply to send “👍 I agree.
+Proceed with the proposed next step.” The prompt goes through normal chat
+delivery and stays in the conversation. The reply keeps a 👍 badge when
+you reopen the chat. Your draft stays in the composer.
+For a choice between alternatives, use a specific suggested answer instead.
+The button cannot answer a permission request or run a suggested command.
+
+An agent can begin a message with a standalone `::react 👀`, `::react 👍`,
+`::react ❤️` or `::react 🎉` line. Desktop shows the emoji on the latest
+personal prompt in that turn. A later reaction replaces it. The rest of
+the reply follows on the next line and may be empty. Other clients may
+show the original text.
+
+| Chat layout | On your prompt | On the agent’s reply |
+| --- | --- | --- |
+| Timeline | Below the text | Below the text |
+| iMessage | Lower right by the tail | Lower left by the tail |
+| Bubbles | Lower right on the bubble | Below the reply |
+| Cards and Terminal | Right edge | Right edge |
+| Document | Beside your name | Above the closing rule on the right |
+| iA | After the last word | After the last word |
+| OpenCode | Lower left on the prompt block | Below the reply |
+
+In iA, the badge moves to the next line when it won't fit or the message ends in a non-text block.
 
 ### Suggested next message
 

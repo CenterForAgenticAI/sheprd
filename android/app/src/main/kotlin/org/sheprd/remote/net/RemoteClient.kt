@@ -2,25 +2,18 @@ package org.sheprd.remote.net
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import okhttp3.WebSocket
 import java.io.IOException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import org.sheprd.fleetlog.FleetApiStatus
 import org.sheprd.fleetlog.FleetJoinRequest
 import org.sheprd.fleetlog.FleetJoined
@@ -730,6 +723,10 @@ class RemoteClient(
     suspend fun computerUpdate(bearer: String): ComputerUpdate = send("GET", "/api/v2/update", bearer = bearer)
     suspend fun askToUpdate(bearer: String): ComputerUpdate = send("POST", "/api/v2/update", bodyJson = "{}", bearer = bearer)
 
+    internal suspend fun hostSettings(bearer: String, edit: HostSettings.Edit?): HostSettings =
+        if (edit == null) send("GET", HostSettings.PATH, bearer = bearer)
+        else send("POST", HostSettings.PATH, SheprdJson.encodeToString(HostSettings.Edit.serializer(), edit), bearer)
+
     suspend fun computerAgents(bearer: String): org.sheprd.model.ManagedAgentsStatus =
         send("GET", "/api/v2/agents", bearer = bearer, timeoutSec = 15)
 
@@ -966,47 +963,7 @@ class RemoteClient(
         val url = (origin + path).toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid URL: $origin$path")
         val transport = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS)
         val request = transport.jsonRequest(url, method, bodyJson, bearer)
-        val call = transport.build().newCall(request)
-        return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (cont.isActive) cont.resumeWithException(e)
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        try {
-                            response.use { res ->
-                                val text = res.body?.string().orEmpty()
-                                if (!res.isSuccessful) {
-                                    if (cont.isActive) {
-                                        val reason = if ("/vault/" in path) "Vault request refused" else extractRefusal(res.code, text)
-                                        cont.resumeWithException(RemoteStatusException(res.code, reason))
-                                    }
-                                    return
-                                }
-                                if (cont.isActive) cont.resume(text)
-                            }
-                        } catch (e: Exception) {
-                            if (cont.isActive) cont.resumeWithException(e)
-                        }
-                    }
-                },
-            )
-        }
-    }
-
-    private fun extractRefusal(code: Int, body: String): String {
-        return try {
-            val el: JsonElement = SheprdJson.parseToJsonElement(body)
-            val obj = el as? kotlinx.serialization.json.JsonObject
-            obj?.get("error")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                ?: obj?.get("message")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
-                ?: "Computer refused request (HTTP $code)"
-        } catch (_: Exception) {
-            body.trim().take(200).ifEmpty { "Computer refused request (HTTP $code)" }
-        }
+        return transport.build().newCall(request).awaitJson(path)
     }
 
     private fun seg(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
@@ -1015,34 +972,6 @@ class RemoteClient(
     private companion object {
         const val MAX_THUMB = 1024L * 1024
     }
-}
-
-/** Decide retry policy from the route alone. A context_epoch query must never allow replay. */
-internal fun OkHttpClient.Builder.jsonRequest(
-    url: HttpUrl, method: String, bodyJson: String?, bearer: String?,
-): Request {
-    val request = Request.Builder().url(url)
-    if (bearer != null) request.header("Authorization", "Bearer $bearer")
-    if (method == "GET" || method == "DELETE") return request.method(method, null).build()
-
-    val path = url.encodedPath
-    val oneShot = path.endsWith("/command") || "/deliveries/" in path ||
-        "/auth/" in path || "/vault/" in path || path.endsWith("/changes/git") ||
-        path.endsWith("/chats") || path.endsWith("/chat-moves") || path.endsWith("/automations/actions") ||
-        ("/api/term/" in path && (path.endsWith("/keys") || path.endsWith("/paste")))
-    val json = bodyJson ?: "{}"
-    val media = "application/json".toMediaType()
-    if (!oneShot) return request.method(method, json.toRequestBody(media)).build()
-
-    // Even a retryable HTTP response must not duplicate a prompt or action.
-    retryOnConnectionFailure(false).followRedirects(false)
-    val bytes = json.toByteArray()
-    return request.method(method, object : okhttp3.RequestBody() {
-        override fun isOneShot() = true
-        override fun contentType() = media
-        override fun contentLength() = bytes.size.toLong()
-        override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
-    }).build()
 }
 
 /** Where a computer keeps a video the phone plays. */

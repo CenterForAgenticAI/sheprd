@@ -527,6 +527,7 @@ impl Prepared {
                     Body::Answers { text, parts }
                 }
                 EntryKind::Agent { text } => {
+                    let (_, text) = sheprd_chat_protocol::reaction::split(text);
                     let (lines, cut) = release_notes::parse_within(text, MESSAGE);
                     match super::summary::summary(&lines) {
                         Some(mut summary) => {
@@ -692,9 +693,8 @@ pub(super) fn answers_text(answers: &[QuestionAnswer]) -> String {
 }
 
 /// A message as Markdown text with its diagrams, pages, and
-/// pictures between it. Only a closed fence becomes a diagram or a page, so
-/// one still streaming shows as code, but for a page the agent is still
-/// `writing`, which shows as a card. A user's own text is shown as Markdown,
+/// pictures between it. Closed fences become diagrams or pages. An open
+/// page shows a card while streaming. A user's text is shown as Markdown,
 /// but only an agent's reply can become a live card or a page preview:
 /// pasting an earlier reply must not turn the user's bubble into a form that
 /// sends prompts.

@@ -43,6 +43,20 @@ struct ComputerScreen: View {
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
             }
+            if !DemoFleet.owns(device) {
+                Section {
+                    NavigationLink {
+                        RemoteSettingsView(device: device).raisesSheet()
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                                Text("Remote Settings")
+                                Text("Edit Sheprd settings on \(name)").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } icon: { SettingsIcon(symbol: "slider.horizontal.3", color: .blue) }
+                    }
+                }
+            }
             ComputerTagsSection(computer: computer)
                 .task(id: phase) {
                     if phase == .active { await model.fleet.outbox.load() }
