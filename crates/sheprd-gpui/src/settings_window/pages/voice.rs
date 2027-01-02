@@ -200,6 +200,10 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    pub(in crate::settings_window) fn voice_sheet_open(&self) -> bool {
+        self.voice.visibility.is_open()
+    }
+
     pub(in crate::settings_window) fn dismiss_voice_sheet(&mut self, cx: &mut Context<Self>) {
         self.voice
             .visibility

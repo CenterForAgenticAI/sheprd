@@ -166,6 +166,35 @@ impl SettingsWindow {
         self.nav_search.update(cx, |input, cx| input.clear(cx));
     }
 
+    /// Moves focus into the sidebar search box so typing searches right away,
+    /// selecting any existing query so fresh typing replaces it.
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish_number_edit(true, cx) {
+            self.finish_number_edit(false, cx);
+        }
+        if !self.finish_hex_edit(true, cx) {
+            self.finish_hex_edit(false, cx);
+        }
+        if !self.finish_code_edit(true, cx) {
+            self.finish_code_edit(false, cx);
+        }
+        if self.voice_sheet_open() {
+            self.dismiss_voice_sheet(cx);
+        }
+        if self.webhooks_how_open() {
+            self.close_webhooks_how(cx);
+        }
+        self.dropdown = None;
+        self.dismiss_control_font_picker(window, cx);
+        let focus = self.nav_search.update(cx, |input, cx| {
+            if !input.text().is_empty() {
+                input.select_all(cx);
+            }
+            input.focus.clone()
+        });
+        window.focus(&focus, cx);
+    }
+
     /// The current search box text and scope filter.
     pub(super) fn search_state(&self, cx: &App) -> SearchState {
         SearchState {

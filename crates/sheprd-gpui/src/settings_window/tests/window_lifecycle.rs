@@ -22,9 +22,9 @@ fn singleton_reactivation_and_close_preserve_source(cx: &mut TestAppContext) {
         assert_eq!(cx.windows().len(), 2);
         assert_eq!(cx.global::<SettingsWindowHandle>().window.unwrap(), first);
         first
-            .update(cx, |view, window, _| {
+            .update(cx, |view, window, cx| {
                 assert_eq!(view.section, Section::General);
-                assert!(view.focus.is_focused(window));
+                assert!(view.nav_search.read(cx).focus.is_focused(window));
                 assert!(!view.busy());
                 window.remove_window();
             })
@@ -230,5 +230,166 @@ fn new_window_target_survives_source_close_and_tracks_live_source(cx: &mut TestA
             settings.read(cx).unwrap().additional_window_target(cx),
             Some(original)
         )
+    });
+}
+
+#[gpui::test]
+fn settings_shortcut_focuses_search_on_open_and_reactivation(cx: &mut TestAppContext) {
+    let source = cx.add_window(|window, cx| {
+        crate::bind_keys(cx);
+        let view = crate::sidebar::layout_tests::fixture_window(window, cx);
+        window.focus(&view.focus, cx);
+        view
+    });
+    let main_cx = &mut VisualTestContext::from_window(source.into(), cx);
+    main_cx.update(|window, cx| window.draw(cx).clear(cx));
+    main_cx.simulate_keystrokes(crate::controls::platform_default("cmd-,"));
+    main_cx.run_until_parked();
+
+    let (settings, view) = main_cx.update(|_, cx| {
+        let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
+        let view = settings.entity(cx).unwrap();
+        (settings, view)
+    });
+    let settings_cx = &mut VisualTestContext::from_window(settings.into(), cx);
+    settings_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).nav_search.read(cx).focus.is_focused(window),
+            "opening Settings with cmd-, focuses the search input"
+        );
+    });
+
+    // Typing immediately filters settings without clicking the search box first.
+    settings_cx.simulate_keystrokes("i n d e n t");
+    settings_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(view.nav_search.read(cx).text(), "indent");
+        assert!(view.showing_search());
+    });
+
+    // Moving focus away (e.g. picking a section) and pressing cmd-, in Settings
+    // returns focus to search.
+    settings_cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_section(Section::Fonts, window, cx);
+            assert!(view.focus.is_focused(window));
+        });
+        window.draw(cx).clear(cx);
+    });
+    settings_cx.simulate_keystrokes(crate::controls::platform_default("cmd-,"));
+    settings_cx.update(|window, cx| {
+        assert!(
+            view.read(cx).nav_search.read(cx).focus.is_focused(window),
+            "cmd-, inside Settings focuses the search input"
+        );
+    });
+
+    // Pressing cmd-, from the main window while Settings is already open also
+    // focuses search and selects any existing query so fresh typing replaces it.
+    settings_cx.simulate_keystrokes("f o n t");
+    settings_cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            window.focus(&view.focus, cx);
+        });
+    });
+    let main_cx = &mut VisualTestContext::from_window(source.into(), cx);
+    main_cx.simulate_keystrokes(crate::controls::platform_default("cmd-,"));
+    main_cx.run_until_parked();
+
+    let settings_cx = &mut VisualTestContext::from_window(settings.into(), cx);
+    settings_cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).nav_search.read(cx).focus.is_focused(window),
+            "reactivating Settings with cmd-, focuses the search input"
+        );
+    });
+    settings_cx.simulate_keystrokes("t a b s");
+    settings_cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).nav_search.read(cx).text(),
+            "tabs",
+            "reactivating Settings selects the existing query so typing replaces it"
+        );
+    });
+
+    // Closing Settings with cmd-w still works while the search input is focused.
+    settings_cx.simulate_keystrokes(crate::controls::platform_default("cmd-w"));
+    assert_eq!(cx.update(|cx| cx.windows()), vec![source.into()]);
+}
+
+#[gpui::test]
+fn settings_shortcut_clears_invalid_hex_edit_and_voice_sheet_for_search_keys(
+    cx: &mut TestAppContext,
+) {
+    let source = cx.add_window(|window, cx| {
+        crate::bind_keys(cx);
+        crate::sidebar::layout_tests::fixture_window(window, cx)
+    });
+    let weak = cx.update(|cx| source.update(cx, |_, _, cx| cx.weak_entity()).unwrap());
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::bind_keys(cx);
+        let mut view = SettingsWindow::new(weak, cx);
+        view.select_section(Section::Sidebar, window, cx);
+        view
+    });
+
+    // Leave an invalid hex color edit open (which survives blur), then press cmd-,:
+    // search must receive typing and Enter must open the first result instead of
+    // being intercepted by the hex field.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config
+                .sidebar_style
+                .hosts
+                .insert("Archive".into(), 0x112233);
+            view.loaded_config.sidebar_style.hosts = view.config.sidebar_style.hosts.clone();
+            view.begin_hex_edit("Archive", window, cx);
+            let input = view.hex_edit.as_ref().unwrap().input.clone();
+            input.update(cx, |input, cx| input.set_text_at("zzzz", 4, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes(crate::controls::platform_default("cmd-,"));
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.hex_edit.is_none());
+        assert!(view.nav_search.read(cx).focus.is_focused(window));
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("c o n f i r m space b e f o r e");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.section, Section::Tabs);
+        assert!(!view.showing_search());
+    });
+
+    // Open the voice provider sheet, then press cmd-,: the sheet must close so
+    // search receives Enter instead of picking a voice provider.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.select_section(Section::Voice, window, cx);
+            view.show_providers(window, cx);
+            assert!(view.voice_sheet_open());
+        });
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes(crate::controls::platform_default("cmd-,"));
+    cx.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(!view.voice_sheet_open());
+        assert!(view.nav_search.read(cx).focus.is_focused(window));
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("i n d e n t");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.section, Section::Sidebar);
+        assert!(!view.showing_search());
+        assert!(!view.voice_sheet_open());
     });
 }

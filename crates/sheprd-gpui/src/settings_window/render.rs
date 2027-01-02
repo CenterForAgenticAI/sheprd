@@ -94,7 +94,10 @@ impl Render for SettingsWindow {
                     // Its own close path, which saves pending edits first.
                     crate::controls::Command::CloseWindow => this.close(window, cx),
                     command if crate::window::run_window_command(command, window, cx) => {}
-                    crate::controls::Command::Settings => window.activate_window(),
+                    crate::controls::Command::Settings => {
+                        this.focus_search(window, cx);
+                        window.activate_window();
+                    }
                     crate::controls::Command::NewWindow => {
                         if let Some(target) = this.additional_window_target(cx) {
                             crate::app::open_additional_window(target, cx);
