@@ -151,3 +151,20 @@ pub(crate) fn connected() -> (crate::Core, MockCore) {
     let (core, _) = core.join().unwrap();
     (client, core)
 }
+
+#[cfg(unix)]
+#[path = "../../test-support/terminal_switch.rs"]
+mod switch;
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires HERDR_CORE_TEST_BINARY and 120 private PTYs"]
+fn bench_terminal_switch() {
+    let binary = std::env::var_os("HERDR_CORE_TEST_BINARY").unwrap();
+    assert!(std::path::Path::new(&binary).is_absolute());
+    let sandbox = live::Sandbox::start(binary);
+    switch::run(
+        crate::CoreBackend::new(sandbox.connect(), 10_000),
+        sandbox.dir(),
+    );
+}

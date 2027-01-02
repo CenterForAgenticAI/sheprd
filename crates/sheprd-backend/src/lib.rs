@@ -50,6 +50,18 @@ pub trait Backend: Send + Sync {
         role: Role,
     ) -> Result<Self::Terminal, Self::Error>;
 
+    /// Workers that can be dropped during attachment supply a cancellation
+    /// check. Retrying backends consult it before making another attempt.
+    fn attach_cancellable(
+        &self,
+        id: &TerminalId,
+        size: Size,
+        role: Role,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self::Terminal, Self::Error> {
+        self.attach(id, size, role)
+    }
+
     /// Starts a terminal; an empty `argv` starts the host's shell.
     fn spawn(&self, spawn: &Spawn) -> Result<TerminalInfo, Self::Error>;
 
@@ -69,6 +81,12 @@ pub trait WatchBackend: Backend {
 /// One attached terminal, owned by the worker that drains it.
 pub trait Terminal: Send {
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// While the initial screen and modes are loading, drain output with
+    /// `next` before submitting input or querying the emulator's history.
+    fn replay_pending(&self) -> bool {
+        false
+    }
 
     /// Keys, text, pastes, and mouse reports, encoded for the program's
     /// current modes by whichever side emulates the terminal.

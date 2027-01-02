@@ -28,6 +28,10 @@ const RESTART_WAIT: Duration = Duration::from_secs(30);
 /// How often an attach refused while the shell restarts is tried again.
 const RESTART_POLL: Duration = Duration::from_millis(250);
 
+const BUSY_WAIT: Duration = Duration::from_secs(2);
+const FIRST_RETRY: Duration = Duration::from_millis(8);
+const MAX_RETRY: Duration = Duration::from_millis(128);
+
 /// One core's terminals, shared by the workers that list, watch, and attach.
 #[derive(Clone)]
 pub struct CoreBackend {
@@ -82,18 +86,41 @@ impl sheprd_backend::Backend for CoreBackend {
     /// when the core comes back after a reboot, and an attach meanwhile is
     /// refused as unavailable rather than failing the view for good.
     fn attach(&self, id: &TerminalId, size: Size, role: Role) -> Result<CoreTerminal> {
-        let deadline = Instant::now() + RESTART_WAIT;
+        self.attach_cancellable(id, size, role, &|| false)
+    }
+
+    fn attach_cancellable(
+        &self,
+        id: &TerminalId,
+        size: Size,
+        role: Role,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<CoreTerminal> {
+        let start = Instant::now();
+        let mut delay = FIRST_RETRY;
         loop {
-            match CoreTerminal::attach(&self.core, id, size, role, self.scrollback) {
-                Err(Error::Refused { kind, .. })
-                    if kind.as_deref() == Some(crate::wire::UNAVAILABLE)
-                        && Instant::now() < deadline
-                        && !self.core.is_lost() =>
+            let error = match CoreTerminal::attach(&self.core, id, size, role, self.scrollback) {
+                Ok(terminal) => return Ok(terminal),
+                Err(error) => error,
+            };
+            // Busy is returned only before an attach reaches the wire.
+            let (wait, limit) = match &error {
+                Error::Busy => (delay, BUSY_WAIT),
+                Error::Refused { kind, .. }
+                    if kind.as_deref() == Some(crate::wire::UNAVAILABLE) =>
                 {
-                    std::thread::sleep(RESTART_POLL);
+                    (RESTART_POLL, RESTART_WAIT)
                 }
-                attached => return attached,
+                _ => return Err(error),
+            };
+            if cancelled() || self.core.is_lost() || start.elapsed() + wait >= limit {
+                return Err(error);
             }
+            std::thread::sleep(wait);
+            if cancelled() || self.core.is_lost() {
+                return Err(error);
+            }
+            delay = (delay * 2).min(MAX_RETRY);
         }
     }
 

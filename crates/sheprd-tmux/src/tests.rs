@@ -159,7 +159,8 @@ fn joined_capture_preserves_wraps_distinct_from_newlines() {
         match msg {
             control::Message::Resize(size) => emulator.resize(size),
             control::Message::Bytes(bytes) => emulator.feed(&bytes),
-            control::Message::Exit(_)
+            control::Message::Seeded
+            | control::Message::Exit(_)
             | control::Message::Closed { .. }
             | control::Message::Failed(_)
             | control::Message::Wake => {}
@@ -382,3 +383,37 @@ mod sandbox;
 mod lifecycle;
 
 mod osc;
+
+#[test]
+fn long_capture_batches_rows_and_finishes_before_live_output() {
+    let row = "x".repeat(70);
+    let capture = format!(
+        "{}\n{}",
+        "w".repeat(70_000),
+        format!("{row}\n").repeat(1199)
+    );
+    let wire = format!(
+        "%begin 1 2 1\n1200 24 80 0\n%end 1 2 1\n%begin 1 3 1\n%end 1 3 1\n%begin 2 2 1\n{capture}%end 2 2 1\n%begin 2 3 1\nnonce\n%end 2 3 1\n%begin 3 3 1\n0 0\n%end 3 3 1\n%output %1 live\n%exit\n"
+    );
+    let (tx, rx) = mpsc::sync_channel(1210);
+    control::read(Cursor::new(wire), "%1", 1200, "nonce", &tx, None).unwrap();
+    drop(tx);
+    let mut messages = rx.into_iter();
+    let mut batches = Vec::new();
+    for msg in messages.by_ref() {
+        match msg {
+            control::Message::Bytes(bytes) => batches.push(bytes),
+            control::Message::Seeded => break,
+            control::Message::Resize(_) => {}
+            _ => panic!("unexpected message during capture"),
+        }
+    }
+    assert!(matches!(messages.next(), Some(control::Message::Bytes(bytes)) if bytes == b"live"));
+    batches.pop(); // Cursor restoration.
+    assert_eq!(batches.len(), 5);
+    assert!(batches.iter().all(|batch| batch.len() <= 32 * 1024));
+    assert_eq!(
+        batches.concat(),
+        capture.trim_end().replace('\n', "\r\n").as_bytes()
+    );
+}

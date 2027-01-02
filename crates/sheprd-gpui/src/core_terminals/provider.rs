@@ -2,7 +2,7 @@
 //! saved terminal's identity, even after the preference changes.
 use super::{CoreTerminals, Error, Host, worker};
 use crate::config::TerminalBackend;
-use sheprd_backend::{Backend, Role, Size, Spawn, TerminalId, TerminalInfo};
+use sheprd_backend::{Backend, Role, Spawn, TerminalId, TerminalInfo};
 use sheprd_core_client::CoreBackend;
 use sheprd_daemon::client::SheprdBackend;
 #[cfg(feature = "rex")]
@@ -127,16 +127,16 @@ impl Provider {
     pub(super) fn link(
         self,
         id: TerminalId,
-        size: Size,
+        grid: worker::Grid,
         role: Role,
     ) -> std::io::Result<worker::Link> {
         match self {
-            Self::Core(core) => worker::spawn(core, id, size, role),
+            Self::Core(core) => worker::spawn_on_grid(core, id, grid, role),
             #[cfg(feature = "rex")]
-            Self::Rex(rex) => worker::spawn(rex, id, size, role),
-            Self::Sheprd(sheprd) => worker::spawn(sheprd, id, size, role),
+            Self::Rex(rex) => worker::spawn_on_grid(rex, id, grid, role),
+            Self::Sheprd(sheprd) => worker::spawn_on_grid(sheprd, id, grid, role),
             #[cfg(feature = "tmux")]
-            Self::Tmux(tmux) => worker::spawn(tmux, id, size, role),
+            Self::Tmux(tmux) => worker::spawn_on_grid(tmux, id, grid, role),
         }
     }
 
