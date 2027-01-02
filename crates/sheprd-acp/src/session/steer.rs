@@ -209,6 +209,7 @@ impl<R: FnMut(Update)> Session<R> {
         // Only a new turn can carry the withdrawal, including when a slash
         // command runs between Stop and the person's next message.
         self.can_steer
+            && !self.stopping_agent()
             // The agent that answers one prompt takes no other.
             && !self.lent()
             && !self.thread.waiting_for_withdrawal()
@@ -519,6 +520,7 @@ impl<R: FnMut(Update)> Session<R> {
             outgoing.guest,
             outgoing.role,
         );
+        // Keep the exact mid-turn boundary available for prompt editing.
         self.keep_entries();
         self.report_prompt(&outgoing.shown, outgoing.files, guest);
     }

@@ -55,6 +55,14 @@ fn host(dir: &Path, script: &str) -> Host {
     }
 }
 
+/// Gives a server only `limit` to answer. Installs serve-sim first, with the
+/// usual limit: on a busy computer that alone can take longer than `limit`.
+fn answers_within(host: &mut Host, limit: Duration) {
+    std::fs::create_dir_all(&host.dir).unwrap();
+    package::install(&host.npm, &host.dir, host.start_limit).unwrap();
+    host.start_limit = limit;
+}
+
 /// Shows `device` to a caller whose page always opens.
 fn serve(host: &Host, device: &Device) -> crate::Result<(Served, bool)> {
     host.show(device, |_, _| Ok(()))
@@ -230,7 +238,7 @@ fn a_failed_start_says_why_and_leaves_nothing() {
 fn a_server_that_never_answers_is_ended() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = host(dir.path(), "sleep 60");
-    host.start_limit = Duration::from_millis(300);
+    answers_within(&mut host, Duration::from_millis(300));
     let error = serve(&host, &device(A, "One", "Booted")).unwrap_err();
     assert!(error.to_string().contains("in time"), "{error}");
     assert!(host.served().unwrap().is_empty());
@@ -417,7 +425,7 @@ fn a_server_anyone_could_use_is_never_shown() {
     let dir = tempfile::tempdir().unwrap();
     let open = SERVES.replace("401 Unauthorized", "200 OK");
     let mut host = host(dir.path(), &open);
-    host.start_limit = Duration::from_secs(2);
+    answers_within(&mut host, Duration::from_secs(2));
     let error = serve(&host, &device(A, "One", "Booted")).unwrap_err();
     assert!(error.to_string().contains("in time"), "{error}");
     assert!(host.served().unwrap().is_empty());

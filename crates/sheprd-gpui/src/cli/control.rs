@@ -7,6 +7,7 @@ mod batch;
 mod browser;
 mod chat;
 mod chat_review;
+mod day;
 mod demo;
 mod display;
 mod exec;
@@ -46,6 +47,7 @@ pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatWatchCommand, LinkSelector};
 pub use chat_review::{ChatReviewCommand, ReviewTarget};
+pub use day::{Date, DayCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;
@@ -126,6 +128,8 @@ pub enum ControlCommand {
     Notes(NotesCommand),
     Library(LibraryCommand),
     Memory(MemoryCommand),
+    /// What the day journal recorded.
+    Day(DayCommand),
     /// Indexed agent session traces and worktree file-edit attribution.
     Traces(TracesCommand),
     Demo(DemoCommand),
@@ -300,6 +304,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "simulator",
         "Show this Mac's iOS Simulators live in tabs, one or several",
+    ),
+    (
+        "day",
+        "What you did in Sheprd on a day, once its journal is turned on",
     ),
     (
         "demo",
@@ -553,6 +561,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "library" => ControlCommand::Library(library::library(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
         "traces" => ControlCommand::Traces(traces::command(args)?),
+        "day" => ControlCommand::Day(day::day(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
         "display" => ControlCommand::Display(display::display(args)?),
         "simulator" => ControlCommand::Simulator(simulator::simulator(args)?),

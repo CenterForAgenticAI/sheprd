@@ -49,6 +49,8 @@ mod pull_author;
 pub mod pull_looks;
 pub mod rail;
 pub mod rail_tab;
+pub mod reaction;
+mod relayed;
 pub mod restore;
 pub mod role;
 pub mod run_step;
@@ -59,6 +61,7 @@ pub mod shortcut_hint;
 pub mod space;
 pub mod state_layout;
 pub mod thread;
+pub mod time_limit;
 pub mod watch;
 mod wire;
 mod worker;
@@ -108,6 +111,7 @@ pub use rail::{
     WorktreeRailPanel,
 };
 pub use rail_tab::{RailTab, RailTabs};
+pub use relayed::Relayed;
 pub use role::{
     MAX_ROLE_ID, MAX_ROLE_INSTRUCTIONS, MAX_ROLE_NAME, Role, RoleBrief, RoleColor, RoleIcon,
     RoleStretch, Roles, is_role_id, is_role_name,

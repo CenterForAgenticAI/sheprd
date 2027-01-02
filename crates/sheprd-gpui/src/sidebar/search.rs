@@ -47,7 +47,7 @@ pub(crate) struct SidebarSearch {
     query: String,
     /// The highlighted result, which Enter opens.
     selected: usize,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     pub(super) traces: traces::TraceSearchState,
     _changed: Subscription,
 }

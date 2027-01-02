@@ -75,42 +75,37 @@ class CheckCi(unittest.TestCase):
                     CI.require_ci(SHA)
                 api.assert_called_once()
 
-    def test_wait_rechecks_jobs_instead_of_trusting_watch_exit_code(self):
-        for conclusion in ("success", "skipped"):
-            responses = [{"workflow_runs": [{**run(), "status": "in_progress", "conclusion": None}]},
-                         {"workflow_runs": [run()]},
-                         [{"jobs": [{**job, "conclusion": conclusion} for job in jobs()]}]]
-            with self.subTest(conclusion=conclusion), mock.patch.object(CI, "api", side_effect=responses), \
-                    mock.patch.object(CI, "gh") as gh:
-                if conclusion == "success":
-                    CI.require_ci(SHA, wait=True)
-                else:
-                    with self.assertRaises(CI.CiError):
-                        CI.require_ci(SHA, wait=True)
-                self.assertEqual(gh.call_args.args[:3], ("run", "watch", "123"))
+    def test_first_attempt_fails_before_slow_siblings_finish(self):
+        candidate = {**run(), "status": "in_progress", "conclusion": None, "run_attempt": 1}
+        first, sibling = jobs()[:2]
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                observed = [{**first, "conclusion": conclusion},
+                            {**sibling, "status": "in_progress", "conclusion": None}]
+                self.assertEqual(CI.blockers(candidate, observed), {first["name"]})
+                self.assertEqual(CI.ci_state([(candidate, observed)]), "failed")
+                rerun = {**candidate, "run_attempt": 2}
+                self.assertEqual(CI.ci_state([(rerun, observed)]), "pending")
 
-    def test_wait_resumes_when_watch_drops_while_run_is_still_pending(self):
-        pending = {**run(), "status": "in_progress", "conclusion": None}
-        responses = [{"workflow_runs": [pending]},
-                     {"workflow_runs": [pending]},
-                     {"workflow_runs": [run()]},
-                     [{"jobs": jobs()}]]
-        with mock.patch.object(CI, "api", side_effect=responses), \
-                mock.patch.object(CI, "gh") as gh, \
-                mock.patch.object(CI.time, "sleep") as sleep:
-            CI.require_ci(SHA, wait=True)
-        self.assertEqual(gh.call_count, 2)
-        sleep.assert_called_once_with(CI.WATCH_RETRY_DELAY)
+    def test_wait_keeps_an_independent_run_for_the_same_commit(self):
+        pending = {**run(), "status": "in_progress", "conclusion": None, "run_attempt": 1}
+        blocked = (pending, [{**jobs()[0], "conclusion": "failure"}])
+        manual = {**pending, "id": 124, "head_branch": f"release/{SHA}", "event": "workflow_dispatch"}
+        self.assertEqual(CI.ci_state([blocked, (manual, [])]), "pending")
+        self.assertEqual(CI.ci_state([blocked, (manual, jobs())]), "pending")
+        finished = {**manual, "status": "completed", "conclusion": "success"}
+        self.assertEqual(CI.ci_state([(finished, jobs()), blocked]), "passed")
+        self.assertEqual(CI.ci_state([(finished, jobs()[:-1]), blocked]), "failed")
+        self.assertEqual(CI.ci_state([({**finished, "conclusion": "failure"}, jobs())]), "failed")
 
-    def test_wait_stops_after_retry_limit_when_watch_keeps_dropping(self):
-        pending = {**run(), "status": "in_progress", "conclusion": None}
-        with mock.patch.object(CI, "api", return_value={"workflow_runs": [pending]}), \
-                mock.patch.object(CI, "gh") as gh, \
-                mock.patch.object(CI.time, "sleep") as sleep, \
-                self.assertRaises(CI.CiError):
-            CI.require_ci(SHA, wait=True)
-        self.assertEqual(gh.call_count, CI.WATCH_RETRIES)
-        self.assertEqual(sleep.call_count, CI.WATCH_RETRIES - 1)
+    def test_pending_or_unrelated_jobs_cannot_end_the_wait(self):
+        first = jobs()[0]
+        self.assertFalse(CI.blockers({"run_attempt": 1}, [
+            {**first, "status": "in_progress", "conclusion": None},
+            {**first, "status": "queued", "conclusion": None},
+            {**first, "name": "unrelated", "conclusion": "failure"},
+            *jobs(),
+        ]))
 
     def test_api_errors_fail_closed(self):
         with mock.patch.object(CI, "api", side_effect=OSError("network unavailable")):
@@ -137,7 +132,7 @@ class CheckCi(unittest.TestCase):
         for key in ("zizmor", "commits", "source-checks", "checks-passed", "checks", "windows", "windows-native", "build"):
             definition = definitions[key]
             names = [re.search(r"^    name: (.+)$", definition, re.M)[1]]
-            for dimension in ("runner", "features"):
+            for dimension in ("runner", "features", "task"):
                 placeholder = f"${{{{ matrix.{dimension} }}}}"
                 if placeholder in names[0]:
                     values = re.search(rf"^        {dimension}: \[(.+)\]$", definition, re.M)[1].split(", ")

@@ -51,6 +51,11 @@ pub(crate) enum ClientMessage {
         /// count, which apps that predate roles decode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         roles: bool,
+        /// For `chat`: the phone counts down the chat's time limit
+        /// (`Change::TimeLimit`, `Transcript::time_limit`). Without it each is
+        /// sent as the attached-client count, which earlier apps decode.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        time_limits: bool,
         /// For `chat` on screen: the phone reads `chat_rail`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         rail: bool,

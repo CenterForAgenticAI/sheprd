@@ -35,6 +35,8 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("This pull request is already being refreshed.")]
+    Refreshing,
     #[error("GitHub repository unavailable. Check repository access and token permissions.")]
     Repository,
     #[error("Local repository does not match daemon metadata.")]

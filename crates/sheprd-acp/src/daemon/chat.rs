@@ -60,6 +60,49 @@ pub(crate) struct SpawnChatSpec {
     pub title: Option<String>,
 }
 
+impl SpawnChatSpec {
+    fn worker_command(&self, exe: &Path) -> std::process::Command {
+        let mut command = sheprd_client::new_command(exe);
+        command
+            .arg("--headless")
+            .arg("--cwd")
+            .arg(&self.cwd)
+            // Always pass the daemon's thread ID (supported for fresh headless
+            // built-in chats as well as `--resume`), so thread journals and
+            // handoff fallbacks always share one canonical ThreadId.
+            .arg("--thread")
+            .arg(self.thread_id.to_string())
+            .env(ENDPOINT_ENV, self.endpoint_id.as_str())
+            // Detached daemon workers are not owned by a Herdr or tmux pane.
+            .env_remove("HERDR_PANE_ID")
+            .env_remove("HC_TERMINAL_ID")
+            .env_remove("TMUX_PANE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(program) = self.pi_program {
+            command.env(PI_PROGRAM_ENV, program.name());
+        }
+        if self.adapter != 0 {
+            command.arg("--acp");
+        }
+        if let Some(find_file) = &self.find_file {
+            command
+                .arg(sheprd_chat_protocol::find::FILE_OPTION)
+                .arg(find_file);
+        }
+        if let Some(session_id) = &self.resume_session_id {
+            command.arg("--resume").arg(session_id);
+        } else if let Some(continue_from) = &self.continue_from {
+            command
+                .arg(chat_thread::continuation::OPTION)
+                .arg(continue_from);
+        }
+        command.arg(self.agent.name());
+        command
+    }
+}
+
 /// Live connection to a detached chat worker's attach socket.
 pub(crate) struct AttachedChat {
     pub pid: Option<u32>,
@@ -157,44 +200,7 @@ impl ChatLauncher for ProcessChatLauncher {
 
     fn spawn(&self, spec: &SpawnChatSpec) -> Result<AttachedChat> {
         let exe = std::env::current_exe().map_err(|source| Error::ChatLaunch { source })?;
-        let mut command = sheprd_client::new_command(exe);
-        command
-            .arg("--headless")
-            .arg("--cwd")
-            .arg(&spec.cwd)
-            // Always pass the daemon's thread ID (supported for fresh headless
-            // built-in chats as well as `--resume`), so thread journals and
-            // handoff fallbacks always share one canonical ThreadId.
-            .arg("--thread")
-            .arg(spec.thread_id.to_string())
-            .env(ENDPOINT_ENV, spec.endpoint_id.as_str())
-            // Detached daemon workers are not owned by a Herdr or tmux pane.
-            .env_remove("HERDR_PANE_ID")
-            .env_remove("HC_TERMINAL_ID")
-            .env_remove("TMUX_PANE")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        if let Some(program) = spec.pi_program {
-            command.env(PI_PROGRAM_ENV, program.name());
-        }
-        if spec.adapter != 0 {
-            command.arg("--acp");
-        }
-        if let Some(find_file) = &spec.find_file {
-            command
-                .arg(sheprd_chat_protocol::find::FILE_OPTION)
-                .arg(find_file);
-        }
-        if let Some(session_id) = &spec.resume_session_id {
-            command.arg("--resume").arg(session_id);
-        } else if let Some(continue_from) = &spec.continue_from {
-            command
-                .arg(chat_thread::continuation::OPTION)
-                .arg(continue_from);
-        }
-        command.arg(spec.agent.name());
-
+        let mut command = spec.worker_command(&exe);
         let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
         let pid = child.id();
 
@@ -509,6 +515,7 @@ impl ChatWorkerHandle {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
             initial_tail: 64,
             lazy_media: false,
         };
@@ -828,7 +835,9 @@ impl WorkerTracker {
         self.blocked_reason = transcript.permissions.first().map(|p| p.title.clone());
         self.queued_prompts = transcript.queued.iter().map(|q| q.text.clone()).collect();
         self.last_tool = transcript.entries.iter().rev().find_map(|entry| {
-            if let EntryKind::Tool(tool) = &entry.kind {
+            if let EntryKind::Tool(tool) = &entry.kind
+                && !tool.has_private_command_text()
+            {
                 Some(tool.title.clone())
             } else {
                 None
@@ -872,7 +881,7 @@ impl WorkerTracker {
                 }
             }
             Change::Push { entry } | Change::Replace { entry } => match entry.kind {
-                EntryKind::Tool(tool) => {
+                EntryKind::Tool(tool) if !tool.has_private_command_text() => {
                     if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress)
                         || self.last_tool.is_none()
                     {

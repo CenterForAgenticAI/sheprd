@@ -13,7 +13,8 @@ local SIZE = 13
 local CHAR = 7.4
 -- Below this many characters the space's name gives up its neighbors' room.
 local LEAST_NAME = 12
-local MOST_PROJECT = 18
+-- Reserve a compact project label first, then let it use any spare width.
+local COMPACT_PROJECT = 18
 -- The most spaces the list draws; typing finds the rest.
 local MOST_ROWS = 60
 
@@ -34,13 +35,6 @@ local function short_name(name: string): string
 	return rest or name
 end
 
-local function characters(text: string): { string }
-	local out = {}
-	if not utf8.len(text) then return out end
-	for _, code in utf8.codes(text) do table.insert(out, utf8.char(code)) end
-	return out
-end
-
 local function is_break(c: string?): boolean
 	return c == "-" or c == "_" or c == "/" or c == " " or c == "."
 end
@@ -48,9 +42,10 @@ end
 -- `text` in at most `most` characters, cut in the middle: between words when
 -- that keeps most of the room in use, else through one.
 local function cut_middle(text: string, most: number): string
-	local chars = characters(text)
-	local n = #chars
-	if n <= most or n == 0 then return text end
+	local n = utf8.len(text)
+	if not n or n <= most then return text end
+	local chars = {}
+	for _, code in utf8.codes(text) do table.insert(chars, utf8.char(code)) end
 	local keep = math.max(most - 1, 4)
 	local head, from = math.ceil(keep / 2), n - math.floor(keep / 2) + 1
 	local best = keep * 0.6
@@ -473,24 +468,29 @@ return mod {
 		local ws = current.ws
 		local _, project = project_of(ws)
 		local name = space_name(ws)
-		local short_project = cut_middle(project, MOST_PROJECT)
+		local name_length = utf8.len(name) or #name
+		local compact = cut_middle(project, COMPACT_PROJECT)
+		local compact_length = utf8.len(compact) or #compact
 		-- What each part takes beside its text: icons, gaps and padding.
 		local room = state.width - 44
-		local project_room = (utf8.len(short_project) or #short_project) * CHAR + 42
+		local project_room = compact_length * CHAR + 42
 		local pr = filled(ws.pr)
 		local pr_room = if pr then #pr * CHAR + 34 else 0
-		local least = math.min(utf8.len(name) or #name, LEAST_NAME) * CHAR
+		local least = math.min(name_length, LEAST_NAME) * CHAR
 		local shows_project = room - project_room >= least
 		if shows_project then room -= project_room end
 		local shows_pr = pr ~= nil and shows_project and room - pr_room >= least
 		if shows_pr then room -= pr_room end
-		local shown = if room < 5 * CHAR then nil else cut_middle(name, math.floor(room / CHAR))
+		local available = math.floor(room / CHAR)
+		local shown = if available < 5 then nil else cut_middle(name, available)
 		local agents = if state.open then agents_by_space(sheprd) else {}
 
 		if shows_project then
 			local open = state.open == "project"
+			local budget = compact_length + available - name_length
+			local shown_project = if budget > COMPACT_PROJECT then cut_middle(project, budget) else compact
 			table.insert(holder, crumb("project", open, 360, if open then switcher(state, spaces, current, sheprd, agents, theme) else nil, theme,
-				ui.text { short_project, size = SIZE },
+				ui.text { shown_project, size = SIZE, tooltip = project },
 				ui.icon { "chevron-down", size = 11, tone = "muted" }
 			))
 			table.insert(holder, ui.text { "›", size = SIZE, tone = "muted", style = { padding = { x = 2, y = 0 } } })

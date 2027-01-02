@@ -167,7 +167,9 @@ struct WorkspacesTab: View {
         .ignoresSafeArea()
         .nearbyBanner()
         .overlay {
-            if summary.isEmpty {
+            if model.pairingsUnavailable {
+                unavailablePairings(model)
+            } else if summary.isEmpty && !model.hasComputers {
                 ContentUnavailableView {
                     Label("No computers yet", systemImage: "desktopcomputer")
                 } description: {

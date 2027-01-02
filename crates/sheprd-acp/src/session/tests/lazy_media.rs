@@ -132,6 +132,7 @@ fn initial_tail_slices_snapshot_and_load_history_bridges_memory_and_disk() {
         ClientCaps {
             initial_tail: 3,
             lazy_media: false,
+            ..ClientCaps::default()
         },
     );
     let slim_msgs = drain(&slim_rx);
@@ -196,6 +197,7 @@ fn initial_tail_on_unkept_session_pages_in_memory_entries_and_completes() {
         ClientCaps {
             initial_tail: 4,
             lazy_media: false,
+            ..ClientCaps::default()
         },
     );
     let snapshot = drain(&rx)
@@ -254,6 +256,7 @@ fn slim_tail_replaces_out_of_window_mutations_with_cursor_noop() {
         ClientCaps {
             initial_tail: 2,
             lazy_media: false,
+            ..ClientCaps::default()
         },
     );
     let mut client_transcript = drain(&rx)
@@ -340,6 +343,7 @@ fn lazy_media_strips_images_and_serves_load_media_while_legacy_gets_inline() {
         ClientCaps {
             initial_tail: 0,
             lazy_media: true,
+            ..ClientCaps::default()
         },
     );
     let lazy_snap = drain(&lazy_rx)
@@ -417,6 +421,7 @@ fn lazy_media_strips_images_and_serves_load_media_while_legacy_gets_inline() {
         ClientCaps {
             initial_tail: 0,
             lazy_media: true,
+            ..ClientCaps::default()
         },
     );
     let _ = drain(&guest_rx);
@@ -501,6 +506,7 @@ fn mirror_supports_initial_tail_load_history_and_lazy_media() {
         caps: ClientCaps {
             initial_tail: 1,
             lazy_media: true,
+            ..ClientCaps::default()
         },
         conn: ConnId(1),
         delta: false,
@@ -582,6 +588,7 @@ fn delta_snapshot_strips_inline_images_for_lazy_clients_and_serves_load_media() 
     let lazy_caps = ClientCaps {
         initial_tail: 0,
         lazy_media: true,
+        ..ClientCaps::default()
     };
     let initial_rx = harness.subscribe_with_caps_and_delta(1, false, None, lazy_caps, true);
     let cursor = drain(&initial_rx)
@@ -701,6 +708,7 @@ fn same_epoch_reconnect_snapshot_refreshes_older_tool_cards_and_clears_floor() {
     let caps = ClientCaps {
         initial_tail: 2,
         lazy_media: false,
+        ..ClientCaps::default()
     };
     let first_rx = harness.subscribe_with(1, false, None, caps);
     let (cursor, initial_snap) = drain(&first_rx)
@@ -833,6 +841,7 @@ fn load_media_rejects_non_lazy_clients_enforces_rate_budget_and_skips_full_scan(
         ClientCaps {
             initial_tail: 0,
             lazy_media: true,
+            ..ClientCaps::default()
         },
     );
     let _ = drain(&lazy_rx);
@@ -917,6 +926,7 @@ fn mirror_same_epoch_reconnect_refreshes_entries_and_rejects_non_lazy_load_media
         caps: ClientCaps {
             initial_tail: 1,
             lazy_media: false,
+            ..ClientCaps::default()
         },
         conn: ConnId(1),
         delta: false,
@@ -960,6 +970,7 @@ fn mirror_same_epoch_reconnect_refreshes_entries_and_rejects_non_lazy_load_media
         caps: ClientCaps {
             initial_tail: 1,
             lazy_media: true,
+            ..ClientCaps::default()
         },
         conn: ConnId(2),
         delta: false,

@@ -4,6 +4,10 @@
 // life of the daemon. The cost: `--help` and errors print nowhere there.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 use sheprd_remote_control::{
     app::{
         agent_rows, enroll, favorites, presence, pull_requests, push_status, read, relay_enroll,

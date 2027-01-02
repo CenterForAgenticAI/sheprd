@@ -1,4 +1,4 @@
-"""Generate Netlify _redirects for stable /download/* URLs from the latest releases."""
+"""Generate _redirects for stable /download/* URLs from the latest releases."""
 
 import argparse
 import http.client
@@ -96,8 +96,8 @@ def render_redirects(targets, version=None):
     for slug, url in targets.items():
         if any(ch.isspace() for ch in url):
             raise ValueError(f"Invalid redirect target for {slug}: {url!r}")
-        lines.append(f"/download/{slug} {url} 302!")
-        lines.append(f"/download/{slug}/ {url} 302!")
+        lines.append(f"/download/{slug} {url} 302")
+        lines.append(f"/download/{slug}/ {url} 302")
     return "\n".join(lines) + "\n"
 
 
@@ -204,7 +204,7 @@ def write_atomic(path, content):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path, help="Path to write Netlify _redirects")
+    parser.add_argument("output", type=Path, help="Path to write _redirects")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--preserve",

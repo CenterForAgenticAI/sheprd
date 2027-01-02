@@ -64,6 +64,7 @@ pub struct BrokerSnapshot {
     pub settings: Option<BrokerSettings>,
     /// Why the broker could not read them; agents get the strictest rules.
     pub settings_problem: Option<String>,
+    pub recording_problem: Option<String>,
     /// Whether the running broker is a service this app can restart.
     pub broker_service: bool,
     pub prefs: Prefs,

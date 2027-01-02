@@ -2,6 +2,10 @@
 //! MCP server (stdio & authenticated Streamable HTTP), token manager, and
 //! background service installer.
 
+#[cfg(sheprd_linked_release)]
+#[path = "../../release_stamp.rs"]
+mod release_stamp;
+
 use sheprd_machine_broker::{
     BrokerEngine, HostBackend, HttpMcpConfig, TokenStore, mcp, server, service,
     setup_prompt::{Server, machines},
@@ -22,6 +26,7 @@ use std::{
 mod log_cli;
 #[cfg(target_os = "macos")]
 mod phone;
+mod recording_cli;
 mod sandbox;
 mod signals;
 
@@ -81,9 +86,11 @@ fn run(args: &[String]) -> Result<(), String> {
         "mcp" => cmd_mcp(rest),
         "prompt" => cmd_prompt(rest),
         "status" => cmd_status(rest),
+        "hosts" => cmd_hosts(rest),
         "audit" => cmd_audit(rest),
         "disconnect" => cmd_disconnect(rest),
         "log" => log_cli::run(rest),
+        "recordings" => recording_cli::run(rest),
         "token" => cmd_token(rest),
         "service" => cmd_service(rest),
         other => {
@@ -108,6 +115,10 @@ fn print_usage() {
   macOS host-bridge, host-phones and host-phone are private to Sheprd Host Sharing. VM tokens never grant host access.\n\
   sheprd-machine-broker prompt [--socket PATH]\n\
     Prints what to paste into an agent on this computer so that it sets up the VM tools by itself. It holds no key.\n\
+  sheprd-machine-broker hosts list [--json]\n\
+  sheprd-machine-broker hosts add|remove HOST\n\
+  sheprd-machine-broker hosts status HOST\n\
+    HOST is an SSH alias or user@host. Status prints the remote VM list as JSON.\n\
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
   sheprd-machine-broker disconnect [--socket PATH] [--tokens PATH] [--reason TEXT]\n\
@@ -133,7 +144,8 @@ fn print_usage() {
   sheprd-machine-broker token list [--tokens PATH] [--json]\n\
   sheprd-machine-broker token revoke ID [--tokens PATH]\n\
   sheprd-machine-broker token revoke-all [--tokens PATH]\n\
-  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n{}",
+  sheprd-machine-broker service install|uninstall|restart|status [--socket PATH] [--mcp-http ADDR] [--tokens PATH]\n{}\n{}",
+        recording_cli::USAGE,
         log_cli::USAGE
     );
 }
@@ -358,6 +370,38 @@ fn cmd_prompt(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_hosts(args: &[String]) -> Result<(), String> {
+    use sheprd_machine_broker::inventory::{self, Change};
+    match args {
+        [verb] if verb == "list" => {
+            for host in inventory::saved().map_err(|e| e.to_string())? {
+                println!("{host}");
+            }
+        }
+        [verb, option] if verb == "list" && option == "--json" => {
+            let hosts = inventory::saved().map_err(|e| e.to_string())?;
+            println!("{}", serde_json::json!(hosts));
+        }
+        [verb, host] if verb == "add" || verb == "remove" => {
+            let change = if verb == "add" {
+                Change::Add
+            } else {
+                Change::Remove
+            };
+            inventory::update(change, host).map_err(|e| e.to_string())?;
+        }
+        [verb, host] if verb == "status" => {
+            let status = inventory::status(host).map_err(|e| e.to_string())?;
+            println!(
+                "{}",
+                serde_json::to_string(&status).map_err(|e| e.to_string())?
+            );
+        }
+        _ => return Err("usage: hosts list [--json] | hosts add|remove|status HOST".into()),
+    }
+    Ok(())
+}
+
 fn cmd_status(args: &[String]) -> Result<(), String> {
     let opts = parse_options(args)?;
     let socket = resolve_socket(&opts)?;
@@ -576,5 +620,28 @@ fn cmd_service(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         other => Err(format!("unknown service subcommand: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn inventory_cli_validates_before_saving_or_connecting() {
+        for args in [
+            "hosts add",
+            "hosts status -v",
+            "hosts remove -oBad",
+            "hosts list --all",
+        ] {
+            assert!(
+                crate::run(
+                    &args
+                        .split_whitespace()
+                        .map(String::from)
+                        .collect::<Vec<_>>()
+                )
+                .is_err()
+            );
+        }
     }
 }

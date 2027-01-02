@@ -85,11 +85,10 @@ step cargo clippy --locked --workspace --all-targets --all-features -- -D warnin
 step cargo test --locked --workspace --all-features --no-run
 step cargo build --locked -p sheprd-gpui --all-features
 if [[ "$(uname -s)" == Darwin ]]; then
-  # build-macos: both release targets and their CLI suites.
+  # build-macos: the CLI harness uses these builds directly.
   rustup target add x86_64-apple-darwin >/dev/null 2>&1
   for target in aarch64-apple-darwin x86_64-apple-darwin; do
     step cargo build --locked --release -p sheprd-gpui --target "$target"
-    step cargo test --locked --release -p sheprd-gpui --test cli --target "$target" --no-run
   done
 fi
 echo "target/ $(du -sh target | cut -f1), $(df -h / | tail -1 | awk '{print $4}') free"

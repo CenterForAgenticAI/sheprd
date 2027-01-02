@@ -44,6 +44,8 @@ internal fun ComposerPalette(
     onManage: () -> Unit,
     /** Offers Suggestions, which only a chat has. */
     suggests: Boolean = false,
+    /** Offers a time limit, which only some chats keep. */
+    onTimer: (() -> Unit)? = null,
     sendsImmediately: (ComposerChoice) -> Boolean = { false },
 ) {
     // The tab is remembered across composers, one of which has no Suggestions.
@@ -79,6 +81,7 @@ internal fun ComposerPalette(
                             }
                         }
                     }
+                    if (onTimer != null) QuickAction("Timer", Icons.Outlined.Timer) { choose(onTimer) }
                 }
                 if (onPaste != null) TextButton(onClick = { choose(onPaste) }, enabled = !full) { Text("Paste Photo") }
             }
@@ -235,7 +238,7 @@ internal fun ComposerPaletteSample() {
         "Codex", suggestedSamples + ComposerChoice.choices(listOf(org.sheprd.model.SlashCommand("skill:pdf", "Read PDFs")),
             listOf(org.sheprd.model.TextShortcut("a", "Commit", "Commit the changes")), true, true),
         tab, false, false, { tab = it }, { paletteDraft = null }, {}, {}, {}, {}, {}, {},
-        suggests = true,
+        suggests = true, onTimer = {},
         sendsImmediately = { it.sendsImmediately(draft, hasAttachments = false, canSend = true, offered = suggestedSamples.mapNotNull { row -> row.suggestion }) },
     )
 }

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boundary {
+    BeforePrompt,
     Prompt,
     Response { ended: u64 },
 }
@@ -53,20 +54,7 @@ pub fn saved_id(session: &crate::SessionInfo, display: EntryId) -> EntryId {
 
 /// A prompt belongs to the agent that held the thread at that entry.
 pub fn agent_at(thread: &thread::Thread, through: EntryId) -> Option<crate::Agent> {
-    if thread.segments.len() == thread::MAX_SEGMENTS {
-        let oldest = thread
-            .attributed_after
-            .or_else(|| thread.segments.get(1)?.after)?;
-        if through <= oldest {
-            return None;
-        }
-    }
-    thread
-        .segments
-        .iter()
-        .rev()
-        .find(|s| s.after.is_none_or(|a| a < through))
-        .map(|s| s.agent)
+    thread.agent_at(through)
 }
 
 pub fn load(
@@ -97,6 +85,21 @@ pub fn load(
         }
         true
     });
+    if boundary == Boundary::BeforePrompt {
+        let record = thread::Record::read(&thread::record_path(dir, &id))?;
+        let index = file
+            .entries
+            .binary_search_by_key(&through, |e| e.id)
+            .map_err(|_| Error::Missing)?;
+        if record.thread.id != id
+            || record
+                .thread
+                .saved_prompt(dir, &file.entries[index])?
+                .is_none()
+        {
+            return Err(Error::Unverified);
+        }
+    }
     let mut context = prefix(&file.entries, through, boundary, redact)?;
     context.omitted += omitted;
     Ok(context)
@@ -104,6 +107,7 @@ pub fn load(
 
 #[derive(Default)]
 pub struct Context {
+    pub draft: Option<String>,
     pub prompt: Option<EntryId>,
     pub text: String,
     pub latest: String,
@@ -182,6 +186,12 @@ pub fn prefix(
     let mut out = Context::default();
     let mut answer = false;
     for entry in entries.iter().take_while(|e| e.id <= through) {
+        if entry.id == through && boundary == Boundary::BeforePrompt {
+            let body = entry.kind.editable_prompt().ok_or(Error::Unverified)?;
+            out.prompt = Some(through);
+            out.draft = Some(body.to_owned());
+            return Ok(out);
+        }
         match &entry.kind {
             EntryKind::Turn(summary) => {
                 if entry.id == through {
@@ -207,7 +217,11 @@ pub fn prefix(
                 if guest.is_some() {
                     return Err(Error::Guest);
                 }
-                let body = prompt_text(text, *files);
+                let body = if boundary == Boundary::BeforePrompt {
+                    super::prompt_body(text, *files).ok_or(Error::Unverified)?
+                } else {
+                    prompt_text(text, *files)
+                };
                 // A steer belongs to the active prompt, not a new turn.
                 out.prompt.get_or_insert(entry.id);
                 if entry.id == through && boundary == Boundary::Prompt {

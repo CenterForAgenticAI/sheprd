@@ -9,7 +9,7 @@
 //! redundant lists while preserving chrome, device headers, the selected
 //! device's project groups, and the focused workspace and its agents.
 
-use crate::chat::turns::{Hidden, marker};
+use crate::chat::turns::{Hidden, marker, refit_timeline};
 use serde_json::Value;
 
 /// Matches `moonframe_providers::MAX_ENTRIES`.
@@ -227,6 +227,7 @@ fn trim_chat_turns(root: &mut serde_json::Map<String, Value>) -> bool {
 
 fn set_chat_turns(root: &mut serde_json::Map<String, Value>, entries: Vec<Value>) {
     if let Some(turns) = root.get_mut("chat_turns").and_then(Value::as_object_mut) {
+        refit_timeline(turns, entries.len());
         turns.insert("entries".to_owned(), Value::Array(entries));
     }
 }

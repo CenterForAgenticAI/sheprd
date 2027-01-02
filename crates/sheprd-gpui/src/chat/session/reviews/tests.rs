@@ -80,7 +80,7 @@ fn a_refused_clear_ends_its_pending_state_with_the_reason() {
 fn a_change_no_connection_answers_is_given_up_with_an_error() {
     let mut session = live();
     submit(&mut session, resolve("f-1"));
-    for _ in 0..super::super::SENDS {
+    for _ in 0..super::super::delivery::SENDS {
         session.begin();
         session.resend();
         session

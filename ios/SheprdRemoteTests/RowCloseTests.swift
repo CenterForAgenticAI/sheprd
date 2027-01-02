@@ -21,11 +21,53 @@ final class RowCloseTests: XCTestCase {
         XCTAssertTrue(done(), what)
     }
 
+    func testRecentlyClosedHistoryRequiresHostSupportAndUsesCloseTime() throws {
+        let old = try JSONDecoder().decode(ContinuationReply.self, from: Data("{}".utf8))
+        XCTAssertNil(old.closed)
+        let data = Data("""
+        {"closed":true,"sessions":[{"id":"s","title":"Fix","agent":"claude","folder":"app",
+         "messages":2,"missing":false,"updated":100,"closed_ms":250}]}
+        """.utf8)
+        let reply = try JSONDecoder().decode(ContinuationReply.self, from: data)
+        XCTAssertEqual(reply.closed, true)
+        let row = try XCTUnwrap(reply.sessions?.first)
+        XCTAssertEqual(row.closed_ms, 250)
+        XCTAssertEqual(row.updated, 100)
+    }
+
+    func testUndoCancelsOnlyTheOriginalChatClose() async throws {
+        let (model, target) = try demo()
+        var sent = 0
+        model.close(target, undoWindow: .milliseconds(50)) { _ in sent += 1 }
+        let first = try XCTUnwrap(model.pendingChatCloses.last)
+        model.undoChatClose(first)
+        XCTAssertTrue(model.closing.isEmpty)
+        model.close(target, undoWindow: .seconds(1)) { _ in sent += 1 }
+        model.undoChatClose(first)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(sent, 0)
+        XCTAssertTrue(model.closing.contains(target.id))
+        model.keepChatOpen(first.key)
+        XCTAssertTrue(model.pendingChatCloses.isEmpty)
+        XCTAssertTrue(model.closing.isEmpty)
+    }
+
+    func testReconnectInvalidatesDelayedChatClose() async throws {
+        let (model, target) = try demo()
+        model.close(target, undoWindow: .milliseconds(50)) { _ in XCTFail("Stale close") }
+        model.fleet.updateDemo { machines in
+            for index in machines.indices { machines[index].connectionID = UUID() }
+        }
+        try await wait("stale close cancelled") { model.closing.isEmpty }
+        XCTAssertTrue(model.pendingChatCloses.isEmpty)
+        XCTAssertNotNil(model.notice)
+    }
+
     func testARefusalIsToldOnTheScreenWhileItShows() async throws {
         let (model, target) = try demo()
         let refusals = CloseRefusals()
         refusals.shown = true
-        model.close(target, refusals: refusals) { _ in throw Refused() }
+        model.close(target, refusals: refusals, undoWindow: .zero) { _ in throw Refused() }
         XCTAssertEqual(model.closing, [target.id])
         try await wait("closing ends") { model.closing.isEmpty }
         XCTAssertEqual(refusals.reason, "Refused")
@@ -36,7 +78,7 @@ final class RowCloseTests: XCTestCase {
         let (model, target) = try demo()
         let refusals = CloseRefusals()
         refusals.shown = true
-        model.close(target, refusals: refusals) { _ in
+        model.close(target, refusals: refusals, undoWindow: .zero) { _ in
             refusals.shown = false
             throw Refused()
         }
@@ -49,8 +91,8 @@ final class RowCloseTests: XCTestCase {
     func testARowClosesOnceAndShowsItUntilItLeavesTheLists() async throws {
         let (model, target) = try demo()
         var sent = 0
-        model.close(target) { _ in sent += 1 }
-        model.close(target) { _ in sent += 1 }
+        model.close(target, undoWindow: .milliseconds(50)) { _ in sent += 1 }
+        model.close(target, undoWindow: .milliseconds(50)) { _ in sent += 1 }
         try await wait("sent") { sent > 0 }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(sent, 1)

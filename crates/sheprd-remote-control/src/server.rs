@@ -390,6 +390,7 @@ pub async fn run(options: Options) -> Result<()> {
     // pictures.
     state.uploads.remove_leftovers();
     if !options.demo {
+        crate::control::github::install_cache(options.state_dir.clone());
         crate::fleet::spread::mcp::start(state.fleet.clone());
     }
     tokio::spawn(notifier::run(state.clone()));

@@ -22,6 +22,7 @@ mod favorites;
 mod fleet;
 mod fragments;
 mod github;
+mod host_settings;
 mod hosts;
 mod indicators;
 mod kept;
@@ -295,6 +296,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .merge(bots::routes())
         .merge(crate::native::host_sharing::routes())
         .merge(workspace_files())
+        .merge(host_settings::routes())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
         .route("/chat/{pane}", get(assets::shell))
@@ -822,10 +824,16 @@ pub(crate) enum ApiError {
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
+    #[error(
+        "Fork unconfirmed. Check the new tab and run git worktree list to locate {0} before retrying."
+    )]
+    ForkRetained(String),
     #[error(transparent)]
     GitHub(#[from] crate::native::github::Error),
     #[error(transparent)]
     GitWrite(#[from] crate::native::changes::write::Error),
+    #[error(transparent)]
+    HostSettings(#[from] host_settings::Error),
     #[error(transparent)]
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
@@ -886,6 +894,7 @@ impl IntoResponse for ApiError {
             Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
+            Self::HostSettings(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
             Self::Labels(labels::Error::Conflict) => StatusCode::CONFLICT,
             Self::Labels(labels::Error::Unsaved(_) | labels::Error::Unreadable) => {
@@ -899,6 +908,7 @@ impl IntoResponse for ApiError {
             Self::UsageActivity(error) => error.status(),
             Self::UsageCard(error) => error.status(),
             Self::UsageYou(error) => error.status(),
+            Self::ForkRetained(_) => StatusCode::CONFLICT,
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

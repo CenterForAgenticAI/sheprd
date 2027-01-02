@@ -4,6 +4,7 @@ use super::{Page, discover::Discovery, setup};
 
 mod offer;
 mod progress;
+mod suite;
 
 use crate::i18n::fl;
 use crate::{
@@ -65,6 +66,7 @@ pub(in crate::menu) struct Setup {
     pub(super) add_to_fleet: bool,
     /// Whether the form shows what that does and how safe it is.
     pub(super) fleet_explained: bool,
+    install_suite: bool,
 }
 
 /// Cancels a background `herdr-core` install if the dialog leaves `Step::Installing`.
@@ -136,6 +138,7 @@ impl Setup {
             host_keys: HostKeys::Verify,
             add_to_fleet: false,
             fleet_explained: false,
+            install_suite: true,
         }
     }
 }
@@ -157,10 +160,18 @@ pub(super) enum Step {
         offer: Offer,
         _cancel: CancelFlag,
     },
+    Suite {
+        status: crate::host_setup::suite::Status,
+        _cancel: CancelFlag,
+    },
     /// Saved; the next frame closes the dialog (see `poll_device_setup`).
     Saved,
     /// Already saved; keep the recovery advice readable until dismissed.
     SavedWarning(&'static str),
+    SuiteFailed {
+        target: sheprd_client::ConnectTarget,
+        outcome: setup::SaveOutcome,
+    },
     /// SSH refused an unknown host key; fetching it for the user to approve.
     FetchingKey(setup::Request),
     /// The user compares the host key's fingerprint before trusting it.
@@ -251,6 +262,7 @@ impl SheprdWindow {
             host_keys: HostKeys::Verify,
             add_to_fleet: false,
             fleet_explained: false,
+            install_suite: true,
         });
         self.show_add_device(Page::AddDevice, window, cx);
         self.focus_add_device(&target, window, cx);
@@ -280,11 +292,10 @@ impl SheprdWindow {
             }
             return true;
         }
-        if matches!(form.step, Step::SavedWarning(_)) {
+        if matches!(form.step, Step::SavedWarning(_) | Step::SuiteFailed { .. }) {
             if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
                 self.close_add_device(cx);
             }
-            // The completed form has no editable fields or further setup action.
             return true;
         }
         if form
@@ -354,8 +365,20 @@ impl SheprdWindow {
         if let Step::Running(request, progress) = &setup.step {
             return frame(self.render_device_progress(request, progress, cx), cx);
         }
-        if let Step::SavedWarning(warning) = setup.step {
-            return frame(self.render_device_saved_warning(warning, cx), cx);
+        match &setup.step {
+            Step::SavedWarning(warning) => {
+                return frame(
+                    self.render_device_saved_warning(Some(warning), false, cx),
+                    cx,
+                );
+            }
+            Step::SuiteFailed { outcome, .. } => {
+                return frame(
+                    self.render_device_saved_warning(outcome.warning(), true, cx),
+                    cx,
+                );
+            }
+            _ => {}
         }
         let ghost = matches!(setup.step, Step::Form)
             .then(|| {
@@ -409,6 +432,7 @@ impl SheprdWindow {
         }
         body = body
             .child(self.render_host_key_choice(setup, cx))
+            .child(self.render_suite_choice(setup, cx))
             .child(self.render_fleet_choice(setup, cx));
         if let Some(error) = setup.error() {
             // A check Tailscale refused says so in its own words, and comes with
@@ -454,7 +478,8 @@ impl SheprdWindow {
             Step::Installing { request, .. } => {
                 Some(fl!("add-device-installing-core", target = request.target()))
             }
-            Step::Saved | Step::SavedWarning(_) => None,
+            Step::Suite { status, .. } => Some(status.label()),
+            Step::Saved | Step::SavedWarning(_) | Step::SuiteFailed { .. } => None,
             Step::FetchingKey(request) => {
                 Some(fl!("add-device-fetching-key", target = request.target()))
             }
@@ -517,6 +542,14 @@ impl SheprdWindow {
                     .on_click(cx.listener(|this, _, _, cx| this.start_device_setup(cx))),
             ),
             Step::Installing { .. } => footer.child(cancel),
+            Step::Suite { .. } => footer.child(
+                button(
+                    "device-suite-stop",
+                    fl!("add-device-stop-suite").into(),
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.close_add_device(cx))),
+            ),
             Step::AwaitingLocalNetwork(_) => footer
                 .children(self.local_network_settings_button("device-setup-settings", cx))
                 .child(cancel),
@@ -590,6 +623,7 @@ impl SheprdWindow {
             form.fields[2].read(cx).text(),
         )
         .map(|mut request| {
+            request.install_suite = form.install_suite;
             request.tmux = self.config.terminal_backend == crate::config::TerminalBackend::Tmux;
             request.with_host_keys(form.host_keys)
         });

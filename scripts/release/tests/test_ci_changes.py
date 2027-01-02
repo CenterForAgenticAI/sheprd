@@ -179,7 +179,7 @@ class WebsiteChanges(GitFixture):
                      "website/tools/docs.py", "website/tools/docs-theme/docs.js",
                      "website/tools/test_homepage.cjs", "website/tools/package.json",
                      "website/tools/package-lock.json",
-                     "website/requirements.txt", "website/netlify.toml",
+                     "website/requirements.txt", "website/wrangler.jsonc",
                      "docs/cli.md", "site/tests/test_website.py"):
             self.base = self.git("rev-parse", "HEAD").strip()
             self.commit_path(path)

@@ -21,6 +21,13 @@ use sheprd_chat_protocol::{Agent, PiProgram};
 use sheprd_client::herdr::AgentKind;
 use std::path::{Path, PathBuf};
 
+/// Resolve the launcher before creating any files for an isolated chat.
+pub(crate) struct ForkLauncher {
+    core: std::sync::Arc<core::Source>,
+    agent: Agent,
+    launcher: Launcher,
+}
+
 /// What a phone's new workspace asks for.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NewWorkspace<'a> {
@@ -201,14 +208,25 @@ impl Hub {
         self.worktrees.clone()
     }
 
+    pub(crate) async fn prepare_fork(&self, agent: Agent) -> Result<ForkLauncher> {
+        Ok(ForkLauncher {
+            core: self.active_core().ok_or(Error::NotConnected)?,
+            agent,
+            launcher: self.launcher(agent).await?,
+        })
+    }
+
     pub(crate) async fn open_fork(
         &self,
         cwd: &str,
-        agent: Agent,
+        prepared: ForkLauncher,
         start: super::Continuation,
     ) -> Result<String> {
-        let core = self.active_core().ok_or(Error::NotConnected)?;
-        let mut launcher = self.launcher(agent).await?;
+        let ForkLauncher {
+            core,
+            agent,
+            mut launcher,
+        } = prepared;
         launcher.continuation = Some(start);
         let new = NewWorkspace {
             agent,

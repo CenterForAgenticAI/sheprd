@@ -33,6 +33,7 @@ const LINE_HEIGHT: f32 = 1.6;
 const CHIP_PAD: &str = "\u{202f}";
 
 struct RichContext<'a, 'b, 'c> {
+    tail: Option<TextLayout>,
     /// The chat drawing the blocks, whose buttons' choices they follow.
     pane_id: &'a str,
     /// The message's accents; `None` keeps the ink of a colored fill.
@@ -60,6 +61,19 @@ impl SheprdWindow {
         voice: Voice,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.render_rich_with_tail(routing, blocks, visuals, selection, voice, cx)
+            .0
+    }
+
+    pub(super) fn render_rich_with_tail(
+        &self,
+        routing: (&str, links::Mode),
+        blocks: &[Block],
+        visuals: &Visuals,
+        selection: &Scope<'_>,
+        voice: Voice,
+        cx: &mut Context<Self>,
+    ) -> (Div, Option<TextLayout>) {
         let (pane_id, mode) = routing;
         let mut links = Links::new(self, pane_id, cx);
         links.mode = mode;
@@ -74,6 +88,7 @@ impl SheprdWindow {
                 .map(|ground| Accents::on(&self.theme, ground))
         };
         let mut context = RichContext {
+            tail: None,
             pane_id,
             accents,
             visuals,
@@ -95,7 +110,7 @@ impl SheprdWindow {
         } else {
             rhythm::space_before
         };
-        div()
+        let body = div()
             .flex()
             .flex_col()
             .min_w_0()
@@ -106,6 +121,7 @@ impl SheprdWindow {
             .when_some(layout.prose(&look), |view, ink| view.text_color(rgb(ink)))
             .line_height(relative(LINE_HEIGHT))
             .children(blocks.iter().enumerate().map(|(index, block)| {
+                context.tail = None;
                 let element = match block {
                     Block::Paragraph {
                         kind,
@@ -140,6 +156,9 @@ impl SheprdWindow {
                         .rich_table(align, rows, index, &mut context)
                         .into_any_element(),
                 };
+                if !matches!(block, Block::Paragraph { .. }) {
+                    context.tail = None;
+                }
                 let previous = index.checked_sub(1).and_then(|before| blocks.get(before));
                 div()
                     .id(("rich-block", index))
@@ -150,7 +169,8 @@ impl SheprdWindow {
                         |row, measure| row.max_w(px(measure)),
                     )
                     .child(element)
-            }))
+            }));
+        (body, context.tail)
     }
 
     fn rich_paragraph(
@@ -235,6 +255,7 @@ impl SheprdWindow {
     ) -> Div {
         let content = context.links.content(content);
         let page = context.voice.page;
+        let button_fill = rgb(self.theme.primary()).opacity(0.14);
         let pad = if page { CHIP_PAD } else { "" };
         // Shape prose as a single run sequence: preserves kerning, wrapping,
         // links and inline-code fonts without allocating one element per word.
@@ -267,6 +288,9 @@ impl SheprdWindow {
             let text = styled_text(fragment.as_ref(), text, highlights, &self.theme)
                 .with_font_family_overrides(fonts);
             let layout = text.layout().clone();
+            if self.config.chat.layout == crate::config::ChatLayoutMode::IA {
+                context.tail = Some(layout.clone());
+            }
             let targets: Vec<_> = spans
                 .iter()
                 .filter_map(|(range, style)| {
@@ -280,6 +304,11 @@ impl SheprdWindow {
                 .filter(|(_, style)| page && style.code)
                 .map(|(range, _)| range.clone())
                 .collect();
+            let buttons: Vec<_> = spans
+                .iter()
+                .filter(|(_, style)| style.screen.is_some())
+                .map(|(range, _)| range.clone())
+                .collect();
             let view = div()
                 .debug_selector(|| "chat-prose".into())
                 .w_full()
@@ -287,7 +316,16 @@ impl SheprdWindow {
                 .when(!coded.is_empty(), |view| {
                     let fill = page_chip(&self.theme);
                     view.relative()
-                        .child(chips(layout.clone(), coded, context.size, fill))
+                        .child(chips(layout.clone(), coded, context.size, fill, 0.))
+                })
+                .when(!buttons.is_empty(), |view| {
+                    view.relative().child(chips(
+                        layout.clone(),
+                        buttons,
+                        context.size,
+                        button_fill,
+                        context.size * 0.14,
+                    ))
                 });
             let content = if targets.is_empty() {
                 text.into_any_element()
@@ -329,6 +367,9 @@ impl SheprdWindow {
                                         rgb(self.theme.active)
                                     })
                                     .rounded(px(2.))
+                            })
+                            .when(style.screen.is_some(), |item| {
+                                item.bg(button_fill).rounded(px(4.))
                             })
                             .when_some(style.size, |item, size| {
                                 item.text_size(px(context.size * size.scale()))
@@ -625,7 +666,7 @@ impl SheprdWindow {
             font_weight: if style.size.is_some_and(Size::heavy) {
                 Some(FontWeight::BOLD)
             } else {
-                style.bold.then_some(FontWeight::SEMIBOLD)
+                (style.bold || style.screen.is_some()).then_some(FontWeight::SEMIBOLD)
             },
             font_style: style.italic.then_some(FontStyle::Italic),
             color: if style.code && page {
@@ -642,10 +683,14 @@ impl SheprdWindow {
                 None
             }
             .map(|color| rgb(color).into()),
-            underline: style.link.as_ref().map(|_| UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
+            underline: style
+                .link
+                .as_ref()
+                .filter(|_| style.screen.is_none())
+                .map(|_| UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
             strikethrough: style.strike.then_some(StrikethroughStyle {
                 thickness: px(1.),
                 ..Default::default()

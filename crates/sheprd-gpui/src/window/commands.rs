@@ -345,6 +345,7 @@ impl SheprdWindow {
             self.input_probe.actions += 1;
         }
         crate::habits::command(command);
+        crate::day_journal::command(command, window.window_handle().window_id());
         self.observe_recent_focus(window, cx);
         self.observe_nav_history(Some(window), cx);
         if self.core_pane_command(command, window, cx) {
@@ -722,6 +723,7 @@ impl SheprdWindow {
                 self.convert_to_chat_or_flash(window, cx);
                 return;
             }
+            Command::ChatHistory => return self.open_saved_chats(window, cx),
             Command::ResumeChat => return self.resume_chat_or_flash(window, cx),
             // A focused page zooms instead of the terminal font, and keeps
             // the keyboard if it held it.

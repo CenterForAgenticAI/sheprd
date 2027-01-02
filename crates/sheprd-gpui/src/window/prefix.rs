@@ -87,13 +87,15 @@ impl SheprdWindow {
                     cx.notify();
                 }
                 Some(Bound::Custom(id, action)) => {
-                    // Only the focused composer owns these direct keys.
+                    // Chat draft fields own their history shortcuts.
                     // Keep the daemon binding available in terminals.
                     if crate::actions::history_key(key)
                         && self.chats.panes().any(|pane| {
-                            pane.composer
-                                .as_ref()
-                                .is_some_and(|input| input.read(cx).focus.is_focused(window))
+                            pane.queue.focused(window, cx)
+                                || pane
+                                    .composer
+                                    .as_ref()
+                                    .is_some_and(|input| input.read(cx).focus.is_focused(window))
                         })
                     {
                         return;

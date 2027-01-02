@@ -348,7 +348,7 @@ impl SheprdWindow {
                     );
                 }
             }
-            (Action::Close, Target::Tab(_)) => self.close_browser_tab(tab, window, cx),
+            (Action::Close, Target::Tab(_)) => self.close_user_page(tab, window, cx),
             (Action::Close, Target::Pane { terminal, .. }) => {
                 self.close_core_pane(tab, terminal, window, cx)
             }
@@ -468,7 +468,7 @@ impl SheprdWindow {
             return;
         };
         if shown.panes.count() <= 1 {
-            self.close_browser_tab(tab, window, cx);
+            self.close_user_page(tab, window, cx);
             return;
         }
         // A mirror's pane stops watching; the terminal runs on.
@@ -478,6 +478,7 @@ impl SheprdWindow {
             return;
         }
         if self.remove_core_pane(tab, &terminal, window, cx) && !mirror {
+            self.remember_core_chat(tab, Some(&terminal), cx);
             self.end_core_terminal(&host, terminal);
         }
     }

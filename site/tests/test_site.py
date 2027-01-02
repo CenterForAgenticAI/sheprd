@@ -2,13 +2,11 @@
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
-import fnmatch
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,19 +48,7 @@ class PublishingTests(unittest.TestCase):
                     if parsed.fragment:
                         self.assertIn(parsed.fragment, Page(target).ids)
 
-    def test_netlify_only_canonicalizes_www_and_blocks_internal_files(self):
-        config = tomllib.loads((ROOT / "netlify.toml").read_text())
-        self.assertEqual(config["build"]["publish"], "site")
-        self.assertEqual(config["build"]["command"], "")
-        redirects = config["redirects"]
-        canonical = [r for r in redirects if r["status"] == 301]
-        self.assertEqual({r["from"] for r in canonical}, {
-            "http://www.sheprd.org/*", "https://www.sheprd.org/*"})
-        self.assertTrue(all(r["to"] == "https://sheprd.org/:splat" for r in canonical))
-        for path in ("/README.md", "/tests/test_site.py", "/worker/index.js", "/wrangler.jsonc"):
-            with self.subTest(path=path):
-                self.assertTrue(any(r["status"] == 404 and r.get("force") and
-                                    fnmatch.fnmatch(path, r["from"]) for r in redirects))
+    def test_installers_are_served_as_text(self):
         headers = (SITE / "_headers").read_text()
         for script in ("install.sh", "install.ps1"):
             self.assertIn(f"/{script}\n  Content-Type: text/plain; charset=utf-8", headers)

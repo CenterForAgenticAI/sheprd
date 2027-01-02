@@ -1,18 +1,15 @@
 use super::*;
-use sheprd_chat_protocol::{Entry, EntryKind, TurnEnd, TurnSummary};
-
-fn response(
+use Boundary::BeforePrompt;
+fn prefix(
     entries: &[Entry],
     through: EntryId,
-    ended: u64,
-) -> Result<excerpt::Context, excerpt::Error> {
-    excerpt::prefix(
-        entries,
-        through,
-        Boundary::Response { ended },
-        str::to_owned,
-    )
+    boundary: Boundary,
+) -> Result<context::Context, ApiError> {
+    let redact = sheprd_traces::redact::Redactor::new(None);
+    thread::continuation::excerpt::prefix(entries, through, boundary, |text| redact.redact(text))
+        .map_err(|e| ApiError::Invalid(e.message()))
 }
+use sheprd_chat_protocol::{Entry, EntryKind, TurnEnd, TurnSummary};
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
     Entry {
@@ -36,7 +33,7 @@ fn done(end: TurnEnd) -> Entry {
 }
 
 #[test]
-fn continuation_stops_at_exact_completed_boundary() -> Result<(), excerpt::Error> {
+fn continuation_stops_at_exact_completed_boundary() -> Result<(), ApiError> {
     let mut entries = [
         entry(
             1,
@@ -67,21 +64,20 @@ fn continuation_stops_at_exact_completed_boundary() -> Result<(), excerpt::Error
             },
         ),
     ];
-    let ctx = response(&entries, EntryId(4), 123)?;
+    let ctx = prefix(&entries, EntryId(4), Boundary::Response { ended: 123 })?;
     assert_eq!(ctx.prompt, Some(EntryId(1)));
     assert_eq!(ctx.text, "User · question\n\nAgent · answer\n\n");
-    assert!(response(&entries, EntryId(4), 124).is_err());
-    assert!(response(&entries, EntryId(5), 123).is_err());
+    assert!(prefix(&entries, EntryId(4), Boundary::Response { ended: 124 }).is_err());
+    assert!(prefix(&entries, EntryId(5), Boundary::Response { ended: 123 }).is_err());
     for end in [TurnEnd::Cancelled, TurnEnd::Failed, TurnEnd::Limit] {
         entries[3] = done(end);
-        assert!(response(&entries, EntryId(4), 123).is_err());
+        assert!(prefix(&entries, EntryId(4), Boundary::Response { ended: 123 }).is_err());
     }
     Ok(())
 }
 
 #[test]
-fn continuation_bounds_the_preview_without_dropping_the_selected_reply()
--> Result<(), Box<dyn std::error::Error>> {
+fn continuation_bounds_the_preview_without_dropping_the_selected_reply() -> Result<(), ApiError> {
     let entries = [
         entry(
             3,
@@ -91,7 +87,7 @@ fn continuation_bounds_the_preview_without_dropping_the_selected_reply()
         ),
         done(TurnEnd::Done),
     ];
-    let ctx = response(&entries, EntryId(4), 123)?;
+    let ctx = prefix(&entries, EntryId(4), Boundary::Response { ended: 123 })?;
     assert!(ctx.text.ends_with("final\n\n"));
     assert!(ctx.omitted > 0);
     assert!(context::quote(&ctx.text)?.len() <= thread::continuation::MAX_QUOTE);
@@ -104,6 +100,7 @@ fn continuation_only_consumes_a_preview_once_on_its_device()
     let requests = Requests::default();
     let phone = DeviceId("phone".into());
     let plan = || Plan {
+        baseline: None,
         checkout: None,
         workspace: "w".into(),
         folder: "/w".into(),
@@ -164,10 +161,11 @@ fn continuation_native_fork_requires_the_current_idle_session() {
 }
 
 #[test]
-fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), excerpt::Error> {
+fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), ApiError> {
     let agent = |id, text| entry(id, EntryKind::Agent { text });
     let exact = "🌴".repeat(2000 - "Agent · ".chars().count());
-    let preview = |entries: &[Entry]| response(entries, EntryId(4), 123);
+    let preview =
+        |entries: &[Entry]| prefix(entries, EntryId(4), Boundary::Response { ended: 123 });
     let full = preview(&[agent(1, exact.clone()), done(TurnEnd::Done)])?;
     assert!(!full.latest_truncated);
     let long = agent(1, format!("{exact}more"));
@@ -233,7 +231,15 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         user(5),
     ];
     let parent = ThreadId::random();
+    let source = |boundary| LiveSource {
+        boundary,
+        pane: "p".into(),
+        cwd: "/w".into(),
+        root: "/w".into(),
+    };
+    let response = Boundary::Response { ended: 123 };
     let mut plan = Plan {
+        baseline: None,
         checkout: Some(sheprd_vcs::git::claim::Resolved {
             toplevel: "/w".into(),
             common_dir: "/w/.git".into(),
@@ -242,7 +248,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         }),
         workspace: "w".into(),
         folder: "/w".into(),
-        source: Some(Source::Response("p".into())),
+        source: Some(source(response)),
         parent: Some(Parent {
             thread: parent,
             through: EntryId(4),
@@ -250,7 +256,7 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
         fork: None,
         original: Agent::Claude,
         resume: None,
-        context: response(&entries, EntryId(4), 123)?,
+        context: prefix(&entries, EntryId(4), response)?,
         agents: vec![Agent::Claude],
     };
     let turn: Mode = serde_json::from_str(r#""worktree_turn""#)?;
@@ -260,11 +266,177 @@ fn isolated_modes_use_prompt_identity_and_never_guess_the_files() -> anyhow::Res
     };
     assert_eq!(key.chat, Uuid::parse_str(&parent.to_string())?.as_u128());
     assert_eq!(key.entry, 1);
-    plan.context.prompt = None;
+    assert!(Mode::WorktreeBefore.files(&plan).is_err());
+    plan.source = Some(source(BeforePrompt));
+    plan.context = prefix(&entries, EntryId(2), BeforePrompt)?;
+    assert!(turn.files(&plan).is_err());
+    assert!(Mode::Status.files(&plan).is_err());
+    assert!(Mode::WorktreeBefore.files(&plan).is_err());
+    plan.baseline = Some("expected".into());
+    let Some(Files::Before(key, commit)) = Mode::WorktreeBefore.files(&plan)? else {
+        anyhow::bail!("missing baseline")
+    };
+    assert_eq!(key.entry, 2);
+    assert_eq!(commit, "expected");
+    plan.source = Some(source(Boundary::Prompt));
+    plan.context = prefix(&entries, EntryId(2), Boundary::Prompt)?;
+    assert!(plan.context.draft.is_none());
+    assert_eq!(plan.context.text.matches("User · prompt").count(), 2);
+    assert!(Mode::Context.files(&plan)?.is_none());
+    assert!(Mode::Status.files(&plan).is_err());
+    assert!(current.files(&plan).is_err());
+    plan.source = Some(source(response));
+    plan.context = context::Context::default();
     assert!(turn.files(&plan).is_err());
     assert!(matches!(current.files(&plan)?, Some(Files::CurrentTracked)));
     plan.checkout = None;
     assert!(current.files(&plan).is_err());
+    Ok(())
+}
+
+#[test]
+fn editing_stops_before_the_exact_prompt_even_inside_a_turn() -> anyhow::Result<()> {
+    let user = |id, text: &str, files, guest| {
+        entry(
+            id,
+            EntryKind::User {
+                text: text.to_owned(),
+                files,
+                guest,
+                note: Some("private note".into()),
+            },
+        )
+    };
+    let entries = [
+        user(1, "first", 0, None),
+        entry(
+            2,
+            EntryKind::Agent {
+                text: "earlier".into(),
+            },
+        ),
+        user(3, "edit\n  me\n📎 private.png", 1, None),
+        entry(
+            4,
+            EntryKind::Agent {
+                text: "excluded reply".into(),
+            },
+        ),
+        user(5, "later", 0, None),
+    ];
+    let first = prefix(&entries, EntryId(1), BeforePrompt)?;
+    assert_eq!(first.draft.as_deref(), Some("first"));
+    assert!(first.text.is_empty());
+    let steer = prefix(&entries, EntryId(3), BeforePrompt)?;
+    assert_eq!(steer.prompt, Some(EntryId(3)));
+    assert_eq!(steer.draft.as_deref(), Some("edit\n  me"));
+    assert_eq!(steer.text, "User · first\n\nAgent · earlier\n\n");
+    assert!(prefix(&entries, EntryId(2), BeforePrompt).is_err());
+    assert!(prefix(&entries, EntryId(99), BeforePrompt).is_err());
+    let guest = user(
+        1,
+        "other",
+        0,
+        Some(sheprd_chat_protocol::Guest::new("Guest", "chat")),
+    );
+    assert!(prefix(&[guest], EntryId(1), BeforePrompt).is_err());
+    Ok(())
+}
+
+#[test]
+fn live_chat_keeps_its_own_directory_inside_the_workspace() -> anyhow::Result<()> {
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path().canonicalize()?;
+    let nested = root.join("nested");
+    std::fs::create_dir(&nested)?;
+    for cwd in [&root, &nested] {
+        let source = LiveSource::bind("p".into(), &root, cwd.clone(), BeforePrompt)?;
+        assert_eq!(&source.cwd, cwd);
+        assert_eq!(source.root, root);
+    }
+    let other = tempfile::tempdir()?;
+    assert!(LiveSource::bind("p".into(), other.path(), nested, BeforePrompt).is_err());
+    Ok(())
+}
+
+#[test]
+fn preview_and_completion_use_private_thread_ids_across_backends() -> anyhow::Result<()> {
+    use sheprd_chat_protocol::{SessionInfo, Transcript, thread::Thread};
+
+    let snapshot = |thread, session: &str| Transcript {
+        thread: Some(thread),
+        session: Some(SessionInfo {
+            id: session.to_owned(),
+            restored_entries: [(EntryId(31), EntryId(143))].into(),
+            can_steer: false,
+            title: None,
+            cwd: None,
+            continued: None,
+        }),
+        status: Status::Idle,
+        ..Transcript::new("Codex")
+    };
+    let source = Chat::dummy_for_test("core:original");
+    let id = ThreadId::random();
+    source.receive_test_snapshot(snapshot(Thread::new(id, Agent::Codex), "original"));
+    assert!(source.view().transcript.thread.is_none());
+    assert!(selection(&source, "stale", EntryId(143), BeforePrompt).is_err());
+    let selected = selection(&source, "original", EntryId(143), BeforePrompt)?;
+    assert_eq!(
+        selected.parent,
+        Parent {
+            thread: id,
+            through: EntryId(31)
+        }
+    );
+    assert_eq!(selected.original, Agent::Codex);
+
+    let ticket = ThreadId::random();
+    let expected = Continuation::New(ticket);
+    let daemon = ThreadId::random();
+    for (pane, destination) in [
+        ("core:new".to_owned(), ticket),
+        (format!("sheprd:chat:{daemon}"), daemon),
+    ] {
+        let child = Chat::dummy_for_test(&pane);
+        let mut thread = Thread::new(destination, Agent::Codex);
+        thread.parent = Some(selected.parent.clone());
+        child.receive_test_snapshot(snapshot(thread, "child"));
+        assert!(child.view().transcript.thread.is_none());
+        assert!(destination_matches(
+            &child,
+            &pane,
+            &expected,
+            Some(&selected.parent)
+        ));
+        assert!(!destination_matches(&child, &pane, &expected, None));
+        assert!(!destination_matches(
+            &child,
+            &format!("sheprd:chat:{id}"),
+            &expected,
+            Some(&selected.parent)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn history_search_accepts_old_clients_and_a_query() -> anyhow::Result<()> {
+    let old: Request = serde_json::from_value(json!({"action":"history","workspace":"app"}))?;
+    assert!(matches!(
+        old,
+        Request::History {
+            query: None,
+            closed: false,
+            ..
+        }
+    ));
+    let new: Request =
+        serde_json::from_value(json!({"action":"history","workspace":"app","query":"a prompt"}))?;
+    let recent: Request =
+        serde_json::from_value(json!({"action":"history","workspace":"app","closed":true}))?;
+    assert!(matches!(recent, Request::History { closed: true, .. }));
+    assert!(matches!(new,Request::History{query:Some(text),..} if text=="a prompt"));
     Ok(())
 }
 
@@ -303,10 +475,14 @@ fn prompt_follows_the_saved_checkout_and_detects_a_move() -> anyhow::Result<()> 
         title: "test".into(),
     };
     record.write(dir.path())?;
-    let selected = prompt_folder(dir.path(), id)?;
+    let selected =
+        LiveSource::read_from(dir.path(), "pane".into(), dir.path(), id, Boundary::Prompt)?.cwd;
     assert_eq!(selected, worktree.canonicalize()?);
     record.cwd = dir.path().to_owned();
     record.write(dir.path())?;
-    assert_ne!(prompt_folder(dir.path(), id)?, selected);
+    assert_ne!(
+        LiveSource::read_from(dir.path(), "pane".into(), dir.path(), id, Boundary::Prompt)?.cwd,
+        selected
+    );
     Ok(())
 }

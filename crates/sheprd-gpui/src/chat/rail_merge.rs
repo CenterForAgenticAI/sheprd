@@ -193,7 +193,7 @@ impl RailMerge {
         }
         let url = target.url.clone();
         self.actions.track(Some(target));
-        self.actions.start_with(action, allowed, token, writes)?;
+        crate::day_journal::start_pull_action(&mut self.actions, action, allowed, token, writes)?;
         self.url = Some(url);
         Ok(())
     }
@@ -311,7 +311,7 @@ impl SheprdWindow {
                             .map_err(sheprd_github::Error::from)?;
                         token = sheprd_github::cli::token_for_login(&profile, &login)?;
                     }
-                    let pr = crate::chat::rail_pulls::read(&asked, &token)?
+                    let pr = crate::chat::rail_pulls::read_for_merge(&asked, &token)?
                         .ok_or(pr_actions::Error::MergeChanged)?;
                     Ok((pr, token, requested))
                 })

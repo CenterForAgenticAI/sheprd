@@ -19,6 +19,7 @@ mod cloud_exec;
 mod cloud_images;
 mod cloud_setup;
 mod control_commands;
+mod day;
 mod demo;
 mod display;
 mod fleet;

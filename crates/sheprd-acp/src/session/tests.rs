@@ -74,6 +74,7 @@ mod streaming;
 mod switch;
 mod thread_read;
 mod threads;
+mod time_limit;
 mod watch;
 mod watchdog;
 mod woken;

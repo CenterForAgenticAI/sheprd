@@ -139,6 +139,25 @@ fn a_terminal_instead_brings_the_window_back_for_good(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn chat_history_stays_visible_after_the_first_prompt(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.traces.enabled = true;
+            assert!(view.first_prompt_answered(Ok(Agent::Opencode), window, cx));
+            assert!(view.first_chat_alone());
+            view.open_saved_chats(window, cx);
+            view.poll_first_run(window, cx);
+            view.poll_traces(cx);
+            assert!(view.activity_bar_shown());
+            assert_eq!(cx.global::<FirstRun>().stage, Some(Stage::Done));
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-resume-history-page").is_some());
+}
+
+#[gpui::test]
 fn the_sidebar_stays_away_until_there_is_a_second_task(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     cx.update(|window, cx| {

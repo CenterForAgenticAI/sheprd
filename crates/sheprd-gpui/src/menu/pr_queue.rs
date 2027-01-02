@@ -83,7 +83,8 @@ impl SheprdWindow {
                 QueueOp::Add => Action::Land(Landing::Queue),
                 QueueOp::Remove => Action::Dequeue,
             };
-            Ok(self.pr_actions.start_with(
+            Ok(crate::day_journal::start_pull_action(
+                &mut self.pr_actions,
                 action,
                 &[],
                 token,

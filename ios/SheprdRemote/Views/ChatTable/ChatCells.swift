@@ -321,6 +321,7 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
     private let menuButton = UIButton(type: .system)
     private static let menuSize: CGFloat = 44
     private(set) var promptToCopy: String?
+    private var editPrompt: (() -> Void)?
     private var hasWords: Bool { promptToCopy != nil }
     private var bottomPadding: CGFloat = 12
     private var style: ChatRowStyle?
@@ -393,10 +394,12 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
         promptsOnly: Bool,
         peeked: Bool,
         canPeek: Bool = true,
+        edit: (() -> Void)? = nil,
         collapsedMeta: String?,
         bottomPadding: CGFloat,
         style: ChatRowStyle
     ) {
+        editPrompt = edit
         self.promptsOnly = promptsOnly
         self.peeked = peeked
         self.spoken = spoken
@@ -463,6 +466,9 @@ final class ChatPromptCell: UITableViewCell, UIContextMenuInteractionDelegate {
                 perform()
                 return true
             })
+        }
+        if let editPrompt {
+            add("Edit and rewind", icon: "pencil", perform: editPrompt)
         }
         if let text = promptToCopy {
             add("Copy prompt", icon: "doc.on.doc") { UIPasteboard.general.string = text }

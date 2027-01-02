@@ -272,6 +272,11 @@ impl SearchInput {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
     fn did_edit(&mut self, changed: bool, cx: &mut Context<Self>) {
         self.layout = None;
         if changed {

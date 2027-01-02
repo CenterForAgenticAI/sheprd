@@ -16,7 +16,7 @@ enum DemoFleet {
     static func machines(now: Date = .now) -> [Fleet.Machine] {
         computers.map { computer in
             Fleet.Machine(computer: computer, status: status(of: computer),
-                          home: scaled(DemoData.home(of: computer.device, now: now)), stale: false, updated: now, watching: true)
+                          home: scaled(DemoData.home(of: computer.device, now: now)), homeState: .current, updated: now)
         }
     }
 

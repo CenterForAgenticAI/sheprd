@@ -42,7 +42,7 @@ impl Drop for AliveGuard {
 
 /// The version Sheprd compares to restart an older daemon.
 pub(crate) fn version() -> &'static str {
-    option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    crate::version()
 }
 
 /// Whether a daemon already serves `state_dir`: its control socket answers.
@@ -97,6 +97,13 @@ pub(super) fn serve(
                             read_frame::<_, Request>(&mut BufReader::new(reader))
                         {
                             let response = match (request, &runtime) {
+                                (Request::GitHubCache { exchange }, Some(runtime)) if !state.demo => {
+                                    let answer = match &state.fleet {
+                                        Some(fleet) => runtime.block_on(crate::fleet::spread::github::exchange(fleet, exchange)),
+                                        None => sheprd_github::pull_request::shared::wire::Reply::Unavailable,
+                                    };
+                                    Response::GitHubCache { answer }
+                                }
                                 (Request::TestPush, Some(runtime)) => {
                                     Response::TestPushed(test_push::answer(&state, runtime))
                                 }
@@ -119,6 +126,11 @@ pub(super) fn serve(
 pub(crate) fn answer(state: &Shared, stop: &watch::Sender<bool>, request: Request) -> Response {
     let now = now_ms();
     let result = match request {
+        Request::GitHubCache { .. } => {
+            return Response::GitHubCache {
+                answer: sheprd_github::pull_request::shared::wire::Reply::Unavailable,
+            };
+        }
         Request::HostSharing(poll) => return crate::native::host_sharing::poll(state, *poll),
         Request::VerifyAutomationSpace { space } => {
             return if !state.demo

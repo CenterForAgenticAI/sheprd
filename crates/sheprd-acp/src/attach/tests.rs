@@ -69,6 +69,7 @@ fn greet(writer: &mut Writer, version: u32, revision: u32, since: Option<Cursor>
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
         },
     )
     .unwrap();
@@ -122,7 +123,7 @@ fn a_client_attaches_sends_commands_and_detaches() {
 }
 
 #[test]
-fn the_phone_daemon_receives_roles_and_reports_at_its_older_revision() {
+fn the_phone_daemon_receives_what_it_asks_for_at_its_older_revision() {
     let fixture = server();
     let (mut reader, mut writer) = connect(&fixture);
     write_frame(
@@ -139,6 +140,7 @@ fn the_phone_daemon_receives_roles_and_reports_at_its_older_revision() {
             viewed: true,
             reports: true,
             roles: true,
+            time_limits: true,
         },
     )
     .unwrap();
@@ -147,6 +149,11 @@ fn the_phone_daemon_receives_roles_and_reports_at_its_older_revision() {
     };
     let mut transcript = sheprd_chat_protocol::Transcript::new("Claude");
     transcript.roles = Some(Default::default());
+    let limit = Some(sheprd_chat_protocol::time_limit::TimeLimit {
+        ends_ms: 9_000,
+        reached: false,
+    });
+    transcript.time_limit = limit;
     let cursor = Cursor::new_epoch();
     for sent in [
         ServerMessage::Snapshot {
@@ -161,6 +168,10 @@ fn the_phone_daemon_receives_roles_and_reports_at_its_older_revision() {
         },
         ServerMessage::Change {
             change: sheprd_chat_protocol::Change::ReportsTo { target: None },
+            cursor,
+        },
+        ServerMessage::Change {
+            change: sheprd_chat_protocol::Change::TimeLimit { limit },
             cursor,
         },
     ] {

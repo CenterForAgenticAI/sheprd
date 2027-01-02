@@ -72,6 +72,16 @@ pub fn idle(t: &Transcript) -> bool {
         && t.thread.is_some()
 }
 
+/// The typed part of a saved prompt, excluding each trailing attachment
+/// line. Older transcripts can contain bare paths. If the count exceeds
+/// the available lines, there is no safe prompt to extract.
+pub fn prompt_text(mut text: &str, files: usize) -> Option<&str> {
+    for _ in 0..files {
+        text = text.rsplit_once('\n')?.0;
+    }
+    Some(text)
+}
+
 /// Only text which the user actually saw. No prompt notes, tools, images,
 /// attachment paths or guest prompts. Keep whole messages within both caps.
 pub fn excerpt(entries: &[Entry]) -> (usize, Vec<Entry>) {
@@ -81,67 +91,61 @@ pub fn excerpt(entries: &[Entry]) -> (usize, Vec<Entry>) {
 /// Prefer withdrawn requests to ordinary tail messages, but never relax
 /// privacy or size restrictions to include one.
 pub fn excerpt_for_move(entries: &[Entry], withdrawals: &Withdrawals) -> (usize, Vec<Entry>) {
-    let mut messages = entries
-        .iter()
-        .filter_map(|e| {
-            let kind = match &e.kind {
-                EntryKind::User {
-                    text,
-                    files,
-                    guest: None,
-                    ..
-                } => {
-                    let mut text = text.as_str();
-                    for _ in 0..*files {
-                        let (before, _) = text.rsplit_once('\n')?;
-                        text = before;
-                    }
-                    EntryKind::User {
-                        text: text.to_owned(),
-                        files: 0,
-                        guest: None,
-                        note: None,
-                    }
-                }
-                EntryKind::Agent { text } => EntryKind::Agent { text: text.clone() },
-                _ => return None,
-            };
-            Some(Entry { id: e.id, kind })
-        })
-        .collect::<Vec<_>>();
-    let total = messages.len();
-    let mut left = crate::handoff::BUDGET - 1024;
-    let mut take = |e: &Entry| {
-        let len = match &e.kind {
-            EntryKind::User { text, .. } | EntryKind::Agent { text } => {
-                text.len() + text.matches('\n').count() * crate::handoff::QUOTED.len()
+    // Select borrowed messages first. A large kept thread may hold many
+    // megabytes of text that cannot fit in the quote.
+    let messages = || {
+        entries.iter().filter_map(|entry| match &entry.kind {
+            EntryKind::User {
+                text,
+                files,
+                guest: None,
+                ..
+            } => {
+                let text = crate::thread::continuation::prompt_body(text, *files)?;
+                (!text.is_empty()).then_some((entry.id, false, text))
             }
-            _ => return false,
-        };
+            EntryKind::Agent { text } => Some((entry.id, true, text.as_str())),
+            _ => None,
+        })
+    };
+    let total = messages().count();
+    let first = messages().find(|(_, agent, _)| !agent);
+    let mut left = crate::handoff::BUDGET - 1024;
+    let mut take = |(id, agent, text): (EntryId, bool, &str)| {
+        let len = text.len() + text.matches('\n').count() * crate::handoff::QUOTED.len();
         if len == 0 || len > crate::handoff::ENTRY_CAP - 64 || len + 64 > left {
-            return false;
+            return None;
         }
         left -= len + 64;
-        true
+        let text = text.to_owned();
+        let kind = if agent {
+            EntryKind::Agent { text }
+        } else {
+            EntryKind::User {
+                text,
+                files: 0,
+                guest: None,
+                note: None,
+            }
+        };
+        Some(Entry { id, kind })
     };
-    let first = messages
-        .iter()
-        .position(|e| matches!(e.kind, EntryKind::User { .. }))
-        .map(|i| messages.remove(i))
-        .filter(&mut take);
-    let withdrawn: Vec<_> = messages
-        .extract_if(.., |entry| {
-            matches!(entry.kind, EntryKind::User { .. }) && withdrawals.contains(entry.id)
-        })
-        .collect();
-    let mut selected: Vec<_> = withdrawn
-        .into_iter()
+    let pinned = first.and_then(&mut take);
+    let tail = messages()
         .rev()
-        .chain(messages.into_iter().rev())
-        .filter(take)
+        .filter(|(id, _, _)| first.is_none_or(|(first, _, _)| first != *id));
+    let withdrawn = |(id, agent, _): &(EntryId, bool, &str)| !agent && withdrawals.contains(*id);
+    let priority = withdrawals
+        .has_history()
+        .then(|| tail.clone().filter(withdrawn));
+    let mut selected: Vec<_> = priority
+        .into_iter()
+        .flatten()
+        .chain(tail.filter(|message| !withdrawn(message)))
+        .filter_map(take)
         .take(127)
         .collect();
-    selected.extend(first);
+    selected.extend(pinned);
     selected.sort_by_key(|e| e.id);
     (total, selected)
 }
@@ -151,12 +155,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn file_only_or_inconsistent_prompts_do_not_expose_attachment_lines() {
+        assert_eq!(prompt_text("📎 file", 1), None);
+        assert_eq!(prompt_text("📎 first\n📎 second", 2), None);
+        assert_eq!(prompt_text("one\ntwo", usize::MAX), None);
+        assert_eq!(prompt_text("first\nlast", 0), Some("first\nlast"));
+    }
+
+    #[test]
     fn history_filters_private_context_and_keeps_the_first_prompt() {
         let mut entries = vec![
             Entry {
                 id: EntryId(1),
                 kind: EntryKind::User {
-                    text: "hello\n/private/attachment".into(),
+                    text: "hello\n📎 private.txt".into(),
                     files: 1,
                     note: Some("private".into()),
                     guest: None,
@@ -200,8 +212,9 @@ mod tests {
             .collect();
         // This message cannot fit in the space left by a full tail of
         // large replies, even when there are fewer than 127 of them.
-        if let EntryKind::User { text, .. } = &mut entries[2].kind {
-            *text = "replace the logo".repeat(140);
+        if let EntryKind::User { text, files, .. } = &mut entries[2].kind {
+            *text = "replace the logo".repeat(140) + "\n📎 private.txt";
+            *files = 1;
         }
         let mut withdrawals = Withdrawals::default();
         withdrawals.record(Some(EntryId(3)));

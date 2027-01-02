@@ -153,6 +153,9 @@ fn a_computers_row_says_whether_it_may_have_the_key() {
         };
         state_line(&computer, Approval::AtOnce)
     };
+    let old = line(State::Old, false, None);
+    assert!(old.contains("sheprd-remote-control"));
+    assert!(old.contains("unsigned"));
     let holds = line(State::Holds, true, Some(Protection::Tpm));
     assert_eq!(holds, "Has the key, sealed by its TPM.");
     let gone = line(State::Unreachable, true, None);

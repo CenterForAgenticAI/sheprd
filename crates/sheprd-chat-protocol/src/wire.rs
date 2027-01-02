@@ -50,11 +50,14 @@ pub const VERSION: u32 = 1;
 /// Revision 23 adds prompts another agent answers once:
 /// `Command::PromptOnce`, `Queued::once`, `HandedOver::once`, and
 /// `TurnSummary::model`.
-/// Revision 24 adds worktree-scoped agent review reports:
+/// Revision 24 adds time limits: `Transcript::time_limit`,
+/// `Change::TimeLimit`, `Command::SetTimeLimit`, and
+/// `Command::ExtendTimeLimit`.
+/// Revision 25 adds worktree-scoped agent review reports:
 /// `Transcript::worktree_reviews`, `Change::WorktreeReviews`,
 /// `Command::UpsertWorktreeReview`, `Command::SetWorktreeReviewStatus`, and
 /// `Command::RemoveWorktreeReview`.
-pub const REVISION: u32 = 24;
+pub const REVISION: u32 = 25;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -142,6 +145,10 @@ pub enum ClientMessage {
         /// The remote daemon negotiates support with each phone separately.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         roles: bool,
+        /// The same for the chat's time limit (`Transcript::time_limit`,
+        /// `Change::TimeLimit`), which a phone that asks counts down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        time_limits: bool,
         /// Maximum number of most-recent entries to send in an initial
         /// `ServerMessage::Snapshot`; 0 (the default) sends the full
         /// in-memory transcript.
@@ -471,11 +478,31 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         urls: Vec<String>,
     },
+    /// Has the chat program stop its agent `seconds` from now, whatever it is
+    /// doing ([`crate::time_limit`]), or never when `None`. Without `loosen`,
+    /// a limit already set is only ever shortened: an agent that asks for
+    /// itself must not get more time than the person gave it.
+    SetTimeLimit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        loosen: bool,
+    },
+    /// Moves the end of a running time limit `seconds` later, by the clock of
+    /// the chat's computer: another device's may differ. Only the person's.
+    ExtendTimeLimit {
+        seconds: u32,
+    },
     /// Keeps what a composer holds and has not sent as the chat's draft,
     /// for every client to show; empty text clears it. Refused with
     /// [`Rejection::PromptTooLong`] beyond [`MAX_PROMPT_SIZE`].
     SetDraft {
         text: String,
+        editor: crate::EditorId,
+    },
+    /// Clears the initial continuation draft only while untouched and
+    /// owned by this editor. Older programs refuse it as unsupported.
+    DiscardLaunchDraft {
         editor: crate::EditorId,
     },
     /// Requests a page of older entries strictly before `before` from the
@@ -522,18 +549,18 @@ pub enum Command {
         panel: Box<crate::WorktreeRailPanel>,
     },
     /// Adds or replaces a worktree-scoped agent review report merged into the
-    /// Review issues rail section across every chat in this worktree (revision 24).
+    /// Review issues rail section across every chat in this worktree (revision 25).
     UpsertWorktreeReview {
         report: Box<crate::WorktreeReviewReport>,
     },
     /// Updates one finding's status (`open` or `resolved`) in a worktree-scoped
-    /// agent review report (revision 24).
+    /// agent review report (revision 25).
     SetWorktreeReviewStatus {
         report_id: String,
         finding_id: String,
         status: crate::ReviewStatus,
     },
-    /// Removes a worktree-scoped agent review report by id (revision 24).
+    /// Removes a worktree-scoped agent review report by id (revision 25).
     RemoveWorktreeReview {
         id: String,
     },
@@ -784,6 +811,9 @@ pub enum Rejection {
     /// The person's stop stands until they write there themselves.
     #[error("the person stopped that chat; it takes no messages until they write to it")]
     StoppedByPerson,
+    /// The chat's time is up, or only the person may give it more.
+    #[error("the chat's time limit stands until the person changes it or writes to the chat")]
+    TimeLimit,
     #[error("the command is empty, too long, or holds hidden characters")]
     InvalidCommand,
     #[error("too many commands are running; wait for one to end")]

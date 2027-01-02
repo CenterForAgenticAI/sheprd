@@ -102,22 +102,109 @@ pub(crate) fn choose(
     (!release).then_some(Choice::Source)
 }
 
-/// Puts a build on `host` unless it is there already; the quoted path to
-/// run it by. Blocks.
-pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Error> {
+fn host_build_choice(host: &Host, cancelled: &AtomicBool) -> Result<(Platform, Choice), Error> {
     let uname = host.capture("uname -sm\n", cancelled).map_err(Error::Run)?;
     let platform = Platform::parse(&String::from_utf8_lossy(&uname))?;
     let bundled = crate::bundled::locate(crate::remote::service::PROGRAM);
     let universal = bundled.as_deref().is_some_and(is_universal);
-    match choose(&platform, crate::RELEASE_BUILD, bundled, universal) {
-        Some(Choice::Bundled(path)) => {
-            let program = copy(host, &path, crate::APP_VERSION, cancelled)?;
+    let choice = choose(&platform, crate::RELEASE_BUILD, bundled, universal).ok_or_else(|| {
+        Error::NoBuild {
+            platform: platform.to_string(),
+        }
+    })?;
+    Ok((platform, choice))
+}
+
+/// Refresh just the signing helper. No pairing, source builds or daemon restarts.
+pub(crate) fn update_helper(target: &sheprd_client::ConnectTarget) -> Result<(), Error> {
+    let host = crate::remote::links::host(Some(target))?;
+    let cancelled = &AtomicBool::new(false);
+    let (platform, choice) = host_build_choice(&host, cancelled)?;
+    let path = match choice {
+        Choice::Bundled(path) => path,
+        Choice::Download(target) => download(&target, Build::Daemon, cancelled)?,
+        Choice::Source => {
+            return Err(Error::NoBuild {
+                platform: platform.to_string(),
+            });
+        }
+    };
+    install_helper(&host, &path, crate::APP_VERSION, cancelled)?;
+    // Use the same non-secret probe as signing, including its PATH ordering.
+    host.capture(
+        concat!(sheprd_client::find_remote_control!(@signing),
+            r#"[ -n "$program" ] || { echo "Signing operations unavailable after repair" >&2; exit 1; }"#),
+        cancelled,
+    ).map_err(Error::Run)?;
+    Ok(())
+}
+
+fn install_helper(
+    host: &Host,
+    path: &Path,
+    version: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), Error> {
+    host.capture(CHECK_LINKS, cancelled).map_err(Error::Run)?;
+    let program = copy(host, path, version, cancelled, host_build::stage_script)?;
+    // Recheck both links after the transfer, including for cached builds.
+    let relink = format!(
+        // i18n: data
+        r#"{CHECK_LINKS}
+for name in sheprd-remote-control herdr-remote-control; do
+    link="$HOME/.local/bin/$name"
+    if [ "$(readlink "$link" || true)" != {program} ]; then
+        ln -sfn {program} "$link"
+    fi
+done
+"#
+    );
+    host.capture(&relink, cancelled).map_err(Error::Run)?;
+    Ok(())
+}
+
+/// Only replace links made by the host installer.
+// i18n: data
+const CHECK_LINKS: &str = r#"
+mkdir -p "$HOME/.local/bin"
+for link in "$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control"; do
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        case "$(readlink "$link" || true)" in
+            /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control|\
+            "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control"|\
+            "$HOME/.local/share/sheprd/desktop/bin/sheprd-remote-control"|\
+            "$HOME/.local/share/herdr-remote-control/bin/"*/herdr-remote-control) ;;
+            *) echo "Not replacing a custom helper at $link" >&2; exit 1 ;;
+        esac
+    fi
+done
+"#;
+
+/// Puts a build on `host` unless it is there already; the quoted path to
+/// run it by. Blocks.
+pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Error> {
+    let (platform, choice) = host_build_choice(host, cancelled)?;
+    match choice {
+        Choice::Bundled(path) => {
+            let program = copy(
+                host,
+                &path,
+                crate::APP_VERSION,
+                cancelled,
+                host_build::copy_script,
+            )?;
             add_chats(host, &platform, crate::APP_VERSION, cancelled);
             Ok(program)
         }
-        Some(Choice::Download(target)) => {
+        Choice::Download(target) => {
             let path = download(&target, Build::Daemon, cancelled)?;
-            let program = copy(host, &path, crate::APP_VERSION, cancelled)?;
+            let program = copy(
+                host,
+                &path,
+                crate::APP_VERSION,
+                cancelled,
+                host_build::copy_script,
+            )?;
             // Pairing goes on without it: chats then need one the user installed.
             let chats = download(&target, Build::Chats, cancelled)
                 .and_then(|chats| copy_chats(host, &chats, crate::APP_VERSION, cancelled));
@@ -126,10 +213,7 @@ pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Erro
             }
             Ok(program)
         }
-        Some(Choice::Source) => build_from_source(host, cancelled),
-        None => Err(Error::NoBuild {
-            platform: platform.to_string(),
-        }),
+        Choice::Source => build_from_source(host, cancelled),
     }
 }
 
@@ -138,6 +222,16 @@ pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Erro
 /// for a Linux host from a release, else this app's own when it runs
 /// there. Never a source build, which takes minutes. Blocks.
 pub(crate) fn ensure_chats(host: &Host, cancelled: &AtomicBool) -> Result<(), Error> {
+    install_chats(host, cancelled)?;
+    let probe = crate::chat::remote_daemon_probe_script()
+        + r#"
+[ -n "$daemon_acp" ] || { echo "Chat daemon unavailable after repair" >&2; exit 1; }
+"#;
+    host.capture(&probe, cancelled).map_err(Error::Run)?;
+    Ok(())
+}
+
+fn install_chats(host: &Host, cancelled: &AtomicBool) -> Result<(), Error> {
     let uname = host.capture("uname -sm\n", cancelled).map_err(Error::Run)?;
     let platform = Platform::parse(&String::from_utf8_lossy(&uname))?;
     if crate::RELEASE_BUILD && platform.os == "linux" {
@@ -227,15 +321,7 @@ pub(crate) fn chat_dir(version: &str) -> String {
 
 /// Prints the SHA-256 of the `sheprd-acp` beside the daemon of `version`.
 pub(crate) fn chat_probe_script(version: &str) -> String {
-    format!(
-        // i18n: data
-        "file={}\n\
-         if [ -f \"$file\" ]; then\n\
-         if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum \"$file\"); else sum=$(shasum -a 256 \"$file\"); fi\n\
-         echo \"${{sum%% *}}\"\n\
-         fi\n",
-        chat_path(version)
-    )
+    executable_digest(&chat_path(version))
 }
 
 /// Takes `sheprd-acp` on stdin, checks it against `sha256`, and puts it
@@ -271,7 +357,13 @@ fn is_universal(path: &Path) -> bool {
 
 /// Copies `path` to the host as `version` unless the host holds the same
 /// bytes there.
-fn copy(host: &Host, path: &Path, version: &str, cancelled: &AtomicBool) -> Result<String, Error> {
+fn copy(
+    host: &Host,
+    path: &Path,
+    version: &str,
+    cancelled: &AtomicBool,
+    script: fn(&str, &str, &str) -> String,
+) -> Result<String, Error> {
     let (_, sha256) = host_build::digest(PROGRAM, path)?;
     let installed = host
         .capture(&probe_script(version), cancelled)
@@ -283,7 +375,7 @@ fn copy(host: &Host, path: &Path, version: &str, cancelled: &AtomicBool) -> Resu
             source,
         })?;
         host.stream(
-            &host_build::copy_script(PROGRAM, version, &sha256),
+            &script(PROGRAM, version, &sha256),
             file,
             Vec::new(),
             ScriptLimits {
@@ -490,14 +582,18 @@ ln -sfn "$dir/{PROGRAM}" "$HOME/.local/bin/sheprd-remote-control"
 
 /// Prints the SHA-256 of the build of `version` the host holds, or nothing.
 pub(crate) fn probe_script(version: &str) -> String {
+    executable_digest(&installed_path(version))
+}
+
+fn executable_digest(path: &str) -> String {
     format!(
         // i18n: data
         "file={}\n\
-         if [ -f \"$file\" ]; then\n\
+         if [ -f \"$file\" ] && [ -x \"$file\" ]; then\n\
          if command -v sha256sum >/dev/null 2>&1; then sum=$(sha256sum \"$file\"); else sum=$(shasum -a 256 \"$file\"); fi\n\
          echo \"${{sum%% *}}\"\n\
          fi\n",
-        installed_path(version)
+        path
     )
 }
 

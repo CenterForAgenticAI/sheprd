@@ -3,6 +3,7 @@
 //! from a link's messages, so ordering and fencing are tested without a
 //! socket.
 
+mod delivery;
 pub(super) mod first_prompt;
 mod idle;
 pub(crate) mod notifications;
@@ -20,11 +21,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Connections a command reaches before it is given up: a program that
-/// drops the connection on a command it cannot read would otherwise get it
-/// again on every reconnect and never come back. Only connections the
-/// program greeted count, so an outage alone never drops a prompt.
-const SENDS: u8 = 2;
 /// The bit of a list key that says its agent message is still being
 /// written; revisions count changes, so they never reach it.
 pub(crate) const STREAMING: u64 = 1 << 63;
@@ -242,9 +238,11 @@ impl Session {
     }
 
     pub(super) fn sending_prompt(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|pending| is_prompt(&pending.command))
+        self.pending_commands().any(is_prompt)
+    }
+
+    pub(super) fn pending_commands(&self) -> impl Iterator<Item = &Command> {
+        self.pending.iter().map(|p| &p.command)
     }
 
     /// A prompt can be in flight before either daemon reports work, and a
@@ -502,35 +500,6 @@ impl Session {
         keys
     }
 
-    /// The commands to send again on a new connection, in order. The
-    /// program acknowledges one it already ran without running it twice.
-    /// One that reached [`SENDS`] greeted connections, each of which ended
-    /// without an answer, is given up and shown as refused.
-    pub(crate) fn resend(&mut self) -> Vec<ClientMessage> {
-        let mut dropped = Vec::new();
-        self.pending.retain(|pending| {
-            if pending.sends < SENDS {
-                true
-            } else {
-                dropped.push(pending.id);
-                false
-            }
-        });
-        if !dropped.is_empty() {
-            self.rejection = Some(Rejection::Unsupported);
-            for id in dropped {
-                self.record_ack(id, Some(Rejection::Unsupported));
-            }
-        }
-        self.pending
-            .iter()
-            .map(|pending| ClientMessage::Command {
-                command: pending.command.clone(),
-                id: pending.id,
-            })
-            .collect()
-    }
-
     /// The last mode requested, until the program accepts or rejects it.
     pub(super) fn pending_mode(&self) -> Option<&str> {
         self.pending
@@ -550,25 +519,6 @@ impl Session {
                     if answered == permission
             )
         })
-    }
-
-    /// Records `command` as waiting and returns the message that sends it.
-    pub(crate) fn submit(&mut self, command: Command) -> Result<ClientMessage> {
-        if self.transcript.read_only {
-            return Err(Error::ReadOnly);
-        }
-        if self.pending.len() >= MAX_PENDING {
-            return Err(Error::Busy);
-        }
-        let id = CommandId::random();
-        self.rejection = None;
-        self.pending.push(Pending {
-            command: command.clone(),
-            id,
-            // Out now on a greeted connection, else with the next one's resends.
-            sends: u8::from(self.welcomed),
-        });
-        Ok(ClientMessage::Command { command, id })
     }
 
     /// Applies one message, returning whether anything shown changed. An
@@ -876,6 +826,7 @@ impl Session {
                 }
                 // Even a successful acknowledgement clears the home’s pending label.
                 let mut mode_changed = false;
+                let mut edit = false;
                 self.pending.retain(|pending| {
                     if pending.id != id {
                         return true;
@@ -883,6 +834,7 @@ impl Session {
                     if rejected.is_none() && is_prompt(&pending.command) {
                         self.conversation_started = true;
                     }
+                    edit = matches!(pending.command, Command::EditQueued { .. });
                     mode_changed = reviews::is_change(&pending.command)
                         || super::modes::chosen(&self.transcript, &pending.command).is_some();
                     false
@@ -891,7 +843,7 @@ impl Session {
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
                 let shown = rejected.filter(|rejection| *rejection != Rejection::UnknownPermission);
-                if shown.is_some() {
+                if !edit && shown.is_some() {
                     self.rejection = shown;
                 }
                 Ok(mode_changed || shown.is_some())

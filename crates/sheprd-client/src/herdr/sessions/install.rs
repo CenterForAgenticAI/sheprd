@@ -20,6 +20,8 @@ pub fn run(agent: AgentKind, home: &Path, env: impl Fn(&str) -> Option<OsString>
         return Err(Error::UnsupportedPlatform);
     }
     let directory = match agent {
+        AgentKind::Antigravity if cfg!(windows) => return Err(Error::UnsupportedPlatform),
+        AgentKind::Antigravity => home.join(".gemini/config/plugins/sheprd-session-report"),
         AgentKind::Claude => env("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".claude")),
@@ -53,6 +55,37 @@ pub fn run(agent: AgentKind, home: &Path, env: impl Fn(&str) -> Option<OsString>
     }
     let mut writes = Vec::new();
     match agent {
+        AgentKind::Antigravity => {
+            // Use a dedicated plugin, independent of the user's global hooks
+            // and the optional Sheprd steering plugin. Never expose the hook
+            // payload in argv, and don't fail a turn outside a core terminal.
+            let binary = program
+                .as_deref()
+                .map(path_text)
+                .transpose()?
+                .unwrap_or("sheprd-acp");
+            let command = format!(
+                r#"if [ -n "$HC_TERMINAL_ID" ] && [ -n "$HC_TERMINAL_SOCKET" ]; then {} session-report agy >/dev/null 2>&1 || :; fi"#,
+                crate::shell_quote(binary)
+            );
+            // Revocation must work even when the user input in the hook
+            // payload is larger than the reporter's bounded stdin reader.
+            let revoke = |event: &str| {
+                let payload = json!({"hookEventName":event}).to_string();
+                let run = format!("printf %s {} | ( {command} )", crate::shell_quote(&payload));
+                json!({"type":"command","command":run,"timeout":5})
+            };
+            let handler = json!({"type":"command","command":command,"timeout":5});
+            let manifest = directory.join("plugin.json");
+            let hooks = directory.join("hooks.json");
+            let plugin =
+                json!({"name":"sheprd-session-report","version":env!("CARGO_PKG_VERSION")});
+            let events = json!({"sheprd-session-report":{
+                "SessionStart":[revoke("SessionStart")], "PreInvocation":[revoke("PreInvocation")], "Stop":[handler]
+            }});
+            writes.push((hooks.clone(), encode(&events, &hooks)?));
+            writes.push((manifest.clone(), encode(&plugin, &manifest)?));
+        }
         AgentKind::Claude | AgentKind::Codex | AgentKind::Copilot | AgentKind::Letta => {
             let codex = agent == AgentKind::Codex;
             let (name, source) = if codex {

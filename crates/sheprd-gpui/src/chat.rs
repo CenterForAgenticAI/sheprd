@@ -87,6 +87,7 @@ mod talk;
 pub(crate) mod team;
 mod terminal;
 mod text;
+pub(crate) mod timer;
 mod times;
 mod tool_pane;
 mod tool_state;
@@ -283,6 +284,15 @@ impl Target {
         self.route == Route::Local
     }
 
+    /// [`Self::origin`] for a prompt a script had this app send: it reads as
+    /// the person's, but lifts no time limit.
+    pub(crate) fn scripted_origin(&self, cx: &gpui::App) -> sheprd_chat_protocol::Origin {
+        sheprd_chat_protocol::Origin {
+            auto: true,
+            ..self.origin(cx)
+        }
+    }
+
     /// Where a prompt typed here comes from, as the chat's program sees it:
     /// this app, on its machine or reaching it from another, with the
     /// person's text shortcuts its chips show a suggestion of.
@@ -319,11 +329,13 @@ pub(crate) enum Route {
 /// where `cargo install --root ~/.herdr` puts it. A Mac has it only inside the
 /// app bundle, which never joins `PATH`, under either name the updater accepts.
 const REMOTE_PROGRAM_DIRS: &[&str] = &[
+    // Suite setup preserves old commands, so prefer its own binaries.
+    "$HOME/.local/share/sheprd/desktop/bin",
+    "$HOME/Applications/Sheprd.app/Contents/MacOS", // i18n: data
     "$HOME/.herdr/bin",
     "$HOME/.cargo/bin",
     "$HOME/.local/bin",
     "$HOME/Applications/Herdr.app/Contents/MacOS", // i18n: data
-    "$HOME/Applications/Sheprd.app/Contents/MacOS", // i18n: data
     "/Applications/Herdr.app/Contents/MacOS",      // i18n: data
     "/Applications/Sheprd.app/Contents/MacOS",     // i18n: data
 ];

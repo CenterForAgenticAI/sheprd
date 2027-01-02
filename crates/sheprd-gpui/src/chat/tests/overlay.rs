@@ -70,6 +70,16 @@ pub(super) fn show_tool_card(
     poll(view, program, cx);
 }
 
+/// Scroll the queue margin so the message or editor doesn't consume the wheel.
+pub(super) fn scroll_queue_to_bottom(cx: &mut VisualTestContext, area: gpui::Bounds<gpui::Pixels>) {
+    use gpui::{ScrollDelta, ScrollEvent, point, px};
+    cx.simulate_event(ScrollEvent {
+        position: point(area.left() + px(4.), area.center().y),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-800.))),
+        ..Default::default()
+    });
+}
+
 /// Polls the window's chats, connecting them to `program`.
 pub(super) fn poll(view: &Entity<SheprdWindow>, program: &Program, cx: &mut VisualTestContext) {
     let path = program.path.clone();

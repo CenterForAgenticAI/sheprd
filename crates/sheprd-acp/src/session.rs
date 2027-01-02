@@ -24,6 +24,7 @@ mod idle;
 mod inbox;
 mod keep;
 mod known;
+mod launch;
 mod library;
 pub(crate) mod media;
 pub(crate) mod network;
@@ -46,6 +47,7 @@ mod sign_in;
 mod steer;
 mod temporary;
 mod thread;
+mod time_limit;
 mod totals;
 mod watch;
 mod watchdog;
@@ -78,7 +80,7 @@ use crate::{context::Context, project::Projector, rpc};
 
 pub(crate) use handover::Handover;
 pub(crate) use keep::Start as ThreadStart;
-pub(crate) use media::ClientCaps;
+pub(crate) use media::{ClientCaps, Speaker};
 
 /// Bytes of logged changes kept, so a run of pictures cannot pin the log's
 /// memory; a client older than the log gets a snapshot.
@@ -310,6 +312,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     sign_in: sign_in::State,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
+    /// ACP also allows resuming a session without replaying its messages.
+    can_resume_session: bool,
     /// Whether this harness takes prompts into a running turn.
     can_steer: bool,
     /// The whole commands of shell calls, which their titles cut short.
@@ -395,6 +399,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     subscribers: Vec<Subscriber>,
     temporary: temporary::Temporary,
     thread: thread::Thread,
+    time_limit: time_limit::State,
     /// What `transcript` holds, kept as it changes.
     totals: totals::Totals,
     transcript: Transcript,
@@ -416,6 +421,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(config.agent.clone());
         transcript.prompt_delivery_v1 = true;
         transcript.runs_commands = cfg!(unix);
+        transcript.private_commands = transcript.runs_commands;
         transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
         transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
@@ -441,6 +447,7 @@ impl<R: FnMut(Update)> Session<R> {
         });
         known::seed(&config.known, config.harness, &mut transcript);
         let budget = budget::State::new(config.thread.as_ref());
+        let time_limit = time_limit::State::open(config.thread.as_ref(), &mut transcript);
         let mut thread = thread::Thread::starting(&config, &mut transcript);
         let opened = config
             .thread
@@ -520,6 +527,7 @@ impl<R: FnMut(Update)> Session<R> {
             budget,
             sign_in: sign_in::State::Idle,
             can_load_session: false,
+            can_resume_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
             compacting: false,
@@ -573,6 +581,7 @@ impl<R: FnMut(Update)> Session<R> {
             subscribers: Vec::new(),
             temporary: temporary::Temporary::default(),
             thread,
+            time_limit,
             totals: totals::Totals::of(&transcript.entries),
             transcript,
             turn: None,
@@ -600,35 +609,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit(notice);
     }
 
-    pub(crate) fn continue_from(
-        &mut self,
-        launch: sheprd_chat_protocol::thread::continuation::Launch,
-    ) {
-        if let Some(thread) = &mut self.transcript.thread {
-            thread.parent = launch.parent;
-        }
-        if launch.fork.is_some() {
-            self.notice(
-                sheprd_chat_protocol::NoticeLevel::Info,
-                format!(
-                    "Codex fork requested · Visible excerpt only · No prompt sent\n{}",
-                    launch.quote
-                ),
-            );
-            return;
-        }
-        self.notice(
-            sheprd_chat_protocol::NoticeLevel::Info,
-            format!(
-                "Quoted context for your first message · No prompt sent\n{}",
-                launch.quote
-            ),
-        );
-        self.thread.restore_handoff(launch.quote);
-    }
-
     /// Opens the ACP connection.
     pub(crate) fn start(&mut self) {
+        self.agent_starts();
         let mut request = wire::InitializeRequest::new(acp::ProtocolVersion::V1).client_info(
             wire::Implementation::new("sheprd", env!("CARGO_PKG_VERSION")),
         );
@@ -659,7 +642,8 @@ impl<R: FnMut(Update)> Session<R> {
                 stderr,
             } if harness == self.harness => {
                 self.exited(code, &stderr);
-                if self.config.exit_with_agent && self.once.is_none() {
+                // One that answers a single prompt is not the chat's own.
+                if self.config.exit_with_agent && !self.lent() {
                     self.keep_entries();
                     self.bye(ByeReason::Exiting);
                     return Flow::Exit;
@@ -670,9 +654,15 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // An agent the chat switched away from.
             Input::Agent(..) | Input::AgentExited { .. } => {}
-            Input::Attach(attach) => self.attach(attach),
+            Input::Attach(attach) => {
+                self.time_limit.heard(attach.conn, attach.caps.speaker);
+                self.attach(attach);
+            }
             Input::Command { command, conn, id } => self.submit(conn, id, command),
-            Input::Detach(conn) => self.detach(conn),
+            Input::Detach(conn) => {
+                self.time_limit.left(conn);
+                self.detach(conn);
+            }
             Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
             Input::SteerConfirm {
                 delivered,
@@ -709,6 +699,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.watches.deadline())
             .chain(self.briefs.children.deadline())
             .chain(self.inbox.next)
+            .chain(self.time_limit_deadline())
             .chain(self.once_over().then(std::time::Instant::now))
             .min()
     }
@@ -738,6 +729,7 @@ impl<R: FnMut(Update)> Session<R> {
         if self.shelf.holds() && self.reading_deadline().is_some_and(|due| due <= now) {
             self.unshelve();
         }
+        self.poll_time_limit(now);
         self.release_unused_pod();
         self.retry_network(now);
         self.poll_pod(now, false);
@@ -969,7 +961,7 @@ impl<R: FnMut(Update)> Session<R> {
             message: message.to_owned(),
             restarts,
         });
-        self.clear_queue();
+        self.clear_queue(false);
         self.drop_guests(Rejection::NotReady);
     }
 }

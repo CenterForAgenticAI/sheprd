@@ -94,10 +94,15 @@ impl Localize for sheprd_client::herdr::convert::Error {
                 "error-chat-convert-no-arguments",
                 agent = agent.display_name()
             ),
-            Self::NoCoreSession(agent) => fl!(
-                "error-chat-convert-no-core-session",
-                agent = agent.display_name()
-            ),
+            Self::NoCoreSession(agent) => match agent {
+                sheprd_chat_protocol::Agent::Antigravity => {
+                    fl!("error-chat-convert-no-core-session-agy")
+                }
+                _ => fl!(
+                    "error-chat-convert-no-core-session",
+                    agent = agent.display_name()
+                ),
+            },
             Self::NoSession(agent) => {
                 fl!(
                     "error-chat-convert-no-session",
@@ -144,6 +149,7 @@ impl Localize for StartError {
             Self::BriefHost(_) => fl!("error-chat-start-brief-host"),
             Self::BriefUnsupported => fl!("error-chat-start-brief-unsupported"),
             Self::Disabled => fl!("error-chat-start-disabled"),
+            Self::EditUnsupported => fl!("error-chat-start-edit-unsupported"),
             Self::FindUnsupported => fl!("error-chat-start-find-unsupported"),
             Self::Line => fl!("error-chat-start-line"),
             Self::NotConnected => fl!("error-chat-start-not-connected"),
@@ -255,6 +261,7 @@ impl Localize for sheprd_chat_protocol::Rejection {
             Self::GuestOnly => fl!("error-chat-rejection-guest-only"),
             Self::NotCreator => fl!("error-chat-rejection-not-creator"),
             Self::StoppedByPerson => fl!("error-chat-rejection-stopped-by-person"),
+            Self::TimeLimit => fl!("error-chat-rejection-time-limit"),
             Self::InvalidGuest => fl!("error-chat-rejection-invalid-guest"),
             Self::HiddenText => fl!("error-chat-rejection-hidden-text"),
             Self::InvalidCommand => fl!("error-chat-rejection-invalid-command"),

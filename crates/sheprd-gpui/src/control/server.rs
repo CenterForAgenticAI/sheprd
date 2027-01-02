@@ -383,6 +383,10 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
                         action: Some(_),
                         ..
                     }
+                    | super::protocol::chat::ChatOp::Timer {
+                        seconds: Some(_),
+                        ..
+                    }
                     | super::protocol::chat::ChatOp::Switch { model: Some(_), .. },
                 ..
             })

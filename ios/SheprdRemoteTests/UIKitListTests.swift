@@ -144,6 +144,10 @@ final class UIKitListTests: XCTestCase {
         XCTAssertEqual(cell.promptToCopy, "Another turn")
         XCTAssertNotNil(cell.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
 
+        cell.show(text: picture, spoken: false, promptsOnly: true, peeked: false, edit: {},
+                  collapsedMeta: nil, bottomPadding: 12, style: style)
+        XCTAssertNotNil(cell.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))
+        // Reusing the cell for a read-only prompt removes its edit action.
         show(picture, promptsOnly: true)
         XCTAssertNil(cell.promptToCopy)
         XCTAssertNil(cell.contextMenuInteraction(menu, configurationForMenuAtLocation: .zero))

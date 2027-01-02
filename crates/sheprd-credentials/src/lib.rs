@@ -37,7 +37,7 @@ pub const LIMIT: usize = 64 * 1024;
 /// worktree builds are unsigned, so features that depend on a stable code
 /// identity, macOS Keychain access above all, treat them as development
 /// builds.
-pub const RELEASE_BUILD: bool = option_env!("HERDR_RELEASE_VERSION").is_some();
+pub const RELEASE_BUILD: bool = cfg!(sheprd_release_build);
 
 // A macOS development build is unsigned and gets a fresh code identity on every
 // rebuild, so macOS would re-prompt for the Keychain item's ACL on every run.

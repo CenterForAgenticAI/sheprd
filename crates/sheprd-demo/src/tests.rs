@@ -268,6 +268,7 @@ fn a_chat_serves_its_transcript_and_records_prompts_and_answers() {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
         },
     )
     .unwrap();
@@ -688,6 +689,7 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
         },
     )
     .unwrap();

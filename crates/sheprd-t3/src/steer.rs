@@ -239,6 +239,7 @@ pub fn dispatch(
         | Command::BoundPrompt { .. }
         | Command::DeliverPrompt { .. }
         | Command::SetDraft { .. }
+        | Command::DiscardLaunchDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
         | Command::CancelAuth
@@ -326,6 +327,8 @@ pub fn dispatch(
         | Command::WatchCpu { .. }
         | Command::UnwatchCpu
         | Command::SetPrsReady { .. }
+        | Command::SetTimeLimit { .. }
+        | Command::ExtendTimeLimit { .. }
         | Command::WatchMemory { .. }
         | Command::UnwatchMemory
         | Command::WatchDisk { .. }

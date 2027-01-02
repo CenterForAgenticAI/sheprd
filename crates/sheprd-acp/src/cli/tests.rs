@@ -250,3 +250,31 @@ fn continuation_is_exclusive_to_fresh_chats() {
         assert_eq!(parse(args(&argv)), Err(Error::Continuation));
     }
 }
+
+#[test]
+fn editing_a_saved_prompt_starts_only_a_fresh_chat() {
+    let id = sheprd_chat_protocol::thread::ThreadId::random();
+    let target = format!("{id}/42");
+    assert_eq!(
+        run(&["--edit-prompt", &target, "codex"]).edit_prompt,
+        Some((id, sheprd_chat_protocol::EntryId(42)))
+    );
+    for invalid in ["bad/1", &format!("{id}/-1"), &format!("{id}/1/2")] {
+        assert_eq!(
+            parse(args(&["--edit-prompt", invalid, "codex"])),
+            Err(Error::InvalidPrompt)
+        );
+    }
+    for flag in ["--resume", "--thread", "--continuation"] {
+        assert_eq!(
+            parse(args(&[
+                "--edit-prompt",
+                &target,
+                flag,
+                &id.to_string(),
+                "codex"
+            ])),
+            Err(Error::Continuation)
+        );
+    }
+}

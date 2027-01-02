@@ -305,6 +305,7 @@ embedded_icons! {
     "chevron-left.svg",
     "chevron-right.svg",
     "chevron-up.svg",
+    "clock.svg",
     "close.svg",
     "cloud/azure.svg",
     "cloud/boxd.svg",

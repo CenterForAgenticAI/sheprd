@@ -127,6 +127,11 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// Not looked up here.
+    pub fn peer_process(&self) -> Option<u32> {
+        None
+    }
+
     fn new(end: End) -> Self {
         Self {
             closed: Arc::new(AtomicBool::new(false)),

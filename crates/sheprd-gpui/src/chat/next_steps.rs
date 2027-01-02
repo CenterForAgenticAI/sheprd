@@ -9,16 +9,17 @@ pub(super) mod stopped;
 use crate::chat::rich::Fence;
 use crate::i18n::fl;
 use sheprd_chat_protocol::{
-    Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
+    Author, EntryId, EntryKind, OnceMark, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{MAX_NEXT_STEPS, Question, collect, next_line},
     run_step,
 };
 use sheprd_remote_control::control::recommendations::{Hint, Recommendations};
-use sheprd_remote_control::control::shortcuts::TextShortcuts;
+use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) agreement: Option<EntryId>,
     pub(crate) dismissed: Option<EntryId>,
     pub(crate) hidden_hints: Vec<String>,
     pub(super) draft: Option<Draft>,
@@ -251,6 +252,10 @@ fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> 
             // after switching back unprompted, an earlier one went to
             // another agent, and one with nothing in it has nothing to
             // continue.
+            // Back from a prompt another agent answered: that answer is the
+            // latest, and nothing waits to be continued.
+            EntryKind::Handoff(handoff) if matches!(handoff.once, Some(OnceMark::Ended { .. })) => {
+            }
             EntryKind::Handoff(handoff)
                 if handoff.kept > 0 && handoff.to.display_name() == transcript.agent =>
             {
@@ -386,14 +391,20 @@ pub(crate) fn current(
     (!result.is_empty()).then_some((offer, result))
 }
 
+pub(super) fn hint_shortcut<'a>(
+    hint: &Hint,
+    shortcuts: &'a TextShortcuts,
+) -> Option<&'a TextShortcut> {
+    let name = hint.shortcut.as_ref()?;
+    shortcuts
+        .visible()
+        .find(|item| item.title.eq_ignore_ascii_case(name))
+}
+
 /// `hint` as its chip: a text shortcut it names shows its title and sends
 /// its text, and a command it `runs` stays in the text, for editing.
 pub(crate) fn hint_chip(hint: &Hint, shortcuts: &TextShortcuts, runs: bool) -> Chip {
-    let shortcut = hint.shortcut.as_ref().and_then(|name| {
-        shortcuts
-            .visible()
-            .find(|item| item.title.eq_ignore_ascii_case(name))
-    });
+    let shortcut = hint_shortcut(hint, shortcuts);
     let run = hint.run.clone().filter(|_| runs && shortcut.is_none());
     Chip {
         label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),

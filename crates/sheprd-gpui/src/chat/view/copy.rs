@@ -2,8 +2,10 @@
 //! text and confirm in a flash.
 
 use super::layout::layout_for;
+use crate::chat::resume::Resume;
 use crate::{SheprdWindow, config::corners, i18n::fl, window::Flash};
 use gpui::{prelude::*, *};
+use sheprd_chat_protocol::EntryId;
 
 /// Where a message's copy button may sit, by what the message shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +89,14 @@ impl SheprdWindow {
             .role(Role::Button)
             .aria_label(fl!("chat-copy"))
             .when(!compact, |b| b.child(fl!("chat-copy")));
+        let edit = fork.and_then(|pane| self.edit_prompt_button(pane, EntryId(id), compact, cx));
         let actions = div()
             .id(("chat-message-actions", id))
             .flex()
             .items_center()
             .opacity(0.)
             .group_hover("chat-agent-message", |row| row.opacity(1.))
+            .children(edit)
             .child(button)
             .when_some(fork, |row, pane| {
                 let pane = pane.to_owned();
@@ -111,11 +115,7 @@ impl SheprdWindow {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            view.fork_prompt_or_flash(
-                                pane.clone(),
-                                sheprd_chat_protocol::EntryId(id),
-                                cx,
-                            );
+                            view.fork_prompt_or_flash(pane.clone(), EntryId(id), cx);
                         }))
                         .child(
                             svg()
@@ -130,6 +130,82 @@ impl SheprdWindow {
             .when(placement == CopyPlacement::Footer, |copy| {
                 copy.debug_selector(move || format!("chat-copy-footer-{id}"))
             })
+    }
+
+    fn edit_prompt_button(
+        &self,
+        pane: &str,
+        id: EntryId,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let chat = self.chats.pane(pane)?;
+        let transcript = chat.session.transcript();
+        let entry = transcript.entry(id)?;
+        entry.kind.editable_prompt()?;
+        if transcript.brief(id).is_some()
+            || transcript.read_only
+            || !chat.target.is_local()
+            || !chat.session.live()
+            || !self.can_resume_chat()
+        {
+            return None;
+        }
+        let thread = transcript.thread.as_ref()?.id;
+        let pane = pane.to_owned();
+        let theme = &self.theme;
+        Some(
+            div()
+                .id(("chat-edit-prompt", id.0))
+                .debug_selector(move || format!("chat-edit-prompt-{}", id.0))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(4.))
+                .rounded(px(corners::SMALL))
+                .text_size(px((self.chat_text_size() - 2.).max(10.)))
+                .text_color(rgb(theme.muted))
+                .cursor_pointer()
+                .hover(|button| button.bg(rgb(theme.active)))
+                .role(Role::Button)
+                .aria_label(fl!("chat-edit-prompt"))
+                .child(
+                    svg()
+                        .path("icons/pencil.svg")
+                        .size(px(11.))
+                        .text_color(rgb(theme.muted)),
+                )
+                .when(!compact, |b| b.child(fl!("chat-edit-prompt")))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let target = this.chats.pane(&pane).and_then(|chat| {
+                        let t = chat.session.transcript();
+                        let source = t.thread.as_ref()?;
+                        if source.id != thread
+                            || !chat.target.is_local()
+                            || !chat.session.live()
+                            || t.read_only
+                            || !this.can_resume_chat()
+                        {
+                            return None;
+                        }
+                        let saved = t.session.as_ref()?.saved_entry(id);
+                        Some((
+                            source.agent_at(saved)?,
+                            Resume::prompt(thread, saved, this.pane_folder(&pane)?),
+                        ))
+                    });
+                    let Some((agent, edit)) = target else {
+                        this.show_flash(Flash::warning(fl!("chat-edit-unavailable")), cx);
+                        return;
+                    };
+                    match this.start_resumed_chat(agent, Some(&pane), edit, true, cx) {
+                        Ok(()) => this.show_flash(Flash::success(fl!("chat-edit-opening")), cx),
+                        Err(error) => this.flash_chat_error(&error, cx),
+                    }
+                })),
+        )
     }
 
     /// A rich block's copy button, which stays visible.

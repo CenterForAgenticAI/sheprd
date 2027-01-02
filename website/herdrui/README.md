@@ -1,7 +1,7 @@
 # herdrui.dev
 
 The Cloudflare Worker `herdrui-site`, which answers herdrui.dev and
-www.herdrui.dev. It is not part of the sheprd.org site: Netlify publishes only
+www.herdrui.dev. It is not part of the sheprd.org site, whose own Worker publishes only
 `website/site`.
 
 - `/install.sh`, `/install.ps1` and `/llms.txt` serve the same files as

@@ -55,6 +55,16 @@ impl AgentChoice {
     }
 }
 
+/// Probe a set of flags with one bounded invocation of `program --help`.
+/// Run off the UI thread, like [`AgentChoice::of`].
+pub fn probe<const N: usize>(program: &Path, options: [&str; N]) -> (AgentChoice, [bool; N]) {
+    let output = help(program, HELP_DEADLINE);
+    (
+        AgentChoice::from_help(&output),
+        options.map(|option| lists(&output, option)),
+    )
+}
+
 /// Whether `program`'s `--help` lists `option`, such as a newer flag an
 /// older program would refuse. Blocking for up to [`HELP_DEADLINE`]: run it
 /// off the UI thread.

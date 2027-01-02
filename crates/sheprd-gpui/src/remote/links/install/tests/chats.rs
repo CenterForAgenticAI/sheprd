@@ -50,6 +50,18 @@ fn the_chat_program_lands_beside_the_daemon_and_links_nothing() {
         std::fs::read(home.join(".local/bin/sheprd-acp")).unwrap(),
         b"mine"
     );
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&placed, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        host.capture(&chat_probe_script("9.9.9"), &cancelled)
+            .unwrap()
+            .is_empty()
+    );
+    copy_chats(&host, &build, "9.9.9", &cancelled).unwrap();
+    assert_ne!(
+        std::fs::metadata(&placed).unwrap().permissions().mode() & 0o111,
+        0
+    );
     // Bytes that do not match the sum are refused and leave nothing.
     let refused = host.stream(
         &chat_copy_script("9.9.8", &"0".repeat(64)),

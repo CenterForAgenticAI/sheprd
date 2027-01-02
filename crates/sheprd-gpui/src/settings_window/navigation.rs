@@ -422,6 +422,9 @@ impl SettingsWindow {
                     .child(forward),
             )
             .child(div().flex_1().min_w_0().child(crumb))
+            .when(!searching && self.section == Section::Skills, |bar| {
+                bar.child(self.skills_toolbar(cx))
+            })
             .when(searching, |bar| {
                 bar.child(
                     ui::button(
@@ -646,6 +649,9 @@ impl SettingsWindow {
         }
         if section == Section::Roles {
             self.open_roles_page(cx);
+        }
+        if section == Section::Skills {
+            self.open_skills(cx);
         }
         if section == Section::TextShortcuts {
             self.open_text_shortcuts_page(cx);

@@ -7,6 +7,7 @@
 //! Pairing offers, borrowed GitHub tokens and approved voice accounts are
 //! sensitive. Device keys and session tokens stay in the daemon.
 
+pub use sheprd_chat_protocol::time_limit;
 pub use sheprd_chat_protocol::{SlashCommand, inbox};
 use sheprd_chat_protocol::{read_frame, write_frame};
 mod addresses;
@@ -175,6 +176,10 @@ pub struct PairingId(pub String);
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "request")]
 pub enum Request {
+    #[serde(rename = "github_cache")]
+    GitHubCache {
+        exchange: sheprd_github::pull_request::shared::wire::Exchange,
+    },
     HostSharing(Box<host_sharing::Poll>),
     /// Whether the daemon runs, where it listens, and who is connected.
     Status,
@@ -575,6 +580,10 @@ pub enum Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "response")]
 pub enum Response {
+    #[serde(rename = "github_cache")]
+    GitHubCache {
+        answer: sheprd_github::pull_request::shared::wire::Reply,
+    },
     HostSharing {
         ask: Option<host_sharing::Ask>,
     },

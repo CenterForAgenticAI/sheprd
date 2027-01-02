@@ -1,9 +1,9 @@
 //! A setup from start to end, kept by its window: reading this computer and
 //! the hosts, installing on them a few at a time, and the sign-ins after.
 
-use super::{
-    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SignIn, Stage, install, local, plan,
-    view::HostSetupWindow,
+use crate::host_setup::{
+    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SetupScope, SignIn, Stage, install, local,
+    plan, view::HostSetupWindow,
 };
 use crate::{core_terminals, window::main_window::MainWindow};
 use gpui::Context;
@@ -15,7 +15,7 @@ impl HostSetupWindow {
     pub(super) fn start(
         &mut self,
         hosts: Vec<HostRow>,
-        roots: Vec<String>,
+        scope: SetupScope<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
         self.next_id += 1;
@@ -23,8 +23,8 @@ impl HostSetupWindow {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut run = Run {
             id,
+            scope: SetupScope::Suite,
             stage: Stage::Checking,
-            wanted: None,
             local_failed: None,
             hosts,
             sign_ins: Vec::new(),
@@ -32,6 +32,13 @@ impl HostSetupWindow {
             cancelled: cancelled.clone(),
             tasks: Vec::new(),
         };
+        let SetupScope::Mirror(roots) = scope else {
+            self.run = Some(run);
+            self.pump(cx);
+            cx.notify();
+            return;
+        };
+        run.scope = SetupScope::Mirror(None);
         let home = std::env::home_dir().unwrap_or_default();
         let work = cx
             .background_executor()
@@ -43,7 +50,10 @@ impl HostSetupWindow {
                     return;
                 };
                 match read {
-                    Ok(survey) => run.wanted = Some(plan::Wanted::from_local(&survey)),
+                    Ok(survey) => {
+                        run.scope =
+                            SetupScope::Mirror(Some(Arc::new(plan::Wanted::from_local(&survey))))
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "Host setup could not read this computer");
                         run.local_failed = Some(Arc::new(error));
@@ -68,7 +78,7 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let (stage, read_this_computer) = (run.stage, run.wanted.is_some());
+        let (stage, read_this_computer) = (run.stage, run.scope.wanted().is_some());
         match stage {
             Stage::Checking if read_this_computer => {
                 let busy = (run.hosts.iter())
@@ -114,35 +124,32 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let Some(wanted) = run.wanted.clone() else {
-            return;
+        let mirror = match &run.scope {
+            SetupScope::Suite => None,
+            SetupScope::Mirror(Some(wanted)) => Some(wanted.clone()),
+            SetupScope::Mirror(None) => return,
         };
         let (id, cancelled) = (run.id, run.cancelled.clone());
         let host = &mut run.hosts[index];
         host.read = Read::Reading;
         let script_host = host.host.clone();
-        let repos = wanted.repos.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { install::survey(&script_host, &repos, &cancelled) });
+        let work = cx.background_executor().spawn(async move {
+            let repos = mirror.as_ref().map(|wanted| wanted.repos.as_slice());
+            install::survey(&script_host, repos, &cancelled)
+        });
         run.tasks.push(cx.spawn(async move |this, cx| {
             let read = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(run) = this.run_of(id) else {
                     return;
                 };
+                let Some(wanted) = run.scope.wanted() else {
+                    return;
+                };
                 let host = &mut run.hosts[index];
                 match read {
                     Ok(survey) => {
-                        host.rows = plan::plan(&wanted, &survey)
-                            .into_iter()
-                            .map(|(item, cell)| Row {
-                                item,
-                                cell,
-                                picked: matches!(cell, plan::Cell::Install(_)),
-                                progress: Progress::Idle,
-                            })
-                            .collect();
+                        host.rows = Row::choices(wanted, &survey);
                         host.read = Read::Ready(survey);
                     }
                     Err(error) => host.read = Read::Failed(Arc::new(error)),
@@ -161,10 +168,9 @@ impl HostSetupWindow {
         if !matches!(run.stage, Stage::Checking | Stage::Review) {
             return;
         }
-        if let Some(row) = (run.hosts.get_mut(host)).and_then(|host| host.rows.get_mut(row))
-            && matches!(row.cell, plan::Cell::Install(_))
+        if let Some(host) = run.hosts.get_mut(host)
+            && Row::toggle(&mut host.rows, row)
         {
-            row.picked = !row.picked;
             cx.notify();
         }
     }
@@ -193,9 +199,7 @@ impl HostSetupWindow {
         let Some(run) = &mut self.run else {
             return;
         };
-        let repos = (run.wanted.as_ref())
-            .map(|wanted| wanted.repos.clone())
-            .unwrap_or_default();
+        let scope = run.scope.clone();
         let (id, cancelled) = (run.id, run.cancelled.clone());
         let host = &mut run.hosts[index];
         host.installing = true;
@@ -219,17 +223,35 @@ impl HostSetupWindow {
                     return;
                 }
                 let (target, script_host) = (target.clone(), script_host.clone());
-                let (repos, cancelled) = (repos.clone(), cancelled.clone());
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        install::install(&target, &script_host, item, method, &repos, &cancelled)
-                    })
-                    .await;
+                let (scope, cancelled) = (scope.clone(), cancelled.clone());
+                let (tx, rx) = async_channel::bounded(1);
+                let work = cx.background_executor().spawn(async move {
+                    let repos = scope
+                        .wanted()
+                        .map(|wanted| wanted.repos.as_slice())
+                        .unwrap_or_default();
+                    install::install(&target, &script_host, item, method, repos, &cancelled, &tx)
+                });
+                while let Ok(status) = rx.recv().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.set_progress(id, index, at, Progress::Suite(status));
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let result = work.await;
                 if let Err(error) = &result {
                     tracing::warn!(?item, ?error, "Host setup could not install an item");
                 }
-                core_installed |= item == plan::Item::Core && result.is_ok();
+                core_installed |=
+                    matches!(item, plan::Item::Core | plan::Item::Suite) && result.is_ok();
+                if item == plan::Item::Suite && result.is_ok() {
+                    cx.update(crate::host_setup::suite::refresh);
+                }
                 let progress = match result {
                     Ok(()) => Progress::Done,
                     Err(error) => Progress::Failed(Arc::new(error)),
@@ -356,7 +378,7 @@ impl HostSetupWindow {
 
 /// Lists the sign-ins every host still needs, and asks for the first.
 pub(super) fn ask_sign_ins(run: &mut Run) {
-    let Some(wanted) = &run.wanted else {
+    let Some(wanted) = run.scope.wanted() else {
         run.stage = Stage::Done;
         return;
     };

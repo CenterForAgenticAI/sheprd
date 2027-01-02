@@ -1,8 +1,21 @@
 #![allow(clippy::unwrap_used)]
 
-use crate::chat::resume::*;
+use crate::chat::{resume::*, tests::fixture_cwd};
 use sheprd_chat_protocol::SessionInfo;
-use sheprd_traces::Visibility;
+use sheprd_client::herdr::AgentKind;
+use sheprd_traces::{Session, Visibility};
+
+fn resumable(
+    sessions: &[Session],
+    host: Option<&str>,
+    folders: Option<&[PathBuf]>,
+) -> Vec<Resumable> {
+    sessions
+        .iter()
+        .filter_map(|s| SavedChat::imported(s, host?, folders))
+        .map(Into::into)
+        .collect()
+}
 
 const HOST: &str = "this-mac";
 
@@ -16,7 +29,7 @@ fn session(native_id: &str, agent: AgentKind, cwd: &str) -> Session {
         user: "me@mac".into(),
         title: Some(format!("Fix {native_id}")),
         model: None,
-        cwd: Some(cwd.into()),
+        cwd: Some(fixture_cwd(cwd)),
         branch: Some("main".into()),
         agent_version: None,
         started_at: Some(1_000),
@@ -33,8 +46,8 @@ fn session(native_id: &str, agent: AgentKind, cwd: &str) -> Session {
 
 fn folders() -> Vec<PathBuf> {
     vec![
-        PathBuf::from("/code/app"),
-        PathBuf::from("/worktrees/app/feature"),
+        PathBuf::from(fixture_cwd("/code/app")),
+        PathBuf::from(fixture_cwd("/worktrees/app/feature")),
     ]
 }
 
@@ -48,15 +61,20 @@ fn only_this_projects_sessions_are_offered_in_the_index_order() {
         session("in-main", AgentKind::Claude, "/code/app"),
         session("in-subfolder", AgentKind::Codex, "/code/app/crates/ui"),
         session("in-worktree", AgentKind::Pi, "/worktrees/app/feature"),
+        session("agy-id", AgentKind::Antigravity, "/code/app"),
         session("elsewhere", AgentKind::Pi, "/code/other"),
         session("prefix-only", AgentKind::Claude, "/code/application"),
     ];
     let rows = resumable(&sessions, Some(HOST), Some(&folders()[..]));
-    assert_eq!(ids(&rows), ["in-main", "in-subfolder", "in-worktree"]);
+    assert_eq!(
+        ids(&rows),
+        ["in-main", "in-subfolder", "in-worktree", "agy-id"]
+    );
+    assert_eq!(rows[3].agent, Agent::Antigravity);
     assert_eq!(rows[1].agent, Agent::Codex);
-    assert_eq!(rows[1].cwd, "/code/app/crates/ui");
+    assert_eq!(rows[1].cwd, fixture_cwd("/code/app/crates/ui"));
     assert_eq!(rows[2].agent, Agent::Pi);
-    assert_eq!(rows[2].cwd, "/worktrees/app/feature");
+    assert_eq!(rows[2].cwd, fixture_cwd("/worktrees/app/feature"));
     // Without folders, every project's sessions are offered.
     assert_eq!(resumable(&sessions, Some(HOST), None).len(), sessions.len());
 }
@@ -70,7 +88,7 @@ fn other_hosts_agents_no_chat_continues_and_unsafe_ids_are_left_out() {
     let sessions = [
         replicated,
         no_folder,
-        session("omp-session", AgentKind::Omp, "/code/app"),
+        session("terminal-only", AgentKind::Droid, "/code/app"),
         session("-rf", AgentKind::Pi, "/code/app"),
         session("a b", AgentKind::Claude, "/code/app"),
         session("kept", AgentKind::Claude, "/code/app"),
@@ -211,4 +229,19 @@ fn a_chat_closed_while_another_agent_answers_reopens_as_its_own() {
     thread.opened("s1");
     transcript.thread = Some(thread);
     assert_eq!(own_session(&transcript), Some((Agent::Claude, Some("s1"))));
+    let saved = ChatClose::capture(&transcript).unwrap();
+    assert_eq!((saved.agent, saved.session.as_str()), (Agent::Claude, "s1"));
+}
+
+#[test]
+fn editing_starts_a_new_chat_with_only_the_saved_prompt_identity() {
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let edit = Resume::prompt(thread, sheprd_chat_protocol::EntryId(42), "/work".into());
+    let mut args = vec!["sheprd-acp".into(), "codex".into()];
+    edit.insert_into(&mut args);
+    assert_eq!(
+        args.join(" "),
+        format!("sheprd-acp --edit-prompt {thread}/42 codex")
+    );
+    assert_eq!(edit.line_words(), format!("--edit-prompt {thread}/42 "));
 }

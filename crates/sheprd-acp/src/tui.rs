@@ -37,9 +37,23 @@ const FRAME: Duration = Duration::from_millis(100);
 /// so a long turn does not redraw a hidden terminal ten times a second.
 const ATTACHED_FRAME: Duration = Duration::from_secs(2);
 
-fn frame_interval(status: &str, remote_clients: u32) -> Option<Duration> {
+/// How often a countdown to the chat's time limit moves on its own.
+const COUNTDOWN: Duration = Duration::from_secs(1);
+
+/// Whether the view shows a countdown, which passes with nothing happening.
+fn counting(view: &View) -> bool {
+    view.transcript
+        .time_limit
+        .is_some_and(|limit| !limit.reached)
+}
+
+fn frame_interval(status: &str, remote_clients: u32, counting: bool) -> Option<Duration> {
     if status != "working" {
-        return None;
+        return counting.then_some(if remote_clients > 0 {
+            ATTACHED_FRAME
+        } else {
+            COUNTDOWN
+        });
     }
     Some(if remote_clients > 0 {
         ATTACHED_FRAME
@@ -50,7 +64,10 @@ fn frame_interval(status: &str, remote_clients: u32) -> Option<Duration> {
 
 /// How long the view stays ready to draw once nothing happens in the chat.
 fn rest_after(view: &View, status: &str) -> Option<Duration> {
-    if view.transcript.asleep {
+    if counting(view) {
+        // A resting view is not drawn, so its countdown would stand still.
+        None
+    } else if view.transcript.asleep {
         Some(Duration::from_secs(10))
     } else {
         (status == "idle").then_some(Duration::from_secs(60))
@@ -239,7 +256,7 @@ fn event_loop(
             !view.composer.text.is_empty() || !view.attachments.is_empty(),
             Ordering::Relaxed,
         );
-        let timer = match frame_interval(status, view.transcript.clients) {
+        let timer = match frame_interval(status, view.transcript.clients, counting(&view)) {
             Some(interval) => crossbeam_channel::after(interval),
             None => never(),
         };

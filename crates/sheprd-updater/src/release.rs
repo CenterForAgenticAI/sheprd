@@ -9,7 +9,10 @@ mod host_agent;
 mod host_chat;
 mod packed;
 mod repository;
+mod suite;
+pub use suite::{SuiteArchive, download_host_suite};
 mod vm;
+pub mod vm_install;
 use super::error::{Error, Result};
 pub use changelog::{
     Change, ChangeKind, ReleaseChanges, is_newer, is_release, note_changes, release_changes,
@@ -727,11 +730,33 @@ fn check_with(
     format: Format,
     target: &str,
     cancel: &AtomicBool,
+    fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>,
+) -> Result<Option<Offer>> {
+    cancelled(cancel)?;
+    let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
+    find_offer(
+        Some(current),
+        key_hex,
+        channel,
+        format,
+        target,
+        cancel,
+        fetch,
+    )
+}
+
+// A fresh install has no current version or release history to display.
+fn find_offer(
+    installed: Option<vm::Version>,
+    key_hex: &str,
+    channel: UpdateChannel,
+    format: Format,
+    target: &str,
+    cancel: &AtomicBool,
     mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>,
 ) -> Result<Option<Offer>> {
     let mut fetch = |url: &str, limit| repository::fetch(url, |url| fetch(url, limit));
-    cancelled(cancel)?;
-    let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
+    let current = installed.unwrap_or_default();
     VerifyingKey::from_bytes(&hex32(key_hex)?).map_err(Error::PublicKey)?;
     let (release, skipped) = match (format.product(), channel) {
         (Product::Vm, _) => match vm::newer(current, &mut fetch)? {
@@ -782,6 +807,7 @@ fn check_with(
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
     let notes = match format.product() {
+        _ if installed.is_none() => String::new(),
         Product::Vm => vm::notes(&release, skipped, &mut fetch),
         Product::Sheprd => history(current, &mut fetch)
             .ok()
@@ -877,6 +903,17 @@ pub(super) fn download(
     {
         return Err(Error::OfferAsset);
     }
+    download_verified(offer, destination, cancel, progress)
+}
+
+// Only after the signed asset was selected for the intended platform.
+fn download_verified(
+    offer: &Offer,
+    destination: &Path,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> Result<()> {
+    let product = Product::of_schema(offer.manifest.schema);
     let response = request(
         &repository::Repository::Sheprd.asset(product, &offer.manifest.version, &offer.asset.name),
         RequestProfile::Archive,

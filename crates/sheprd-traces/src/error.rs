@@ -5,6 +5,12 @@ use std::{io, path::PathBuf};
 pub enum Error {
     #[error("Traces database failed: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("Day journal failed at {}: {source}", path.display())]
+    DayJournal {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("Traces is disabled in settings")]
     Disabled,
     #[error("Could not read {}: {source}", path.display())]

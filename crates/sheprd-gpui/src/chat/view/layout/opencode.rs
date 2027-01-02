@@ -119,7 +119,8 @@ impl ChatLayout for OpenCode {
                 .min_w_0()
                 .text_font(look.mono)
                 .text_size(px(look.mono.size))
-                .child(body),
+                .child(body)
+                .children(super::edge_reaction(row.reaction, INSET)),
         )
         .into_any_element()
     }

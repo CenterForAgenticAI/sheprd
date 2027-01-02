@@ -69,6 +69,41 @@ fn saved_warning_stays_until_dismissed_and_wraps_in_a_narrow_window(cx: &mut gpu
 }
 
 #[gpui::test]
+fn failed_suite_keeps_existing_server_advice_and_offers_retry(cx: &mut gpui::TestAppContext) {
+    let (view, main) = cx.add_window_view(fixture_window);
+    main.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let target = sheprd_client::ConnectTarget::Ssh {
+                target: "remote.test".into(),
+                session: "default".into(),
+            };
+            open_form(
+                view,
+                Step::SuiteFailed {
+                    target,
+                    outcome: setup::SaveOutcome::ExistingServer,
+                },
+                cx,
+            );
+            view.menu
+                .add
+                .device_setup
+                .as_mut()
+                .unwrap()
+                .record(Some("sheprd-acp".into()), None);
+            view.show_add_device(Page::AddDevice, window, cx);
+            view.poll_device_setup(window, cx);
+        });
+    });
+    let cx = crate::menu::devices::add_device_test_window(&view, main);
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("device-existing-server-advice").is_some());
+    assert!(cx.debug_bounds("device-suite-retry").is_some());
+    assert!(cx.debug_bounds("device-saved-warning").is_some());
+    assert!(cx.debug_bounds("device-saved-done").is_some());
+}
+
+#[gpui::test]
 fn saved_warning_dismisses_with_enter_or_escape(cx: &mut gpui::TestAppContext) {
     let (view, main) = cx.add_window_view(fixture_window);
     let focused = main_focus(main);

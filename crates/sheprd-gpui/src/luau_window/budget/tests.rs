@@ -272,6 +272,29 @@ fn chat_timeline_keeps_its_endpoints_when_the_sidebar_alone_is_over_budget() {
 }
 
 #[test]
+fn trimmed_timeline_centers_the_remaining_ticks_and_preserves_preview_room() {
+    let entries: Vec<_> = (1..=46)
+        .map(|id| json!({"id": id.to_string(), "label": format!("{id}/46"), "summary": "Prompt"}))
+        .collect();
+    let mut payload = fleet_payload(1, 650, 2);
+    payload["chat_turns"] = json!({
+        "total": 46, "entries": entries, "selected": "46",
+        "top": 100., "height": 592., "inset": 20., "spacing": 12.,
+    });
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+    let turns = &payload["chat_turns"];
+    // First prompt, gap, and the last two prompts, centered at y = 396.
+    assert_eq!(turns["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(turns["entries"][1]["day"], "…");
+    assert_eq!(turns["entries"][2]["label"], "45/46");
+    assert_eq!(turns["top"], 307.);
+    assert_eq!(turns["height"], 178.);
+    assert_eq!(turns["inset"], 61.);
+    assert_eq!(turns["spacing"], 14.);
+}
+
+#[test]
 fn chat_timeline_too_large_by_itself_leaves_no_empty_ruler() {
     let mut payload = json!({
         "chat_turns": {"entries": [{"id": "1", "label": "x".repeat(MAX_JSON)}]},

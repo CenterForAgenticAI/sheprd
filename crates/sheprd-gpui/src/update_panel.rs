@@ -1,6 +1,7 @@
 // i18n: migrated
 use crate::{
     APP_VERSION, SheprdWindow,
+    direction::Logical,
     i18n::{Localize, fl},
     progress::{self, Progress},
     updater::State,
@@ -15,122 +16,6 @@ pub(crate) use window::{Panel, close_binding};
 /// Lines of notes kept visible however short the window.
 const MIN_NOTES_LINES: f32 = 4.;
 const MAX_NOTES_LINES: f32 = 14.;
-const MIN_THUMB: f32 = 16.;
-
-/// The thumb of the notes' scrollbar: where `max` pixels of overflow, scrolled
-/// by `offset` (GPUI's negative scroll offset), sit within `viewport`. `None`
-/// when everything fits, so short notes show no bar.
-pub(crate) fn scroll_thumb(
-    viewport: Bounds<Pixels>,
-    offset: Pixels,
-    max: Pixels,
-    width: f32,
-) -> Option<Bounds<Pixels>> {
-    let (height, max) = (f32::from(viewport.size.height), f32::from(max));
-    if max < 1. || height <= 0. {
-        return None;
-    }
-    let thumb = (height * height / (height + max))
-        .max(MIN_THUMB)
-        .min(height);
-    let scrolled = (-f32::from(offset)).clamp(0., max);
-    let top = (height - thumb) * scrolled / max;
-    Some(Bounds::new(
-        point(
-            viewport.right() - px(width + crate::scrollbar::INSET),
-            viewport.top() + px(top),
-        ),
-        size(px(width), px(thumb)),
-    ))
-}
-
-/// Lay out the hit area after the list, so the first frame and every wheel
-/// event use the very same thumb for painting and dragging.
-fn scroll_bar(
-    id: &'static str,
-    scroll: &ScrollHandle,
-    theme: &crate::config::Theme,
-    config: &crate::config::Config,
-) -> impl IntoElement {
-    let muted = theme.muted;
-    let width = config.scrollbar_width.rest();
-    let grab_width = px(config
-        .scrollbar_grab_width
-        .pixels()
-        .max(width + crate::scrollbar::INSET));
-    let handle = scroll.clone();
-    canvas(
-        move |_, window, cx| {
-            let view = handle.bounds();
-            let thumb = scroll_thumb(view, handle.offset().y, handle.max_offset().y, width)?;
-            let grip = Bounds::new(
-                point(view.right() - grab_width, thumb.top()),
-                size(grab_width, thumb.size.height),
-            );
-            let hitbox = window.insert_hitbox(grip, HitboxBehavior::BlockMouseExceptScroll);
-            let grab = window.use_keyed_state(id, cx, |_, _| None::<Pixels>);
-            Some((thumb, hitbox, grab, handle))
-        },
-        move |_, bar, window, cx| {
-            let Some((thumb, hitbox, grab, handle)) = bar else {
-                return;
-            };
-            let alpha = if grab.read(cx).is_some() {
-                crate::scrollbar::HOVER_ALPHA
-            } else {
-                crate::scrollbar::ALPHA
-            };
-            window.paint_quad(fill(thumb, rgba((muted << 8) | alpha)).corner_radii(px(width / 2.)));
-
-            let pressed = grab.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && hitbox.is_hovered(window)
-                {
-                    pressed.write(cx, Some(event.position.y - thumb.top()));
-                    cx.stop_propagation();
-                }
-            });
-            // Keep following the pointer outside the narrow grip, even over
-            // the other column. A missed release must not start a later drag.
-            let moving = grab.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let Some(offset) = *moving.read(cx) else {
-                    return;
-                };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    moving.write(cx, None);
-                    return;
-                }
-                let view = handle.bounds();
-                let travel = view.size.height - thumb.size.height;
-                if travel > px(0.) {
-                    let top = event.position.y - offset - view.top();
-                    let fraction = (top / travel).clamp(0., 1.);
-                    handle.set_offset(point(handle.offset().x, -handle.max_offset().y * fraction));
-                    window.refresh();
-                }
-                cx.stop_propagation();
-            });
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture
-                    && event.button == MouseButton::Left
-                    && grab.read(cx).is_some()
-                {
-                    grab.write(cx, None);
-                    cx.stop_propagation();
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
 /// GitHub's release notes for the offered update: shown so the changes can be
 /// read before installing. Rendered through `release_notes`, so the text is
 /// treated as prose and never as instructions — it comes from GitHub, not from
@@ -143,7 +28,7 @@ fn release_notes_section(
     config: &crate::config::Config,
 ) -> Div {
     let font = &config.ui;
-    let width = config.scrollbar_width.rest();
+    let width = config.scrollbar_width.hover();
     // Parsed once per body: scrolling redraws without rebuilding lines.
     let lines = prepared.lines(notes);
     // Short notes keep their own height rather than a blank minimum.
@@ -179,7 +64,7 @@ fn release_notes_section(
                         .min_h_0()
                         .overflow_y_scroll()
                         // Room for the bar, so it never covers the text.
-                        .pr(px(width + 6.))
+                        .pe(px(width + 6.))
                         .child(crate::release_notes::render(
                             "app-update-notes",
                             &lines,
@@ -187,7 +72,13 @@ fn release_notes_section(
                             &config.terminal,
                         )),
                 )
-                .child(scroll_bar("update-notes-thumb", scroll, theme, config)),
+                .child(crate::scrollbar::overlay(
+                    "update-notes-thumb",
+                    scroll,
+                    theme,
+                    config,
+                    px(0.),
+                )),
         )
 }
 

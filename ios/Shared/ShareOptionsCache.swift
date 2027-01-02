@@ -171,13 +171,21 @@ struct ShareOptionsCache: Codable, Sendable {
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
+    // The fleet writer and the options picker can update different parts
+    // of the same file on different executors.
+    private static let edits = NSLock()
+
     static func recordOptions(_ options: NewOptions, forComputer fingerprint: String) {
+        edits.lock()
+        defer { edits.unlock() }
         var cache = load()
         cache.byComputer[fingerprint] = options
         cache.save()
     }
 
     static func recordWorkspaces(from home: Home, forComputer fingerprint: String) {
+        edits.lock()
+        defer { edits.unlock() }
         var cache = load()
         cache.workspacesByComputer[fingerprint] = home.workspaces.map(CachedWorkspace.init(workspace:))
         cache.save()
@@ -185,6 +193,8 @@ struct ShareOptionsCache: Codable, Sendable {
 
     static func recordWorkspaces(_ snapshots: [String: [CachedWorkspace]]) {
         guard !snapshots.isEmpty else { return }
+        edits.lock()
+        defer { edits.unlock() }
         var cache = load()
         var changed = false
         for (fingerprint, list) in snapshots where cache.workspacesByComputer[fingerprint] != list {
@@ -197,6 +207,8 @@ struct ShareOptionsCache: Codable, Sendable {
     }
 
     static func savePicks(_ picks: Picks) {
+        edits.lock()
+        defer { edits.unlock() }
         var cache = load()
         cache.picks = picks
         cache.save()

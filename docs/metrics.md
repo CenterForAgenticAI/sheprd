@@ -299,11 +299,12 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 | `relay_web_hosts` | gauge |  |  | Listeners with web shares on. |
 | `relay_web_blocked_hosts` | gauge |  |  | Hosts whose web shares the operator turned off. |
 | `relay_web_certificate_hosts` | gauge |  |  | Distinct hosts that set a DNS-01 value in the last 7 days. |
+| `relay_buffer_refusals_total` | counter | `scope`: `address`, `block`, `total` | | QUIC admissions refused by the first exhausted buffer budget. A breakdown of `buffer_full` that excludes failed attempts to grow existing streams. |
 | `relay_buffered_bytes` | gauge |  | bytes | Bytes reserved for QUIC peers' windows now: the most the relay may be holding for them, not what it holds. |
 | `relay_snapshots` | gauge |  |  | Static session snapshots held. |
 | `relay_snapshot_bytes` | gauge |  | bytes | Bytes held for static session snapshots and uploads under way. |
 | `relay_queue_depth` | gauge | `queue`: `accept`, `notify` |  | Dials waiting: accept, for their listener to accept; notify, for it to read of them. |
-| `relay_capacity` | gauge | `resource`: `bandwidth_bytes_per_second`, `buffered_bytes`, `connections`, `listeners`, `session_bandwidth_bytes_per_second`, `sessions`, `snapshot_bytes`, `web_certificate_hosts`, `web_hosts` |  | The most the relay is set to hold or carry, by resource; an unlimited one is absent. |
+| `relay_capacity` | gauge | `resource`: `bandwidth_bytes_per_second`, `buffered_bytes`, `buffered_bytes_per_address`, `buffered_bytes_per_block`, `connections`, `listeners`, `session_bandwidth_bytes_per_second`, `sessions`, `snapshot_bytes`, `web_certificate_hosts`, `web_hosts` |  | The most the relay is set to hold or carry, by resource. An unlimited one is absent. |
 
 - `relay_connections` counts sockets, not people: a session has a `dial` and an
   `accept`, and QUIC connections carry many.
@@ -324,8 +325,10 @@ computer. `from_dialer` bytes go towards the computer. The two directions of
 - To see why webhooks are lost, compare
   `sum by (outcome) (rate(relay_webhooks_total[5m]))` with
   `sum by (reason) (rate(relay_refusals_total[5m]))`: `busy` beside
-  `sessions_per_address` or `buffer_full` means a computer's address holds all
-  it may, and `queue_full` that too many waited for one computer. Compare the
+  `sessions_per_address` points to the address session cap. For `buffer_full`,
+  check `relay_buffer_refusals_total` by scope. A QUIC dial can run out of
+  buffer before it reaches the dial counter. A `queue_full` outcome means
+  too many waited for one computer. Compare the
   reasons with each other, not their rate with the webhooks': a webhook that
   waits for room tries up to some 15 times, and each refused try counts in
   `relay_refusals_total` and as `busy` in `relay_dials_total`.

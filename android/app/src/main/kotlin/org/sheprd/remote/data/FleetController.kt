@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -77,6 +78,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ParentJump
 import org.sheprd.model.RailPickBook
 import org.sheprd.model.RailPicks
 import org.sheprd.model.PromptOrigin
@@ -143,6 +145,7 @@ class FleetController(
     private val _networkUnavailable = MutableStateFlow(false)
     internal val networkUnavailable = _networkUnavailable.asStateFlow()
     private val _state = MutableStateFlow(FleetUiState())
+    internal val chatCloses = ChatCloses()
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
     internal val computerTags = ComputerTagSync(scope, _state, save = { edited ->
@@ -600,6 +603,7 @@ class FleetController(
     fun chatState(key: PaneKey) = (chats[key] ?: chatPreview(key)).asStateFlow()
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
+        chatCloses.keepOpen(key)
         val view = LiveView.Chat(key.pane)
         val flow = chats.getOrPut(key) { chatPreview(key) }
         if (!paneViewOwners.acquire(view to key.device)) return flow.asStateFlow()
@@ -1113,11 +1117,31 @@ class FleetController(
      */
     fun closeAgent(key: PaneKey, wholeTab: Boolean) {
         if (DemoData.owns(key.device)) return
+        val close = if (wholeTab) null else {
+            val state = _state.value
+            val target = ChatCloses.target(state, key)
+            if (target == null) {
+                _state.update { it.copy(notice = "Chat unavailable. Reconnect and try again.") }
+                return
+            }
+            val title = state.chatItems.firstOrNull { it.key == key }?.chat?.title.orEmpty()
+            chatCloses.begin(key, title, target, SystemClock.elapsedRealtime()) ?: return
+        }
         scope.launch {
-            runCatching {
+            if (close != null) {
+                delay(ChatCloses.WINDOW_MS)
+                if (close !in chatCloses.offers.value) return@launch
+            }
+            try {
                 val (client, bearer) = sessionFor(key.device)
+                if (close != null && !chatCloses.finish(close, ChatCloses.target(_state.value, key), SystemClock.elapsedRealtime())) return@launch
                 client.termAction(if (wholeTab) TermAction.CLOSE_TAB else TermAction.CLOSE_PANE, key.pane, bearer)
-            }.onFailure { err -> _state.update { it.copy(notice = err.message ?: "It did not close") } }
+            } catch (err: Exception) {
+                if (err is CancellationException) throw err
+                _state.update { it.copy(notice = err.message ?: "It did not close") }
+            } finally {
+                if (close != null) chatCloses.undo(close)
+            }
         }
     }
 
@@ -1678,7 +1702,7 @@ class FleetController(
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
-    internal var responseJump: Pair<PaneKey, Long>? = null
+    internal var parentJump: ParentJump? = null
 
     internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }
@@ -1764,6 +1788,9 @@ class FleetController(
             forgetChats(device)
         }
         if (status != MachineLinkState.ONLINE) {
+            if (chatCloses.disconnected(device)) {
+                _state.update { it.copy(notice = "Chat close cancelled. The computer disconnected.") }
+            }
             terms.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(live = false) } }
             chats.forEach { (key, flow) ->
                 if (key.device == device) {

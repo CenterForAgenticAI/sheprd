@@ -29,6 +29,16 @@ fn a_resumed_chat_opens_in_its_folder_and_types_resume(cx: &mut gpui::TestAppCon
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
             assert!(view.can_resume_chat());
+            let edit = Resume::prompt(
+                sheprd_chat_protocol::thread::ThreadId::random(),
+                EntryId(1),
+                "/repo".into(),
+            );
+            assert!(matches!(
+                view.start_resumed_chat(Agent::Claude, None, edit, true, cx),
+                Err(start::Error::EditUnsupported)
+            ));
+            assert!(!view.chat_starting());
             view.start_resumed_chat(Agent::Claude, None, resume(), true, cx)
                 .unwrap();
             // Only that one start continues the session.
@@ -101,10 +111,7 @@ fn a_session_is_resumed_only_on_this_computer(cx: &mut gpui::TestAppContext) {
 #[test]
 fn a_fork_passes_only_the_fresh_continuation_id() {
     let id = sheprd_chat_protocol::thread::ThreadId::random();
-    let fork = Resume {
-        session: resume::SessionStart::New(id),
-        cwd: PathBuf::from("/repo"),
-    };
+    let fork = Resume::fork(id, PathBuf::from("/repo"));
     let mut argv = vec!["sheprd-acp".to_owned(), "codex".to_owned()];
     fork.insert_into(&mut argv);
     assert_eq!(

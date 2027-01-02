@@ -222,11 +222,7 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
         state_dir: state_dir.to_owned(),
         program: Some(program.clone()),
         // A newer enrolled release may supersede this copy below.
-        release: Some(
-            option_env!("HERDR_RELEASE_VERSION")
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-                .to_owned(),
-        ),
+        release: Some(crate::version().to_owned()),
     };
     let address = control::address(state_dir);
     let send = |request: &Request| control::request(&address, request);
@@ -495,7 +491,7 @@ fn enable_settings_at(path: &Path, wait: Duration) -> super::Result<RemoteConfig
 /// Takes Sheprd's lock on the settings at `path`, held until the file
 /// returned is dropped. Sheprd may be stopped while holding it, so this
 /// gives up after `deadline` rather than outlasting the SSH job that ran it.
-fn lock_settings_until(path: &Path, deadline: Instant) -> super::Result<fs::File> {
+pub(crate) fn lock_settings_until(path: &Path, deadline: Instant) -> super::Result<fs::File> {
     let lock_path = settings_files::lock_path(path);
     let lock = settings_files::open_lock(&lock_path).map_err(io_error("open", &lock_path))?;
     loop {

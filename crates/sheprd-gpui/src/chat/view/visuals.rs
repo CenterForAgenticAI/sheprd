@@ -42,7 +42,7 @@ impl SheprdWindow {
         visuals: &Visuals,
         voice: Voice,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Div, Option<TextLayout>) {
         // A spotlight looks for the message that asked for it.
         let target = self
             .chats
@@ -53,7 +53,8 @@ impl SheprdWindow {
                     .is_some_and(|playing| playing.entry == entry)
             })
             .map(|chat| chat.effects.target.clone());
-        div()
+        let mut tail = None;
+        let body = div()
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -77,16 +78,20 @@ impl SheprdWindow {
                     Part::Screen(_) if !self.config.chat.message_effects => return None,
                     Part::Rich(blocks) => {
                         match self.chat_text_scope(pane_id, entry, Region::Body(index)) {
-                            Some(scope) => self
-                                .render_chat_rich(
+                            Some(scope) => {
+                                let (rich, last) = self.render_rich_with_tail(
                                     (pane_id, crate::chat::view::rich::links::Mode::Configured),
                                     blocks,
                                     visuals,
                                     &scope,
                                     voice,
                                     cx,
-                                )
-                                .into_any_element(),
+                                );
+                                if index + 1 == parts.len() {
+                                    tail = last;
+                                }
+                                rich.into_any_element()
+                            }
                             None => div().into_any_element(),
                         }
                     }
@@ -194,7 +199,8 @@ impl SheprdWindow {
                     ),
                 };
                 Some(div().id(("chat-part", index)).min_w_0().child(part))
-            }))
+            }));
+        (body, tail)
     }
 
     /// A picture the user or the agent put in the conversation.
