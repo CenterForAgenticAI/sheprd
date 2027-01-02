@@ -31,6 +31,25 @@ fn recording_refuses_shared_and_symlinked_directories_before_creating_any_files(
     assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn recordings_open_below_a_linked_folder_such_as_the_macos_temporary_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let root = link.join(FILE_NAME);
+    drop(Writer::new(&root, 256 << 20).unwrap());
+    assert!(real.join(FILE_NAME).join("index.sqlite3").is_file());
+    assert!(list(&root).unwrap().is_empty());
+
+    // The library itself may still not be a link.
+    let library = dir.path().join("library");
+    std::os::unix::fs::symlink(real.join(FILE_NAME), &library).unwrap();
+    assert!(list(&library).is_err());
+}
+
 #[test]
 fn local_mp4_replay_survives_restart_and_preserves_variable_frame_times() {
     let dir = tempfile::tempdir().unwrap();
