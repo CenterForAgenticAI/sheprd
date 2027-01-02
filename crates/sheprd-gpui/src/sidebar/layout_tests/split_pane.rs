@@ -219,10 +219,18 @@ fn agent_actions_clear_the_scrollbar_in_both_directions(cx: &mut gpui::TestAppCo
     use sheprd_i18n::{Locale, Pseudo};
 
     let (view, cx) = overflowing_lists(cx);
-    view.update(cx, |view, _| {
+    view.update(cx, |view, cx| {
         let pane = [(crate::endpoint::LOCAL, &["p0"][..])];
         view.agent_favorites = Arc::new(crate::agent_favorites::Sets::starred(&pane));
         view.agent_read = Arc::new(crate::agent_read::Sets::unread(&pane));
+        view.live.status = crate::state::ConnectionStatus::Connected;
+        Arc::make_mut(view.live.snapshot.as_mut().unwrap()).agents[0].agent_status =
+            AgentStatus::Working;
+        let target = view.pane_target("p0").unwrap();
+        assert_eq!(
+            view.set_finish_alert(target, true, cx),
+            crate::finish_alerts::Asked::Waits
+        );
     });
     for locale in [Locale::FALLBACK, Pseudo::Bidi.locale()] {
         crate::i18n::show(&locale);
@@ -233,7 +241,11 @@ fn agent_actions_clear_the_scrollbar_in_both_directions(cx: &mut gpui::TestAppCo
             cx.update(|window, cx| full_draw(window, cx).clear(cx));
             let resize = cx.debug_bounds("sidebar-resize").unwrap();
             let row = cx.debug_bounds("row-agent-p0").unwrap();
-            for selector in ["agent-star-local-p0", "agent-unread-local-p0"] {
+            for selector in [
+                "agent-star-local-p0",
+                "agent-unread-local-p0",
+                "agent-alert-local-p0",
+            ] {
                 let button = cx.debug_bounds(selector).unwrap();
                 assert!(row.contains(&button.center()));
                 let clearance = if crate::direction::is_rtl() {

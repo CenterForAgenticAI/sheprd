@@ -109,6 +109,12 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// Alert once a pane's agent finishes, or cancel that.
+    Alert {
+        switch: Switch,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
     /// Read the time limit of a pane's chat, or set or shorten it.
     Timer {
         seconds: Option<u32>,
@@ -420,6 +426,10 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("auto") => {
             let (switch, pane) = pane_switch(args, "chat auto")?;
             return Ok(ChatCommand::Auto { switch, pane });
+        }
+        Some("alert") => {
+            let (switch, pane) = pane_switch(args, "chat alert")?;
+            return Ok(ChatCommand::Alert { switch, pane });
         }
         Some("timer") => {
             // The pane first, as it may come before the time.

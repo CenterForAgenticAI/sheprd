@@ -1,5 +1,6 @@
 use super::*;
 use crate::browser::{Scope, Store, is_herdr_app};
+use gpui::TestAppContext;
 use sheprd_backend::{RunState, TerminalInfo};
 use sheprd_session::{Keeper, Workspace};
 use sheprd_t3::shell::{Project, Shell};
@@ -270,4 +271,43 @@ fn a_closed_thread_tab_comes_back_when_its_thread_is_opened_again() {
     assert!(store.reveal_external(&scope, &thread));
     assert!(store.mirror_t3(&scope, &spaces));
     assert!(tab_of(&store).is_some());
+}
+
+#[gpui::test]
+fn opening_a_thread_says_whether_it_was_accepted(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::palette::fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            let mut open = |thread: &str, cx: &mut Context<SheprdWindow>| {
+                view.flash = None;
+                let opening = view.open_t3_thread(&format!("{PANE_PREFIX}{thread}"), cx);
+                assert!(
+                    opening != Some(Opening::Refused) || view.flash.is_some(),
+                    "a refusal says so"
+                );
+                opening
+            };
+            assert_eq!(open("t1", cx), Some(Opening::Refused), "nothing read");
+            cx.set_global(T3 {
+                listing: Some(listing(&[("t1", "t9")])),
+                ..T3::default()
+            });
+            assert_eq!(open("t1", cx), Some(Opening::Accepted), "its chat runs");
+            assert_eq!(open("gone", cx), Some(Opening::Refused));
+
+            let (_send, started) = std::sync::mpsc::channel();
+            let me = cx.entity_id();
+            cx.global_mut::<T3>().opening = Some((me, "t2".into(), started));
+            assert_eq!(open("t2", cx), Some(Opening::Accepted), "on its way");
+            assert_eq!(open("t3", cx), Some(Opening::Refused), "one at a time");
+
+            cx.global_mut::<T3>().opening = None;
+            assert_eq!(view.open_t3_thread("t1", cx), None, "no thread's pane");
+            view.config.features.acp_chats = false;
+            let thread = format!("{PANE_PREFIX}t2");
+            assert_eq!(view.open_t3_thread(&thread, cx), Some(Opening::Refused));
+            assert!(cx.global::<T3>().wanted.is_none());
+        });
+    });
 }

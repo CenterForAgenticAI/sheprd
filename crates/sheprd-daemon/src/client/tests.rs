@@ -946,3 +946,5 @@ fn mux_v3_rejects_non_multiplexer_and_eof_cleanly() {
         "expected Mux error on banner output, got {err:?}"
     );
 }
+
+mod replay;

@@ -6,6 +6,10 @@ fn local_and_hosted_lifecycle() {
     let program = sandbox::daemon_binary();
     if std::env::var_os("SHEPRD_TMUX_TEST_CHILD").is_none() {
         let isolated = sandbox::Sandbox::new();
+        let server = PrivateServer {
+            sandbox: &isolated,
+            program: &program,
+        };
         let status = isolated
             .command(std::env::current_exe().unwrap(), "test.log")
             .args([
@@ -14,11 +18,12 @@ fn local_and_hosted_lifecycle() {
                 "tests::lifecycle::local_and_hosted_lifecycle",
                 "--nocapture",
             ])
-            .env("HERDR_TEST_BINARY", program)
+            .env("HERDR_TEST_BINARY", &program)
             .env("TMUX_TMPDIR", &isolated.dir)
             .env("SHEPRD_TMUX_TEST_CHILD", "1")
             .status()
             .unwrap();
+        server.finish();
         assert!(
             status.success(),
             "{}",
@@ -437,4 +442,147 @@ fn one_shot_pane_ops(tmux: &Tmux, id: &TerminalId) {
         Capture::Screen { up: 0, since: None },
         "reply=pasted λ; text;",
     );
+}
+
+#[path = "../../../test-support/terminal_switch.rs"]
+mod switch;
+
+#[test]
+#[ignore = "requires an explicitly selected tmux and 120 private PTYs"]
+fn bench_terminal_switch() {
+    let program = sandbox::daemon_binary();
+    if std::env::var_os("SHEPRD_SWITCH_CHILD").is_none() {
+        let isolated = sandbox::Sandbox::new();
+        let server = PrivateServer {
+            sandbox: &isolated,
+            program: &program,
+        };
+        let status = isolated
+            .command(std::env::current_exe().unwrap(), "test.log")
+            .args([
+                "--ignored",
+                "--exact",
+                "tests::lifecycle::bench_terminal_switch",
+                "--nocapture",
+            ])
+            .env("HERDR_TEST_BINARY", &program)
+            .env("TMUX_TMPDIR", &isolated.dir)
+            .env("SHEPRD_SWITCH_CHILD", "1")
+            .status()
+            .unwrap();
+        server.finish();
+        eprintln!(
+            "{}",
+            std::fs::read_to_string(isolated.dir.join("test.log")).unwrap()
+        );
+        assert!(status.success());
+        return;
+    }
+    let dir = std::env::current_dir().unwrap();
+    assert_eq!(
+        std::env::var_os("TMUX_TMPDIR").as_deref(),
+        Some(dir.as_os_str())
+    );
+    switch::run(
+        Tmux {
+            program,
+            ..Tmux::new(10_000)
+        },
+        &dir,
+    );
+}
+
+// Keep the guard in the parent so it also runs when the test child panics.
+// Only address sockets in this freshly created sandbox, never a default
+// socket resolved from the test runner's environment.
+struct PrivateServer<'a> {
+    sandbox: &'a sandbox::Sandbox,
+    program: &'a std::path::Path,
+}
+
+impl PrivateServer<'_> {
+    fn stop(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::FileTypeExt;
+        for dir in std::fs::read_dir(&self.sandbox.dir)? {
+            let dir = dir?;
+            if !dir.file_type()?.is_dir()
+                || !dir.file_name().as_encoded_bytes().starts_with(b"tmux-")
+            {
+                continue;
+            }
+            let socket = dir.path().join("sheprd");
+            let meta = match std::fs::symlink_metadata(&socket) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
+            if !meta.file_type().is_socket() {
+                continue;
+            }
+            let status = self
+                .sandbox
+                .command(self.program, "server-stop.log")
+                .arg("-S")
+                .arg(&socket)
+                .arg("kill-server")
+                .status()?;
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            // tmux can leave an unbound socket file behind after shutdown.
+            loop {
+                match std::os::unix::net::UnixStream::connect(&socket) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                        match std::fs::remove_file(&socket) {
+                            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                            _ => break,
+                        }
+                    }
+                    Err(e) => return Err(e),
+                    Ok(_) => {}
+                }
+                if !status.success() || std::time::Instant::now() >= end {
+                    return Err(std::io::Error::other("private tmux server failed to stop"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) {
+        self.stop().unwrap();
+    }
+}
+
+impl Drop for PrivateServer<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.stop() {
+            eprintln!("private tmux cleanup failed: {error}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires an explicitly selected tmux executable"]
+fn interrupted_tmux_run_stops_its_server() {
+    let isolated = sandbox::Sandbox::new();
+    let program = sandbox::daemon_binary();
+    let server = PrivateServer {
+        sandbox: &isolated,
+        program: &program,
+    };
+    let socket = isolated.dir.join("tmux-private").join("sheprd");
+    std::fs::create_dir(socket.parent().unwrap()).unwrap();
+    assert!(
+        isolated
+            .command(&program, "start.log")
+            .arg("-S")
+            .arg(&socket)
+            .args(["-f", "/dev/null", "new-session", "-d", "sleep 60"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(socket.exists());
+    drop(server);
+    assert!(!socket.exists());
 }

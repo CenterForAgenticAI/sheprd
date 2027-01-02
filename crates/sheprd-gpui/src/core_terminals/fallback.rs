@@ -267,7 +267,8 @@ impl SheprdWindow {
             self.core_terminals.fallback = Fallback::Off;
             return;
         };
-        let link = match backend.link(terminal.clone(), size, Role::Active) {
+        let look = self.core_look();
+        let link = match backend.link(terminal.clone(), look.grid(size), Role::Active) {
             Ok(link) => link,
             Err(error) => {
                 tracing::warn!(%error, "Could not start a herdr-core terminal worker");
@@ -275,7 +276,7 @@ impl SheprdWindow {
                 return;
             }
         };
-        let (look, painter) = (self.core_look(), self.painter.clone());
+        let painter = self.painter.clone();
         let to_window =
             super::asks::window_call(cx, Host::Local, Some(sheprd_client::ConnectTarget::Local));
         let view = cx.new(|cx| {

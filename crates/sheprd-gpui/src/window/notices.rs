@@ -1,6 +1,6 @@
 //! Notice cards stacked over the top-right of the terminal area: config
 //! diagnostics, virtual-Mac borrow requests, Linux loopback page-result
-//! confirmations, and daemon announcements.
+//! confirmations, finished alerts, and daemon announcements.
 
 use super::SheprdWindow;
 use gpui::{prelude::*, *};
@@ -10,6 +10,7 @@ use gpui::{prelude::*, *};
 pub(crate) enum NoticeCard {
     AppConfig,
     AutoTeleport,
+    FinishAlerts,
     IconFont,
     DaemonConfig,
     Announcement,
@@ -40,6 +41,7 @@ impl SheprdWindow {
         [
             AppConfig,
             AutoTeleport,
+            FinishAlerts,
             IconFont,
             DaemonConfig,
             Announcement,
@@ -60,6 +62,7 @@ impl SheprdWindow {
             && match card {
                 NoticeCard::AppConfig => self.gui_config_diagnostic.visible().is_some(),
                 NoticeCard::AutoTeleport => self.menu.auto_teleport,
+                NoticeCard::FinishAlerts => self.menu.finish_alerts,
                 NoticeCard::IconFont => self.icon_font_notice.visible().is_some(),
                 NoticeCard::DaemonConfig => self
                     .endpoints
@@ -85,6 +88,10 @@ impl SheprdWindow {
         }
         let mut cards = self.config_diagnostic_cards(cx);
         cards.extend(self.auto_teleport_notice(cx).map(|card| Notice {
+            card,
+            shrinks: true,
+        }));
+        cards.extend(self.finish_alerts_notice(cx).map(|card| Notice {
             card,
             shrinks: true,
         }));

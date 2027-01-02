@@ -166,10 +166,18 @@ impl Mailbox {
 
 type TerminalWaker = Arc<dyn Fn() + Send + Sync>;
 
+/// Both dimensions must be known before the first bytes reach the emulator.
+#[derive(Clone, Copy)]
+pub(super) struct Grid {
+    pub(super) size: Size,
+    pub(super) cell: (u16, u16),
+}
+
 /// The view's end of a terminal's worker. Dropping it stops the worker
 /// immediately when the backend has a waker, else on its next wait; nothing
 /// joins it.
 pub(crate) struct Link {
+    pub(super) initial: Grid,
     commands: std::sync::mpsc::SyncSender<Command>,
     pub(crate) mailbox: Arc<Mailbox>,
     waker: Arc<OnceLock<TerminalWaker>>,
@@ -198,15 +206,44 @@ impl Link {
     }
 }
 
-impl Drop for Link {
-    fn drop(&mut self) {
+impl Link {
+    pub(super) fn cancel(&self) {
         self.mailbox.stop.store(true, Ordering::Release);
         self.wake();
     }
 }
 
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn spawn<B: Backend + 'static>(
+    backend: B,
+    id: TerminalId,
+    size: Size,
+    role: Role,
+) -> std::io::Result<Link> {
+    spawn_on_grid(
+        backend,
+        id,
+        Grid {
+            size,
+            cell: (8, 16),
+        },
+        role,
+    )
+}
+
 /// Attaches `id` on a new thread and keeps its screen in the returned link.
-pub(crate) fn spawn<B>(backend: B, id: TerminalId, size: Size, role: Role) -> std::io::Result<Link>
+pub(super) fn spawn_on_grid<B>(
+    backend: B,
+    id: TerminalId,
+    initial: Grid,
+    role: Role,
+) -> std::io::Result<Link>
 where
     B: Backend + 'static,
 {
@@ -217,8 +254,9 @@ where
     let worker_waker = Arc::clone(&waker);
     std::thread::Builder::new()
         .name("herdr-core-terminal".into())
-        .spawn(move || run(&backend, &id, size, role, &queue, &shared, &worker_waker))?;
+        .spawn(move || run(&backend, &id, initial, role, &queue, &shared, &worker_waker))?;
     Ok(Link {
+        initial,
         commands,
         mailbox,
         waker,
@@ -228,7 +266,7 @@ where
 fn run<B: Backend>(
     backend: &B,
     id: &TerminalId,
-    size: Size,
+    initial: Grid,
     role: Role,
     queue: &std::sync::mpsc::Receiver<Command>,
     mailbox: &Mailbox,
@@ -238,10 +276,21 @@ fn run<B: Backend>(
         tracing::info!(%error, terminal = %id, "herdr-core terminal stopped");
         mailbox.update(|pending| pending.failure = Some(error.to_string()));
     };
-    let mut terminal = match backend.attach(id, size, role) {
+    let mut terminal = match backend.attach_cancellable(id, initial.size, role, &|| {
+        mailbox.stop.load(Ordering::Acquire)
+    }) {
         Ok(terminal) => terminal,
         Err(error) => return fail(&error),
     };
+    if mailbox.stop.load(Ordering::Acquire) {
+        return;
+    }
+    // Kitty fixes image spans and the following cursor position as bytes
+    // arrive. Even the first next() can replay them before layout runs.
+    let (width, height) = initial.cell;
+    if let Err(error) = terminal.cell_pixels(width, height) {
+        return fail(&error);
+    }
     let has_waker = if let Some(wake) = terminal.waker() {
         let _ = waker.set(wake);
         true
@@ -258,29 +307,36 @@ fn run<B: Backend>(
     let mut images = sheprd_client::ImageStore::default();
     while !mailbox.stop.load(Ordering::Acquire) {
         let mut wait = poll_wait;
-        for command in queue.try_iter() {
-            // A resize rewraps the text: its screen is shown before any
-            // later request is answered, as an output's is, so an answer
-            // never names rows of a text the view has not seen.
-            let resized = matches!(command, Command::Resize(_));
-            let applied = match command {
-                Command::CellPixels(width, height) => terminal.cell_pixels(width, height),
-                Command::Focus(focused) => terminal.focus(focused),
-                Command::History { id, request } => {
-                    answer(&mut terminal, id, &request, mailbox);
-                    Ok(())
+        // Keep commands in the bounded channel until the new emulator
+        // has loaded its modes and history. A dropped link discards them.
+        if !terminal.replay_pending() {
+            for command in queue.try_iter() {
+                if mailbox.stop.load(Ordering::Acquire) {
+                    return;
                 }
-                Command::Input(input) => terminal.input(&input),
-                Command::Resize(size) => terminal.resize(size),
-            };
-            if let Err(error) = applied {
-                return fail(&error);
-            }
-            // What it changed here (a scroll, a clear) is shown now: its wake
-            // is spent, and the program may have nothing to say about it.
-            wait = Duration::ZERO;
-            if resized {
-                break;
+                // A resize rewraps the text: its screen is shown before any
+                // later request is answered, as an output's is, so an answer
+                // never names rows of a text the view has not seen.
+                let resized = matches!(command, Command::Resize(_));
+                let applied = match command {
+                    Command::CellPixels(width, height) => terminal.cell_pixels(width, height),
+                    Command::Focus(focused) => terminal.focus(focused),
+                    Command::History { id, request } => {
+                        answer(&mut terminal, id, &request, mailbox);
+                        Ok(())
+                    }
+                    Command::Input(input) => terminal.input(&input),
+                    Command::Resize(size) => terminal.resize(size),
+                };
+                if let Err(error) = applied {
+                    return fail(&error);
+                }
+                // What it changed here (a scroll, a clear) is shown now: its wake
+                // is spent, and the program may have nothing to say about it.
+                wait = Duration::ZERO;
+                if resized {
+                    break;
+                }
             }
         }
         match terminal.next(wait) {

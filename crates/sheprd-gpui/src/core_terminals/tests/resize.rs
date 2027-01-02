@@ -56,3 +56,66 @@ fn a_resize_drops_the_selection_and_a_copy_asked_for_before_it(cx: &mut gpui::Te
     // The rows selected before it no longer hold the selected text.
     cx.update(|_, cx| view.update(cx, |view, _| assert!(!view.copy_selection())));
 }
+
+#[gpui::test]
+fn relinking_at_the_measured_grid_sends_pixels_without_an_extra_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::worker::Scripted;
+    use crate::core_terminals::worker::{self, Command};
+    let (view, cx, _) = shown(cx);
+    cx.run_until_parked();
+    let (id, size) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        (view.terminal().clone(), view.size().unwrap())
+    });
+    let backend = Scripted::default();
+    let grid = super::accessibility::look().grid(size);
+    let link =
+        worker::spawn_on_grid(backend.clone(), id, grid, sheprd_backend::Role::Active).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.relink(link, cx)));
+    cx.run_until_parked();
+    until(|| {
+        backend
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::CellPixels(..)))
+            .then_some(())
+    });
+    // A command after layout establishes a FIFO barrier. Seeing only
+    // CellPixels can race a redundant Resize immediately behind it.
+    use gpui::EntityInputHandler as _;
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_text_in_range(None, "barrier", window, cx)
+        })
+    });
+    until(|| {
+        backend
+            .received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, Command::Input(_)))
+            .then_some(())
+    });
+    let commands = backend.received.lock().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, Command::CellPixels(..)))
+            .collect::<Vec<_>>(),
+        [&Command::CellPixels(9, 17)],
+        "layout must not resend the initial cell size"
+    );
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, Command::Resize(_)))
+            .count(),
+        1,
+        "only the initial attach"
+    );
+}

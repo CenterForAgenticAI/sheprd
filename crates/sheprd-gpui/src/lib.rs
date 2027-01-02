@@ -93,6 +93,7 @@ mod fan_out;
 mod file_manager;
 mod find;
 mod finder;
+mod finish_alerts;
 mod fleet;
 mod font_picker;
 mod fonts;

@@ -6,6 +6,7 @@ use crate::{
     agent_favorites::{AgentFavorites, Starred},
     browser::GroupId,
     controls::Command,
+    finish_alerts::FinishAlerts,
     menu::Page,
     notification_mutes::Scope,
     pane_move::{self, Choice, Destination},
@@ -105,6 +106,9 @@ enum Action {
     /// Star the tab's agent on its host, or unstar it.
     Favorite,
     Unfavorite,
+    /// Alert once the tab's agent finishes, or cancel that.
+    Alert,
+    CancelAlert,
     MoveToWorkspace,
     /// Continue the tab's terminal agent in a chat, in the same pane.
     MoveToChat,
@@ -125,6 +129,8 @@ impl Action {
             Self::Rename => fl!("tab-menu-rename"),
             Self::Favorite => fl!("agent-favorites-add"),
             Self::Unfavorite => fl!("agent-favorites-remove"),
+            Self::Alert => fl!("finish-alerts-add"),
+            Self::CancelAlert => fl!("finish-alerts-cancel"),
             Self::MoveToWorkspace => fl!("tab-menu-move-to-workspace"),
             Self::MoveToChat => fl!("tab-menu-move-to-chat"),
             Self::Mute => fl!("tab-menu-mute"),
@@ -177,6 +183,14 @@ impl TabMenu {
                     Action::Favorite
                 },
             );
+            actions.insert(
+                rename + 1,
+                if self.alert {
+                    Action::CancelAlert
+                } else {
+                    Action::Alert
+                },
+            );
         }
         actions
     }
@@ -208,6 +222,8 @@ pub(super) struct TabMenu {
     /// The tab's agent as favorites knew it when the menu opened, if it
     /// runs one.
     starred: Option<Starred>,
+    /// Whether an alert waits for that agent to finish.
+    alert: bool,
     /// The move in flight, which keeps the menu from starting another.
     moving: Option<u64>,
     /// The move picker's panel scroll, so a row the keyboard selects in a
@@ -242,6 +258,10 @@ impl SheprdWindow {
         let movable = pane_move::refusal(connect).is_none();
         let agent_pane = self.convertible_pane(&target.workspace, &target.tab);
         let starred = self.tab_favorite(&target.workspace, &target.tab);
+        let alert = starred
+            .as_ref()
+            .and_then(|starred| self.pane_target(&starred.key))
+            .is_some_and(|agent| FinishAlerts::waits(cx, &agent));
         let mute = if self.selected_host_muted(cx) {
             Action::UnmuteDevice
         } else if self.muted_on_selected(Scope::Workspace, &target.workspace, cx) {
@@ -263,6 +283,7 @@ impl SheprdWindow {
             movable,
             agent_pane,
             starred,
+            alert,
             moving: None,
             scroll: ScrollHandle::new(),
             mute,
@@ -353,6 +374,17 @@ impl SheprdWindow {
                     );
                 }
                 self.dismiss_menu(window, cx);
+            }
+            Action::Alert | Action::CancelAlert => {
+                let agent = self
+                    .menu
+                    .tab
+                    .as_ref()
+                    .and_then(|tab| self.pane_target(&tab.starred.as_ref()?.key));
+                self.dismiss_menu(window, cx);
+                if let Some(agent) = agent {
+                    self.set_finish_alert(agent, action == Action::Alert, cx);
+                }
             }
             Action::UnmuteDevice => {
                 if self.menu_target_current() {

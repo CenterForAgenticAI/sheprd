@@ -79,7 +79,8 @@ pub enum Placement {
 /// 44: `chat` `role` (list the roles an agent can act in, and switch).
 /// 45: `host` `pr_description` (a pull request's description as kept here).
 /// 46: `chat` `fork` through a saved user prompt.
-pub const PROTOCOL_VERSION: u32 = 46;
+/// 47: `chat` `alert` (ask for an alert when an agent finishes).
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

@@ -22,7 +22,7 @@ use super::{
     effects::Effects,
     screen::Screen,
     selection::{Cell, Selection},
-    worker::{Command, Link},
+    worker::{Command, Grid, Link},
 };
 use crate::{
     config::{FontConfig, OptionAsAlt, Padding, Theme},
@@ -62,11 +62,35 @@ pub(crate) struct Look {
     pub(crate) smooth_scroll: bool,
 }
 
+impl Look {
+    fn cell_pixels(&self) -> (u16, u16) {
+        let whole = |side: f32| side.round().clamp(1., f32::from(u16::MAX)) as u16;
+        (whole(self.cell_width), whole(self.cell_height))
+    }
+
+    pub(super) fn grid(&self, size: Size) -> Grid {
+        Grid {
+            size,
+            cell: self.cell_pixels(),
+        }
+    }
+}
+
 /// The window's colors and interface font, for the find bar a view draws.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Chrome {
     pub(crate) theme: Theme,
     pub(crate) ui: FontConfig,
+}
+
+#[derive(Clone, Copy)]
+enum LinkState {
+    Restoring,
+    Live,
+    Stale {
+        retry_at: Option<std::time::Instant>,
+    },
+    Failed,
 }
 
 /// How much of the background covers a stale frame, as Herdr 1's
@@ -181,13 +205,11 @@ pub(crate) struct CoreTerminalView {
     sleeping: Option<(Arc<FrameData>, Arc<FrameData>)>,
     screen: Screen,
     /// The cell size in whole pixels the terminal was last told.
-    sent_cell: Option<(u16, u16)>,
+    sent_cell: (u16, u16),
     sent_focus: Option<bool>,
     sent_size: Option<Size>,
-    /// The connection to herdr-core dropped: the last frame stays, dimmed,
-    /// and nothing typed is sent until the terminal is attached again.
-    stale: bool,
-    tmux_retry: Option<std::time::Instant>,
+    // A retained frame belongs to the old link until replay completes.
+    state: LinkState,
     /// The window's end; a view on its own, as in tests, has none.
     to_window: Option<WindowCall>,
     /// Wheel motion short of a whole row, kept for the next event.
@@ -264,6 +286,7 @@ impl CoreTerminalView {
             held_keys: HeldKeys::default(),
             hovered: None,
             id,
+            sent_cell: link.initial.cell,
             link,
             links: links::Links::default(),
             look,
@@ -284,11 +307,9 @@ impl CoreTerminalView {
             slide: None,
             sleeping: None,
             screen: Screen::default(),
-            sent_cell: None,
             sent_focus: None,
             sent_size: None,
-            stale: false,
-            tmux_retry: None,
+            state: LinkState::Restoring,
             to_window: None,
             wheel_rest: 0.,
         }
@@ -297,19 +318,26 @@ impl CoreTerminalView {
     /// Keeps the last frame, dimmed, while the connection is away.
     pub(crate) fn set_stale(&mut self, cx: &mut Context<Self>) {
         self.paste_pending.borrow_mut().take();
-        self.stale = true;
+        self.link.cancel();
+        self.state = LinkState::Stale { retry_at: None };
         cx.notify();
     }
 
     pub(crate) fn is_stale(&self) -> bool {
-        self.stale
+        matches!(self.state, LinkState::Stale { .. })
+    }
+
+    pub(super) fn restoring(&self) -> bool {
+        matches!(self.state, LinkState::Restoring)
     }
 
     pub(super) fn ready_to_relink(&self) -> bool {
-        self.stale
-            && self
-                .tmux_retry
-                .is_none_or(|when| std::time::Instant::now() >= when)
+        match self.state {
+            LinkState::Stale { retry_at } => {
+                retry_at.is_none_or(|at| std::time::Instant::now() >= at)
+            }
+            LinkState::Restoring | LinkState::Live | LinkState::Failed => false,
+        }
     }
 
     /// Attaches the terminal again through `link` after a dropped
@@ -327,11 +355,11 @@ impl CoreTerminalView {
         }
         self.copying = None;
         self.editing = None;
-        self.stale = false;
-        self.tmux_retry = None;
+        self.state = LinkState::Restoring;
         self.screen.failure = None;
         self.sent_focus = None;
         self.sent_size = None;
+        self.sent_cell = self.link.initial.cell;
         cx.notify();
     }
 
@@ -472,6 +500,22 @@ impl CoreTerminalView {
                 .replaces_frame()
                 .then(|| self.screen.frame.clone())
                 .flatten();
+            if !self.is_stale() {
+                if pending.failure.is_some() {
+                    self.state = if self.terminal().is_tmux() || self.terminal().is_sheprd() {
+                        LinkState::Stale {
+                            retry_at: Some(
+                                std::time::Instant::now() + std::time::Duration::from_secs(5),
+                            ),
+                        }
+                    } else {
+                        LinkState::Failed
+                    };
+                    self.paste_pending.borrow_mut().take();
+                } else if pending.replaces_frame() || pending.ended.is_some() {
+                    self.state = LinkState::Live;
+                }
+            }
             let touched_frame = pending.touches_frame();
             let (bells, clipboard) = self.screen.apply_pending(pending);
             let notification = self.screen.notification.take();
@@ -487,13 +531,6 @@ impl CoreTerminalView {
                     clipboard,
                     notification,
                 });
-            }
-            if self.screen.failure.is_some()
-                && (self.terminal().is_tmux() || self.terminal().is_sheprd())
-            {
-                self.stale = true;
-                self.tmux_retry =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
             }
             self.slide_from(before_offset, before_revision, before_frame);
             // Output into a full history drops its oldest lines, a clear
@@ -547,7 +584,7 @@ impl CoreTerminalView {
     }
 
     fn send(&self, input: ClientPaneInputEvent) {
-        if self.stale {
+        if self.is_stale() {
             // The pointer moving is not typing; only what was typed is told.
             if !matches!(input, ClientPaneInputEvent::Mouse { .. }) {
                 self.dropped.set(true);
@@ -568,32 +605,35 @@ impl CoreTerminalView {
             self.look.cell_width,
             self.look.cell_height,
         );
-        // Clamped first, so the casts cannot truncate.
-        let whole = |side: f32| side.round().clamp(1., f32::from(u16::MAX)) as u16;
-        let cell = (whole(self.look.cell_width), whole(self.look.cell_height));
-        if self.sent_cell != Some(cell) {
-            self.sent_cell = Some(cell);
+        let cell = self.look.cell_pixels();
+        if self.sent_cell != cell {
+            self.sent_cell = cell;
             self.link.send(Command::CellPixels(cell.0, cell.1));
         }
         let Ok(size) = Size::new(fits.cols, fits.rows) else {
             return;
         };
-        if self.sent_size != Some(size) && !self.stale {
-            self.sent_size = Some(size);
+        if !self.is_stale()
+            && self
+                .sent_size
+                .replace(size)
+                .unwrap_or(self.link.initial.size)
+                != size
+        {
             self.link.send(Command::Resize(size));
         }
     }
 
     fn report_focus(&mut self, window: &Window) {
         let focused = self.focus.is_focused(window);
-        if self.sent_focus != Some(focused) && !self.stale {
+        if self.sent_focus != Some(focused) && !self.is_stale() {
             self.sent_focus = Some(focused);
             self.link.send(Command::Focus(focused));
         }
     }
 
     fn status(&self) -> Option<String> {
-        if self.stale {
+        if self.is_stale() || self.restoring() {
             return Some(fl!("core-terminals-reconnecting"));
         }
         if let Some(failure) = &self.screen.failure {
@@ -699,7 +739,7 @@ impl Render for CoreTerminalView {
                 .size_full(),
             )
             .children(composition)
-            .when(self.stale, |body| {
+            .when(self.is_stale() || self.restoring(), |body| {
                 body.child(div().absolute().inset_0().bg(background.opacity(STALE_DIM)))
             })
             .when_some(pane.and_then(|pane| pane.veil), |body, veil| {
