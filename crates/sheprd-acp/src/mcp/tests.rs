@@ -98,6 +98,23 @@ fn native_agents_get_the_servers_on_their_command_lines() {
         ]
     );
     assert!(codex_overrides(&[]).is_empty());
+    let pi: Value = serde_json::from_str(&pi_config(&servers)).unwrap();
+    assert_eq!(
+        pi,
+        json!([
+            {
+                "name": crate::thread_mcp::NAME,
+                "command": servers[0].program,
+                "args": servers[0].args,
+            },
+            {
+                "name": "moonframe-diagrams",
+                "command": "/bin/moonframe",
+                "args": ["mcp", "diagrams"],
+                "env": {"TOKEN": "a \"b\""},
+            },
+        ])
+    );
 }
 
 #[test]
