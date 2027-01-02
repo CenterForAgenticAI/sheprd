@@ -297,6 +297,10 @@ pub(crate) struct Stack {
 /// the timeline scrolls.
 pub(crate) fn stack(count: usize, height: f32) -> Stack {
     let most = (height * MAX_SHARE).floor().max(MIN_HEIGHT).min(height);
+    centered_stack(count, height, most)
+}
+
+fn centered_stack(count: usize, height: f32, most: f32) -> Stack {
     // Quarter points are exact, so rounding never costs the last tick.
     let fitting = ((most - MARGINS) / count.max(1) as f32 * 4.).floor() / 4.;
     let spacing = fitting.clamp(MIN_SPACING, SPACING);
@@ -318,6 +322,25 @@ fn card_box(stack: Stack, available: f32) -> (f32, f32, f32) {
     let height = ticks.max(CARD_HEIGHT.min(available.floor()));
     let inset = (height - ticks + MARGINS) / 2.;
     (stack.top - (height - ticks) / 2., height, inset)
+}
+
+/// Moonframe spreads the remaining ticks over the whole box after the
+/// provider trims prompts. Recenter them inside the original box, which
+/// already accounts for the gutter's maximum share.
+pub(crate) fn refit_timeline(turns: &mut serde_json::Map<String, Value>, count: usize) {
+    let Some(top) = turns.get("top").and_then(Value::as_f64) else {
+        return;
+    };
+    let Some(height) = turns.get("height").and_then(Value::as_f64) else {
+        return;
+    };
+    let available = height as f32;
+    let stack = centered_stack(count, available, available);
+    let (offset, height, inset) = card_box(stack, available);
+    turns.insert("top".into(), (top + f64::from(offset)).into());
+    turns.insert("height".into(), height.into());
+    turns.insert("inset".into(), inset.into());
+    turns.insert("spacing".into(), stack.spacing.into());
 }
 
 /// The gutter left of a reading column at most `max_width` wide (0: no

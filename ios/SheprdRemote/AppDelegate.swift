@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         return true
     }
 
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        model.retryPairings()
+        model.fleet.restoreMissingHomes()
+    }
+
     /// Asks once to show alerts, then registers for the APNs token the
     /// paired computers seal alerts to. Whether alerts are allowed.
     @discardableResult
