@@ -301,11 +301,15 @@ impl<B: Backend + 'static> WorkerRuntime<B> {
                 }) {
                     snapshot.audit = entries;
                 }
-                if let Ok(Reply::BrokerSettings { settings, problem }) =
-                    self.call_broker(Request::Settings)
+                if let Ok(Reply::BrokerSettings {
+                    settings,
+                    problem,
+                    recording_problem,
+                }) = self.call_broker(Request::Settings)
                 {
                     snapshot.settings = Some(settings);
                     snapshot.settings_problem = problem;
+                    snapshot.recording_problem = recording_problem;
                 }
             }
             Ok(_) => {

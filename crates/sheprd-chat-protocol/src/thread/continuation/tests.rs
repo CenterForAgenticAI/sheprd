@@ -1,4 +1,18 @@
 use super::*;
+
+#[test]
+fn agent_relayed_prompts_cannot_seed_an_edit() {
+    for author in crate::Relayed::ALL {
+        let prompt = crate::EntryKind::User {
+            text: format!("{}\n\nReview the changes", author.header()),
+            files: 0,
+            guest: None,
+            note: None,
+        };
+        assert_eq!(prompt.editable_prompt(), None);
+    }
+}
+
 #[test]
 fn only_complete_attachment_labels_can_be_removed() {
     assert_eq!(prompt_body("typed\n📎 a\n📎 b", 2), Some("typed"));

@@ -154,7 +154,7 @@ struct CatalogControls: View {
                 ComposerPalette(agent: "Codex", choices: Self.suggested + ComposerChoice.choices(
                     commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
                     shortcuts: [.proceed], session: true, model: true),
-                    full: false, paste: true, context: true, busy: false, suggests: true, tab: $tab,
+                    full: false, paste: true, context: true, busy: false, suggests: true, timer: true, tab: $tab,
                     sendsImmediately: { $0.sendsImmediately(draft: paletteDraft, hasAttachments: false, canSend: true,
                                                               offered: Self.suggested.compactMap(\.suggestion)) }
                 ) { _ in browsing = false }

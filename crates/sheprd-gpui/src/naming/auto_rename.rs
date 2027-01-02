@@ -34,7 +34,7 @@ use crate::{
 };
 use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
-    SpaceTitle, excerpt,
+    Agent, SpaceTitle, excerpt,
     naming::{
         AUTO_RENAME_MAX_ROUND_TRIPS, AUTO_RENAME_MIN_ROUND_TRIPS, SpaceName, completed_round_trips,
     },
@@ -629,7 +629,7 @@ impl SheprdWindow {
         key: SpaceKey,
         attempted_trips: usize,
         attempt: usize,
-        reading: work::Reading,
+        mut reading: work::Reading,
         cx: &mut Context<Self>,
     ) {
         let request = next_request();
@@ -647,10 +647,7 @@ impl SheprdWindow {
             request,
             cancelled: cancelled.clone(),
         });
-        let agent = reading
-            .chats
-            .first()
-            .and_then(|(agent, _)| sheprd_client::one_shot::naming_agent(agent));
+        let agent = restrict_naming_excerpts(&mut reading.chats);
         #[cfg(test)]
         let runner = self.auto_rename.runner.clone();
         let work = cx.background_executor().spawn(async move {
@@ -801,4 +798,35 @@ fn named_from_prompt(key: &SpaceKey, label: &str, cx: &App) -> bool {
     cx.try_global::<AutoRenameClaims>()
         .and_then(|claims| claims.from_prompt.get(key))
         .is_some_and(|given| given == label)
+}
+
+/// Only the first chat's provider may see the automatic naming prompt.
+/// Discard excerpts from other providers before handing work to the runner.
+fn restrict_naming_excerpts(chats: &mut Vec<(String, String)>) -> Option<Agent> {
+    use sheprd_client::one_shot::naming_agent;
+
+    let agent = chats.first().and_then(|(name, _)| naming_agent(name));
+    chats.retain(|(name, _)| agent.is_some() && naming_agent(name) == agent);
+    agent
+}
+
+#[test]
+fn automatic_naming_only_sends_excerpts_from_the_selected_provider() {
+    let mut chats = vec![
+        ("Codex".into(), "first".into()),
+        ("Claude".into(), "another provider".into()),
+        ("unknown".into(), "private".into()),
+        ("codex".into(), "second".into()),
+    ];
+    assert_eq!(restrict_naming_excerpts(&mut chats), Some(Agent::Codex));
+    assert_eq!(
+        chats,
+        [
+            ("Codex".into(), "first".into()),
+            ("codex".into(), "second".into())
+        ]
+    );
+    chats[0].0 = "unknown".into();
+    assert_eq!(restrict_naming_excerpts(&mut chats), None);
+    assert!(chats.is_empty());
 }

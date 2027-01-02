@@ -12,7 +12,7 @@ use gpui::{App, Context, Global, Task, Window};
 use sheprd_chat_protocol::{Agent, EndpointId};
 use sheprd_traces::StoreReadPool;
 
-use super::{ClosedChat, Resumable, Resume, Scope, asked, lookup, runs};
+use super::{ClosedChat, Resumable, Resume, Scope, asked, runs};
 use crate::{
     SheprdWindow,
     chat::{
@@ -49,7 +49,8 @@ impl Resume {
 pub(crate) struct Picker {
     /// The sessions once read, or why they could not be; `None` while the
     /// lookup runs.
-    listed: Option<Result<Vec<Resumable>, String>>,
+    listed: Option<sheprd_traces::Result<Vec<Resumable>>>,
+    query: String,
     /// The lookup in flight; replacing it drops the old one.
     task: Option<Task<()>>,
 }
@@ -60,7 +61,7 @@ pub(crate) enum Listed<'a> {
     /// The project's folders and its sessions are still being read.
     Loading,
     /// The traces index could not be read; why.
-    Failed(&'a str),
+    Failed(String),
     Rows(&'a [Resumable]),
 }
 
@@ -150,23 +151,56 @@ impl SheprdWindow {
         if pane.menu != Some(Menu::Resume) {
             self.toggle_chat_menu(pane_id, Menu::Resume, window, cx);
         }
+        self.search_project_chats(pane_id, "", cx);
+    }
+
+    pub(in crate::chat) fn search_project_chats(
+        &mut self,
+        pane_id: &str,
+        query: &str,
+        cx: &mut Context<Self>,
+    ) {
         let folder = self.pane_folder(pane_id);
         let pool = traces_pool(cx);
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
+        if pane.menu != Some(Menu::Resume) {
+            return;
+        }
         pane.resume.task = None;
+        pane.resume.query = query.to_owned();
         let (Some(folder), Some(pool)) = (folder, pool) else {
             pane.resume.listed = Some(Ok(Vec::new()));
             return;
         };
-        pane.resume.listed = None;
-        let found = cx
-            .background_executor()
-            .spawn(async move { lookup(&pool, &Scope::Project(folder)) });
+        // Give instant metadata matches while the full-text query waits for typing to settle.
+        let query = query.trim().chars().take(256).collect::<String>();
+        pane.resume.listed = pane
+            .resume
+            .listed
+            .take()
+            .and_then(Result::ok)
+            .and_then(|rows| {
+                if query.is_empty() {
+                    return None;
+                }
+                let immediate: Vec<_> = super::matching(&rows, &query).cloned().collect();
+                (!immediate.is_empty()).then_some(Ok(immediate))
+            });
         let key = pane_id.to_owned();
         pane.resume.task = Some(cx.spawn(async move |this, cx| {
-            let listed = found.await;
+            if !query.is_empty() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(160))
+                    .await;
+            }
+            let listed =
+                cx.background_executor()
+                    .spawn(async move {
+                        super::search(&pool, &Scope::Project(folder), &query, super::ROWS)
+                    })
+                    .await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(pane) = this.chats.pane_mut(&key) {
                     pane.resume.listed = Some(listed);
@@ -177,11 +211,18 @@ impl SheprdWindow {
         }));
     }
 
-    /// The sessions the picker over `pane` lists, before its search.
-    pub(in crate::chat) fn chat_resumable<'a>(&self, pane: &'a ChatPane) -> Listed<'a> {
+    /// Only allow Enter and clicks on results for the current draft.
+    pub(in crate::chat) fn chat_resumable<'a>(
+        &self,
+        pane: &'a ChatPane,
+        query: &str,
+    ) -> Listed<'a> {
+        if pane.resume.query != query {
+            return Listed::Loading;
+        }
         match &pane.resume.listed {
             None => Listed::Loading,
-            Some(Err(why)) => Listed::Failed(why),
+            Some(Err(why)) => Listed::Failed(why.to_string()),
             Some(Ok(rows)) => Listed::Rows(rows),
         }
     }
@@ -251,17 +292,27 @@ impl SheprdWindow {
         {
             self.toggle_chat_menu(pane_id, Menu::Resume, window, cx);
         }
+        self.restore_chat(Some(pane_id), row, window, cx);
+    }
+
+    /// History has no originating pane. Share the picker's cross-window
+    /// duplicate check and session claim with it.
+    pub(crate) fn restore_chat(
+        &mut self,
+        beside: Option<&str>,
+        row: Resumable,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.chat_running_anywhere(&row.session, window, cx) {
             Some(running) => {
-                if running.window.is_some() || running.pane_id != pane_id {
+                if running.window.is_some() || Some(running.pane_id.as_str()) != beside {
                     self.show_running_chat(running, window, cx);
                 }
             }
             None => {
                 let resume = Resume::provider(row.session, PathBuf::from(row.cwd));
-                if let Err(error) =
-                    self.start_resumed_chat(row.agent, Some(pane_id), resume, true, cx)
-                {
+                if let Err(error) = self.start_resumed_chat(row.agent, beside, resume, true, cx) {
                     self.flash_chat_error(&error, cx);
                 }
             }
@@ -319,8 +370,56 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         let location = crate::chat::start::TabLocation::Reopen(tab);
-        let start = |view: &mut Self| view.start_chat_at(chat.agent, location, None, true);
-        let started = if let (Some(session), Some(cwd)) = (&chat.session, &tab.cwd) {
+        self.reopen_chat(chat, tab.cwd.as_deref(), window, cx, |view, _| {
+            view.start_chat_at(chat.agent, location, None, true)?;
+            if let Some(group) = view.active_group() {
+                view.expect_new_tab_in(group);
+            }
+            Ok(())
+        })
+    }
+
+    /// A closed Herdr 2 chat stays on Herdr 2, even when it was the
+    /// workspace's last tab or another backend is now the default.
+    pub(crate) fn reopen_core_chat(
+        &mut self,
+        chat: &ClosedChat,
+        cwd: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((scope, workspace)) = self.browser_key() else {
+            return false;
+        };
+        let purpose = crate::core_terminals::Purpose::Tab {
+            scope,
+            workspace,
+            focus: true,
+            group: self.active_group(),
+        };
+        self.reopen_chat(chat, cwd, window, cx, |view, cx| {
+            view.start_chat_on_provider(
+                chat.agent,
+                purpose,
+                cwd.map(PathBuf::from),
+                None,
+                Some(sheprd_backend::TerminalBackend::Core),
+                cx,
+            )
+            .map(|_| ())
+        })
+    }
+
+    fn reopen_chat(
+        &mut self,
+        chat: &ClosedChat,
+        cwd: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut Self, &mut Context<Self>) -> Result<(), StartError>,
+    ) -> bool {
+        let started = if let (Some(saved), Some(cwd)) = (&chat.saved, cwd) {
+            let session = &saved.session;
             // The closing pane can still be present in every window. Only
             // another program running the session should take focus.
             if let Some(running) = self.find_running_chat(window, cx, |view| {
@@ -329,16 +428,13 @@ impl SheprdWindow {
                 return self.show_running_chat(running, window, cx);
             }
             let resume = Resume::provider(session.clone(), PathBuf::from(cwd));
-            self.with_resume(resume, cx, |view, _| start(view))
+            self.with_resume(resume, cx, start)
         } else {
-            start(self)
+            start(self, cx)
         };
         if let Err(error) = started {
             self.flash_chat_error(&error, cx);
             return false;
-        }
-        if let Some(group) = self.active_group() {
-            self.expect_new_tab_in(group);
         }
         self.discard_composition(cx);
         window.focus(&self.focus, cx);
@@ -415,13 +511,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let row = self
-            .chats
-            .pane(pane_id)
-            .and_then(|pane| match self.chat_resumable(pane) {
-                Listed::Rows(rows) => super::matching(rows, query).next().cloned(),
-                Listed::Loading | Listed::Failed(_) => None,
-            });
+        let row =
+            self.chats
+                .pane(pane_id)
+                .and_then(|pane| match self.chat_resumable(pane, query) {
+                    Listed::Rows(rows) => rows.first().cloned(),
+                    Listed::Loading | Listed::Failed(_) => None,
+                });
         if let Some(row) = row {
             self.pick_chat_resume(pane_id, row, window, cx);
         }

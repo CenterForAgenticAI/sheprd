@@ -15,12 +15,10 @@ pub(super) fn shown_prompt(text: &str, attachments: &[Attachment]) -> (String, u
             shown.push('\n');
         }
         shown.push_str(ATTACHED);
-        shown.extend(attachment.name().chars().map(|c| {
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                c
-            }
+        shown.extend(attachment.name().chars().filter_map(|c| match c {
+            '\r' | '\n' | '\u{2028}' | '\u{2029}' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
         }));
         if shown.len() > crate::project::MAX_ENTRY_TEXT {
             shown.truncate(text.len());
@@ -71,7 +69,7 @@ fn rewind_separates_multiline_names_even_without_a_caption() {
     use sheprd_chat_protocol::thread::continuation::prompt_body;
     let files = [
         Attachment {
-            path: "one\nprivate".into(),
+            path: "one\u{1b}\nprivate\u{7}".into(),
         },
         Attachment { path: "two".into() },
     ];

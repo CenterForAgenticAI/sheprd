@@ -72,6 +72,16 @@ pub fn idle(t: &Transcript) -> bool {
         && t.thread.is_some()
 }
 
+/// The typed part of a saved prompt, excluding each trailing attachment
+/// line. Older transcripts can contain bare paths. If the count exceeds
+/// the available lines, there is no safe prompt to extract.
+pub fn prompt_text(mut text: &str, files: usize) -> Option<&str> {
+    for _ in 0..files {
+        text = text.rsplit_once('\n')?.0;
+    }
+    Some(text)
+}
+
 /// Only text which the user actually saw. No prompt notes, tools, images,
 /// attachment paths or guest prompts. Keep whole messages within both caps.
 pub fn excerpt(entries: &[Entry]) -> (usize, Vec<Entry>) {
@@ -143,6 +153,14 @@ pub fn excerpt_for_move(entries: &[Entry], withdrawals: &Withdrawals) -> (usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_only_or_inconsistent_prompts_do_not_expose_attachment_lines() {
+        assert_eq!(prompt_text("📎 file", 1), None);
+        assert_eq!(prompt_text("📎 first\n📎 second", 2), None);
+        assert_eq!(prompt_text("one\ntwo", usize::MAX), None);
+        assert_eq!(prompt_text("first\nlast", 0), Some("first\nlast"));
+    }
 
     #[test]
     fn history_filters_private_context_and_keeps_the_first_prompt() {

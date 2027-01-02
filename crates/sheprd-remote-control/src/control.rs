@@ -7,6 +7,7 @@
 //! Pairing offers, borrowed GitHub tokens and approved voice accounts are
 //! sensitive. Device keys and session tokens stay in the daemon.
 
+pub use sheprd_chat_protocol::time_limit;
 pub use sheprd_chat_protocol::{SlashCommand, inbox};
 use sheprd_chat_protocol::{read_frame, write_frame};
 mod addresses;

@@ -97,3 +97,9 @@ add-device-share-access-detail = Only computers in your fleet, each with its own
 add-device-share-no-fleet = This computer is not in a fleet yet, so there is no other computer to share with. You can share this host later in Settings > Fleet.
 add-device-share-settings = Open Fleet settings
 add-device-add-to-fleet-unchecked = Unchecked SSH hosts cannot be added to your fleet.
+
+add-device-suite = Install Sheprd and its tools if missing, including sheprd-acp for chats
+add-device-suite-unverified = Verify the SSH host key to install Sheprd and its tools.
+add-device-stop-suite = Stop installation
+add-device-suite-failed = Device saved. Sheprd setup could not finish.
+add-device-suite-retry = Retry setup

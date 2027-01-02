@@ -97,3 +97,31 @@ fn rewind_keeps_typed_text_even_when_attachment_labels_overflow() {
         .unwrap();
     assert_eq!(user.kind.editable_prompt(), Some(text.as_str()));
 }
+
+#[test]
+fn terminal_discard_only_clears_the_untouched_launch_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    for replaced in [false, true] {
+        let mut h = launch(dir.path());
+        let editor = h.transcript().draft.as_ref().unwrap().editor;
+        h.command(
+            2,
+            Command::DiscardLaunchDraft {
+                editor: EditorId::random(),
+            },
+        );
+        assert_eq!(h.transcript().draft.as_ref().unwrap().text, "original");
+        if replaced {
+            h.command(
+                1,
+                Command::SetDraft {
+                    editor,
+                    text: "newer".into(),
+                },
+            );
+        }
+        h.command(2, Command::DiscardLaunchDraft { editor });
+        let expected = if replaced { "newer" } else { "" };
+        assert_eq!(h.transcript().draft.as_ref().unwrap().text, expected);
+    }
+}

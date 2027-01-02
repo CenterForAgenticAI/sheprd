@@ -666,7 +666,9 @@ fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
     let boot = BootId::new("boot-paste-1").unwrap();
 
     // Start a foreground process that never reads stdin so the kernel TTY input
-    // buffer fills quickly during a large paste.
+    // buffer fills quickly during a large paste. Raw mode makes writes to a full
+    // buffer block, and without echo the paste does not come back as thousands
+    // of frames: the holder disconnects a client that lets too many pile up.
     let mut holder = HolderGuard::spawn(
         &paths,
         &id,
@@ -674,16 +676,32 @@ fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
         &cwd,
         80,
         24,
-        &["/bin/sh", "-c", "sleep 30"],
+        &[
+            "/bin/sh",
+            "-c",
+            "stty raw -echo; printf RAW_READY; sleep 30",
+        ],
+    );
+    let mut client = TestClient::connect(&holder.socket_path);
+    // The marker may have printed before the client connected.
+    let mut shown = client.read_scrollback(65536);
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while Instant::now() < deadline && !String::from_utf8_lossy(&shown).contains("RAW_READY") {
+        if let Some(HolderToDaemon::Output { bytes, .. }) = client.read() {
+            shown.extend_from_slice(&bytes);
+        }
+    }
+    assert!(
+        String::from_utf8_lossy(&shown).contains("RAW_READY"),
+        "the terminal never became raw, got:\n{}",
+        String::from_utf8_lossy(&shown)
     );
     let TestClient {
         closer,
         mut reader,
         mut writer,
         ..
-    } = TestClient::connect(&holder.socket_path);
-    // The terminal echoes the paste in thousands of frames. Read them as a real
-    // client does: the holder disconnects one that lets too many pile up.
+    } = client;
     let drain = thread::spawn(move || while let Ok(Some(_)) = read_from_holder(&mut reader) {});
 
     // Send 300 chunks of 4 KiB (~1.2 MiB, exceeding kernel TTY input buffer and old 256-frame cap).

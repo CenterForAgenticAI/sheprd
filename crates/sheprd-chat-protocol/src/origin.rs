@@ -15,6 +15,12 @@ pub struct Origin {
     /// arrives. Set by the automation daemon only; older programs omit it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automated: bool,
+    /// The desktop app sent it by itself, as Auto does following a
+    /// suggestion, or for a script. It reads like the person's, but never
+    /// lifts a time limit.
+    /// Older clients omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     /// The authenticated phone's id on the computer receiving this prompt.
     /// Older clients omit it. Never a bearer token or a device name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +55,7 @@ impl Origin {
             device,
             via,
             automated: false,
+            auto: false,
             phone: None,
             guest: None,
             spoken: false,
@@ -71,6 +78,11 @@ impl Origin {
             guest: Some(guest),
             ..Self::new(Device::Other, Via::Other)
         }
+    }
+
+    /// Whether the person themselves sent it from a client of theirs.
+    pub fn is_person(&self) -> bool {
+        self.guest.is_none() && !self.automated && !self.auto && self.device != Device::Other
     }
 
     /// Whether the person can open a path on the agent's machine where they

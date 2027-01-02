@@ -8,6 +8,10 @@ use std::{
 #[test]
 fn non_claude_conversion_uses_the_bound_session_and_configuration() {
     for (kind, agent) in [
+        (
+            AgentKind::Antigravity,
+            sheprd_chat_protocol::Agent::Antigravity,
+        ),
         (AgentKind::Codex, sheprd_chat_protocol::Agent::Codex),
         (AgentKind::Copilot, sheprd_chat_protocol::Agent::Copilot),
         (AgentKind::Opencode, sheprd_chat_protocol::Agent::Opencode),
@@ -87,6 +91,9 @@ fn non_claude_conversion_uses_the_bound_session_and_configuration() {
         let lines = sent.lock().unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("'--resume' 'exact-session-123'"));
+        if kind == AgentKind::Antigravity {
+            assert!(lines[0].contains("'antigravity'"));
+        }
         if kind == AgentKind::Codex {
             assert!(lines[0].contains("'CODEX_HOME=/custom/codex'"));
         }

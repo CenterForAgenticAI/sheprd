@@ -163,7 +163,10 @@ fn a_daemon_restart_drops_the_close_and_shows_the_tab_again(cx: &mut TestAppCont
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             // The daemon restarts and lists a tab under the same id.
-            view.browser.undo.pending[0].boot = "an older boot".into();
+            let Target::Herdr { boot, .. } = &mut view.browser.undo.pending[0].target else {
+                unreachable!()
+            };
+            *boot = "an older boot".into();
             view.poll_undo_close(cx);
         })
     });

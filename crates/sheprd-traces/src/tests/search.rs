@@ -261,3 +261,110 @@ fn metadata_search_matches_unicode_case_insensitively_without_events() {
         .unwrap();
     assert!(hits.iter().any(|hit| hit.session.id == "s-tr"));
 }
+
+#[test]
+fn history_search_scopes_before_limiting_and_only_matches_conversation_text() {
+    let store = seed_store();
+    let db = &store.connection;
+    db.execute_batch(
+        "INSERT INTO events(session_id,seq,kind,text) VALUES
+          ('s-meta',2,'user','shared phrase'),
+          ('s-old',2,'agent','shared phrase'),
+          ('s-old',3,'thinking','scratchpad'),
+          ('s-old',4,'tool_result','tooloutput');",
+    )
+    .unwrap();
+    let history = |query| {
+        store
+            .chat_history("h-work", query, 1, |s| s.agent == AgentKind::Pi)
+            .unwrap()
+    };
+    assert_eq!(history("")[0].session.id, "s-old");
+    assert_eq!(history("S-OLD")[0].session.id, "s-old");
+    assert_eq!(
+        history("shared phr")[0].snippet.as_deref(),
+        Some("shared phrase")
+    );
+    db.execute(
+        "INSERT INTO events(session_id,seq,kind,text) VALUES ('s-old',5,'agent',?1)",
+        [format!("{}Café migration", "filler ".repeat(100))],
+    )
+    .unwrap();
+    let excerpt = history("cafe mig")[0].snippet.clone().unwrap();
+    assert!(excerpt.starts_with('…'));
+    assert!(excerpt.ends_with("Café migration"));
+    assert!(history("scratchpad").is_empty());
+    assert!(history("tooloutput").is_empty());
+    assert!(
+        store
+            .chat_history("h-work", "quic_multiplexer", 10, |_| true)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn recent_closes_use_real_close_order_and_local_identity() {
+    let mut store = seed_store();
+    store
+        .connection
+        .execute("UPDATE hosts SET kind='local' WHERE host_id='h-work'", [])
+        .unwrap();
+    assert!(store.recently_closed("", |_| true).unwrap().is_empty());
+    for (agent, id, at) in [
+        (sheprd_chat_protocol::Agent::Claude, "s-meta", 10),
+        (sheprd_chat_protocol::Agent::Pi, "s-old", 30),
+        (sheprd_chat_protocol::Agent::Pi, "s-old", 20),
+        (sheprd_chat_protocol::Agent::Codex, "s-fts", 40),
+        (sheprd_chat_protocol::Agent::Claude, "s-old", 50),
+    ] {
+        store.record_chat_close(agent, id, at).unwrap();
+    }
+    let rows = store.recently_closed("", |_| true).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|(hit, at)| (hit.session.id.as_str(), *at))
+            .collect::<Vec<_>>(),
+        [("s-old", 30), ("s-meta", 10)]
+    );
+    assert_eq!(rows[0].0.session.updated_at, Some(100));
+    assert_eq!(
+        store.recently_closed("expiry", |_| true).unwrap()[0]
+            .0
+            .session
+            .id,
+        "s-meta"
+    );
+    assert!(
+        store
+            .recently_closed("expiry", |s| s.agent == AgentKind::Pi)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .recently_closed("quic_multiplexer", |_| true)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn closes_survive_restart_before_indexing_and_remain_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db/traces.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    for n in 0..260 {
+        store
+            .record_chat_close(sheprd_chat_protocol::Agent::Antigravity, &n.to_string(), n)
+            .unwrap();
+    }
+    store.connection.execute_batch("INSERT INTO hosts VALUES ('here','me','linux','local',1);
+        INSERT INTO sessions(session_id,host_id,agent,native_id,user) VALUES ('late','here','agy','259','me'), ('old','here','agy','0','me');").unwrap();
+    drop(store);
+    let store = Store::open_read_only(&path).unwrap().unwrap();
+    let rows = store.recently_closed("", |_| true).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0.session.id, "late");
+    assert_eq!(rows[0].1, 259);
+}

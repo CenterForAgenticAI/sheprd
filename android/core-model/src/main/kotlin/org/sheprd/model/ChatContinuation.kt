@@ -34,6 +34,8 @@ data class ContinueRequest(
     val mode: String? = null,
     val agent: String? = null,
     @kotlinx.serialization.SerialName("local_draft") val localDraft: Boolean = false,
+    val query: String? = null,
+    val closed: Boolean? = null,
 )
 
 @Serializable
@@ -55,6 +57,8 @@ data class ContinueReply(
     val pane: String? = null,
     val error: String? = null,
     val draft: String? = null,
+    val searched: Boolean = false,
+    val closed: Boolean = false,
 ) {
     @Serializable
     data class Previous(
@@ -64,9 +68,11 @@ data class ContinueReply(
         val branch: String? = null,
         val folder: String,
         val updated: Long? = null,
+        @kotlinx.serialization.SerialName("closed_ms") val closedMs: Long? = null,
         val messages: Long,
         val open: String? = null,
         val missing: Boolean,
+        val snippet: String? = null,
     )
 
     @Serializable

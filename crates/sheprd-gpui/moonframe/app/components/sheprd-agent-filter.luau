@@ -1,4 +1,4 @@
--- The agent list's filter, as the phone apps have it: one button beside the
+-- The agent list's filter, as the phone apps have it: one button below the
 -- search field, marked when something is filtered, opening a menu to show
 -- every agent again, only unread ones, one host's, or one project's.
 
@@ -51,7 +51,7 @@ return component {
 	category = "Sheprd",
 	icon = "list-filter",
 	description = "A filter button for an agent list, as on the phones: marked while something is filtered, opening a menu of Show All Agents, Unread Only, the hosts, and the projects, each with its agent count.",
-	when = "Beside the search field of an agent list, in place of rows of filter chips.",
+	when = "Below the search field of an agent list, in place of rows of filter chips.",
 	props = {
 		["hosts"] = "the hosts to pick from: `{ id, label, count }`; shown when more than one",
 		["host"] = "the picked host's id, or \"all\"",

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Activity, ConfigOption, Entry, EntryId, EntryKind, Error, Harnesses, MAX_ACTIVITIES,
     MAX_PULL_REQUESTS, Modes, Permission, PermissionId, PlanEntry, PullRequest, Queued, Result,
-    SessionInfo, SlashCommand, Status, Transcript, Turn, Usage, valid_question_answers,
+    SessionInfo, SlashCommand, Status, ToolStatus, Transcript, Turn, Usage, valid_question_answers,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -152,6 +152,10 @@ pub enum Change {
     ReportsTo {
         target: Option<String>,
     },
+    /// The chat's time limit was set, changed, reached, or lifted (revision 24).
+    TimeLimit {
+        limit: Option<crate::time_limit::TimeLimit>,
+    },
 }
 
 impl Transcript {
@@ -200,6 +204,21 @@ impl Transcript {
                 let index = self
                     .position(entry.id)
                     .ok_or(Error::UnknownEntry(entry.id))?;
+                // Clipping old output also replaces the row. Only the transition
+                // to a finished command can invalidate overlapping checks.
+                if let EntryKind::Tool(tool) = &entry.kind
+                    && tool.is_user_command()
+                    && matches!(tool.status, ToolStatus::Completed | ToolStatus::Failed)
+                    && let EntryKind::Tool(previous) = &self.entries[index].kind
+                    && previous.is_user_command()
+                    && matches!(
+                        previous.status,
+                        ToolStatus::Pending | ToolStatus::InProgress
+                    )
+                    && crate::proof::may_edit(tool)
+                {
+                    self.checks_stale_through = self.entries.last().map(|last| last.id);
+                }
                 self.entries[index] = entry.clone();
             }
             Change::Truncate { before } => {
@@ -288,6 +307,7 @@ impl Transcript {
             Change::RailTabsOn { on } => self.rail_tabs.on = *on,
             Change::Asleep { on } => self.asleep = *on,
             Change::IdleSleep { minutes } => self.idle_sleep = Some(*minutes),
+            Change::TimeLimit { limit } => self.time_limit = *limit,
             Change::ReportsTo { target } => self.reports_to.clone_from(target),
         }
         Ok(())

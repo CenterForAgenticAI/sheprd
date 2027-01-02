@@ -22,6 +22,7 @@ mod favorites;
 mod fleet;
 mod fragments;
 mod github;
+mod host_settings;
 mod hosts;
 mod indicators;
 mod kept;
@@ -295,6 +296,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .merge(bots::routes())
         .merge(crate::native::host_sharing::routes())
         .merge(workspace_files())
+        .merge(host_settings::routes())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
         .route("/chat/{pane}", get(assets::shell))
@@ -831,6 +833,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     GitWrite(#[from] crate::native::changes::write::Error),
     #[error(transparent)]
+    HostSettings(#[from] host_settings::Error),
+    #[error(transparent)]
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
@@ -890,6 +894,7 @@ impl IntoResponse for ApiError {
             Self::ChatCredit(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
+            Self::HostSettings(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
             Self::Labels(labels::Error::Conflict) => StatusCode::CONFLICT,
             Self::Labels(labels::Error::Unsaved(_) | labels::Error::Unreadable) => {

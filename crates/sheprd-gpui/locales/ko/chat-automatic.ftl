@@ -1,6 +1,7 @@
 chat-automatic-pull-requests = 풀 리퀘스트 업데이트
 chat-automatic-workers = 에이전트 보고
 chat-automatic-creator = 이 채팅을 시작한 채팅
+chat-automatic-own = 이 채팅의 에이전트
 chat-automatic-cpu = CPU 업데이트
 chat-automatic-memory = 메모리 업데이트
 chat-automatic-disk = 디스크 공간 업데이트

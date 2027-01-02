@@ -94,6 +94,12 @@ from a program that keeps none, which a client never sends one. `DraftSync` is
 the rule every composer follows: its own edits coming back change nothing, and
 another's replace its text only while none of its own waits to be sent.
 
+A terminal starts a prompt rewind with an editable copy of the initial
+draft. Erasing it sends `Command::DiscardLaunchDraft` with that draft's
+editor ID. The chat clears it only if the ID still matches and no composer
+has since sent `SetDraft`. An accepted terminal prompt also retires the
+initial draft. Older programs reject the discard command as unsupported.
+
 **History pagination** (revision 8): while the live `Transcript` stays bounded
 to fit in a single snapshot frame, a client reading revision 8 can page older
 entries from both the in-memory transcript (when it asked for a slim initial
@@ -193,7 +199,10 @@ request the agent only read for one it works on, is not sent those, unless
 `Command::LoadOutline` and `ServerMessage::Outline`. Revision 23 adds prompts
 another agent or model answers once: `Command::PromptOnce`, `Queued::once`,
 `HandedOver::once`, and `TurnSummary::model`; a client before it gets each
-divider around such a prompt as a `Notice`. A client
+divider around such a prompt as a `Notice`. Revision 24 adds time limits:
+`Transcript::time_limit`, `Change::TimeLimit`, `Command::SetTimeLimit`, and
+`Command::ExtendTimeLimit`; `Hello::time_limits` asks for them whatever the
+revision. A client
 that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.

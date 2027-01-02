@@ -421,6 +421,26 @@ fn preview_and_completion_use_private_thread_ids_across_backends() -> anyhow::Re
 }
 
 #[test]
+fn history_search_accepts_old_clients_and_a_query() -> anyhow::Result<()> {
+    let old: Request = serde_json::from_value(json!({"action":"history","workspace":"app"}))?;
+    assert!(matches!(
+        old,
+        Request::History {
+            query: None,
+            closed: false,
+            ..
+        }
+    ));
+    let new: Request =
+        serde_json::from_value(json!({"action":"history","workspace":"app","query":"a prompt"}))?;
+    let recent: Request =
+        serde_json::from_value(json!({"action":"history","workspace":"app","closed":true}))?;
+    assert!(matches!(recent, Request::History { closed: true, .. }));
+    assert!(matches!(new,Request::History{query:Some(text),..} if text=="a prompt"));
+    Ok(())
+}
+
+#[test]
 fn prompt_preview_is_distinct_from_a_completed_response() -> anyhow::Result<()> {
     let request: Request = serde_json::from_value(json!({
         "action":"prompt", "pane":"core:t7","session":"source","through":42

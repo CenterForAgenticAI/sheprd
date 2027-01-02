@@ -16,6 +16,10 @@ use sheprd_client::protocol::{ClientMessage as DaemonMessage, ClientPaneInputEve
 const SESSION: &str = "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10";
 
 fn chat(view: &mut SheprdWindow, session: &str) {
+    chat_with_agent(view, session, "Claude");
+}
+
+fn chat_with_agent(view: &mut SheprdWindow, session: &str, name: &str) {
     let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
     snapshot.tabs[0].custom_label = true;
     snapshot.tabs[0].label = "Fix tests".into();
@@ -27,16 +31,20 @@ fn chat(view: &mut SheprdWindow, session: &str) {
     view.chats.set_selected_route(Some(Route::Local));
     view.chats
         .reconcile(targets, Instant::now(), &mut |_, _, _| Err(Error::Closed));
-    let pane = view.chats.pane_mut("w1:p1").unwrap();
+    set_session(view, "w1:p1", session, name);
+}
+
+fn set_session(view: &mut SheprdWindow, id: &str, session: &str, name: &str) {
+    let pane = view.chats.pane_mut(id).unwrap();
     pane.session.receive(welcome()).unwrap();
-    let mut transcript = Transcript::new("Claude");
+    let mut transcript = Transcript::new(name);
     transcript.entries = vec![agent(1, "Ready.")];
     transcript.status = Status::Idle;
     transcript.session = Some(SessionInfo {
         restored_entries: Default::default(),
         can_steer: false,
         continued: None,
-        cwd: Some("/repo/api".into()),
+        cwd: Some(fixture_cwd("/repo/api")),
         id: session.into(),
         title: None,
     });
@@ -48,14 +56,14 @@ fn chat(view: &mut SheprdWindow, session: &str) {
         .unwrap();
 }
 
-fn reopen(cx: &mut TestAppContext, session: &str) -> String {
+fn reopen(cx: &mut TestAppContext, session: &str, name: &str) -> String {
     let mut peer = MockPeer::advertising(&["tab.close", "tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             start::local_window(view, &peer, cx);
             view.endpoints[0].request_surface_for_test();
-            chat(view, session);
+            chat_with_agent(view, session, name);
             view.config.confirm_close_tab = false;
             view.open_tab_close("w1:t1", window, cx);
             assert!(view.menu.page.is_none());
@@ -90,7 +98,7 @@ fn reopen(cx: &mut TestAppContext, session: &str) -> String {
     let request = peer.request();
     assert_eq!(request["method"], "tab.create");
     assert_eq!(request["params"]["workspace_id"], "w1");
-    assert_eq!(request["params"]["cwd"], "/repo/api");
+    assert_eq!(request["params"]["cwd"], fixture_cwd("/repo/api"));
     assert_eq!(request["params"]["label"], "Fix tests");
     assert_eq!(request["params"]["env"][PROGRAM_ENV], "/opt/herdr-acp");
     let created = json!({"result":{"type":"tab_created",
@@ -114,8 +122,79 @@ fn reopen(cx: &mut TestAppContext, session: &str) -> String {
 }
 
 #[gpui::test]
+fn closing_the_last_tab_records_all_split_chats_without_a_later_snapshot(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    resume_picker::index(dir.path(), &fixture_cwd("/repo/api"), cx);
+    let peer = MockPeer::advertising(&["tab.close"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            start::local_window(view, &peer, cx);
+            view.endpoints[0].request_surface_for_test();
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.tabs.truncate(1);
+            let mut pane = snapshot.panes[0].clone();
+            pane.pane_id = "w1:p99".into();
+            pane.focused = false;
+            let mut sibling = snapshot.agents[0].clone();
+            sibling.pane_id = pane.pane_id.clone();
+            sibling.tokens = vec![(
+                sheprd_chat_protocol::TOKEN.into(),
+                "abcdef0123456789abcdef0123456789".into(),
+            )];
+            snapshot.panes.push(pane);
+            snapshot.agents.push(sibling);
+            chat(view, "earlier");
+            set_session(view, "w1:p99", "sibling", "Claude");
+            view.config.confirm_close_tab = false;
+            view.open_tab_close("w1:t1", window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let pool = cx.update(|_, cx| resume::traces_pool(cx).unwrap());
+    let rows = resume::recently_closed(&pool, &resume::Scope::All, "").unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row.session == "earlier"));
+    assert!(rows.iter().any(|row| row.session == "sibling"));
+    assert!(rows.iter().all(|row| row.closed_at.is_some()));
+}
+
+#[gpui::test]
+fn clicking_undo_targets_the_chat_even_after_another_tab_closed(cx: &mut TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.close", "tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(640.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            start::local_window(view, &peer, cx);
+            view.endpoints[0].request_surface_for_test();
+            chat(view, SESSION);
+            view.config.confirm_close_tab = false;
+            view.open_tab_close("w1:t1", window, cx);
+            let mut shell =
+                ClosedHerdrTab::capture(view.live.snapshot.as_ref().unwrap(), "w1:t1", &view.chats)
+                    .unwrap();
+            shell.tab_id = "w1:t2".into();
+            shell.chat = None;
+            view.record_closed_herdr_tab(shell, cx);
+        })
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let button = cx.debug_bounds("flash-action").unwrap();
+    cx.simulate_click(button.center(), Default::default());
+    view.update(cx, |view, cx| {
+        assert!(view.chat_starting());
+        let (scope, workspace) = view.browser_key().unwrap();
+        Store::update(cx, |store| {
+            assert!(store.pop_closed(&scope, &workspace).is_some());
+            assert!(store.peek_closed(&scope, &workspace).is_none());
+        });
+    });
+}
+
+#[gpui::test]
 fn reopen_continues_the_closed_herdr_chat(cx: &mut TestAppContext) {
-    let line = reopen(cx, SESSION);
+    let line = reopen(cx, SESSION, "Claude");
     assert!(
         line.contains(&format!("--resume {SESSION} claude")),
         "{line}"
@@ -123,8 +202,28 @@ fn reopen_continues_the_closed_herdr_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn reopen_uses_the_session_even_without_a_terminal_integration(cx: &mut TestAppContext) {
+    let provider = sheprd_chat_protocol::Agent::Muse;
+    let line = reopen(cx, SESSION, provider.display_name());
+    assert!(
+        line.contains(&format!("--resume {SESSION} {}", provider.name())),
+        "{line}"
+    );
+}
+
+#[gpui::test]
+fn reopen_uses_the_antigravity_acp_session(cx: &mut TestAppContext) {
+    let provider = sheprd_chat_protocol::Agent::Antigravity;
+    let line = reopen(cx, SESSION, provider.display_name());
+    assert!(
+        line.contains(&format!("--resume {SESSION} {}", provider.name())),
+        "{line}"
+    );
+}
+
+#[gpui::test]
 fn an_unsafe_session_id_reopens_as_a_fresh_chat(cx: &mut TestAppContext) {
-    let line = reopen(cx, "bad; echo unsafe");
+    let line = reopen(cx, "bad; echo unsafe", "Claude");
     assert!(line.contains("claude"), "{line}");
     assert!(
         !line.contains("--resume") && !line.contains("unsafe"),

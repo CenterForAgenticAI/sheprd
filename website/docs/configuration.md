@@ -52,6 +52,12 @@ Each row is tagged with the app that reads it. **Sheprd** rows are saved in `con
 
 A few settings are yours alone to grant. The `[teleport]` keys, which let agents [move worktrees by themselves](teleport.md#automatic-moves), change only here or in the file: `sheprd config set` and `unset` refuse them.
 
+### Editing another computer
+
+In Settings, select the computer you want to change. When you save Sheprd preferences over SSH or WSL, the host checks that the file still matches the version you opened. The save uses the same lock as local windows and [paired phones](remote-control.md#edit-computer-settings-from-mobile). If another device saved first, review the updated settings and make your change again.
+
+A remote desktop save needs either `flock` or Perl on the host. If the lock is busy, try again after the other save finishes. Text editors and Herdr’s separate shared configuration use their own write paths, so avoid editing the same file there at the same time.
+
 ## Live reload
 
 Saving `config-gpui.local.toml` reloads every open Sheprd window, usually within half a second. Font, size, theme and layout changes apply together. Changes to Herdr's shared `config.toml` are picked up as well.

@@ -232,7 +232,9 @@ fn doing(transcript: &Transcript) -> Option<String> {
         .rev()
         .take_while(|entry| !matches!(entry.kind, EntryKind::User { .. }))
         .find_map(|entry| match &entry.kind {
-            EntryKind::Tool(tool) if tool.status == ToolStatus::InProgress => {
+            EntryKind::Tool(tool)
+                if !tool.has_private_command_text() && tool.status == ToolStatus::InProgress =>
+            {
                 Some(tool.title.trim_matches('`'))
             }
             _ => None,

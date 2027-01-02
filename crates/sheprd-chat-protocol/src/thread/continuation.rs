@@ -72,7 +72,7 @@ impl crate::EntryKind {
         let body = prompt_body(text, *files)?;
         (crate::Draft::fits(body)
             && crate::Automatic::of(body).is_none()
-            && !body.starts_with(crate::WorkerMessage::HEADER))
+            && crate::Relayed::of(body).is_none())
         .then_some(body)
     }
 }

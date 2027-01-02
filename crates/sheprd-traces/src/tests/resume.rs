@@ -122,3 +122,99 @@ fn continuation_keeps_recent_messages_after_a_long_tool_run() {
     assert_eq!(messages.last().unwrap().kind, EventKind::Agent);
     assert!(store.recent_messages("elsewhere").unwrap().0.is_empty());
 }
+
+#[test]
+fn antigravity_chats_are_searchable_after_restart_and_resume_by_conversation_id() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".gemini/antigravity-cli");
+    fs::create_dir_all(&dir).unwrap();
+    let db = rusqlite::Connection::open(dir.join("conversation_summaries.db")).unwrap();
+    db.execute_batch("CREATE TABLE conversation_summaries(
+        conversation_id, title, workspace_uris, last_modified_time, step_count, parent_conversation_id
+    );").unwrap();
+    let ids = [
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+        uuid::Uuid::new_v4(),
+    ];
+    let folder = home.path().join("a folder");
+    let uris =
+        serde_json::json!([url::Url::from_directory_path(&folder).unwrap().as_str()]).to_string();
+    let transcript = |id: &uuid::Uuid| {
+        dir.join(format!(
+            "brain/{id}/.system_generated/logs/transcript.jsonl"
+        ))
+    };
+    for (i, id) in ids.iter().enumerate() {
+        db.execute("INSERT INTO conversation_summaries VALUES (?1,'Bug fix',?2,'2026-01-01 10:00:00Z',2,?3)",
+            rusqlite::params![id.to_string(),uris, (i==2).then_some("parent")]).unwrap();
+        write(
+            &transcript(id),
+            concat!(
+                "{\"type\":\"USER_INPUT\",\"content\":\"ignored<USER_REQUEST>find a needle</USER_REQUEST>\"}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"content\":\"Solved\",\"thinking\":\"hidden\"}\n"
+            ),
+        );
+    }
+    let path = home.path().join("private/traces.sqlite");
+    let roots = roots(home.path());
+    let mut store = Store::open(&path).unwrap();
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    assert_eq!(report.sessions.len(), 2);
+    // Traces includes the thinking event, but chat search must exclude it.
+    assert_eq!(report.events, 6);
+    assert_eq!(
+        index(&mut store, &host(), &roots, &redactor(), NOW)
+            .unwrap()
+            .changed,
+        0
+    );
+    // Rename and move a session in the catalog without touching either log.
+    let moved = home.path().join("other folder");
+    let uri = url::Url::from_directory_path(&moved).unwrap();
+    db.execute(
+        "UPDATE conversation_summaries SET title='Retitled', workspace_uris=?1 WHERE conversation_id=?2",
+        rusqlite::params![serde_json::json!([uri.as_str()]).to_string(), ids[1].to_string()],
+    ).unwrap();
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    assert_eq!((report.changed, report.events), (1, 0));
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    assert_eq!(report.changed, 0);
+    append(
+        &transcript(&ids[0]),
+        concat!(
+            r#"{"type":"PLANNER_RESPONSE","content":"Subsequent reply"}"#,
+            "\n"
+        ),
+    );
+    fs::remove_file(transcript(&ids[1])).unwrap();
+    let report = index(&mut store, &host(), &roots, &redactor(), NOW).unwrap();
+    // The stored-session scanner replaces just the changed conversation.
+    assert_eq!((report.changed, report.events), (1, 4));
+    drop(store);
+    let store = Store::open_read_only(&path).unwrap().unwrap();
+    let search = |query| store.chat_history(&host().id, query, 10, |_| true).unwrap();
+    assert!(search("hidden").is_empty());
+    assert!(search("ignored").is_empty());
+    assert_eq!(search("Antigravity").len(), 2);
+    assert_eq!(search("retitled")[0].session.native_id, ids[1].to_string());
+    assert_eq!(search("Bug fix").len(), 1);
+    let appended = search("subsequent");
+    assert_eq!(appended.len(), 1);
+    assert_eq!(appended[0].session.native_id, ids[0].to_string());
+    // The index retains the other conversation after the log disappears.
+    let matches = search("needle");
+    assert_eq!(matches.len(), 2);
+    assert_eq!(matches[0].snippet.as_deref(), Some("find a needle"));
+    for id in &ids[..2] {
+        let row = store
+            .sessions_named(&host().id, &id.to_string())
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(row.agent, AgentKind::Antigravity);
+        let expected = if id == &ids[0] { &folder } else { &moved };
+        assert_eq!(row.cwd.as_deref().map(Path::new), Some(expected.as_path()));
+        assert_eq!(row.messages, if id == &ids[0] { 3 } else { 2 });
+    }
+}

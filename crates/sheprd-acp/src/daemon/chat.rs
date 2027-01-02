@@ -103,37 +103,6 @@ impl SpawnChatSpec {
     }
 }
 
-#[test]
-fn a_daemon_worker_consumes_a_ticket_in_its_own_thread() -> anyhow::Result<()> {
-    use crate::cli::{self, Parsed};
-    let ticket = ThreadId::random();
-    let spec = SpawnChatSpec {
-        thread_id: ThreadId::random(),
-        endpoint_id: EndpointId::random(),
-        cwd: "/work".into(),
-        agent: Agent::Codex,
-        adapter: 0,
-        resume_session_id: None,
-        continue_from: Some(ticket.to_string()),
-        find_file: None,
-        pi_program: None,
-        title: None,
-    };
-    let command = spec.worker_command(Path::new("sheprd-acp"));
-    let argv = || command.get_args().map(std::ffi::OsStr::to_owned);
-    let Parsed::Run(worker) = cli::parse(argv())? else {
-        anyhow::bail!("expected worker launch");
-    };
-    assert!(worker.headless);
-    assert_eq!(worker.thread, Some(spec.thread_id));
-    assert_eq!(worker.continuation, Some(ticket));
-    assert_eq!(
-        cli::parse(argv().filter(|a| a != "--headless")),
-        Err(cli::Error::Continuation)
-    );
-    Ok(())
-}
-
 /// Live connection to a detached chat worker's attach socket.
 pub(crate) struct AttachedChat {
     pub pid: Option<u32>,
@@ -546,6 +515,7 @@ impl ChatWorkerHandle {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
             initial_tail: 64,
             lazy_media: false,
         };
@@ -865,7 +835,9 @@ impl WorkerTracker {
         self.blocked_reason = transcript.permissions.first().map(|p| p.title.clone());
         self.queued_prompts = transcript.queued.iter().map(|q| q.text.clone()).collect();
         self.last_tool = transcript.entries.iter().rev().find_map(|entry| {
-            if let EntryKind::Tool(tool) = &entry.kind {
+            if let EntryKind::Tool(tool) = &entry.kind
+                && !tool.has_private_command_text()
+            {
                 Some(tool.title.clone())
             } else {
                 None
@@ -909,7 +881,7 @@ impl WorkerTracker {
                 }
             }
             Change::Push { entry } | Change::Replace { entry } => match entry.kind {
-                EntryKind::Tool(tool) => {
+                EntryKind::Tool(tool) if !tool.has_private_command_text() => {
                     if matches!(tool.status, ToolStatus::Pending | ToolStatus::InProgress)
                         || self.last_tool.is_none()
                     {

@@ -117,3 +117,34 @@ fn replace_writes_through_a_link_and_keeps_the_file_private() {
     let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
+
+fn replace_for_remote(path: &Path, expected: &str, text: &str) -> io::Result<bool> {
+    write_for_remote(path, Some(expected), text, || Ok(()))
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_edits_and_locks_do_not_follow_substituted_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let target = dir.path().join("another.toml");
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(open_lock(&path).is_err());
+    assert!(!target.exists());
+    fs::write(&target, "unchanged").unwrap();
+    assert!(open_for_remote_read(&path).is_err());
+    assert!(replace_for_remote(&path, "unchanged", "changed").is_err());
+    assert!(path.is_symlink());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "unchanged");
+}
+
+#[test]
+fn remote_replace_rechecks_the_current_file_before_renaming() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs::write(&path, "same prefix, more text").unwrap();
+    assert!(!replace_for_remote(&path, "same prefix", "new").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "same prefix, more text");
+    assert!(replace_for_remote(&path, "same prefix, more text", "new").unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+}

@@ -16,11 +16,8 @@ pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
-use sheprd_chat_protocol::{
-    Agent, EndpointId, Transcript, restore, thread::continuation::Continuation as SessionStart,
-};
-use sheprd_client::herdr::{AgentKind, convert::convertible};
-use sheprd_traces::{MAX_LIMIT, Session, StoreReadPool};
+use sheprd_chat_protocol::{Agent, EndpointId, Transcript, restore::own_session};
+use sheprd_traces::{ChatClose, MAX_LIMIT, SavedChat, StoreReadPool};
 
 /// The built-in slash command that opens the picker.
 pub(crate) const COMMAND: &str = "resume";
@@ -36,24 +33,36 @@ pub(crate) struct Resumable {
     pub(crate) cwd: String,
     pub(crate) branch: Option<String>,
     pub(crate) title: Option<String>,
+    pub(crate) snippet: Option<String>,
     pub(crate) messages: i64,
     /// Unix milliseconds.
     pub(crate) updated_at: Option<i64>,
+    pub(crate) closed_at: Option<i64>,
 }
 
-/// A closed Herdr 1 chat. Its old endpoint may still be attached when
+/// A closed chat. Its old endpoint may still be attached when
 /// Reopen Closed Tab runs ahead of the daemon's close notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedChat {
     agent: Agent,
     endpoint: EndpointId,
-    session: Option<String>,
+    saved: Option<std::sync::Arc<ChatClose>>,
 }
 
 impl ClosedChat {
+    pub(crate) fn remember(&self, cx: &gpui::App) {
+        if let Some(saved) = &self.saved {
+            crate::traces::service::Service::record_chat_close(cx, saved.as_ref().clone());
+        }
+    }
+
+    pub(crate) fn endpoint(&self) -> &EndpointId {
+        &self.endpoint
+    }
+
     /// A second window may already know the session of the same program.
     pub(crate) fn adds_session_to(&self, earlier: &Self) -> bool {
-        self.endpoint == earlier.endpoint && self.session.is_some() && earlier.session.is_none()
+        self.endpoint == earlier.endpoint && self.saved.is_some() && earlier.saved.is_none()
     }
 
     pub(crate) fn capture(
@@ -61,18 +70,26 @@ impl ClosedChat {
         reported: &sheprd_client::protocol::ClientShellAgent,
     ) -> Option<(Self, Option<String>)> {
         let endpoint = super::discovery::endpoint(&reported.tokens)?;
+        Self::from_endpoint(pane, endpoint)
+    }
+
+    pub(crate) fn from_endpoint(
+        pane: &super::chats::ChatPane,
+        endpoint: EndpointId,
+    ) -> Option<(Self, Option<String>)> {
         if pane.target.endpoint != endpoint || pane.target.existing.is_some() {
             return None;
         }
         let transcript = pane.session.transcript();
         let info = transcript.session.as_ref();
-        let (agent, session) = own_session(transcript)?;
-        let session = session
-            .filter(|_| {
-                pane.target.is_local() && convertible(agent) && !transcript.entries.is_empty()
-            })
-            .filter(|session| restore::session_id_is_plain(session))
-            .map(str::to_owned);
+        let saved = (pane.target.is_local() && !transcript.entries.is_empty())
+            .then(|| ChatClose::capture(transcript))
+            .flatten()
+            .map(std::sync::Arc::new);
+        let agent = saved
+            .as_ref()
+            .map(|s| s.agent)
+            .or_else(|| own_session(transcript).map(|(agent, _)| agent))?;
         let cwd = info
             .and_then(|info| info.cwd.clone())
             .filter(|cwd| !cwd.is_empty());
@@ -80,22 +97,14 @@ impl ClosedChat {
             Self {
                 agent,
                 endpoint,
-                session,
+                saved,
             },
             cwd,
         ))
     }
 }
 
-/// The chat's own agent and session, which its thread goes on naming while
-/// another agent answers one prompt.
-fn own_session(transcript: &Transcript) -> Option<(Agent, Option<&str>)> {
-    if let Some((agent, session)) = transcript.thread.as_ref().and_then(|t| t.continues()) {
-        return Some((agent, Some(session)));
-    }
-    let session = transcript.session.as_ref().map(|info| info.id.as_str());
-    Some((crate::SheprdWindow::home_agent(transcript)?, session))
-}
+use sheprd_chat_protocol::thread::continuation::Continuation as SessionStart;
 
 /// The source of a new tab. Editing opens a fresh provider session.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -180,45 +189,22 @@ pub(crate) fn offered(text: &str) -> bool {
         .is_some_and(|typed| COMMAND.starts_with(typed))
 }
 
-/// The sessions of this computer (`local_host`, the index's own host id)
-/// that ran in one of `folders`, or anywhere without them, by an agent a
-/// chat can continue, newest first as the index keeps them.
-pub(crate) fn resumable(
-    sessions: &[Session],
-    local_host: Option<&str>,
-    folders: Option<&[PathBuf]>,
-) -> Vec<Resumable> {
-    let Some(local_host) = local_host else {
-        return Vec::new();
-    };
-    sessions
-        .iter()
-        .filter(|session| session.host_id == local_host)
-        .filter_map(|session| {
-            // A saved session only needs --resume. Moving a live terminal
-            // also requires replaying its history, which Pi cannot do yet.
-            let agent = match session.agent {
-                AgentKind::Claude => Agent::Claude,
-                AgentKind::Codex => Agent::Codex,
-                AgentKind::Copilot => Agent::Copilot,
-                AgentKind::Opencode => Agent::Opencode,
-                AgentKind::Pi => Agent::Pi,
-                _ => return None,
-            };
-            let cwd = session.cwd.as_deref()?;
-            (restore::session_id_is_plain(&session.native_id)
-                && folders.is_none_or(|folders| within(Path::new(cwd), folders)))
-            .then(|| Resumable {
-                agent,
-                session: session.native_id.clone(),
-                cwd: cwd.to_owned(),
-                branch: session.branch.clone(),
-                title: session.title.clone(),
-                messages: session.messages,
-                updated_at: session.updated_at,
-            })
-        })
-        .collect()
+impl From<SavedChat> for Resumable {
+    fn from(row: SavedChat) -> Self {
+        Self {
+            agent: row.agent,
+            session: row.session,
+            cwd: row.cwd,
+            branch: row.branch,
+            title: row.title,
+            messages: row.messages,
+            updated_at: row.updated_at,
+            closed_at: row.closed_at,
+            snippet: row
+                .snippet
+                .map(|text| crate::notifications::safe_text(&text, 240)),
+        }
+    }
 }
 
 /// Whether `cwd` is one of `folders` or inside one.
@@ -264,35 +250,51 @@ pub(crate) enum Scope {
 /// The sessions of `scope` on this computer that a chat can continue,
 /// newest first, read from the index `pool` holds; none before it exists.
 /// Blocking: run it off the UI thread.
-pub(crate) fn lookup(pool: &StoreReadPool, scope: &Scope) -> Result<Vec<Resumable>, String> {
-    let folders = match scope {
-        Scope::Project(dir) => Some(project_folders(dir)),
-        Scope::All | Scope::Named(_) => None,
+pub(crate) fn lookup(pool: &StoreReadPool, scope: &Scope) -> sheprd_traces::Result<Vec<Resumable>> {
+    search(pool, scope, "", MAX_LIMIT)
+}
+
+/// Filter the persistent index before limiting the results, including
+/// messages in sessions older than the most recent snapshot.
+pub(crate) fn search(
+    pool: &StoreReadPool,
+    scope: &Scope,
+    query: &str,
+    limit: usize,
+) -> sheprd_traces::Result<Vec<Resumable>> {
+    read(pool, scope, query, limit, false)
+}
+
+/// Read all close records before filtering out running sessions.
+pub(crate) fn recently_closed(
+    pool: &StoreReadPool,
+    scope: &Scope,
+    query: &str,
+) -> sheprd_traces::Result<Vec<Resumable>> {
+    read(pool, scope, query, MAX_LIMIT, true)
+}
+
+fn read(
+    pool: &StoreReadPool,
+    scope: &Scope,
+    query: &str,
+    limit: usize,
+    closed: bool,
+) -> sheprd_traces::Result<Vec<Resumable>> {
+    let (folders, named) = match scope {
+        Scope::Project(dir) => (Some(project_folders(dir)), None),
+        Scope::All => (None, None),
+        Scope::Named(_) if closed => return Ok(Vec::new()),
+        Scope::Named(id) => (None, Some(id.as_str())),
     };
-    let read = pool
-        .with_read_only(|store| {
-            let host = store.local_host_id()?;
-            let Some(id) = host.as_deref() else {
-                return Ok((host, Vec::new()));
-            };
-            let sessions = match (scope, &folders) {
-                (Scope::Named(name), _) => store.sessions_named(id, name)?,
-                (_, Some(folders)) => {
-                    let folders: Vec<&str> = folders
-                        .iter()
-                        .filter_map(|folder| folder.to_str())
-                        .collect();
-                    store.sessions_under(id, &folders, MAX_LIMIT)?
-                }
-                (_, None) => store.sessions(None, MAX_LIMIT)?,
-            };
-            Ok((host, sessions))
-        })
-        .map_err(|error| error.to_string())?;
-    let Some((host, sessions)) = read else {
-        return Ok(Vec::new());
-    };
-    Ok(resumable(&sessions, host.as_deref(), folders.as_deref()))
+    let rows = pool.with_read_only(|store| {
+        store.conversations(folders.as_deref(), query, named, closed, limit)
+    })?;
+    Ok(rows
+        .unwrap_or_default()
+        .into_iter()
+        .map(Into::into)
+        .collect())
 }
 
 /// Whether `transcript` is a chat running `session`.

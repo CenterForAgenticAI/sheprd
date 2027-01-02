@@ -34,6 +34,7 @@ host-setup-item-core = herdr-core
 host-setup-item-chats = Chats (sheprd-acp)
 
 # How an item would install, beside it.
+host-setup-method-signed-suite = Signed Sheprd release
 host-setup-method-pinned = Sheprd's pinned build
 host-setup-method-bundled = This Sheprd's build
 host-setup-method-mise = With mise
@@ -91,3 +92,18 @@ host-setup-done-failure = { $host }: { $item }: { $error }
 # A host the setup could not read, so it set nothing up there.
 host-setup-done-unread = { $host }: could not read it, so nothing was set up: { $error }
 host-setup-local-failed = Could not read this computer: { $error }
+
+host-setup-repair = Install Sheprd…
+host-setup-missing = Sheprd is missing on this device.
+host-setup-suite-title = Install Sheprd
+host-setup-suite-summary = Review the tools missing on each device.
+host-setup-suite-note = Install the signed release in your home folder. Existing tools and running sessions stay in place. Open Sheprd on the device to enable app updates.
+host-setup-item-suite = Sheprd with chats (sheprd-acp), terminals, remote control and other tools
+host-setup-suite-checking = Checking the device and release…
+host-setup-suite-download = Downloading Sheprd… { $percent }%
+host-setup-suite-transfer = Copying to device… { $percent }%
+host-setup-suite-install = Verifying and installing Sheprd…
+host-setup-suggest = Install Sheprd and its tools on { $host }
+host-setup-banner = Sheprd is missing on { $hosts }. Install the app and its tools, including sheprd-acp for chats?
+host-setup-suite-chats = Installing sheprd-acp for chats…
+host-setup-suite-core = Installing herdr-core for terminals…

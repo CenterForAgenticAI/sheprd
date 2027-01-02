@@ -164,10 +164,19 @@ impl SheprdWindow {
                             list.child(self.render_host_drop_zones(frame.look, cx))
                         } else {
                             match search {
-                                Some(results) => list.child(results),
+                                Some(results) => list.child(results).child(self.sidebar_scrollbar(
+                                    "sidebar-search-thumb",
+                                    &self.sidebar_search.scroll,
+                                    frame.look.resize_inset,
+                                )),
                                 None => list
                                     .child(spaces)
-                                    .children(pinned_host.map(crate::mark_layer::covering)),
+                                    .children(pinned_host.map(crate::mark_layer::covering))
+                                    .child(self.sidebar_scrollbar(
+                                        "spaces-thumb",
+                                        &self.sidebar_scroll[0],
+                                        frame.look.resize_inset,
+                                    )),
                             }
                         }
                     }),

@@ -7,7 +7,7 @@ use crate::{
 use sheprd_machine_broker::{Backend, BrokerEngine};
 use sheprd_machine_broker_client::{
     Client,
-    protocol::{ErrorCode, LeaseId, Owner, OwnerKind, Reply, Request},
+    protocol::{LeaseId, Owner, OwnerKind, Reply, Request},
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -30,9 +30,8 @@ pub(super) struct Done {
 #[derive(Debug)]
 pub(super) struct CallError {
     pub(super) message: String,
-    /// It could not make sense of the request, as one from before the request
-    /// existed cannot.
-    pub(super) invalid: bool,
+    /// It is from before the request existed.
+    pub(super) outdated: bool,
 }
 
 /// Reaches the embedded broker, or the one behind the socket.
@@ -50,14 +49,14 @@ impl<B: Backend + 'static> Caller<B> {
         if let Some(engine) = &self.engine {
             return engine.handle(request).map_err(|error| CallError {
                 message: error.to_string(),
-                invalid: false,
+                outdated: false,
             });
         }
         Client::connect(&self.socket_path)
             .and_then(|mut client| client.call(&request))
             .map_err(|error| CallError {
+                outdated: error.is_unknown_request(),
                 message: error.to_string(),
-                invalid: error.broker_code() == Some(ErrorCode::InvalidRequest),
             })
     }
 }

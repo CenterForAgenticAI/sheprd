@@ -59,6 +59,43 @@ const OK: ToolStatus = ToolStatus::Completed;
 const FAILED: ToolStatus = ToolStatus::Failed;
 
 #[test]
+fn user_commands_are_not_reported_as_worker_checks() {
+    let personal = |command| Tool {
+        kind: ToolKind::UserCommand,
+        ..run(command, OK)
+    };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), personal("cargo test")]),
+        Verdict::Unproven
+    );
+    assert_eq!(
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test", OK),
+            personal("cargo fmt")
+        ]),
+        Verdict::Stale
+    );
+}
+
+#[test]
+fn agent_call_ids_cannot_hide_a_failed_check() {
+    let ambiguous = |status| Tool {
+        call_id: "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into(),
+        ..run("cargo test", status)
+    };
+    assert_eq!(
+        verdict(vec![edit("a.rs"), ambiguous(OK)]),
+        Verdict::Unproven
+    );
+    let failed = ambiguous(FAILED);
+    assert_eq!(
+        verdict(vec![edit("a.rs"), run("cargo test", OK), failed]),
+        Verdict::Failed
+    );
+}
+
+#[test]
 fn checks_after_the_last_edit_prove_it() {
     let proof = Proof::of(&transcript(vec![
         edit("src/a.rs"),
@@ -562,4 +599,88 @@ fn a_quoted_word_is_one_word() {
     // What only a quoted word says is no flag of the check.
     let tools = vec![edit("a.rs"), run("pytest -k 'not --help or slow'", OK)];
     assert_eq!(verdict(tools), Verdict::Proven);
+}
+
+#[test]
+fn legacy_command_directory_changes_keep_failures_in_other_folders() {
+    let change_folder = Tool {
+        call_id: "sheprd-run-d8fa219b-b617-4dd8-813e-960b2d7ff158".into(),
+        ..run("cd /work/b", OK)
+    };
+    let after = |cd| {
+        verdict(vec![
+            edit("a.rs"),
+            run("cargo test", FAILED),
+            cd,
+            run("cargo test", OK),
+        ])
+    };
+    assert_eq!(after(change_folder.clone()), Verdict::Failed);
+    assert_eq!(
+        after(Tool {
+            kind: ToolKind::UserCommand,
+            ..change_folder
+        }),
+        Verdict::Proven
+    );
+}
+
+#[test]
+fn overlapping_personal_edits_require_a_fresh_check_after_completion() -> crate::Result<()> {
+    use crate::Change;
+    let personal = |status| Tool {
+        kind: ToolKind::UserCommand,
+        ..run("cargo fmt", status)
+    };
+    let mut chat = transcript(vec![
+        edit("a.rs"),
+        personal(ToolStatus::InProgress),
+        run("cargo test", OK),
+    ]);
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Stale);
+    chat.apply(&Change::Replace {
+        entry: Entry {
+            id: EntryId(2),
+            kind: EntryKind::Tool(personal(OK)),
+        },
+    })?;
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Stale);
+    let mut snapshot = transcript(vec![edit("a.rs"), personal(OK), run("cargo test", OK)]);
+    snapshot.apply_meta(chat.meta());
+    assert_eq!(Proof::of(&snapshot).verdict(), Verdict::Stale);
+    chat.apply(&Change::Push {
+        entry: Entry {
+            id: EntryId(4),
+            kind: EntryKind::Tool(run("cargo test", OK)),
+        },
+    })?;
+    assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+    Ok(())
+}
+
+#[test]
+fn clipping_finished_personal_commands_preserves_fresh_checks() -> crate::Result<()> {
+    use crate::Change;
+    for status in [OK, FAILED] {
+        let personal = |output: &str| Tool {
+            kind: ToolKind::UserCommand,
+            ..printed("cargo fmt", status, output)
+        };
+        let mut chat = transcript(vec![
+            edit("a.rs"),
+            personal(&"x".repeat(8192)),
+            run("cargo test", OK),
+        ]);
+        chat.checks_stale_through = Some(EntryId(2));
+        assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+        chat.apply(&Change::Replace {
+            entry: Entry {
+                id: EntryId(2),
+                kind: EntryKind::Tool(personal("x… (truncated)")),
+            },
+        })?;
+        assert_eq!(chat.checks_stale_through, Some(EntryId(2)));
+        assert_eq!(Proof::of(&chat).verdict(), Verdict::Proven);
+    }
+    Ok(())
 }

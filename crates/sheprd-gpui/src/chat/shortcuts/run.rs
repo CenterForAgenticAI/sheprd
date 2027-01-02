@@ -1,7 +1,7 @@
 //! Picking a text shortcut that runs something ([`Action`]) instead of
 //! prompting the chat's agent.
 
-use super::{Menu, SheprdWindow, Store};
+use crate::chat::shortcuts::{Menu, SheprdWindow, Store};
 use crate::{
     chat::{StartError, brief::Brief, view::one_line},
     finder::{copied, discard},
@@ -46,7 +46,7 @@ const MAX_SHOWN: usize = 120;
 /// person reads it before picking; none when its text goes to the agent.
 pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<String> {
     match Action::of(text) {
-        Action::Run(line) if transcript.runs_commands => Some(line),
+        Action::Run(line) if transcript.runs_private_commands() => Some(line),
         Action::Send | Action::Run(_) | Action::Refused => None,
         action @ (Action::Chat(_) | Action::Once(_)) => {
             let line = one_line(action.text()?.trim_start_matches("$ "));
@@ -58,15 +58,9 @@ pub(in crate::chat) fn command(text: &str, transcript: &Transcript) -> Option<St
     }
 }
 
-/// Whether picking a shortcut with `text` in the chat `transcript` shows runs
-/// something. A chat that runs no commands, such as one on Windows, sends the
-/// text to its agent, as it does for a `::next` suggestion.
-pub(in crate::chat) fn runs(text: &str, transcript: &Transcript) -> bool {
-    match Action::of(text) {
-        Action::Send => false,
-        Action::Chat(_) | Action::Once(_) | Action::Refused => true,
-        Action::Run(_) => transcript.runs_commands,
-    }
+/// Command shortcuts never fall back to sending a prompt.
+pub(in crate::chat) fn runs(text: &str) -> bool {
+    Action::of(text) != Action::Send
 }
 
 impl SheprdWindow {
@@ -84,10 +78,11 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane(pane_id) else {
             return Ran::Sends;
         };
-        if !runs(text, pane.session.transcript()) {
-            return Ran::Sends;
-        }
         match Action::of(text) {
+            Action::Run(_) if !pane.session.transcript().runs_private_commands() => {
+                self.show_flash(Flash::warning(fl!("chat-run-unsupported")), cx);
+                Ran::Failed
+            }
             Action::Send => Ran::Sends,
             Action::Refused => {
                 self.show_flash(Flash::warning(fl!("chat-shortcuts-run-hidden")), cx);
@@ -147,7 +142,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Action::of(text) != Action::Refused {
+        if let Some(pane) = self.chats.pane(pane_id)
+            && command(text, pane.session.transcript()).is_some()
+        {
             let again = [pane_id, id, label, text].map(str::to_owned);
             let shortcut = (id, label, text);
             if self.asks_before_running(pane_id, shortcut, window, cx, move |this, window, cx| {

@@ -25,6 +25,7 @@ const NO_CURL: i32 = 4;
 const NO_BUILD: i32 = 5;
 const NO_CHECKSUM_TOOL: i32 = 6;
 const CHECKSUM: i32 = 7;
+const OCCUPIED: i32 = 8;
 
 /// A download, checking, and unpacking a few megabytes, may stall this long.
 /// The script bounds its download itself too, below this, so a stalled
@@ -132,14 +133,20 @@ esac
 if command -v sha256sum >/dev/null 2>&1; then check() {{ sha256sum "$1" | cut -d' ' -f1; }}
 elif command -v shasum >/dev/null 2>&1; then check() {{ shasum -a 256 "$1" | cut -d' ' -f1; }}
 else echo "sha256sum or shasum is required to check herdr-core" >&2; exit {NO_CHECKSUM_TOOL}; fi
-work=$(mktemp -d) || exit 1
+dir={dir}
+mkdir -p "$dir" || exit 1
+if [ -e "$dir/herdr-core" ] || [ -L "$dir/herdr-core" ]; then
+    echo "Cannot replace existing $dir/herdr-core" >&2
+    exit {OCCUPIED}
+fi
+work=$(mktemp -d "$dir/.core.XXXXXXXX") || exit 1
 trap 'rm -rf "$work"' EXIT
 curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 --max-time 600 "$url" -o "$work/core.tar.gz" || exit 1
 [ "$(check "$work/core.tar.gz")" = "$sum" ] || {{ echo "herdr-core download does not match its pinned checksum" >&2; exit {CHECKSUM}; }}
 tar -xzf "$work/core.tar.gz" -C "$work" herdr-core || exit 1
-dir={dir}
-mkdir -p "$dir" || exit 1
-chmod 755 "$work/herdr-core" && mv -f "$work/herdr-core" "$dir/herdr-core.new.$$" && mv -f "$dir/herdr-core.new.$$" "$dir/herdr-core" || exit 1
+chmod 755 "$work/herdr-core" || exit 1
+# Publish on the same filesystem without replacing a concurrent install.
+ln "$work/herdr-core" "$dir/" || exit 1
 [ -e "$dir/hc" ] || [ -L "$dir/hc" ] || ln -s herdr-core "$dir/hc" 2>/dev/null || :
 echo {INSTALLED}"#
     ))
@@ -212,6 +219,7 @@ fn failure(error: sheprd_client::Error) -> Error {
         Some(NO_BUILD) => Error::NoBuild,
         Some(NO_CHECKSUM_TOOL) => Error::NoChecksumTool,
         Some(CHECKSUM) => Error::Checksum,
+        Some(OCCUPIED) => Error::Occupied,
         _ => Error::Run(error),
     }
 }

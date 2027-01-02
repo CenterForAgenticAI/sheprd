@@ -49,6 +49,10 @@ def main(command):
             return subprocess.call(command)
         os.execv(command[0], command)
 
+    # Credential and socket folders refuse to be group-writable, which the
+    # folders tests create would be under the umask 002 of some systems.
+    if os.name != "nt":
+        os.umask(os.umask(0o022) | 0o022)
     with tempfile.TemporaryDirectory(prefix="sh-", dir=os.getenv("HERDR_TEST_TMPDIR")) as tmp:
         result = subprocess.run(command, env=test_environment(Path(tmp).absolute()))
         return result.returncode if result.returncode >= 0 else 128 - result.returncode

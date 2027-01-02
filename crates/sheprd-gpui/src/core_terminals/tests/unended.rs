@@ -5,6 +5,12 @@ use super::commands::{id, window_with_split};
 use crate::core_terminals::{CoreTerminals, Host};
 use gpui::TestAppContext;
 
+impl CoreTerminals {
+    pub(crate) fn unended_for_test(&self) -> Vec<crate::browser::Ending> {
+        self.unended.lock().unwrap().clone()
+    }
+}
+
 #[gpui::test]
 fn a_kill_left_by_one_window_waits_for_any_other(cx: &mut TestAppContext) {
     let (view, cx, tab) = window_with_split(cx, &["t1", "t2"]);

@@ -372,6 +372,33 @@ pub(crate) fn action_call(
     }
 }
 
+/// A phone may be the only client running. Capture the agent before
+/// Herdr drops the pane and record it only after a successful close.
+fn remember_closes(sessions: Vec<sheprd_traces::ChatClose>) {
+    if sessions.is_empty() {
+        return;
+    }
+    let at = now_ms() as i64;
+    tokio::task::spawn_blocking(move || {
+        let save = || -> sheprd_traces::Result<()> {
+            let settings = sheprd_traces::Settings::load()?;
+            if !settings.enabled {
+                return Ok(());
+            }
+            let path = sheprd_traces::path().ok_or(sheprd_traces::Error::NoStateDirectory)?;
+            let mut store = sheprd_traces::Store::open_with_settings(&path, settings)?;
+            let redact = sheprd_traces::redact::Redactor::new(std::env::home_dir().as_deref());
+            for chat in sessions {
+                chat.prepare(&redact, at).close(&mut store)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = save() {
+            tracing::warn!(%error, "could not record closed chats");
+        }
+    });
+}
+
 /// Runs an action from the sheet; answers where the phone goes next: the
 /// new pane or tab, or home when the pane is gone. A chat's pane is a
 /// Herdr pane too, so the phone closes an agent the same way.
@@ -424,6 +451,28 @@ pub(super) async fn action(
     } else {
         None
     };
+    let closing = if matches!(request.action, Action::ClosePane | Action::CloseTab) {
+        state
+            .hub
+            .layout()
+            .chats()
+            .filter(|chat| {
+                if request.action == Action::CloseTab {
+                    chat.tab == tab
+                } else {
+                    chat.pane == pane
+                }
+            })
+            .filter_map(|chat| {
+                state
+                    .hub
+                    .chat(&chat.pane)?
+                    .read(sheprd_traces::ChatClose::capture)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let result = match core_tab {
         Some(result) => result,
         None => {
@@ -431,6 +480,7 @@ pub(super) async fn action(
             state.hub.call(method, params).await?
         }
     };
+    remember_closes(closing);
     if let Some(keeper) = saved_tab {
         let op = crate::control::layout::Op::Close;
         if let Err(error) = crate::native::changes::arrange(&state, keeper, op).await {
@@ -596,4 +646,35 @@ pub(super) async fn rename_workspace(
     }
     state.hub.call(method, params).await?;
     Ok(Json(json!({})))
+}
+
+#[cfg(test)]
+mod tests {
+    use sheprd_chat_protocol::Agent;
+    use sheprd_chat_protocol::{SessionInfo, Transcript};
+    use sheprd_traces::ChatClose;
+
+    #[test]
+    fn phone_closes_capture_every_chat_agent() {
+        let mut t = Transcript::new("Antigravity");
+        assert!(ChatClose::capture(&t).is_none());
+        t.session = Some(SessionInfo {
+            id: "saved-chat".into(),
+            restored_entries: Default::default(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            title: None,
+        });
+        for &agent in Agent::ALL {
+            t.agent = agent.display_name().into();
+            let Some(close) = ChatClose::capture(&t) else {
+                panic!("failed to capture {agent:?}");
+            };
+            assert_eq!(close.agent, agent);
+            assert_eq!(close.session, "saved-chat");
+        }
+        t.read_only = true;
+        assert!(ChatClose::capture(&t).is_none());
+    }
 }
