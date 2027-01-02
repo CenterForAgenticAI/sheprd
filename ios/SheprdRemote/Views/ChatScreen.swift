@@ -14,6 +14,7 @@ struct ChatScreen: View {
     let expectedThread: UUID?
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
+    @State private var chrome = ChatChromeState()
     @State private var showingSession = false
     @State private var continuation: ConversationDestination?
     @State private var historyAfterSession = false
@@ -168,6 +169,7 @@ struct ChatScreen: View {
                     key: key,
                     store: store,
                     observer: observer,
+                    chrome: chrome,
                     composerTranscript: composerTranscript,
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
@@ -556,6 +558,7 @@ struct ChatDocument: View {
     let key: PaneKey
     let store: ChatStore
     let observer: ChatScreenObserver
+    let chrome: ChatChromeState
     let composerTranscript: Transcript
     let canOpenSession: Bool
     let openSession: () -> Void
@@ -575,8 +578,6 @@ struct ChatDocument: View {
     @State private var missingMessage = false
     @State private var review: ReviewSession?
     @State private var reviewDraft = TurnReviewDraft()
-    /// Scroll chrome published by `ChatTableController` only when a flag flips.
-    @State private var chrome = ChatChromeState()
     /// Whether the title's prompt panel is open; its scrim covers the
     /// composer's bar as well as the chat.
     @State private var promptPanelOpen = false
