@@ -8,32 +8,25 @@ JavaScript; the docs are generated from Markdown in GitHub Actions. The root
 python3 -m http.server -d website/site 8000
 ```
 
-Python's server does not emulate Netlify headers or redirects. The Netlify
-project uses base directory `website`, so it reads `website/netlify.toml`, which
-publishes `website/site`. Only that folder is deployed, so this README and the
-config stay private.
+Python's server does not emulate `_headers` or `_redirects`; to see them, run
+`npx wrangler dev --config website/wrangler.jsonc`. Only `website/site` is
+deployed, so this README and the config stay private.
 
-Automatic Netlify builds are disabled in the project's settings. The
-[`Deploy website` workflow](../.github/workflows/site.yml) deploys on pushes to
+The [`Deploy website` workflow](../.github/workflows/site.yml) deploys on pushes to
 `main` that change the published site, its docs sources, or deployment inputs.
-Changes to the separate `herdrui/` worker do not trigger it. In GitHub's
-**Settings → Environments → website**, restrict deployment branches to `main`
-and configure environment secrets `NETLIFY_AUTH_TOKEN` (a Netlify personal access
-token) and `NETLIFY_SITE_ID` (the sheprd.org project ID). The deploy job uses this
-environment. CI generates the docs, then uploads the static
-folder from the repository root with:
+Changes to the separate `herdrui/` worker do not trigger it. It generates the docs,
+then uploads the static folder to the Cloudflare Worker `sheprd-org`
+([`wrangler.jsonc`](wrangler.jsonc)), which holds only static files and serves
+`sheprd.org`, from the repository root with:
 
 ```sh
-netlify deploy --prod --dir=website/site --no-build
+wrangler deploy --config website/wrangler.jsonc
 ```
 
-This skips Netlify's build pipeline; production uploads are serialized.
-
-The Netlify copy is a spare: no domain points at it, and its step may fail. The
-same job then uploads the folder to the Cloudflare Worker `sheprd-org`
-([`wrangler.jsonc`](wrangler.jsonc)), which holds only static files and serves
-`sheprd.org`. It uses the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
-secrets of the same environment, and fails without them.
+Production uploads are serialized. In GitHub's **Settings → Environments →
+website**, restrict deployment branches to `main` and configure environment
+secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The deploy job uses
+this environment, and fails without them.
 
 These live in the Cloudflare zone, not in this repository:
 
@@ -43,19 +36,18 @@ These live in the Cloudflare zone, not in this repository:
   to read the live site;
 - records that say the domain neither receives nor sends email.
 
-To deploy the Netlify spare by hand (not the live site; rerun the workflow for
-that), run `just site-deploy` from a clean checkout of a commit on
+To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, resolves `/download/*` redirects into
 `site/_redirects` via `website/tools/download_redirects.py` (the desktop
 installers, and Sheprd VM at `/download/vm` and `/download/vm-zip`), counts downloads
 into `site/downloads.json`, then runs the
-command above against the sheprd.org project. Never run that `netlify deploy`
+command above. Never run that `wrangler deploy`
 alone: without the generated `site/docs/` and `site/_redirects`, production
 loses <https://sheprd.org/docs/> and the direct installer links. The recipe needs OpenSSL 3 on PATH to verify both signed
-mobile feeds from production and the `netlify` CLI, logged in with
-`netlify login` or given `NETLIFY_AUTH_TOKEN`
-(`NETLIFY_SITE_ID` overrides the project). `--dry-run` does everything but the
+mobile feeds from production, and Node.js to run Wrangler, logged in with
+`npx wrangler login` or given `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`. `--dry-run` does everything but the
 upload; `--allow-unpublished` deploys a dirty tree or a commit not on
 `origin/main`.
 
@@ -84,7 +76,7 @@ deploy keeps the published count; with none, the page shows no count.
 `just download-stats` prints the current count by platform.
 
 `herdrui/` is the separate Cloudflare Worker for herdrui.dev, and is not
-published by Netlify; see [`herdrui/README.md`](herdrui/README.md).
+published by this workflow; see [`herdrui/README.md`](herdrui/README.md).
 
 `site/install.sh`, `site/install.ps1` and `site/llms.txt` here must match the
 copies in the root `site/`,

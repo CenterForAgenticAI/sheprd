@@ -45,32 +45,21 @@ fn check(jpeg: &[u8]) -> Result<(u32, u32)> {
 }
 
 fn open(root: &Path, flags: OpenFlags) -> Result<Connection> {
+    // SQLite refuses a link anywhere in the path, and macOS keeps temporary
+    // folders behind one. Resolve what leads to `root`, never `root` itself.
+    let root = match (root.parent(), root.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+            fs::canonicalize(parent)?.join(name)
+        }
+        _ => root.to_owned(),
+    };
     let db = Connection::open_with_flags(
-        below_links(root)?.join("index.sqlite3"),
+        root.join("index.sqlite3"),
         flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     db.busy_timeout(Duration::from_secs(2))?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;")?;
     Ok(db)
-}
-
-/// `root` with the folders above it resolved. SQLite refuses a link anywhere
-/// in a path, but only the library and its files must not be one: a home, or
-/// the macOS temporary folder, may sit behind a link.
-#[cfg(unix)]
-fn below_links(root: &Path) -> Result<PathBuf> {
-    Ok(match (root.parent(), root.file_name()) {
-        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
-            parent.canonicalize()?.join(name)
-        }
-        _ => root.to_owned(),
-    })
-}
-
-/// SQLite checks no links here.
-#[cfg(not(unix))]
-fn below_links(root: &Path) -> Result<PathBuf> {
-    Ok(root.to_owned())
 }
 
 pub fn movie_path(root: &Path, id: &str) -> Result<PathBuf> {

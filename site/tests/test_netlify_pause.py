@@ -8,6 +8,9 @@ import unittest
 class NetlifyPauseTests(unittest.TestCase):
     def test_automatic_builds_are_ignored_in_every_context(self):
         root = Path(__file__).resolve().parents[2]
+        # A file in a project's base directory would be read before the root one.
+        for base in ("site", "website"):
+            self.assertFalse((root / base / "netlify.toml").exists())
         config = tomllib.loads((root / "netlify.toml").read_text())
         for context in ("production", "deploy-preview", "branch-deploy"):
             with self.subTest(context=context):

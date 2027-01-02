@@ -4,14 +4,13 @@ on:
   push:
     branches: [main]
     # Everything under website/ feeds the deploy except the herdrui.dev worker
-    # and files Netlify never publishes; later `!` patterns exclude earlier ones.
+    # and files that are never published; later `!` patterns exclude earlier ones.
     # The docs/ guides are the REPO_DOCS of website/tools/docs.py.
     paths:
       - website/**
       - '!website/herdrui/**'
       - '!website/*.md'
       - '!website/*.svg'
-      - netlify.toml
       - crates/sheprd-relay-directory/keys/*.hex
       - docs/automations.md
       - docs/cli.md
@@ -57,7 +56,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # Resolve the latest stable desktop installers into Netlify _redirects and
+  # Resolve the latest stable desktop installers into _redirects and
   # count downloads for the homepage without exposing website or signing secrets to the GitHub API step.
   downloads:
     if: github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui'
@@ -200,9 +199,6 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - name: Install Netlify CLI
-        continue-on-error: true # Only the spare copy needs it.
-        run: npm install --global netlify-cli@27.16.3 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       - name: Generate static docs
         run: |
           python3 -m venv "$RUNNER_TEMP/docs-venv"
@@ -228,40 +224,21 @@ jobs:
       - name: Preserve verified release history when generation or signing failed
         if: needs.sign-relays.result != 'success' || needs.changelogs.result != 'success'
         run: python3 -B website/tools/preserve_changelogs.py
-      # A spare copy while Cloudflare serves the domain, so it may fail.
-      - name: Deploy the spare copy to Netlify
-        continue-on-error: true
-        env:
-          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
-          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-          SIGNED: ${{ needs.sign-relays.result == 'success' }}
-        # Netlify's API sometimes fails a deploy that works moments later
-        # ("Project not found" with valid secrets), so try up to three times.
-        run: |
-          if [ "$SIGNED" != true ]; then
-            echo "::warning::sign-relays failed; publishing without relays.json.sig"
-            rm -f website/site/relays.json.sig website/site/announcements.json.sig
-          fi
-          for attempt in 1 2 3; do
-            netlify deploy --prod --dir=website/site --no-build && exit 0
-            echo "::warning::deploy attempt $attempt failed"
-            sleep $((attempt * 20))
-          done
-          exit 1
       - name: Install Wrangler
         run: npm install --global wrangler@4.144.0 # zizmor: ignore[adhoc-packages] -- Version-pinned deployment tool; the static site has no npm project.
       # Cloudflare serves sheprd.org (website/README.md).
-      # Last, because it rewrites _redirects: Cloudflare has no forced "!".
       - name: Deploy to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SIGNED: ${{ needs.sign-relays.result == 'success' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the website environment"
             exit 1
           fi
-          if [ -f website/site/_redirects ]; then
-            sed -i -E 's/ ([0-9]{3})!$/ \1/' website/site/_redirects
+          if [ "$SIGNED" != true ]; then
+            echo "::warning::sign-relays failed; publishing without relays.json.sig"
+            rm -f website/site/relays.json.sig website/site/announcements.json.sig
           fi
           wrangler deploy --config website/wrangler.jsonc

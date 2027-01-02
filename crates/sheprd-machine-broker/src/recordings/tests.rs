@@ -33,21 +33,20 @@ fn recording_refuses_shared_and_symlinked_directories_before_creating_any_files(
 
 #[cfg(unix)]
 #[test]
-fn recordings_open_below_a_linked_folder_such_as_the_macos_temporary_one() {
+fn recordings_open_behind_a_linked_parent_but_never_through_a_linked_root() {
+    use std::os::unix::fs::symlink;
+
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().join("real");
     fs::create_dir(&real).unwrap();
-    let link = dir.path().join("link");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let root = link.join(FILE_NAME);
-    drop(Writer::new(&root, 256 << 20).unwrap());
-    assert!(real.join(FILE_NAME).join("index.sqlite3").is_file());
-    assert!(list(&root).unwrap().is_empty());
+    let parent = dir.path().join("parent");
+    symlink(&real, &parent).unwrap();
+    drop(Writer::new(&parent.join(FILE_NAME), 256 << 20).unwrap());
+    assert!(list(&parent.join(FILE_NAME)).unwrap().is_empty());
 
-    // The library itself may still not be a link.
-    let library = dir.path().join("library");
-    std::os::unix::fs::symlink(real.join(FILE_NAME), &library).unwrap();
-    assert!(list(&library).is_err());
+    let linked = dir.path().join("linked");
+    symlink(real.join(FILE_NAME), &linked).unwrap();
+    assert!(open(&linked, OpenFlags::SQLITE_OPEN_READ_ONLY).is_err());
 }
 
 #[test]

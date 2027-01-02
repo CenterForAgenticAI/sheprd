@@ -150,8 +150,8 @@ fn settled_stream_filters_agents_by_host() {
     ] {
         assert!(shows(&menu, expected), "missing `{expected}` in {menu:?}");
     }
-    // The agents listed after the menu, by what they are doing, name their
-    // project too.
+    // The menu ends with its projects, before the first group of rows, which
+    // name their project too.
     assert_eq!(
         menu.iter()
             .skip_while(|text| *text != "Projects")
