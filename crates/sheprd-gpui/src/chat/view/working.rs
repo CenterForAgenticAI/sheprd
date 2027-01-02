@@ -1,8 +1,5 @@
-//! The sign that the agent is still on a turn, under the conversation in
-//! every layout: a pulsing dot, what the agent is doing now, how long that
-//! step and the turn have run, and on a click every step running, in full.
-//! It sits outside the list, so it shows however far the conversation is
-//! scrolled back.
+//! Thinking dots follow the last message. Named steps and other activity
+//! stay above the composer, visible even when reading earlier messages.
 
 use crate::chat::view::{
     Hues,
@@ -97,6 +94,8 @@ pub(super) struct Working {
     /// Whether the steps show in full under the row, which the pane knows.
     pub(super) open: bool,
     pub(super) phase: Phase,
+    /// A named thinking tool keeps its title and timer above the composer.
+    pub(super) has_step: bool,
     /// How long the step `doing` names has run, once it is a second or more,
     /// and of how long at most when it waits within a bound.
     pub(super) step: Option<String>,
@@ -223,6 +222,7 @@ impl Working {
                 .count()
                 .saturating_sub(1),
             open: false,
+            has_step: !running.is_empty(),
             phase,
             step: step_ms.and_then(|ms| {
                 let limit = poll
@@ -373,6 +373,15 @@ pub(super) fn sign(phase: Phase, look: &Look<'_>) -> AnyElement {
 
 /// A single sprite keeps pulsing without scheduling a chat layout.
 pub(super) fn pulse(key: &'static str, color: u32, look: &Look<'_>) -> impl IntoElement {
+    dot(key, color, look, motion::pulse(PULSE, 0.3))
+}
+
+fn dot(
+    key: &'static str,
+    color: u32,
+    look: &Look<'_>,
+    animation: TimedTransformation,
+) -> impl IntoElement {
     svg()
         // i18n: data
         .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8"/></svg>"#)
@@ -380,7 +389,7 @@ pub(super) fn pulse(key: &'static str, color: u32, look: &Look<'_>) -> impl Into
         .flex_none()
         .size(px((look.text * 0.42).max(6.)))
         .text_color(rgb(color))
-        .with_timed_transformation(motion::pulse(PULSE, 0.3))
+        .with_timed_transformation(animation)
 }
 
 /// How far a bounded wait is through its longest, as a short bar.
@@ -493,6 +502,62 @@ pub(super) fn row(working: Option<&Working>, look: &Look<'_>) -> Div {
 }
 
 impl SheprdWindow {
+    /// Part of the last list item, so it follows the conversation when
+    /// scrolling and never enters history, selection or copied text.
+    pub(super) fn chat_typing(&self, pane: &str, working: &Working, cx: &mut Context<Self>) -> Div {
+        let look = self.chat_look();
+        let layout = crate::chat::view::layout::layout_for(self.config.chat.layout);
+        let color = look.theme.subtext();
+        let label = match &working.elapsed {
+            Some(elapsed) => format!("{} · {elapsed}", working.doing),
+            None => working.doing.clone(),
+        };
+        let dots = div()
+            .id("chat-thinking-dots")
+            .debug_selector(|| "chat-thinking-dots".into())
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .tooltip(self.chat_hint(label))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .rounded_full()
+            .bg(rgb(look.theme.surface))
+            .px(px(12.))
+            .py(px(9.))
+            .child(dot(
+                "chat-working-sign",
+                color,
+                &look,
+                motion::pulse(PULSE, 0.28),
+            ))
+            .child(dot(
+                "chat-thinking-middle",
+                color,
+                &look,
+                motion::pulse(PULSE, 0.58),
+            ))
+            .child(dot(
+                "chat-thinking-last",
+                color,
+                &look,
+                motion::pulse(PULSE, 1.).from(Transformation::alpha(0.28)),
+            ));
+        let sign = if self.config.chat.layout == crate::config::ChatLayoutMode::IMessage {
+            "chat-typing"
+        } else {
+            "chat-working"
+        };
+        let row = div().debug_selector(move || sign.into()).flex().child(dots);
+        self.chat_column(
+            div()
+                .flex()
+                .pl(px(layout.inset(&look)))
+                .py(px(6.))
+                .child(self.steps_toggle(row, pane, cx)),
+        )
+    }
+
     /// The steps running now, in full, opened from the working row; it
     /// grows in and shrinks out, from where it is when turned around. It
     /// stays open between steps, saying what the agent does instead, so it
