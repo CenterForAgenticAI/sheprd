@@ -144,15 +144,20 @@ fn before(
         None if total == 0 => "Rewound before the first prompt. No earlier messages.".into(),
         None => anyhow::bail!("cannot reconstruct earlier messages"),
     };
+    // An edit links back to the selected prompt even when the quote is empty.
+    let through = match &draft {
+        Some(_) => Some(prompt),
+        None => visible.last().map(|entry| entry.id),
+    };
     Ok(Launch {
         draft,
         fork: None,
         cwd: record.cwd.clone(),
         agent,
         quote,
-        parent: visible.last().map(|entry| Parent {
+        parent: through.map(|through| Parent {
             thread: record.thread.id,
-            through: entry.id,
+            through,
         }),
     })
 }

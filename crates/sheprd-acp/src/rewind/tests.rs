@@ -72,6 +72,12 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
         &prompt(5, "later", 0),
     ])?;
     let original = fs::read(writer.path())?;
+    let parent = |entry| {
+        Some(Parent {
+            thread: id,
+            through: EntryId(entry),
+        })
+    };
     let mut command = Command {
         thread: id,
         prompt: EntryId(4),
@@ -83,6 +89,7 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
     assert!(source(dir, dir, &command).is_err());
     let live = edit(dir, dir, id, EntryId(4))?;
     assert_eq!(live.draft, launch.draft);
+    assert_eq!(live.parent, launch.parent);
     assert!(live.quote.contains("| User: first\n| Agent: reply\n"));
     assert!(!live.quote.contains("excluded"));
     assert!(edit(dir, &dir.join("elsewhere"), id, EntryId(4)).is_err());
@@ -91,13 +98,7 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
     launch.write(dir, child)?;
     let start = Launch::take(dir, child)?;
     assert!(Launch::take(dir, child).is_err());
-    assert_eq!(
-        start.parent,
-        Some(Parent {
-            thread: id,
-            through: EntryId(3)
-        })
-    );
+    assert_eq!(start.parent, parent(4));
     assert_eq!(start.draft.as_deref(), Some("excluded"));
     assert!(start.quote.contains("first") && start.quote.contains("reply"));
     for absent in ["private", "excluded", "later", "hidden notes"] {
@@ -115,12 +116,19 @@ fn only_visible_earlier_messages_reach_a_fresh_launch() -> anyhow::Result<()> {
     assert!(edited.quote.contains("too long"));
     command.edit = false;
     assert!(before(dir, &oversized, &record, &command).is_err());
-    command.edit = true;
     drop(lock);
+    assert_eq!(source(dir, dir, &command)?.1.parent, parent(3));
+    command.prompt = EntryId(1);
+    assert!(source(dir, dir, &command)?.1.parent.is_none());
+    command.edit = true;
+    let first = edit(dir, dir, id, command.prompt)?;
+    assert_eq!(first.parent, parent(1));
+    assert!(first.quote.is_empty());
+    assert_eq!(first.draft.as_deref(), Some("first"));
+    assert_eq!(source(dir, dir, &command)?.1.parent, first.parent);
     command.prompt = EntryId(3);
     assert!(source(dir, dir, &command).is_err());
     command.prompt = EntryId(1);
-    assert!(source(dir, dir, &command)?.1.parent.is_none());
     assert_eq!(original, fs::read(writer.path())?);
     fs::write(dir.join(format!("{id}.turns")), b"corrupt")?;
     assert!(source(dir, dir, &command).is_err());
