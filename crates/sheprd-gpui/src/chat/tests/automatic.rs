@@ -242,7 +242,17 @@ fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-queue-copy-1").is_none());
     let row = cx.debug_bounds("chat-queued-0").unwrap().center();
     cx.simulate_click(row, Modifiers::default());
+    // The queue scrolls in the space above the composer. Scroll its margin, so
+    // the message's own scrolling does not take the wheel.
+    let area = cx.debug_bounds("chat-queue-viewport").unwrap();
+    cx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(area.left() + gpui::px(4.), area.center().y),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-800.))),
+        ..Default::default()
+    });
+    poll(&view, &program, cx);
     let copy = cx.debug_bounds("chat-queue-copy-0").unwrap().center();
+    assert!(area.contains(&copy), "{copy:?} in {area:?}");
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
