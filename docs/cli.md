@@ -353,23 +353,37 @@ that chat.
 | `chat new [AGENT] --new-space NAME [--host HOST] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | Create a background space on the caller’s host in its workspace folder, with the ACP chat as its only tab. `--host HOST` creates it on that host instead, in its default folder. Uses the caller’s Herdr 2, tmux, or Sheprd daemon backend. Otherwise uses the configured kept backend (`sheprd` or `tmux` when configured, else Herdr 2). Inherits the agent and settings as below. Waits for the tab to open and returns the same fields as `space create`, including the chat’s `pane`. Cannot be combined with `--pane`. Requires control protocol 35. |
 | `chat new [AGENT] [--pane ID] [--model MODEL] [--prompt TEXT \| --prompt-file PATH] [--no-push]` | `--model` (an id or display name `chat switch` lists, such as `sonnet`) picks the model for this chat alone, also with `--new-space`: later chats still start with the one you picked last. A model the agent does not offer is said in the chat, which keeps its own; a `sheprd-acp` that predates `--model` ignores it. Requires control protocol 43. With a brief, add `--no-push` to mute this worker from the first prompt, including with `--new-space`. A chat that an agent starts with a brief on the same computer [wakes the calling chat](../crates/sheprd-acp/README.md#workers-wake-the-chat-that-started-them) when it finishes, fails, is stopped or closed, or waits for you. Open a background tab running a `sheprd-acp` chat with a built-in agent (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `omp`, `opencode`, `pi`) in the workspace and folder of your pane (or ID). `--prompt` or `--prompt-file` (`-` reads standard input) groups the delegated task on the calling turn’s iOS Live Activity and starts it with a brief, at most 96 KB, sent as its first prompt and shown as the calling agent's rather than the person's (see [Starting a chat with a brief](rich-chat.md#starting-a-chat-with-a-brief)); exits 2 for an empty, binary, or longer brief. A chat on an SSH, cloud, or WSL host (Herdr 1, Herdr 2, or tmux) reads a private copy of the brief made there first; exits 8 when that host's `sheprd-acp` predates briefs or the copy cannot be made. Run by a chat's agent, it starts a chat like that one: AGENT left out is the chat's own agent, and the chat's own agent, named or not, starts with the chat's model, thinking level, permission mode, and auto-accepting (see [Starting a chat like this one](rich-chat.md#starting-a-chat-like-this-one)); AGENT may be left out only there. While its agent is idle, a chat on this machine can switch to another installed agent from its composer, which hands the new agent the conversation. On an SSH host the tab runs that host's `sheprd-acp` (see [Chats on SSH hosts](#chats-on-ssh-hosts)). A Herdr 2 caller gets a background tab in its workspace and folder (see [Chats in Herdr 2 panes](rich-chat.md#chats-in-herdr-2-panes)). Exits 8 when `sheprd-acp` is missing here, the host cannot be reached, or the agent is not installed on it (`sheprd-acp agents` lists those that are) |
 
+To [edit a sent prompt](rich-chat.md#edit-and-rewind-a-prompt) from the
+original folder, run `sheprd-acp --edit-prompt THREAD/ENTRY AGENT`.
+Use the saved thread UUID, numeric prompt entry and the agent that received
+it. The source can stay open. A fresh chat shows the earlier context and
+prefills the composer without sending anything or changing files. For a
+stopped chat, `sheprd-acp rewind THREAD ENTRY --edit-prompt` also supports
+[preview and confirmed file restore](acp-rewind.md).
+
 The mobile [chat continuation](rich-chat.md#fork-from-this-response-on-a-phone)
 API uses `POST /api/v2/continuations` with paired authentication. Send
 `action: history` with a workspace and optional `query` (up to 1024 bytes).
 Search-capable hosts return `searched: true` and up to 200 sessions with
 an optional message `snippet`. Send `session` with that workspace and a listed
-id, or `links` with a pane. Use `prompt` with pane, session and through
+id, or `links` with a pane. Use `prompt` or `edit_prompt` with pane, session and through
 (the prompt entry id), or `response` with pane, session, through (the turn
 summary entry id) and ended (its Unix time in milliseconds). A session,
-prompt or response preview returns a device-bound ticket. Prompt tickets
-only accept `context` mode in the source chat’s folder. Pass the ticket to `open` with
+prompt or response preview returns a device-bound ticket. Pass it to `open` with
 an installed agent and mode `context`, `status` (last reply),
 `provider` (Codex only when the preview offers `native`), or `resume`
-(original session only). Poll `status` with the same ticket. Repeating
+(original session only). A `prompt` fork includes the selected prompt and accepts only
+`context`. An `edit_prompt` preview stops before the selected prompt and accepts only `context` or, when
+`worktrees` is true, `worktree_before`. Clients with local composers set
+`local_draft: true` on `open` to receive the prompt in the completed reply's
+`draft` field. Otherwise it goes to the new chat's shared draft.
+Poll `status` with the same ticket. Repeating
 `open` on the same ticket never launches another pane. Previews expire
 after ten minutes or on restart and may be evicted under pressure.
 The host passes `sheprd-acp --continuation ID AGENT` a private one-use
-launch identifier. The quoted conversation never appears in shell arguments.
+launch identifier. A headless daemon worker also receives `--thread` with
+the fresh destination thread ID. The quoted conversation never appears in
+shell arguments.
 
 On Linux, eligible native Claude and Codex agents sleep after 30 idle minutes and start again when you return to their chat. Change the time with `sheprd config set chat.sleep_after 60` (minutes, `0` to disable), or fix it for one chat with `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of its `sheprd-acp`. `chat list` shows them as `frozen` (`asleep` in `--json`). See [Idle chat memory](rich-chat.md#idle-chat-memory).
 

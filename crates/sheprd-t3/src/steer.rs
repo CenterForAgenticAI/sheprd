@@ -239,6 +239,7 @@ pub fn dispatch(
         | Command::BoundPrompt { .. }
         | Command::DeliverPrompt { .. }
         | Command::SetDraft { .. }
+        | Command::DiscardLaunchDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
         | Command::CancelAuth

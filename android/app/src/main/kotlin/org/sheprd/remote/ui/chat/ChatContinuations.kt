@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.ContinueReply
 import org.sheprd.model.ContinueRequest
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ParentJump
 import org.sheprd.model.ResponsePoint
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
@@ -87,6 +88,7 @@ internal fun ChatContinuations(
     val (workspace, pane, initial, pending) = destination
     val fromPrompt = initial.action == "prompt"
     val uncertain = pending != null
+    val editing = initial.action == "edit_prompt"
     val scope = rememberCoroutineScope()
     var closed by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -175,7 +177,7 @@ internal fun ChatContinuations(
         scope.launch {
             try {
                 val status = operation.status()
-                var result = ask(if (check) status else ContinueRequest("open", ticket = operation.ticket,
+                var result = ask(if (check) status else ContinueRequest("open", ticket = operation.ticket, localDraft = editing,
                     mode = if (operation.resume) "resume" else mode, agent = if (operation.resume) plan?.agent else agent))
                 for (step in 1..40) {
                     if (result.state != "opening") break
@@ -192,6 +194,9 @@ internal fun ChatContinuations(
                 } else {
                     val key = PaneKey(workspace.device, target)
                     launched = key
+                    if (editing) result.draft?.let { words ->
+                        ChatDrafts.update(key) { if (it.isEmpty) ChatDraft(text = words) else it }
+                    }
                     if (!operation.resume) {
                         val (client, token) = fleet.sessionFor(workspace.device)
                         client.renamePane(operation.title, target, token)
@@ -221,6 +226,7 @@ internal fun ChatContinuations(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = ::back) { Icon(Icons.Default.Close, "Close") }
                     Text(when (initial.action) {
+                        "edit_prompt" -> "Edit and rewind"
                         "prompt" -> "Fork from prompt"
                         "response" -> "Fork from response"
                         else -> "Agent history"
@@ -254,7 +260,7 @@ internal fun ChatContinuations(
                         if (!closed) items(links, key = { "link:${it.pane}" }) { link ->
                             TextButton(onClick = {
                                 val target = PaneKey(workspace.device, link.pane)
-                                if (link.parent) fleet.responseJump = target to link.through
+                                fleet.parentJump = if (link.parent) ParentJump(target, link.through) else null
                                 go(target, link.title)
                             }) { Text((if (link.parent) "From " else "Fork · ") + link.title) }
                         }
@@ -290,7 +296,7 @@ internal fun ChatContinuations(
                     }
                 } else if (preview != null && !uncertain) {
                     val provider = mode == "provider"
-                    val isolated = mode == "worktree_turn" || mode == "worktree_current"
+                    val isolated = mode == "worktree_before" || mode == "worktree_turn" || mode == "worktree_current"
                     val text = if (mode == "status") preview.latest else preview.text
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         previous?.let { row ->
@@ -311,33 +317,48 @@ internal fun ChatContinuations(
                                 agent = choice
                             }
                         }
-                        if (!fromPrompt) item {
-                            Text("Context", style = MaterialTheme.typography.titleSmall)
-                            Choice(if (previous == null) "Visible transcript" else "Indexed transcript", mode == "context") { mode = "context" }
-                            Choice("Last recorded reply", mode == "status") { mode = "status" }
-                            if (preview.worktrees) {
-                                Choice("New worktree · After this turn", mode == "worktree_turn") { mode = "worktree_turn" }
-                                Choice("New worktree · Current tracked files", mode == "worktree_current") { mode = "worktree_current" }
+                        if (editing) {
+                            item {
+                                Text("Open this prompt as an unsent draft. The original chat keeps all later messages. Reattach files before sending.")
+                                if (preview.worktrees) {
+                                    Text("Files", style = MaterialTheme.typography.titleSmall)
+                                    Choice("Current files", !isolated) { mode = "context" }
+                                    Choice("New worktree before this prompt", isolated) { mode = "worktree_before" }
+                                    Text(if (isolated) "The new worktree starts at the saved checkpoint. Your current files stay in place."
+                                        else "Both chats can change the same files.")
+                                } else {
+                                    Text("No checkpoint is available for this prompt. The new chat shares the current files.")
+                                }
                             }
-                            if (preview.native && agent == "codex") {
-                                Choice("Codex session fork", provider) { mode = "provider" }
+                        } else if (!fromPrompt) {
+                            item {
+                                Text("Context", style = MaterialTheme.typography.titleSmall)
+                                Choice(if (previous == null) "Visible transcript" else "Indexed transcript", mode == "context") { mode = "context" }
+                                Choice("Last recorded reply", mode == "status") { mode = "status" }
+                                if (preview.worktrees) {
+                                    Choice("New worktree · After this turn", mode == "worktree_turn") { mode = "worktree_turn" }
+                                    Choice("New worktree · Current tracked files", mode == "worktree_current") { mode = "worktree_current" }
+                                }
+                                if (preview.native && agent == "codex") {
+                                    Choice("Codex session fork", provider) { mode = "provider" }
+                                }
+                                if (provider) Text("Codex keeps provider history through this turn, including private tool data or media absent from the preview. Usage may count toward your plan. Requires a compatible Codex version.")
                             }
-                            if (provider) Text("Codex keeps provider history through this turn, including private tool data or media absent from the preview. Usage may count toward your plan. Requires a compatible Codex version.")
                         }
                         item {
                             if (fromPrompt) Text("Includes this prompt and stops before its reply. The new tab waits for your next message.")
-                            else if (previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
+                            else if (!editing && previous == null) Text("Through this response only. Later messages, drafts and pending sends stay in the original.")
                             if (agent != preview.agent) Text("A different provider will receive this text. Review private details first.")
-                            if (isolated) {
+                            if (!editing && isolated) {
                                 Text("New branch with the visible transcript. The original checkout stays in place.")
                                 Text(if (mode == "worktree_turn")
                                     "Requires a checkpoint linked to this response. If unavailable, creation stops."
                                 else "Uses tracked files at creation, including later edits. Untracked files stay behind.")
-                            } else {
+                            } else if (!editing) {
                                 Text("Shared files · ${preview.folder}. The original agent may still be editing these files. Nothing rolls back.")
                             }
                             Text(if (provider) "Visible excerpt only" else "Preview · About ${text.toByteArray().size / 4} tokens", style = MaterialTheme.typography.titleMedium)
-                            Text(text.ifBlank { "No transferable text available." })
+                            Text(text.ifBlank { if (editing) "No earlier messages." else "No transferable text available." })
                             if (mode == "status" && preview.latestTruncated) {
                                 Text("This reply was shortened. Only the text shown will be included.")
                             }
@@ -345,8 +366,14 @@ internal fun ChatContinuations(
                             if (!provider) Text("Text only. No media, tools or hidden notes. Usage may count toward your plan on first send.")
                         }
                         item {
-                            Button(onClick = { launchChat() }, enabled = text.isNotBlank() && agent.isNotBlank() && name.isNotBlank(),
-                                modifier = Modifier.fillMaxWidth()) { Text(if (isolated) "Create worktree and chat" else if (provider) "Fork Codex session" else "Create new chat") }
+                            Button(onClick = { launchChat() }, enabled = (editing || text.isNotBlank()) && agent.isNotBlank() && name.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()) { Text(when {
+                                    editing && isolated -> "Open draft in new worktree"
+                                    editing -> "Open draft in new chat"
+                                    isolated -> "Create worktree and chat"
+                                    provider -> "Fork Codex session"
+                                    else -> "Create new chat"
+                                }) }
                         }
                     }
                 }

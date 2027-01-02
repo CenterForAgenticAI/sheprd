@@ -174,6 +174,7 @@ struct ChatScreen: View {
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
                     continueChat: { continuation = ConversationDestination(point: $0, session: store.transcript?.session?.id) },
+                    editPrompt: { continuation = ConversationDestination(prompt: $0, session: $1) },
                     filter: $filter,
                     nearby: nearby,
                     activeMachine: activeMachine,
@@ -562,6 +563,7 @@ struct ChatDocument: View {
     let canOpenSession: Bool
     let openSession: () -> Void
     let continueChat: (ResponsePoint?) -> Void
+    let editPrompt: (EntryId, String) -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
     let activeMachine: Home.Machine?
@@ -777,6 +779,7 @@ struct ChatDocument: View {
         let openURL = openURL
         return ChatTableController.Actions(
             fork: { continueChat($0) },
+            editPrompt: editPrompt,
             review: { id in
                 guard let workspace = observer.workspacePill?.id else {
                     problem = "Workspace unavailable. Reconnect to review changes."

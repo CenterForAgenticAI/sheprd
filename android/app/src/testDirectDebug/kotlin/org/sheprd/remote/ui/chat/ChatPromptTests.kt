@@ -34,6 +34,17 @@ class ChatPromptTests {
         assertEquals(1, forks)
     }
 
+    @Test fun editingDoesNotForkThroughThePrompt() {
+        var edits = 0
+        var forks = 0
+        compose.setContent { ChatPrompt("Question", onFork = { forks++ }, onEdit = { edits++ }) }
+        compose.onNodeWithContentDescription("Prompt actions").performClick()
+        compose.onNodeWithText("Fork from this prompt").assertExists()
+        compose.onNodeWithText("Edit and rewind").performClick()
+        assertEquals(1, edits)
+        assertEquals(0, forks)
+    }
+
     @Test fun forkIsAvailableByButtonAndAccessibilityAction() {
         var forks = 0
         compose.setContent { ChatPrompt("Question", onFork = { forks++ }) }

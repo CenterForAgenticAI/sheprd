@@ -14,20 +14,15 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Clone, Copy)]
 pub(in crate::native) enum Files {
+    Before(TurnKey, String),
     After(TurnKey),
     CurrentTracked,
 }
 
-/// A successful result must be a new independent checkout of exactly the
-/// requested files. Never substitute the source or another snapshot.
-pub(in crate::native) trait ForkWorkspace {
-    fn materialize(
-        &self,
-        source: &Resolved,
-        files: Files,
-    ) -> std::result::Result<PathBuf, ApiError>;
+pub(in crate::native) struct Created {
+    pub(in crate::native) path: PathBuf,
+    pub(in crate::native) branch: String,
 }
 
 pub(in crate::native) struct GitWorkspace {
@@ -65,16 +60,28 @@ pub(in crate::native) fn resolve(
     (Path::new(&source.toplevel) == record.cwd).then_some(source)
 }
 
-impl ForkWorkspace for GitWorkspace {
-    fn materialize(
+pub(in crate::native) fn baseline(source: &Resolved, key: TurnKey) -> Option<String> {
+    let checkout = Checkout::new(Host::Local, &source.common_dir, Some(&source.branch))?;
+    direct::before_turn_commit(&checkout, key, direct::here).ok()
+}
+
+impl GitWorkspace {
+    pub(in crate::native) fn materialize(
         &self,
         source: &Resolved,
         files: Files,
-    ) -> std::result::Result<PathBuf, ApiError> {
+        save: impl FnOnce(&Path) -> std::result::Result<(), sheprd_chat_protocol::thread::Error>,
+    ) -> std::result::Result<Created, ApiError> {
         let _claim = claim::claim(source)
             .map_err(|_| ApiError::Invalid("Checkout busy. Try again later."))?;
         let commit = match files {
             Files::CurrentTracked => None,
+            Files::Before(key, expected) => {
+                if baseline(source, key).as_ref() != Some(&expected) {
+                    return Err(ApiError::Invalid("Checkpoint changed. Preview again."));
+                }
+                Some(expected)
+            }
             Files::After(key) => {
                 let checkout = Checkout::new(Host::Local, &source.common_dir, Some(&source.branch))
                     .ok_or(ApiError::Folder)?;
@@ -87,7 +94,9 @@ impl ForkWorkspace for GitWorkspace {
                 )
             }
         };
-        create(source, &self.root, commit.as_deref()).map_err(|err| match err {
+        create(source, &self.root, commit.as_deref(), save).map_err(|err| match err {
+            Error::Thread(_) => ApiError::Invalid("Could not save private context."),
+            Error::ForkRetained(branch) => ApiError::ForkRetained(branch),
             Error::Sensitive => ApiError::Invalid(
                 "Possible secrets or ignored files in this snapshot. Choose another turn.",
             ),
@@ -142,7 +151,12 @@ fn inspect(git: &Git<'_>, base: &str, tree: &str) -> Result<u64> {
     Ok(size)
 }
 
-fn create(source: &Resolved, root: &Path, checkpoint: Option<&str>) -> Result<PathBuf> {
+fn create(
+    source: &Resolved,
+    root: &Path,
+    checkpoint: Option<&str>,
+    save: impl FnOnce(&Path) -> std::result::Result<(), sheprd_chat_protocol::thread::Error>,
+) -> Result<Created> {
     verify(source)?;
     let cwd = Path::new(&source.toplevel);
     let git = Git::at(cwd);
@@ -215,19 +229,96 @@ fn create(source: &Resolved, root: &Path, checkpoint: Option<&str>) -> Result<Pa
     if git.text(&["rev-parse", "HEAD"])? != head {
         return Err(Error::Changed);
     }
+    // The ticket and the launch must agree on the canonical destination.
+    // Nothing is registered with Git if the private write fails.
+    let path = parent
+        .canonicalize()?
+        .join(path.file_name().ok_or(Error::Repository)?);
+    let name = path.to_str().ok_or(Error::Repository)?;
+    save(&path)?;
     // --no-checkout prevents hooks and avoids writing even transient files
     // from the historical parent. Never adopt a pre-existing branch.
-    git.text(&[
+    if let Err(error) = git.text(&[
         "worktree",
         "add",
         "--no-checkout",
         "-b",
         &branch,
         "--",
-        path.to_str().ok_or(Error::Repository)?,
+        name,
         &base,
-    ])?;
-    let child = Git::at(&path);
+    ]) {
+        // A failed add can leave a ref without returning ownership.
+        if path.exists()
+            || git
+                .text(&["rev-parse", "--verify", &format!("refs/heads/{branch}")])
+                .is_ok()
+        {
+            return Err(Error::ForkRetained(branch));
+        }
+        return Err(error);
+    }
+    if let Err(err) = populate(&path, &branch, &base, &temp, &tree) {
+        if remove_unused(&git, &path, &branch, &base, &temp).is_err() {
+            return Err(Error::ForkRetained(branch));
+        }
+        return Err(err);
+    }
+    Ok(Created { path, branch })
+}
+
+// Only an unpublished checkout is eligible. Its real index is written
+// last, so a failed checkout-index can leave a subset of the private
+// snapshot. Require every existing path (even ignored ones) to match it.
+fn remove_unused(
+    git: &Git<'_>,
+    path: &Path,
+    branch: &str,
+    base: &str,
+    temp: &Git<'_>,
+) -> Result<()> {
+    let child = Git::at(path);
+    if !path.join(".git").symlink_metadata()?.is_file()
+        || child.text(&["symbolic-ref", "--short", "HEAD"])? != branch
+        || child.text(&["rev-parse", "HEAD"])? != base
+    {
+        return Err(Error::Changed);
+    }
+    let index = PathBuf::from(child.text(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+    ])?);
+    let name = path.to_str().ok_or(Error::Repository)?;
+    if index.try_exists()? {
+        if !child.text(&["ls-files", "--others", "-z"])?.is_empty() {
+            return Err(Error::Changed);
+        }
+        git.text(&["worktree", "remove", "--", name])?;
+    } else {
+        let snapshot = Git {
+            cwd: path,
+            scratch: temp.scratch,
+        };
+        if snapshot.scratch.is_none() || !snapshot.text(&["ls-files", "--others", "-z"])?.is_empty()
+        {
+            return Err(Error::Changed);
+        }
+        // Missing paths are normal on a partial checkout. No other
+        // differences are ours. Git requires force without a real index.
+        snapshot.text(&["diff-files", "--quiet", "--no-ext-diff", "--diff-filter=d"])?;
+        if index.try_exists()? || index.with_file_name("index.lock").try_exists()? {
+            return Err(Error::Changed);
+        }
+        git.text(&["worktree", "remove", "--force", "--", name])?;
+    }
+    git.text(&["update-ref", "-d", &format!("refs/heads/{branch}"), base])?;
+    Ok(())
+}
+
+fn populate(path: &Path, branch: &str, base: &str, temp: &Git<'_>, tree: &str) -> Result<()> {
+    let child = Git::at(path);
     if child.text(&["symbolic-ref", "--short", "HEAD"])? != branch
         || child.text(&["rev-parse", "HEAD"])? != base
     {
@@ -236,7 +327,7 @@ fn create(source: &Resolved, root: &Path, checkpoint: Option<&str>) -> Result<Pa
     // The temporary index holds exactly the selected snapshot. Do not
     // overwrite any file that appeared since worktree creation.
     let output = Git {
-        cwd: &path,
+        cwd: path,
         scratch: temp.scratch,
     };
     output.text(&["checkout-index", "--all", "--index"])?;
@@ -244,8 +335,8 @@ fn create(source: &Resolved, root: &Path, checkpoint: Option<&str>) -> Result<Pa
     if output.text(&["write-tree"])? != tree {
         return Err(Error::Changed);
     }
-    child.text(&["read-tree", &base])?;
-    Ok(path)
+    child.text(&["read-tree", base])?;
+    Ok(())
 }
 
 #[cfg(test)]

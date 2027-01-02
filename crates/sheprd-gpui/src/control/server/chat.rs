@@ -822,6 +822,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
         StartError::AgentMissing(_)
         | StartError::BriefHost(_)
         | StartError::BriefUnsupported
+        | StartError::EditUnsupported
         | StartError::FindUnsupported
         | StartError::ResumeRemote
         | StartError::Disabled

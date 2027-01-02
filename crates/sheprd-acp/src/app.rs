@@ -376,7 +376,15 @@ pub(crate) fn run_owned(
     let cwd = cwd
         .canonicalize()
         .with_context(|| format!("no directory {}", cwd.display()))?;
-    let continuation = if let Some(id) = options.continuation {
+    let continuation = if let Some((source, prompt)) = options.edit_prompt {
+        let dir = sheprd_chat_protocol::thread::threads_dir().context("no thread directory")?;
+        let launch = crate::rewind::edit(&dir, &cwd, source, prompt)?;
+        anyhow::ensure!(
+            matches!(options.agent, AgentChoice::Builtin {agent,..} if agent == launch.agent),
+            "the prompt belongs to a different agent"
+        );
+        Some(launch)
+    } else if let Some(id) = options.continuation {
         let dir = sheprd_chat_protocol::thread::threads_dir().context("no thread directory")?;
         let launch = sheprd_chat_protocol::thread::continuation::Launch::take(&dir, id)?;
         anyhow::ensure!(
@@ -492,6 +500,14 @@ pub(crate) fn run_owned(
                 }
             }
         });
+    if options.continuation.is_some() {
+        anyhow::ensure!(
+            thread
+                .as_ref()
+                .is_some_and(crate::session::ThreadStart::fresh),
+            "continuation requires a fresh destination thread"
+        );
+    }
     if options.thread.is_some() && thread.is_none() {
         anyhow::bail!("The continued conversation cannot acquire its private thread lock");
     }

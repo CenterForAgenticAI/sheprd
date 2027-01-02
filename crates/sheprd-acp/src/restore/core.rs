@@ -223,6 +223,7 @@ pub(crate) fn run(endpoint: EndpointId) -> anyhow::Result<()> {
         None,
         Options {
             continuation: None,
+            edit_prompt: None,
             adapter: record.adapter,
             agent: AgentChoice::Builtin {
                 agent: record.agent,

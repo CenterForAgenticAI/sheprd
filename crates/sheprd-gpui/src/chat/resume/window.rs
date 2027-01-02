@@ -29,7 +29,7 @@ const CLAIM: Duration = Duration::from_secs(30);
 /// Sessions a chat was started for in any window, and when, so a second
 /// start waits until that chat shows rather than writing the same session.
 #[derive(Default)]
-struct Claims(HashMap<super::SessionStart, Instant>);
+struct Claims(HashMap<super::Source, Instant>);
 
 impl Global for Claims {}
 
@@ -38,12 +38,8 @@ impl Resume {
     /// claimed the session. Never release that newer start's claim.
     pub(in crate::chat) fn release_claim(&self, deadline: Instant, cx: &mut App) {
         let claims = cx.default_global::<Claims>();
-        if claims
-            .0
-            .get(&self.session)
-            .is_some_and(|at| *at <= deadline)
-        {
-            claims.0.remove(&self.session);
+        if claims.0.get(&self.source).is_some_and(|at| *at <= deadline) {
+            claims.0.remove(&self.source);
         }
     }
 }
@@ -459,6 +455,9 @@ impl SheprdWindow {
         focus: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), StartError> {
+        if matches!(resume.source, super::Source::Prompt(..)) && !self.chats.program_edits {
+            return Err(StartError::EditUnsupported);
+        }
         self.with_resume(resume, cx, |this, cx| {
             let core_key =
                 beside.filter(|key| key.starts_with("core:") || key.starts_with("core@"));
@@ -489,10 +488,10 @@ impl SheprdWindow {
         let now = Instant::now();
         let claims = cx.default_global::<Claims>();
         claims.0.retain(|_, at| now.duration_since(*at) < CLAIM);
-        if claims.0.contains_key(&resume.session) {
+        if claims.0.contains_key(&resume.source) {
             return Err(StartError::ResumeStarting);
         }
-        let session = resume.session.clone();
+        let session = resume.source.clone();
         self.chats.resume = Some(resume);
         let started = start(self, cx);
         self.chats.resume = None;

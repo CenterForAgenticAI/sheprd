@@ -32,13 +32,13 @@ fn fork_current_is_private_and_leaves_parent_untouched() -> anyhow::Result<()> {
     let workspace = GitWorkspace {
         root: temp.path().join("worktrees"),
     };
-    let child = workspace.materialize(&source, Files::CurrentTracked)?;
-    assert_eq!(fs::read_to_string(child.join("tracked"))?, "working");
-    assert_eq!(Git::at(&child).text(&["show", ":tracked"])?, "base");
+    let child = workspace.materialize(&source, Files::CurrentTracked, |_| Ok(()))?;
+    assert_eq!(fs::read_to_string(child.path.join("tracked"))?, "working");
+    assert_eq!(Git::at(&child.path).text(&["show", ":tracked"])?, "base");
     for file in [".env", "ignored", "untracked"] {
-        assert!(!child.join(file).exists());
+        assert!(!child.path.join(file).exists());
     }
-    fs::write(child.join("tracked"), "child")?;
+    fs::write(child.path.join("tracked"), "child")?;
     assert_eq!(fs::read_to_string(cwd.join("tracked"))?, "working");
     assert_eq!(fs::read(source.git_dir.join("index"))?, index);
     assert_eq!(git.text(&["symbolic-ref", "--short", "HEAD"])?, "main");
@@ -52,14 +52,14 @@ fn fork_rejects_unsafe_changes_before_creating_a_branch() -> anyhow::Result<()> 
     let root = temp.path().join("worktrees");
     fs::write(cwd.join("tracked"), "password=synthetic")?;
     assert!(matches!(
-        create(&source, &root, None),
+        create(&source, &root, None, |_| Ok(())),
         Err(Error::Sensitive)
     ));
     fs::write(cwd.join("tracked"), "base")?;
     fs::write(cwd.join(".env"), "synthetic")?;
     Git::at(cwd).text(&["add", "-f", ".env"])?;
     assert!(matches!(
-        create(&source, &root, None),
+        create(&source, &root, None, |_| Ok(())),
         Err(Error::Sensitive)
     ));
     assert!(!root.exists());
@@ -76,7 +76,7 @@ fn fork_turn_requires_a_unique_adjacent_link_and_uses_its_exact_files() -> anyho
     let workspace = GitWorkspace {
         root: temp.path().join("worktrees"),
     };
-    let fork = || workspace.materialize(&source, Files::After(key));
+    let fork = || workspace.materialize(&source, Files::After(key), |_| Ok(()));
     assert!(fork().is_err());
     assert!(!workspace.root.exists());
     let hash = String::from_utf8(git.run(&["hash-object", "--stdin"], b"main", 100)?)?;
@@ -107,15 +107,104 @@ fn fork_turn_requires_a_unique_adjacent_link_and_uses_its_exact_files() -> anyho
     ])?;
     git.text(&["update-ref", &format!("{namespace}20"), &after])?;
     fs::write(cwd.join("tracked"), "later")?;
+    let rewind = || workspace.materialize(&source, Files::Before(key, before.clone()), |_| Ok(()));
+    assert!(
+        workspace
+            .materialize(&source, Files::Before(key, after.clone()), |_| Ok(()))
+            .is_err()
+    );
+    let earlier = rewind()?;
+    assert_eq!(fs::read_to_string(earlier.path.join("tracked"))?, "base");
+    assert!(!earlier.path.join("new").exists());
     let child = fork()?;
-    assert_eq!(fs::read_to_string(child.join("tracked"))?, "after");
-    assert_eq!(fs::read_to_string(child.join("new"))?, "new file");
+    assert_eq!(fs::read_to_string(child.path.join("tracked"))?, "after");
+    assert_eq!(fs::read_to_string(child.path.join("new"))?, "new file");
     assert_eq!(fs::read_to_string(cwd.join("tracked"))?, "later");
     assert_eq!(
-        Git::at(&child).text(&["rev-parse", "HEAD"])?,
+        Git::at(&child.path).text(&["rev-parse", "HEAD"])?,
         git.text(&["rev-parse", "HEAD"])?
     );
     git.text(&["update-ref", &format!("{namespace}15"), &before])?;
     assert!(fork().is_err());
+    assert!(rewind().is_err());
+    Ok(())
+}
+
+#[test]
+fn private_write_fails_before_registering_a_checkout() -> anyhow::Result<()> {
+    let (temp, source) = fixture()?;
+    let git = Git::at(Path::new(&source.toplevel));
+    let root = temp.path().join("worktrees");
+    let before = git.text(&["worktree", "list", "--porcelain"])?;
+    let result = create(&source, &root, None, |path| {
+        assert!(!path.exists());
+        Err(sheprd_chat_protocol::thread::Error::Size)
+    });
+    assert!(matches!(result, Err(Error::Thread(_))));
+    assert_eq!(git.text(&["worktree", "list", "--porcelain"])?, before);
+    assert!(git.text(&["branch", "--list", "chat-fork-*"])?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn rollback_protects_edits_and_ignored_files_and_removes_only_our_branch() -> anyhow::Result<()> {
+    let (temp, source) = fixture()?;
+    let git = Git::at(Path::new(&source.toplevel));
+    let base = git.text(&["rev-parse", "HEAD"])?;
+    let child = create(&source, &temp.path().join("worktrees"), None, |_| Ok(()))?;
+    let remove = || remove_unused(&git, &child.path, &child.branch, &base, &git);
+    fs::write(child.path.join("tracked"), "edited")?;
+    assert!(remove().is_err());
+    assert_eq!(fs::read_to_string(child.path.join("tracked"))?, "edited");
+    fs::write(child.path.join("tracked"), "base")?;
+    fs::write(child.path.join("ignored"), "keep")?;
+    assert!(remove().is_err());
+    assert_eq!(fs::read_to_string(child.path.join("ignored"))?, "keep");
+    fs::remove_file(child.path.join("ignored"))?;
+    remove()?;
+    assert!(!child.path.exists());
+    assert!(git.text(&["branch", "--list", &child.branch])?.is_empty());
+    assert_eq!(git.text(&["rev-parse", "main"])?, base);
+    Ok(())
+}
+
+#[test]
+fn rollback_of_partial_population_checks_the_private_index() -> anyhow::Result<()> {
+    let (temp, source) = fixture()?;
+    let git = Git::at(Path::new(&source.toplevel));
+    let base = git.text(&["rev-parse", "HEAD"])?;
+    let path = temp.path().canonicalize()?.join("partial");
+    git.text(&[
+        "worktree",
+        "add",
+        "--no-checkout",
+        "-b",
+        "partial",
+        "--",
+        path.to_str().ok_or(Error::Repository)?,
+        &base,
+    ])?;
+    let scratch = tempfile::tempdir()?;
+    fs::create_dir(scratch.path().join("objects"))?;
+    let objects = Path::new(&source.common_dir).join("objects");
+    let snapshot = Git {
+        cwd: &path,
+        scratch: Some((scratch.path(), &objects)),
+    };
+    snapshot.text(&["read-tree", &base])?;
+    snapshot.text(&["checkout-index", "--index", "tracked"])?;
+    assert!(!path.join(".gitignore").exists());
+    let remove = || remove_unused(&git, &path, "partial", &base, &snapshot);
+    fs::write(path.join("tracked"), "someone changed this")?;
+    assert!(remove().is_err());
+    assert_eq!(
+        fs::read_to_string(path.join("tracked"))?,
+        "someone changed this"
+    );
+    fs::remove_file(path.join("tracked"))?;
+    snapshot.text(&["checkout-index", "--index", "tracked"])?;
+    remove()?;
+    assert!(!path.exists());
+    assert!(git.text(&["branch", "--list", "partial"])?.is_empty());
     Ok(())
 }
