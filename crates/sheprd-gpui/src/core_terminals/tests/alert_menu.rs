@@ -121,6 +121,41 @@ fn a_lost_daemon_says_nothing_while_another_answers(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn a_space_waits_for_the_list_of_the_daemon_it_runs_in(cx: &mut TestAppContext) {
+    let (view, cx, _) = window_with_split(cx, &[TMUX]);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let local = scope(&view.endpoints[0]);
+            let (_, workspace) = view.browser_key().unwrap();
+            view.live.snapshot = None;
+            let mut session = working(TMUX);
+            session.agents[0].workspace = workspace.clone();
+            view.set_core_session(local.clone(), session.clone());
+            // Tmux answers but has not listed its terminals; herdr-core has.
+            view.core_terminals.infos.set_tmux_available_for_test(true);
+            let mut now = Instant::now();
+            let host = Host::Local;
+            view.core_terminals.apply_core_list(&host, Vec::new(), now);
+            assert!(!view.core_terminals.lists_for(&host, &id(TMUX)));
+
+            let (space, _) = view.space_alert(&workspace, cx).unwrap();
+            view.set_finish_alert(space.clone(), true, cx);
+            look(view, now, 1, cx);
+            now += Duration::from_secs(1);
+            session.agents.clear();
+            view.set_core_session(local, session);
+            look(view, now, 15, cx);
+            assert!(FinishAlerts::waits(cx, &space), "its agents are not read");
+
+            now += Duration::from_secs(15);
+            view.core_terminals.infos.list_for_test(vec![shell(TMUX)]);
+            look(view, now, 15, cx);
+            assert!(!FinishAlerts::waits(cx, &space));
+        });
+    });
+}
+
 /// A `claude` at work in `terminal`, as the window's own session lists it.
 fn working(terminal: &str) -> Session {
     Session {

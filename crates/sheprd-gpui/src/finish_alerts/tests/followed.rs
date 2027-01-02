@@ -331,3 +331,51 @@ fn a_window_looks_a_few_times_a_second(cx: &mut TestAppContext) {
         assert_eq!(view.menu.finish_alerts_looked, later, "not due yet");
     });
 }
+
+#[gpui::test]
+fn open_keeps_the_alert_of_a_thread_that_does_not_open(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::palette::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let scope = crate::browser::scope(&view.endpoints[0]);
+            let (_, workspace) = view.browser_key().unwrap();
+            let pane = "t3-thread:one";
+            let agent = sheprd_session::Agent {
+                focused: false,
+                identity: Some("t3code".into()),
+                name: "Fix login".into(),
+                pane: pane.into(),
+                status: AgentStatus::Working,
+                tab: String::new(),
+                workspace,
+            };
+            let session = sheprd_session::Session {
+                focused: None,
+                workspaces: Vec::new(),
+                agents: vec![agent],
+            };
+            let host = crate::core_terminals::Host::Local;
+            view.core_terminals.set_tmux_available_for_test(&host, true);
+            view.set_core_session(scope.clone(), session);
+            let target = Target {
+                place: Place::App {
+                    endpoint: view.endpoints[0].id.clone(),
+                    scope,
+                },
+                what: What::Agent(pane.into()),
+            };
+            assert_eq!(
+                view.set_finish_alert(target.clone(), true, cx),
+                Asked::Waits
+            );
+            FinishAlerts::apply(cx, &[(target.clone(), Change::Finished)]);
+            // T3 Code was not read, so the thread cannot open.
+            view.open_finish_alert(&target, window, cx);
+            assert_eq!(
+                view.flash.as_ref().map(|(flash, _)| flash.text.to_string()),
+                Some(crate::i18n::fl!("core-terminals-t3-open-failed"))
+            );
+            assert!(FinishAlerts::holds(cx, &target));
+        });
+    });
+}

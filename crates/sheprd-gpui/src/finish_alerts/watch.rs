@@ -10,7 +10,7 @@ use super::{
 use crate::{
     SheprdWindow,
     browser::{TabId, scope},
-    core_terminals::Host,
+    core_terminals::{Host, t3},
     i18n::fl,
     navigation::NavigationTarget,
     notification_mutes::Daemon,
@@ -368,28 +368,40 @@ impl SheprdWindow {
         }
     }
 
-    /// Shows `agent` of the device `endpoint`. Returns whether the window
-    /// went there, or will once its workspace is in front.
+    /// Shows `agent` of the device `endpoint`, now or once its workspace is
+    /// in front, or says why it cannot.
     fn open_finished_agent(
         &mut self,
         endpoint: &str,
         agent: &AgentTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if let AgentTarget::Core { terminal, .. } = agent
-            && !crate::core_terminals::t3::is_t3_thread(terminal)
-        {
-            let index = self.endpoint_index(endpoint);
-            return index
+    ) -> Result<(), String> {
+        let went = match agent {
+            AgentTarget::Pane(_) => {
+                self.open_listed_agent(endpoint, agent, window, cx);
+                // The window stays where it is when it cannot switch device.
+                self.endpoints[self.selected_endpoint].id == endpoint
+            }
+            AgentTarget::Core {
+                workspace,
+                terminal,
+                ..
+            } if t3::is_t3_thread(terminal) => {
+                let forward = self.bring_core_workspace_forward(endpoint, workspace, cx);
+                if forward && self.open_t3_thread(terminal, cx) != Some(t3::Opening::Accepted) {
+                    return Err(fl!("core-terminals-t3-open-failed"));
+                }
+                forward
+            }
+            AgentTarget::Core { terminal, .. } => self
+                .endpoint_index(endpoint)
                 .zip(TerminalId::new(terminal.as_str()).ok())
                 .is_some_and(|(index, terminal)| {
                     self.show_core_terminal_on(index, &terminal, window, cx)
-                });
-        }
-        self.open_listed_agent(endpoint, agent, window, cx);
-        // The window stays where it is when it cannot switch device.
-        self.endpoints[self.selected_endpoint].id == endpoint
+                }),
+        };
+        went.then_some(()).ok_or_else(|| fl!("finish-alerts-away"))
     }
 
     /// Goes to what a finished alert is about and dismisses it. One that
@@ -412,10 +424,7 @@ impl SheprdWindow {
         }
         let endpoint = target.place.endpoint();
         let refused = match self.finish_alert_way(&alert, cx) {
-            Way::Agent(agent) => {
-                let opened = self.open_finished_agent(endpoint, &agent, window, cx);
-                (!opened).then(|| fl!("finish-alerts-away"))
-            }
+            Way::Agent(agent) => self.open_finished_agent(endpoint, &agent, window, cx).err(),
             Way::Workspace => {
                 let to = NavigationTarget::Workspace(alert.workspace.as_str());
                 (!self.navigate_endpoint(endpoint, to, cx)).then(|| fl!("finish-alerts-away"))

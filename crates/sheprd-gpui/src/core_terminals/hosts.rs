@@ -132,10 +132,13 @@ impl CoreTerminals {
         Some(self.backend_of(host)?.core().hello().core.id.as_str())
     }
 
-    /// Whether `host`'s terminals were listed since it was first reached.
-    pub(crate) fn has_list(&self, host: &Host) -> bool {
-        self.infos_of(host)
-            .is_some_and(|infos| infos.read_at().is_some())
+    /// Whether the backend `terminal` runs in answers on `host` and has
+    /// listed its terminals: until then, one it does not name may still run.
+    pub(crate) fn lists_for(&self, host: &Host, terminal: &TerminalId) -> bool {
+        self.answers_for(host, terminal)
+            && self
+                .infos_of(host)
+                .is_some_and(|infos| infos.has_listed(terminal))
     }
 
     pub(super) fn sheprd_backend_of(

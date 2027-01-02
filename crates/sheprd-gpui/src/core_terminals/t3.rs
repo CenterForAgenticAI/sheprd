@@ -53,6 +53,16 @@ const PANE_PREFIX: &str = "t3-thread:";
 pub(crate) fn is_t3_thread(pane: &str) -> bool {
     pane.starts_with(PANE_PREFIX)
 }
+
+/// What came of asking to open a thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// Its tab shows, or will once its chat has started.
+    Accepted,
+    /// Nothing was started, and a flash says so.
+    Refused,
+}
+
 /// How long a clicked thread waits for the chat program and the core
 /// before its start is given up.
 const WANT_FOR: Duration = Duration::from_secs(30);
@@ -418,27 +428,45 @@ impl SheprdWindow {
     }
 
     /// Opens the thread an agent row names by `pane`, starting its chat in
-    /// a tab of its project's workspace. Whether `pane` named a thread.
-    pub(crate) fn open_t3_thread(&mut self, pane: &str, cx: &mut Context<Self>) -> bool {
-        let Some(thread) = pane.strip_prefix(PANE_PREFIX) else {
-            return false;
-        };
-        if cx.try_global::<T3>().is_none_or(|t3| t3.opening.is_some()) {
-            return true;
+    /// a tab of its project's workspace. `None` when `pane` names no thread.
+    pub(crate) fn open_t3_thread(&mut self, pane: &str, cx: &mut Context<Self>) -> Option<Opening> {
+        let thread = pane.strip_prefix(PANE_PREFIX)?;
+        let opening = self.start_t3_thread(thread, cx);
+        if opening == Opening::Refused {
+            self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx);
         }
-        let Some(listing) = cx.try_global::<T3>().and_then(|t3| t3.listing.clone()) else {
-            return true;
+        Some(opening)
+    }
+
+    fn start_t3_thread(&mut self, thread: &str, cx: &mut Context<Self>) -> Opening {
+        let me = cx.entity_id();
+        let Some(t3) = cx.try_global::<T3>() else {
+            return Opening::Refused;
+        };
+        // One chat starts at a time; asking again for the same is no other.
+        match &t3.opening {
+            Some((asker, started, _)) if *asker == me && started == thread => {
+                return Opening::Accepted;
+            }
+            Some(_) => return Opening::Refused,
+            None => {}
+        }
+        let Some(listing) = t3.listing.clone() else {
+            return Opening::Refused;
         };
         let Some(summary) = listing.shell.threads.get(thread) else {
-            return true;
+            return Opening::Refused;
         };
-        let me = cx.entity_id();
         if let Some(terminal) = listing.opened.get(thread) {
             // Its chat runs already: show its tab, back if it was closed.
             let id = t3_id(&listing.environment, thread);
             self.reveal_t3_tab(&id, cx);
             cx.global_mut::<T3>().focus = Some((me, id, terminal.clone()));
-            return true;
+            return Opening::Accepted;
+        }
+        // Said now, not once the chat program and the core are ready.
+        if !self.config.features.acp_chats {
+            return Opening::Refused;
         }
         let title = crate::truncate::one_line(&summary.title, 64);
         let opening = Flash::hint(fl!("core-terminals-t3-opening", title = title));
@@ -451,20 +479,18 @@ impl SheprdWindow {
             }
             cx.global_mut::<T3>().wanted = Some((me, thread.to_owned(), Instant::now()));
             self.show_flash(opening, cx);
-            return true;
+            return Opening::Accepted;
         }
         let started = self.t3_chat_spawn(&listing, summary).and_then(|spawn| {
             let core = self.core_terminals.backend_of(&Host::Local).cloned()?;
             worker::send_start(core, spawn)
         });
-        match started {
-            Some(started) => {
-                cx.global_mut::<T3>().opening = Some((me, thread.to_owned(), started));
-                self.show_flash(opening, cx);
-            }
-            None => self.show_flash(Flash::warning(fl!("core-terminals-t3-open-failed")), cx),
-        }
-        true
+        let Some(started) = started else {
+            return Opening::Refused;
+        };
+        cx.global_mut::<T3>().opening = Some((me, thread.to_owned(), started));
+        self.show_flash(opening, cx);
+        Opening::Accepted
     }
 
     /// Shows the thread tab `id` again if the user closed it: closing hides
@@ -488,9 +514,6 @@ impl SheprdWindow {
 
     /// The chat that follows `thread`, in its project's folder.
     fn t3_chat_spawn(&self, listing: &Listing, thread: &ThreadSummary) -> Option<Spawn> {
-        if !self.config.features.acp_chats {
-            return None;
-        }
         let program = self.chats.program.found().ok()?;
         let token = worker::token_file()?;
         let cwd = (listing.shell.projects.get(&thread.project_id))

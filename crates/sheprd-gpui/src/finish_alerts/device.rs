@@ -159,15 +159,17 @@ impl<'a> Device<'a> {
         Some(if rests { Seen::Resting } else { Seen::Gone })
     }
 
-    /// Whether every daemon that runs `target` answers.
+    /// Whether every daemon that runs `target` answers and has listed what
+    /// it runs. One that has not says nothing of its agents, which may still
+    /// work.
     fn answers(&self, target: &Target) -> bool {
         let core = &self.window.core_terminals;
         match (&target.what, &target.place) {
-            (What::Agent(_), Place::Herdr1 { .. } | Place::Core { .. }) => true,
-            (What::Agent(id), Place::App { .. }) => TerminalId::new(id.as_str())
-                .is_ok_and(|terminal| core.answers_for(&self.host, &terminal)),
-            // A daemon that does not answer lists no agents, nor does one
-            // not read yet, so theirs may still work.
+            (What::Agent(_), Place::Herdr1 { .. }) => true,
+            (What::Agent(id), Place::Core { .. } | Place::App { .. }) => {
+                TerminalId::new(id.as_str())
+                    .is_ok_and(|terminal| core.lists_for(&self.host, &terminal))
+            }
             (What::Space(id), _) => self.cx.try_global::<Store>().is_none_or(|store| {
                 store
                     .in_scope(&self.scope)
@@ -181,9 +183,7 @@ impl<'a> Device<'a> {
                         _ => None,
                     })
                     .flatten()
-                    .all(|terminal| {
-                        core.answers_for(&self.host, terminal) && core.has_list(&self.host)
-                    })
+                    .all(|terminal| core.lists_for(&self.host, terminal))
             }),
         }
     }
