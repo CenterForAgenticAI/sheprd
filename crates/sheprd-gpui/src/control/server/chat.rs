@@ -648,14 +648,18 @@ pub(super) fn serve_parked(
         cwd,
         pane,
         session,
+        search,
         all,
+        closed,
     } = op
     {
         let asked = resume::Asked {
             cwd,
             pane,
             session,
+            search,
             all,
+            closed,
         };
         return resume::serve(caller, asked, incoming, watches, cx);
     }

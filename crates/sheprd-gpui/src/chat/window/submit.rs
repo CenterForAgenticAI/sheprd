@@ -1,6 +1,8 @@
 //! Submitting a prompt, a personal shell command, or a sign-in answer.
 
-use crate::chat::{chats, drafts::command_line, next_steps, shortcuts::approve, view::sign_in};
+use crate::chat::{
+    chats, drafts::command_line, next_steps, resume, shortcuts::approve, view::sign_in,
+};
 use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
@@ -119,6 +121,10 @@ impl SheprdWindow {
             && let Some(input) = &pane.composer
         {
             let draft = input.read(cx).text();
+            if resume::asked(draft) && self.can_resume_chat() {
+                self.open_chat_resume(pane_id, window, cx);
+                return;
+            }
             if draft.trim().strip_prefix('/') == Some(next_steps::COMMAND) {
                 self.open_chat_suggestions(pane_id, window, cx);
                 return;

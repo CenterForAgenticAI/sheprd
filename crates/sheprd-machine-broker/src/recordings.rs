@@ -196,13 +196,14 @@ pub(crate) mod writer {
 
     impl Writer {
         pub(crate) fn new(root: &Path, limit: u64) -> Result<Self> {
-            let mut dir = fs::DirBuilder::new();
             #[cfg(unix)]
-            {
+            let created = {
                 use std::os::unix::fs::DirBuilderExt;
-                dir.mode(0o700);
-            }
-            match dir.create(root) {
+                fs::DirBuilder::new().mode(0o700).create(root)
+            };
+            #[cfg(not(unix))]
+            let created = fs::create_dir(root);
+            match created {
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
                 _ => {}
             }

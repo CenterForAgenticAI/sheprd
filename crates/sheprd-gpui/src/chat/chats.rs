@@ -603,17 +603,6 @@ impl ChatPane {
         self.loading_shown = now_loading;
         self.follow_arrival(now, shown) | changed | caught_up | loading_changed
     }
-
-    /// What takes the user's typing for this chat.
-    pub(crate) fn input(&self) -> ChatInput {
-        if self.target.existing.is_some() {
-            ChatInput::Terminal
-        } else if self.session.transcript().read_only {
-            ChatInput::ReadOnly
-        } else {
-            ChatInput::Composer
-        }
-    }
 }
 
 /// Every chat pane of the window's daemon, in its snapshot's order.

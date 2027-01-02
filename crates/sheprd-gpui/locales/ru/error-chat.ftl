@@ -58,6 +58,7 @@ error-chat-convert-line = папку или флаги сессии нельзя
 error-chat-convert-moved = панель изменилась до остановки агента
 error-chat-convert-no-agent = панель не выполняет агента
 error-chat-convert-no-core-session = Нет проверенной сессии для { $agent }; установите интеграцию сессии Sheprd и перезапустите агента
+error-chat-convert-no-core-session-agy = Sheprd не удалось подтвердить этот сеанс Antigravity. Выполните `sheprd-acp session-install agy`, перезапустите агент командой `agy --no-server` и дождитесь завершения одного хода.
 error-chat-convert-no-home = нет домашней папки для поиска сессии агента
 error-chat-convert-core = herdr-core: { $error }
 error-chat-convert-tmux = tmux: { $error }

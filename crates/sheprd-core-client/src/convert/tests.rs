@@ -157,3 +157,39 @@ fn only_the_terminals_own_shell_in_front_takes_the_line() {
         Agent::Claude
     ));
 }
+
+#[test]
+fn agy_is_an_interactive_core_agent_even_without_an_osc_report() {
+    let mut agy = info(
+        AgentStatus::Unknown,
+        Some(process(9, &["/bin/agy", "--resume", "old"])),
+    );
+    assert_eq!(movable(&agy).unwrap(), Agent::Antigravity);
+    assert!(movable_in_tmux(&agy).is_err());
+    for state in [AgentStatus::Working, AgentStatus::Blocked] {
+        agy.agent = state;
+        assert!(matches!(
+            check(&agy),
+            Err(convert::Error::Busy(Agent::Antigravity))
+        ));
+    }
+    for option in [
+        "acp",
+        "server",
+        "--print",
+        "--sandbox",
+        "--dangerously-skip-permissions",
+        "--remote-agent",
+    ] {
+        agy.foreground = Some(process(9, &["agy", option]));
+        assert!(movable(&agy).is_err());
+    }
+    for option in ["--resume=old", "--continue", "--no-server"] {
+        let argv = ["agy", option].map(str::to_owned);
+        assert!(
+            chat_flags(AgentKind::Antigravity, &argv)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

@@ -121,7 +121,19 @@ restored prompt or its original agent, choose a different prompt.
 
 ## Resuming an earlier session
 
-Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude and Codex sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat in any window already runs is marked **Open** there, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.
+On iPhone, iPad and Android you have ten seconds after confirming **Close Chat** to tap **Undo** or open the chat again. The agent keeps running during the countdown. **Undo all** cancels every pending chat close.
+
+On desktop, click **Undo** beside **Chat closed** or use **Reopen Closed Tab** in the same workspace. If **Undo closing a tab** is enabled, even the last Herdr 2 chat tab stays alive for 10 seconds by default. After that, Sheprd can resume a saved local chat in a new tab.
+
+For older chats on desktop, choose **Agent → Chat History** or search for **Chat History** in the command palette. You can also open it from **Traces**. Search for a phrase from a prompt or reply, a title, a folder, or a branch. Choose **Resume** to continue the session in its original folder. **Open** takes you to a chat that's already running.
+
+- **This project only** — Type `/resume` in a local chat or choose **Resume a Chat in This Project…**. Search includes the project's other worktrees.
+- **iPhone, iPad and Android** — Open a workspace on the original computer, choose **Agent history**, search, select the conversation, then tap **Resume session**.
+- **Command line** — Run `sheprd chat resume --all --search "login timeout"`, then `sheprd chat resume SESSION` using the ID from the results.
+
+To find an older close, choose **Agent → Chat History → Recently Closed Chats** on desktop. On iPhone, iPad and Android, choose **Agent history** in the workspace and turn on **Recently Closed Chats**. Search by title or message, then select a chat to resume. The computer remembers up to 256 distinct conversations by close time across restarts. The list starts with closes made after updating Sheprd. Use the full history for older chats.
+
+History uses the computer's Traces index and survives closing the app. Every built-in agent appears in the same history on desktop and mobile. Sheprd also indexes older saved chat threads in batches, even for agents without their own log importer. New Antigravity conversations can take a scan cycle (about 30 seconds) to appear. The index stores shortened, redacted messages. To resume, the agent must support loading the original session and still have access to it and its folder. If loading fails, Sheprd leaves the saved chat in history.
 
 ## Moving a terminal agent into a chat
 
@@ -135,6 +147,7 @@ The agent's CLI stops, `sheprd-acp --resume` continues the same session in its s
 
 | Agent | Herdr 1 | Herdr 2 | tmux |
 | --- | --- | --- | --- |
+| Antigravity | No | Yes, with Sheprd's session integration after a completed turn | No |
 | Claude | Yes, with its command line's flags, such as `--model` | Yes, with its flags | Yes, with its flags |
 | Codex | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
 | Copilot | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
@@ -147,6 +160,8 @@ Each backend moves an agent only with proof of the session that this agent proce
 - **Herdr 1** needs Herdr's integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent.
 - **Herdr 2** reads the session that Sheprd's own integration records for the running process. Run `sheprd-acp session-install codex` (or `copilot`, `opencode`) on the machine that runs the agent, then restart the agent. Claude needs no integration: Sheprd reads `~/.claude/sessions/<pid>.json` and checks it against the process's start time.
 - **tmux** reports neither a session nor whether an agent is busy. Sheprd checks that the agent is the job in front of the pane's own shell. It reads the same Claude record, which also says whether Claude is idle. Agents that keep no such record are refused before anything is touched.
+
+For **Antigravity on Herdr 2**, run `sheprd-acp session-install agy` once on the computer running the agent. Launch `agy --no-server` or `agy --no-server --resume ID`. After a turn finishes, right-click the terminal tab and choose **Move Agent into Chat**. For a session started without this integration, exit agy and run `sheprd-acp --resume ID antigravity` from the same folder.
 
 A refusal leaves the agent running. Missing or mismatched evidence is a refusal.
 

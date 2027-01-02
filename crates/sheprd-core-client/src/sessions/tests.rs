@@ -151,3 +151,32 @@ fn process_birth_is_absent_only_for_a_pid_with_no_process() {
     assert_eq!(process_birth(pid).unwrap(), None);
     assert!(process_birth(std::process::id()).unwrap().is_some());
 }
+
+#[test]
+fn only_a_top_level_antigravity_stop_can_supply_a_session() {
+    let agent = AgentKind::Antigravity;
+    for event in ["SessionStart", "PreInvocation"] {
+        assert!(
+            selection(agent, &json!({"hookEventName":event}))
+                .unwrap()
+                .is_none()
+        );
+    }
+    for payload in [
+        json!({"hookEventName":"Stop","conversationId":"child","rootConversationId":"root"}),
+        json!({"hookEventName":"Stop","conversationId":"missing-root"}),
+        json!({"hookEventName":"PostInvocation","conversationId":"x","rootConversationId":"x"}),
+        json!({"hookEventName":"Stop","conversationId":"-flag","rootConversationId":"-flag"}),
+    ] {
+        assert!(selection(agent, &payload).is_err());
+    }
+    let mut payload = json!({"hookEventName":"Stop","conversationId":"exact-id","rootConversationId":"exact-id","session_id":"another"});
+    assert!(selection(agent, &payload).unwrap().is_none());
+    payload["fullyIdle"] = json!(false);
+    assert!(selection(agent, &payload).unwrap().is_none());
+    payload["fullyIdle"] = json!(true);
+    assert_eq!(
+        selection(agent, &payload).unwrap().unwrap().value,
+        "exact-id"
+    );
+}

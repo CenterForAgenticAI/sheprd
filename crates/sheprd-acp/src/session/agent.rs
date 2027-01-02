@@ -2,6 +2,7 @@
 //! and its own requests (permission questions).
 
 mod exit;
+mod open;
 
 use acp::v1 as wire;
 use serde_json::Value;
@@ -222,6 +223,11 @@ impl<R: FnMut(Update)> Session<R> {
         self.auth_methods = response.auth_methods;
         let load_session = response.agent_capabilities.load_session;
         self.can_load_session = load_session;
+        self.can_resume_session = response
+            .agent_capabilities
+            .session_capabilities
+            .resume
+            .is_some();
         if self.config.harness == Some(Agent::Antigravity)
             && let Some(method_id) = self.auth_method_for(Agent::Antigravity)
         {
@@ -250,50 +256,6 @@ impl<R: FnMut(Update)> Session<R> {
                 self.fail(&message);
             }
         }
-    }
-
-    fn open_session(&mut self, can_load: bool) {
-        let cwd = self.config.cwd.clone();
-        match self.config.load.clone() {
-            Some(id) if can_load => {
-                let id = wire::SessionId::new(id);
-                self.acp_session = Some(id.clone());
-                self.loading = Some(super::harness::Replay::after(&self.transcript));
-                self.request(
-                    "session/load",
-                    &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
-                    Pending::LoadSession,
-                );
-            }
-            Some(id) if self.config.require_load => {
-                self.fail(&format!(
-                    "{} cannot continue session {id}, so no new session was started.",
-                    self.config.agent
-                ));
-            }
-            load => {
-                if load.is_some() {
-                    self.thread.resume_failed();
-                    let notice = self.projector.notice(
-                        NoticeLevel::Warning,
-                        "This agent cannot continue a session; starting a new one.",
-                    );
-                    self.emit(notice);
-                }
-                self.request(
-                    "session/new",
-                    &wire::NewSessionRequest::new(cwd).mcp_servers(self.mcp_servers()),
-                    Pending::NewSession,
-                );
-            }
-        }
-    }
-
-    /// The MCP servers an ACP agent's session gets: the one reading the
-    /// chat's thread and those the chat was started with, when the agent
-    /// takes them in its session.
-    fn mcp_servers(&self) -> Vec<wire::McpServer> {
-        self.config.given.in_session()
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {

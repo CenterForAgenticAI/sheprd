@@ -12,6 +12,7 @@
 
 mod chart;
 mod detail;
+mod history;
 mod host_filter;
 pub(crate) mod model;
 mod overlap;
@@ -49,6 +50,7 @@ pub(crate) enum Detail {
 
 /// The section's own state, made the first time it shows.
 pub(crate) struct Page {
+    history: Option<history::History>,
     overlap: overlap::Panel,
     activity: Option<Result<Vec<sheprd_traces::Activity>, std::sync::Arc<sheprd_traces::Error>>>,
     activity_cache: service::ActivityCache,
@@ -164,6 +166,7 @@ impl SheprdWindow {
             cx.notify();
         });
         self.traces.page = Some(Page {
+            history: None,
             overlap: Default::default(),
             activity: None,
             activity_cache: Default::default(),
@@ -193,7 +196,11 @@ impl SheprdWindow {
             }
             return;
         }
-        if self.activity_section() == Some(ActivityPanel::Traces) {
+        if self.activity_section() != Some(ActivityPanel::Traces) {
+            if let Some(page) = &mut self.traces.page {
+                page.history = None;
+            }
+        } else {
             self.ensure_traces_page(cx);
             self.poll_overlap(cx);
         }
@@ -215,6 +222,7 @@ impl SheprdWindow {
                 return;
             }
             self.traces.status = status;
+            self.refresh_empty_history(cx);
         } else {
             if self.activity_section() == Some(ActivityPanel::Traces)
                 && self.traces.page.as_ref().is_some_and(|page| {
@@ -262,6 +270,7 @@ impl SheprdWindow {
         let id = session.id.clone();
         if let Some(page) = &mut self.traces.page {
             page.overlap.reset();
+            page.history = None;
             page.selected = Some(id.clone());
             page.selected_session = Some(session);
         }
