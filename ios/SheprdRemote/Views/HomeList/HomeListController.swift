@@ -10,6 +10,7 @@ struct HomeListFeed {
     var sort: AgentSort
     /// Where the list says what it shows, for the toolbar.
     var summary: HomeSummary?
+    var unreadOnly = false
     /// The sections, with the unread agents' panes among them.
     var read: @MainActor () -> ([AgentSort.Section<HomeRow>], [PaneKey])
 }
@@ -286,21 +287,22 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         let model = model
         let builder = builder
         var unread: [PaneKey] = []
-        var listsNothing = false
+        var emptyState: HomeSummary.EmptyState?
         var hasMachines = false
         let next = withObservationTracking {
             let (sections, waiting) = feed.read()
             unread = waiting
             // Read here to follow it; `showClosing` draws it.
             _ = model.closing
-            let machines = model.fleet.machines
-            hasMachines = !machines.isEmpty
-            listsNothing = !machines.contains { $0.status == .revoked } && machines.allSatisfy { machine in
-                (machine.home?.workspaces ?? []).allSatisfy { $0.chats.isEmpty && !$0.terminals.contains { $0.agent != nil } }
-            }
+            hasMachines = !model.fleet.machines.isEmpty
+            let shown = model.agentListDevices
+            let machines = model.fleet.machines.filter { shown.contains($0.id) }
+            emptyState = HomeSummary.presentation(
+                model: model, visible: machines, hasRows: !sections.isEmpty, unreadOnly: feed.unreadOnly
+            )
             return builder.state(
                 sections, sort: feed.sort, folded: model.collapsed.home.contains,
-                unpaired: model.agentScopeStore.onlineOnly ? [] : machines.filter { $0.status == .revoked }.map(\.computer),
+                unpaired: machines.filter { $0.status == .revoked }.map(\.computer),
                 offlineDevices: model.fleet.signals.offlineDevices, announcement: model.announcements.shown, now: .now,
                 pullRequest: GitHubDirect.shared.badge(for:)
             )
@@ -315,7 +317,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         #endif
         apply(next)
         feed.summary?.update(
-            unread: unread, sectionKeys: next.sections.map(\.key), listsNothing: listsNothing, hasMachines: hasMachines
+            unread: unread, sectionKeys: next.sections.map(\.key), emptyState: emptyState, hasMachines: hasMachines
         )
         if restyled {
             restyled = false
