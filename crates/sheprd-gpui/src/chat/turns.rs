@@ -327,6 +327,7 @@ fn card_box(stack: Stack, available: f32) -> (f32, f32, f32) {
 /// Moonframe spreads the remaining ticks over the whole box after the
 /// provider trims prompts. Recenter them inside the original box, which
 /// already accounts for the gutter's maximum share.
+#[cfg(feature = "moonframe")]
 pub(crate) fn refit_timeline(turns: &mut serde_json::Map<String, Value>, count: usize) {
     let Some(top) = turns.get("top").and_then(Value::as_f64) else {
         return;
