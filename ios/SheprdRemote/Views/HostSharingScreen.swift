@@ -43,7 +43,7 @@ struct HostSharingScreen: View {
     @State private var expanded = false
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == device } }
-    private var online: Bool { machine.map { Fleet.isOnline($0.status) && !$0.stale } ?? false }
+    private var online: Bool { machine?.canReviewHostSharing == true }
     private var visible: Bool { phase == .active && !LockState.shared.locked && online }
     private var host: String { machine?.computer.name ?? "Mac" }
     private var watching: UUID? { visible ? review.watching : nil }

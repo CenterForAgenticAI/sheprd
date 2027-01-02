@@ -1,3 +1,4 @@
+import SheprdRemoteCore
 import XCTest
 @testable import SheprdRemote
 
@@ -5,6 +6,31 @@ import XCTest
 /// shows, so an alert for it stays quiet while the app is in front.
 @MainActor
 final class ShownPaneTests: XCTestCase {
+    func testLastViewerClosingReturnsAnExistingChatToBackground() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fleet = Fleet(sessions: Sessions(), cache: Cache(folder: root))
+        fleet.startDemo()
+        // Use a non-demo device so openChat follows the pane normally.
+        var machine = try XCTUnwrap(fleet.machines.first)
+        machine.computer.device = "warm-test"
+        fleet.updateDemo { $0 = [machine] }
+        let key = try XCTUnwrap(fleet.chatItems.first?.key)
+        let first = fleet.openChat(key)
+        let second = fleet.openChat(key)
+        XCTAssertTrue(first === second)
+        fleet.closeChat(first)
+        XCTAssertEqual(fleet.chatViewers[key], 1)
+        fleet.closeChat(second)
+        XCTAssertNil(fleet.chatViewers[key])
+        XCTAssertTrue(fleet.chats[key] === first)
+
+        // The server can evict a background subscription to make room for a screen.
+        fleet.handle(.event(.refused(.chat(pane: key.pane), message: "Evicted")), from: key.device)
+        XCTAssertNil(fleet.chats[key])
+        XCTAssertNil(first.problem)
+    }
+
     func testAPaneIsShownWhileAScreenInFrontReadsIt() {
         let fleet = Fleet(sessions: Sessions())
         let chat = PaneKey(device: "shown-test", pane: "w1:p1")

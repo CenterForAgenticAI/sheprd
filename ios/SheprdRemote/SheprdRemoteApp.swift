@@ -11,6 +11,11 @@ struct SheprdRemoteApp: App {
     private var model: AppModel { delegate.model }
     @Environment(\.scenePhase) private var phase
 
+    private var activeBadges: [FleetSignals.ComputerBadge]? {
+        guard phase == .active, model.pairingsLoaded, !model.fleet.demo else { return nil }
+        return model.fleet.signals.badges
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -30,10 +35,10 @@ struct SheprdRemoteApp: App {
                     #endif
                     model.open(url)
                 }
-                .onChange(of: model.fleet.signals.waiting, initial: true) { _, _ in
-                    // While the app is in front, the badge follows the live
-                    // counts; pushes set it otherwise, from the same counts.
-                    if phase == .active { UNUserNotificationCenter.current().setBadgeCount(model.fleet.recordBadge()) }
+                .onChange(of: activeBadges, initial: true) { _, badges in
+                    guard badges != nil else { return }
+                    let defaults = UserDefaults(suiteName: "group.so.pen.herdr.remote")
+                    UNUserNotificationCenter.current().setBadgeCount(model.fleet.signals.recordBadge(in: defaults))
                 }
                 .onChange(of: model.fleet.signals.recapItems) { _, _ in
                     if phase == .active { model.morning.collect(model.fleet) }
@@ -43,6 +48,7 @@ struct SheprdRemoteApp: App {
                     case .active:
                         model.tokens.refreshSharedTokens()
                         model.morning.state.resume(at: .now)
+                        model.retryPairings()
                         model.fleet.activate()
                         model.morning.collect(model.fleet)
                         model.nearby.start()

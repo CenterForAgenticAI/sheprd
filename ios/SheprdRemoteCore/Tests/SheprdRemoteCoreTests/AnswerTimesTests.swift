@@ -44,6 +44,30 @@ struct AnswerTimesTests {
         #expect(times["p1"] == now.addingTimeInterval(120))
     }
 
+    @Test func lateCacheFillsOnlyMissingLiveAnswerDates() throws {
+        let working = try home()
+        let done = with(working, idle)
+        var saved = AnswerTimes()
+        saved.update(from: working, to: done, now: now)
+        var live = AnswerTimes()
+        var gone = done
+        gone.workspaces.removeAll()
+        let dated = with(done) { $0.lastTurnEndedMs = 1_700_000_000_000 }
+        let restoredGone = live.restoreMissing(from: saved, in: gone)
+        let restoredDated = live.restoreMissing(from: saved, in: dated)
+        #expect(!restoredGone && !restoredDated)
+        #expect(live["p1"] == nil)
+
+        let restored = live.restoreMissing(from: saved, in: done)
+        #expect(restored)
+        #expect(live["p1"] == now)
+        let newer = now.addingTimeInterval(30)
+        live.update(from: working, to: done, now: newer)
+        let overwritten = live.restoreMissing(from: saved, in: done)
+        #expect(!overwritten)
+        #expect(live["p1"] == newer)
+    }
+
     @Test func theComputersOwnTimeWinsAndGoneChatsAreForgotten() throws {
         let working = try home()
         let done = with(working, idle)
