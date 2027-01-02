@@ -136,6 +136,7 @@ impl Localize for pull_request::Error {
                 kind = lookup_step(operation),
                 operation = *operation
             ),
+            Self::Refreshing => fl!("error-github-pull-request-refreshing"),
             Self::Repository => fl!("error-github-pull-request-repository"),
             Self::RepositoryMismatch => fl!("error-github-pull-request-repository-mismatch"),
             Self::Size => fl!("error-github-pull-request-size"),

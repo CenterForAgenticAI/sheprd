@@ -72,3 +72,41 @@ fn suspended_cache_advances_the_countdown_without_dispatching() {
         "the display clock must not wake a suspended worker"
     );
 }
+
+#[test]
+fn a_shared_pause_keeps_the_original_check_time_and_visible_status() {
+    let mut peer = Peer::new();
+    let now = Instant::now();
+    let age = Duration::from_secs(330);
+    let cooldown = Duration::from_secs(120);
+    let key = input("limited");
+    peer.cache.schedule([key.clone()], now);
+    peer.cache.poll(now);
+    let (generation, inputs, _, _, _) = peer.incoming.try_recv().unwrap();
+    peer.outgoing
+        .send((
+            generation,
+            Batch {
+                cached: vec![crate::pull_request::shared::Cached {
+                    input: key.clone(),
+                    age,
+                    paused: Some(cooldown),
+                }],
+                found: vec![(key.clone(), Ok(Some(fixture().unwrap())))],
+                paused: vec![Paused {
+                    login: "fixture".into(),
+                    cooldown,
+                    inputs,
+                }],
+                ..Batch::default()
+            },
+        ))
+        .unwrap();
+    peer.cache.poll(now);
+    let mut view = Lookup::default();
+    peer.cache.present(&key, &mut view, now);
+    assert_eq!(view.checked, Some(now - age));
+    assert_eq!(view.value.unwrap().number, 8);
+    assert!(view.message.unwrap().contains("GitHub rate limit reached"));
+    assert_eq!(peer.cache.rate_limit_wait("fixture", now), Some(cooldown));
+}

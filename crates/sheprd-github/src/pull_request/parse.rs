@@ -131,6 +131,7 @@ pub(super) fn parse_graphql(
         head.map_or(owner, |head| head.owner.as_str()),
     )?;
     if let Some(pr) = &mut result {
+        pr.checks_truncated = incomplete;
         if incomplete {
             pr.checks_summary
                 .push_str(" (first 100; more checks exist)");

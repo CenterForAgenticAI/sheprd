@@ -12,6 +12,7 @@ mod model;
 mod parse;
 mod remote;
 mod reported;
+pub mod shared;
 mod stack;
 mod store;
 
@@ -36,7 +37,7 @@ pub use {
     store::{Store, View},
 };
 
-pub use fetch::{by_number, local_repository, repository_key};
+pub use fetch::{by_number, live_by_number, local_repository, repository_key};
 pub use model::MergeState;
 pub(crate) use parse::node_id;
 #[cfg(any(test, feature = "test-support"))]

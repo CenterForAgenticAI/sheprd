@@ -231,6 +231,7 @@ impl Store {
         if self.confirmed.contains(&key) {
             return;
         }
+        super::shared::invalidate_reads();
         if self.confirmed.len() == CACHE_LIMIT {
             self.confirmed.pop_front();
         }
@@ -252,6 +253,7 @@ impl Store {
         status: MergeState,
         now: Instant,
     ) {
+        super::shared::invalidate_reads();
         let write = DraftWrite {
             url: target.url.to_ascii_lowercase(),
             number: target.number,
@@ -331,6 +333,9 @@ impl Store {
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
+        if !concerned.is_empty() {
+            super::shared::invalidate_reads();
+        }
         for index in concerned {
             let Some(entry) = self.entries.get_mut(index) else {
                 continue;

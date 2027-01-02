@@ -150,6 +150,14 @@ impl RailPulls {
             return;
         }
         self.nudged = seq;
+        if !self.in_flight.is_empty()
+            || self
+                .read
+                .iter()
+                .any(|(key, read)| nudge.about_pull(&key.url, &read.head))
+        {
+            sheprd_github::pull_request::shared::invalidate_reads();
+        }
         for (key, read) in &mut self.read {
             read.nudged |= nudge.about_pull(&key.url, &read.head);
         }
@@ -209,8 +217,16 @@ pub(crate) fn parts(url: &str) -> Option<(String, String, u64)> {
     Some((owner.to_owned(), repo.to_owned(), pull.number))
 }
 
+/// Check the confirmed head directly before a merge, bypassing display caches.
+pub(crate) fn read_for_merge(url: &str, token: &ServerToken) -> crate::Result<Option<PullRequest>> {
+    let (owner, repo, number) = parts(url).ok_or(sheprd_github::Error::Status(404))?;
+    Ok(sheprd_github::pull_request::live_by_number(
+        &owner, &repo, number, token,
+    )?)
+}
+
 /// Reads the pull request at `url` with `token`. Blocking.
-pub(crate) fn read(url: &str, token: &ServerToken) -> crate::Result<Option<PullRequest>> {
+fn read(url: &str, token: &ServerToken) -> crate::Result<Option<PullRequest>> {
     let (owner, repo, number) = parts(url).ok_or(sheprd_github::Error::Status(404))?;
     Ok(sheprd_github::pull_request::by_number(
         &owner,

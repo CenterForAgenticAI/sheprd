@@ -426,6 +426,7 @@ impl Cache {
     /// Request fresh details without discarding the visible value or interrupting
     /// an in-flight lookup. The poll task still owns dispatch and account backoff.
     pub fn refresh(&mut self, input: Input, now: Instant) {
+        super::shared::invalidate_reads();
         if self.active.contains(&input) {
             return;
         }
@@ -578,6 +579,7 @@ impl Cache {
         let started = self.active_since.take().unwrap_or(now);
         let active = std::mem::take(&mut self.active);
         store.release(&self.view, &active);
+        let mut cached = Vec::new();
         let (found, failed, routes) = match finished {
             Finished::Answered(batch) => {
                 // Rate/auth failures pause the account that hit them, never
@@ -598,7 +600,16 @@ impl Cache {
                                 .filter(|_| paused.inputs.contains(input))
                         }))
                         .max_by_key(|error| matches!(error, crate::Error::RateLimit { .. }));
-                    store.set_pause(&paused.login, now + paused.cooldown, reason);
+                    let shared = batch
+                        .cached
+                        .iter()
+                        .any(|c| c.paused.is_some() && paused.inputs.contains(&c.input))
+                        .then(|| super::shared::rate_error(paused.cooldown));
+                    store.set_pause(
+                        &paused.login,
+                        now + paused.cooldown,
+                        reason.or(shared.as_ref()),
+                    );
                 }
                 // A paused account's checkouts wait for it, saying why.
                 for (input, login) in batch.held {
@@ -612,6 +623,7 @@ impl Cache {
                 }
                 // Checkouts the batch had no time to prepare stay due and are
                 // asked in a later one.
+                cached = batch.cached;
                 let Batch {
                     found,
                     failed,
@@ -636,11 +648,31 @@ impl Cache {
             }
             match result {
                 Ok(mut value) => {
+                    let hit = cached.iter().find(|hit| hit.input == input);
+                    let age = hit.map_or(Duration::ZERO, |h| h.age);
+                    let observed = now.checked_sub(age).unwrap_or(started);
+                    let started = observed.min(started);
                     if let Some(pr) = &mut value {
                         store.reconcile_draft(pr, started);
                     }
-                    let due = now + freshness(value.as_ref());
-                    store.record_at(&self.view, input, Some(value), None, (started, now, due));
+                    let (message, due) = match hit.and_then(|h| h.paused) {
+                        Some(wait) => (
+                            Some(paused(
+                                wait,
+                                Some("GitHub rate limit reached."),
+                                Local::now(),
+                            )),
+                            now + wait,
+                        ),
+                        None => (None, now + freshness(value.as_ref()).saturating_sub(age)),
+                    };
+                    store.record_at(
+                        &self.view,
+                        input,
+                        Some(value),
+                        message,
+                        (started, observed, due),
+                    );
                 }
                 Err(error) => {
                     let message = error.to_string();
