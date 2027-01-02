@@ -18,9 +18,11 @@ use crate::{
 };
 
 mod auth_method;
+mod native;
 mod relaunch;
 mod resume_lock;
 
+use native::{native, native_history};
 use relaunch::Relaunch;
 
 /// Inputs waiting for the session thread.
@@ -45,7 +47,7 @@ struct Start {
     args: Vec<std::ffi::OsString>,
     builtin: Option<crate::agents::Agent>,
     /// Added to what the agent inherits.
-    env: Vec<(&'static str, &'static str)>,
+    env: Vec<(&'static str, String)>,
     program: std::ffi::OsString,
     reach: Box<dyn Reach>,
 }
@@ -133,7 +135,7 @@ fn builtin(
         match crate::agents::launch(agent, Some(&path), adapter, selected) {
             Launch::Worker => {
                 if !headless {
-                    env.push(("SHEPRD_PROVIDER_PROFILE", "sheprd"));
+                    env.push(("SHEPRD_PROVIDER_PROFILE", "sheprd".to_owned()));
                 }
                 given = in_session(servers);
                 // Resolve at spawn so a failed current_exe cannot fall back to PATH.
@@ -144,8 +146,8 @@ fn builtin(
                 )
             }
             Launch::Native(program) => {
-                let (args, reach, launched) = native(agent, load, servers);
-                if launched {
+                let launched = native(agent, load, servers);
+                if launched.given {
                     given = Given::Launched {
                         reads: servers
                             .iter()
@@ -153,11 +155,16 @@ fn builtin(
                     };
                 }
                 history = history_dir.and_then(|cwd| native_history(agent, load, cwd));
+                env = launched.env;
                 if matches!(agent, crate::agents::Agent::Claude) {
                     let set = std::env::var_os(crate::claude::TODO_TOOLS);
-                    env = crate::claude::env(set.as_deref());
+                    env.extend(
+                        crate::claude::env(set.as_deref())
+                            .into_iter()
+                            .map(|(k, v)| (k, v.to_owned())),
+                    );
                 }
-                (program.into_os_string(), args, reach)
+                (program.into_os_string(), launched.args, launched.reach)
             }
             // An ACP agent replays its own history on `session/load`.
             Launch::Acp(program, args) => {
@@ -227,7 +234,11 @@ fn start(
         .filter(|agent| *agent != crate::agents::Agent::Moltis)
         .map(crate::agent_auth::saved_env)
         .unwrap_or_default();
-    let mut env = start.env.clone();
+    let mut env: Vec<(&str, &str)> = start
+        .env
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
     }
@@ -324,54 +335,6 @@ fn carried_settings(
 /// Whether the chat reaches a built-in agent through its ACP adapter.
 fn adapter(options: &Options) -> bool {
     options.adapter || std::env::var_os(ADAPTER_VARIABLE).is_some_and(|value| value == "1")
-}
-
-/// The arguments that start `agent`'s own program, and the translator that
-/// reaches it, continuing session `load` when set; `true` when they give it
-/// `servers`, which Pi takes no way to.
-fn native(
-    agent: crate::agents::Agent,
-    load: Option<&str>,
-    servers: &[crate::mcp::Server],
-) -> (Vec<std::ffi::OsString>, Box<dyn Reach>, bool) {
-    use crate::agents::Agent;
-    let given = !servers.is_empty();
-    match agent {
-        Agent::Codex => {
-            let mut args: Vec<std::ffi::OsString> = crate::mcp::codex_overrides(servers)
-                .into_iter()
-                .map(Into::into)
-                .collect();
-            args.extend(crate::codex::args());
-            (args, crate::codex::reach(), given)
-        }
-        Agent::Pi => {
-            let extension = crate::pi::extension();
-            let args = crate::pi::args(load, extension.as_deref());
-            (args, crate::pi::reach(), false)
-        }
-        // `launch` reaches no other agent natively; Claude is the default.
-        _ => {
-            let session = load.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-            let mut args = crate::claude::args(&session, load.is_some());
-            if given {
-                let config = crate::mcp::claude_config(servers);
-                args.extend(["--mcp-config".into(), config.into()]);
-            }
-            (args, crate::claude::reach(session), given)
-        }
-    }
-}
-
-/// What a natively reached agent's log says of session `load`, for an agent
-/// whose log this program can read.
-fn native_history(
-    agent: crate::agents::Agent,
-    load: Option<&str>,
-    cwd: &std::path::Path,
-) -> Option<crate::history::Result<sheprd_chat_protocol::Transcript>> {
-    let agent = crate::mirror::transcript::TranscriptAgent::try_from(agent).ok()?;
-    Some(crate::history::load(agent, load?, cwd))
 }
 
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
