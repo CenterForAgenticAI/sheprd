@@ -203,12 +203,13 @@ fn commands_reach_the_terminal_in_order_and_screens_come_back() {
     link.send(Command::Resize(size(100, 30)));
     let received = until(|| {
         let received = backend.received.lock().unwrap().clone();
-        (received.len() == 4).then_some(received)
+        (received.len() == 5).then_some(received)
     });
     assert_eq!(
         received,
         [
             Command::Resize(size(80, 24)),
+            Command::CellPixels(8, 16),
             Command::Focus(true),
             Command::Input(ClientPaneInputEvent::TextCommit("ls".into())),
             Command::Resize(size(100, 30)),
@@ -385,16 +386,16 @@ mod idle;
 mod mailbox;
 
 #[test]
-fn replay_holds_paste_and_history_in_order_until_the_first_frame() {
+fn replay_sets_cell_pixels_before_output_and_holds_paste_and_history_until_the_frame() {
     let backend = Scripted::default();
     backend
         .replaying
         .store(true, std::sync::atomic::Ordering::Release);
     let gate = backend.gate.lock().unwrap();
-    let link = worker::spawn(
+    let link = worker::spawn_on_grid(
         backend.clone(),
         TerminalId::new("t1").unwrap(),
-        size(80, 24),
+        super::accessibility::look().grid(size(80, 24)),
         Role::Active,
     )
     .unwrap();
@@ -407,11 +408,14 @@ fn replay_holds_paste_and_history_in_order_until_the_first_frame() {
     backend.push(vec![SurfaceUpdate::Title("loading".into())]);
     backend.push(vec![SurfaceUpdate::Frame(super::history::frame(80, 24))]);
     drop(gate);
-    until(|| (backend.received.lock().unwrap().len() == 3).then_some(()));
-    assert_eq!(*backend.handed.lock().unwrap(), [1, 1]);
+    until(|| (backend.received.lock().unwrap().len() >= 4).then_some(()));
+    // Both replay batches saw the measured cell, but neither saw the paste.
+    assert_eq!(*backend.handed.lock().unwrap(), [2, 2]);
     assert_eq!(
-        backend.received.lock().unwrap()[1..],
+        *backend.received.lock().unwrap(),
         [
+            Command::Resize(size(80, 24)),
+            Command::CellPixels(9, 17),
             paste,
             Command::History {
                 id: 0,

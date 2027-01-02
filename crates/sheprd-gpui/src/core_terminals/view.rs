@@ -22,7 +22,7 @@ use super::{
     effects::Effects,
     screen::Screen,
     selection::{Cell, Selection},
-    worker::{Command, Link},
+    worker::{Command, Grid, Link},
 };
 use crate::{
     config::{FontConfig, OptionAsAlt, Padding, Theme},
@@ -60,6 +60,20 @@ pub(crate) struct Look {
     pub(crate) scroll_lines: std::num::NonZeroU16,
     /// Whether a scroll through the history slides into place.
     pub(crate) smooth_scroll: bool,
+}
+
+impl Look {
+    fn cell_pixels(&self) -> (u16, u16) {
+        let whole = |side: f32| side.round().clamp(1., f32::from(u16::MAX)) as u16;
+        (whole(self.cell_width), whole(self.cell_height))
+    }
+
+    pub(super) fn grid(&self, size: Size) -> Grid {
+        Grid {
+            size,
+            cell: self.cell_pixels(),
+        }
+    }
 }
 
 /// The window's colors and interface font, for the find bar a view draws.
@@ -191,7 +205,7 @@ pub(crate) struct CoreTerminalView {
     sleeping: Option<(Arc<FrameData>, Arc<FrameData>)>,
     screen: Screen,
     /// The cell size in whole pixels the terminal was last told.
-    sent_cell: Option<(u16, u16)>,
+    sent_cell: (u16, u16),
     sent_focus: Option<bool>,
     sent_size: Option<Size>,
     // A retained frame belongs to the old link until replay completes.
@@ -267,6 +281,7 @@ impl CoreTerminalView {
             held_keys: HeldKeys::default(),
             hovered: None,
             id,
+            sent_cell: link.initial.cell,
             link,
             links: links::Links::default(),
             look,
@@ -287,7 +302,6 @@ impl CoreTerminalView {
             slide: None,
             sleeping: None,
             screen: Screen::default(),
-            sent_cell: None,
             sent_focus: None,
             sent_size: None,
             state: LinkState::Restoring,
@@ -340,7 +354,7 @@ impl CoreTerminalView {
         self.screen.failure = None;
         self.sent_focus = None;
         self.sent_size = None;
-        self.sent_cell = None;
+        self.sent_cell = self.link.initial.cell;
         cx.notify();
     }
 
@@ -586,11 +600,9 @@ impl CoreTerminalView {
             self.look.cell_width,
             self.look.cell_height,
         );
-        // Clamped first, so the casts cannot truncate.
-        let whole = |side: f32| side.round().clamp(1., f32::from(u16::MAX)) as u16;
-        let cell = (whole(self.look.cell_width), whole(self.look.cell_height));
-        if self.sent_cell != Some(cell) {
-            self.sent_cell = Some(cell);
+        let cell = self.look.cell_pixels();
+        if self.sent_cell != cell {
+            self.sent_cell = cell;
             self.link.send(Command::CellPixels(cell.0, cell.1));
         }
         let Ok(size) = Size::new(fits.cols, fits.rows) else {
@@ -600,7 +612,7 @@ impl CoreTerminalView {
             && self
                 .sent_size
                 .replace(size)
-                .unwrap_or(self.link.initial_size)
+                .unwrap_or(self.link.initial.size)
                 != size
         {
             self.link.send(Command::Resize(size));

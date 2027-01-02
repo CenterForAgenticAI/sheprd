@@ -70,7 +70,9 @@ fn relinking_at_the_measured_grid_sends_pixels_without_an_extra_resize(
         (view.terminal().clone(), view.size().unwrap())
     });
     let backend = Scripted::default();
-    let link = worker::spawn(backend.clone(), id, size, sheprd_backend::Role::Active).unwrap();
+    let grid = super::accessibility::look().grid(size);
+    let link =
+        worker::spawn_on_grid(backend.clone(), id, grid, sheprd_backend::Role::Active).unwrap();
     cx.update(|_, cx| view.update(cx, |view, cx| view.relink(link, cx)));
     cx.run_until_parked();
     until(|| {
@@ -100,6 +102,14 @@ fn relinking_at_the_measured_grid_sends_pixels_without_an_extra_resize(
             .then_some(())
     });
     let commands = backend.received.lock().unwrap();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, Command::CellPixels(..)))
+            .collect::<Vec<_>>(),
+        [&Command::CellPixels(9, 17)],
+        "layout must not resend the initial cell size"
+    );
     assert_eq!(
         commands
             .iter()

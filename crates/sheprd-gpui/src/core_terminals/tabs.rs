@@ -332,7 +332,8 @@ impl SheprdWindow {
         let Some(size) = size.or_else(|| Size::new(FIRST_SIZE.0, FIRST_SIZE.1).ok()) else {
             return false;
         };
-        let link = match backend.link(terminal.clone(), size, role) {
+        let look = self.core_look();
+        let link = match backend.link(terminal.clone(), look.grid(size), role) {
             Ok(link) => link,
             Err(error) => {
                 tracing::warn!(%error, "Could not start a terminal worker");
@@ -347,7 +348,6 @@ impl SheprdWindow {
             return false;
         };
         let painter = self.painter.clone();
-        let look = self.core_look();
         let target = self.core_terminals.link_target(&host).cloned();
         let to_window = super::asks::window_call(cx, host.clone(), target.clone());
         let view = cx.new(|cx| {
