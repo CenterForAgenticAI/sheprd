@@ -419,11 +419,14 @@ impl SheprdWindow {
             && let Some(pane) = self.chats.pane_mut(&pane_id)
         {
             let origin = Some(pane.target.origin(cx));
-            let _ = pane.send(Command::Prompt {
-                attachments: Vec::new(),
-                origin,
-                text,
-            });
+            let _ = crate::day_journal::send_chat(
+                pane,
+                Command::Prompt {
+                    attachments: Vec::new(),
+                    origin,
+                    text,
+                },
+            );
         }
 
         self.bots.coordinator.pending = None;

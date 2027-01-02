@@ -480,6 +480,7 @@ chat watch notifications and writes stay outside this cache.
 | `config set features.prometheus true` | Serve this app's numbers for Prometheus at `http://127.0.0.1:9464/metrics`, on this computer only: devices, workspaces, tabs, agents by state, and plan usage. Defaults to false. `config set prometheus.port 9200` moves it. Scripts can read the same address with `curl`. See [Metrics](metrics.md). |
 | `config set traces.enabled false` | Stop indexing agent sessions and exchanging Traces on this computer. Keeps saved history. Defaults to true. |
 | `config set traces.replicate false` | Keep local search, usage and resume while stopping the replication journal and peer exchanges. Defaults to true. Turning it back on shares indexed history, including changes made while off. See [Traces settings](traces.md#controlling-indexing-and-sharing). |
+| `config set day_journal.enabled true` | Record what you do in Sheprd on this computer, for `sheprd day`. Defaults to false; takes effect at once. See [Day journal](day-journal.md). |
 | `config set use_xwayland true` | Enable embedded browser tabs on a Linux Wayland desktop with XWayland. Quit and reopen Sheprd to run all its windows through XWayland. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords. Set it to `false` and restart to return to native Wayland |
 | `config set header_layout two-rows` | Give top tabs their own row below the window controls. Use `one-row` (default) to share the title bar, or `config unset header_layout` to remove the override. Bottom tabs stay at the bottom. |
 | `config set window_layouts '["classic", "agent-view", "three-pane"]'` | Choose the built-in layouts the Moonframe window's [layout switcher](moonframe.md#custom-layouts--live-pane-rearrangement) offers. `config unset window_layouts` returns to Classic and Agent View. Applies at once |
@@ -1931,6 +1932,15 @@ Inside a Sheprd pane, an enabled edit hook blocks on a refused connection. A bus
 | `traces list [--cwd DIR \| --all] [--agent AGENT] [--limit N]` | List recent indexed sessions in the current checkout (or everywhere with `--all`). Exits 4 when none match. |
 | `traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]` | Concurrent active sessions per UTC day, or active sessions at `MS`. |
 | `traces runs [--days N] [--agent AGENT] [--host ID] [--remote]` | When each session worked over the last `N` days (default 7, 1–30), on this computer and those it exchanges traces with; `--remote` leaves this computer's out. [JSON fields](traces.md#host-command-line). Exits 4 when none worked. |
+
+### Day journal
+
+`day` reads the [day journal](day-journal.md) without requiring Sheprd to be running. It is empty until you turn the journal on with `sheprd config set day_journal.enabled true`.
+
+| Command | What it does |
+| --- | --- |
+| `day [DATE\|today\|yesterday] [--kind KIND]... [--limit N]` | What was recorded on `DATE` (`YYYY-MM-DD`, default today), oldest first. `--limit` keeps the newest `N`. `--json` gives `date`, `entries` with their [fields](day-journal.md#entries), and how many lines were `unreadable`. Exits 4 when nothing matches. |
+| `day list` | The days recorded, newest first, with each file's path and size. Exits 4 when there are none. |
 
 ### Persistent modals & agent interactions
 

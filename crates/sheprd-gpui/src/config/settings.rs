@@ -27,6 +27,7 @@ pub(super) struct Settings {
     pub(super) confirm_close_workspace: Option<bool>,
     pub(super) container: ContainerConfig,
     pub(super) contrast: Contrast,
+    pub(super) day_journal: sheprd_traces::day::Settings,
     pub(super) daytona: DaytonaConfig,
     pub(super) devices: BTreeMap<String, DeviceSettings>,
     pub(super) edge_light: EdgeLight,

@@ -71,6 +71,8 @@ fn start(after: Option<u64>, instance: Option<u64>, now: u64) -> u64 {
 
 impl Log {
     fn push(&mut self, kind: EventKind, subject: impl Into<String>, detail: Option<String>) {
+        let subject = subject.into();
+        crate::day_journal::app_event(kind, &subject, detail.as_deref());
         self.seq += 1;
         if self.events.len() >= KEEP {
             self.events.pop_front();
@@ -82,7 +84,7 @@ impl Log {
             seq: self.seq,
             at,
             kind,
-            subject: subject.into(),
+            subject,
             detail,
         });
     }

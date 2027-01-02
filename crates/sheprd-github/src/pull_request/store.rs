@@ -375,19 +375,29 @@ impl Store {
     }
 
     /// The pull requests held now, once each, as [`Self::by_url`] gives them.
-    pub(super) fn listed(&self) -> Vec<super::Listed> {
+    pub fn each(&self) -> impl Iterator<Item = &PullRequest> {
         let mut seen = std::collections::HashSet::new();
         self.pull_requests
             .iter()
             .chain(&self.read)
-            .filter(|stored| seen.insert(stored.url.as_str()))
+            .filter(move |stored| seen.insert(stored.url.as_str()))
             .filter_map(|stored| self.by_url(&stored.url))
+    }
+
+    /// [`Self::each`] as a reader of their descriptions needs them.
+    pub(super) fn listed(&self) -> Vec<super::Listed> {
+        self.each()
             .map(|pr| super::Listed {
                 url: pr.url.clone(),
                 updated_at: pr.updated_at.clone(),
                 open: pr.state == State::Open,
             })
             .collect()
+    }
+
+    /// Changes with every change a window could show.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn merge_revision(&self) -> u64 {

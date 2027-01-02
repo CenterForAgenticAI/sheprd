@@ -16,6 +16,7 @@
 #[cfg(feature = "card")]
 mod card;
 pub mod credit;
+pub mod day;
 mod error;
 pub mod habits;
 mod host;

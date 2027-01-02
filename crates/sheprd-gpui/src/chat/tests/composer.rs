@@ -559,7 +559,10 @@ fn queue_edit_rejection_keeps_the_held_message_edit_for_retry(cx: &mut TestAppCo
     cx.simulate_input(" revised");
     poll(&view, &program, cx);
     let save = cx.debug_bounds("chat-queue-save").unwrap().center();
-    cx.simulate_click(save, Modifiers::default());
+    let recorded = crate::day_journal::tests::chat_actions(|| {
+        cx.simulate_click(save, Modifiers::default());
+    });
+    assert_eq!(recorded, ["edit_queued"]);
     let Some(ClientMessage::Command { id, command }) = read(&mut stream) else {
         panic!("expected an edit")
     };

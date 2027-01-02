@@ -243,13 +243,14 @@ impl SheprdWindow {
             if !chat.attached() || edit.validate(Some(row), cx) != Validation::Ready {
                 return;
             }
-            let result = chat.send(Command::EditQueued {
+            let command = Command::EditQueued {
                 id: edit.id,
                 edit_token: edit.token,
                 text: edit.input.read(cx).text().to_owned(),
                 keep: (0..row.attachments.len()).collect(),
                 attachments: Vec::new(),
-            });
+            };
+            let result = crate::day_journal::send_chat(chat, command);
             if let Some(edit) = &mut chat.queue.edit {
                 match result {
                     Ok(command) => {

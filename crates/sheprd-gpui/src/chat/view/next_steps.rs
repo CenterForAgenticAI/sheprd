@@ -533,11 +533,14 @@ impl SheprdWindow {
             origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
         }
         let origin = Some(origin);
-        pane.error = match pane.send(Command::Prompt {
-            attachments: Vec::new(),
-            origin,
-            text: text.to_owned(),
-        }) {
+        pane.error = match crate::day_journal::send_chat(
+            pane,
+            Command::Prompt {
+                attachments: Vec::new(),
+                origin,
+                text: text.to_owned(),
+            },
+        ) {
             Ok(_) => {
                 pane.autopilot.person_sent();
                 crate::chat::autopilot::forget(&pane.chat_target);

@@ -20,6 +20,7 @@ mod code;
 mod code_navigation;
 mod code_start;
 mod coordinator_suffix;
+mod day_journal;
 mod default_fonts;
 mod default_theme;
 mod device_footer;

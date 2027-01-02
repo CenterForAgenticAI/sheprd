@@ -166,7 +166,8 @@ impl OrchestratorView {
             return;
         };
         let methods = pr.merge_methods.clone();
-        if let Err(error) = self.pr.start_with(
+        if let Err(error) = crate::day_journal::start_pull_action(
+            &mut self.pr,
             action,
             &methods,
             token,

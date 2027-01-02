@@ -205,7 +205,11 @@ impl SheprdWindow {
         }
     }
 
-    fn workspace_label_for(&self, endpoint_id: &str, workspace_id: &str) -> Option<String> {
+    pub(crate) fn workspace_label_for(
+        &self,
+        endpoint_id: &str,
+        workspace_id: &str,
+    ) -> Option<String> {
         let endpoint = self.endpoints.iter().find(|e| e.id == endpoint_id)?;
         let scope = crate::browser::scope(endpoint);
         if let Some(workspace) = self
