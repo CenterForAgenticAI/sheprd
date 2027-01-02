@@ -19,6 +19,7 @@ use std::{
     sync::Arc,
 };
 
+mod handoff;
 mod log_cli;
 #[cfg(target_os = "macos")]
 mod phone;
@@ -78,6 +79,7 @@ fn run(args: &[String]) -> Result<(), String> {
             mcp::http::host::run(PathBuf::from(&rest[0]), &rest[1..])
                 .map_err(|error| error.to_string())
         }
+        "hand-back" => handoff::run(rest),
         "mcp" => cmd_mcp(rest),
         "prompt" => cmd_prompt(rest),
         "status" => cmd_status(rest),
@@ -108,6 +110,7 @@ fn print_usage() {
   macOS host-bridge, host-phones and host-phone are private to Sheprd Host Sharing. VM tokens never grant host access.\n\
   sheprd-machine-broker prompt [--socket PATH]\n\
     Prints what to paste into an agent on this computer so that it sets up the VM tools by itself. It holds no key.\n\
+  sheprd-machine-broker hand-back [--socket PATH]  (read lease_id and optional note as JSON from stdin)\n\
   sheprd-machine-broker status [--socket PATH] [--json]\n\
   sheprd-machine-broker audit [--socket PATH] [--since N] [--limit N] [--json]\n\
   sheprd-machine-broker disconnect [--socket PATH] [--tokens PATH] [--reason TEXT]\n\

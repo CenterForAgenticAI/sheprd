@@ -52,6 +52,7 @@ pub(crate) enum Agent {
 }
 
 pub(crate) enum Sheet {
+    HandBack,
     Resources(resources::Editor),
     New {
         source: Source,
@@ -96,7 +97,11 @@ impl Sheet {
             Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
             Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
-            Self::Confirm { .. } | Self::Quit { .. } | Self::Resources(_) | Self::Update(_) => None,
+            Self::HandBack
+            | Self::Confirm { .. }
+            | Self::Quit { .. }
+            | Self::Resources(_)
+            | Self::Update(_) => None,
         }
     }
 }
@@ -422,6 +427,7 @@ impl AppView {
             fine.then(|| typed.clone())
         };
         match sheet {
+            Sheet::HandBack => self.reviewed_action(true, cx),
             Sheet::Resources(_) => None,
             Sheet::New { source, keep, .. } => source.action(
                 &self.data.snapshot,
@@ -490,6 +496,12 @@ impl AppView {
         let mixed = matches!(sheet, Sheet::Quit { machines } if CAN_SUSPEND && !ends &&
             machines.iter().any(|name| !self.data.snapshot.suspends_on_quit(name)));
         let (title, label, weight, wide) = match sheet {
+            Sheet::HandBack => (
+                self.handoff_title(),
+                "Send & hand back",
+                Weight::Primary,
+                true,
+            ),
             Sheet::Resources(editor) => (
                 format!("Resources for {}", editor.machine),
                 editor.label(),
@@ -534,6 +546,7 @@ impl AppView {
             ),
         };
         let content = match sheet {
+            Sheet::HandBack => self.handoff_fields(colors, cx),
             Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
             Sheet::New { source, keep, name } => {
                 self.new_machine_form(source, *keep, name, colors, cx)
@@ -598,7 +611,13 @@ impl AppView {
                         button(
                             "sheet-cancel",
                             None,
-                            if updating { "Later" } else { "Cancel" },
+                            if updating {
+                                "Later"
+                            } else if matches!(sheet, Sheet::HandBack) {
+                                "Keep driving"
+                            } else {
+                                "Cancel"
+                            },
                             Weight::Plain,
                             true,
                             colors,
@@ -609,6 +628,9 @@ impl AppView {
                             },
                         )),
                     )
+                    .when(matches!(sheet, Sheet::HandBack), |buttons| {
+                        buttons.child(self.skip_note(colors, cx))
+                    })
                     .when(!ends && matches!(sheet, Sheet::Quit { .. }), |buttons| {
                         buttons.child(
                             button(
@@ -667,7 +689,9 @@ impl AppView {
                     view.close_sheet(window, cx);
                 }))
                 .on_action(cx.listener(|view, _: &SubmitSheet, window, cx| {
-                    view.submit_sheet(window, cx);
+                    if !matches!(view.sheet, Some(Sheet::HandBack)) {
+                        view.submit_sheet(window, cx);
+                    }
                 }))
                 .absolute()
                 .inset_0()

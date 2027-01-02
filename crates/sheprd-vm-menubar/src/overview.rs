@@ -294,7 +294,7 @@ pub fn doing(action: &MenuAction) -> &'static str {
         MenuAction::StopVm { force: true, .. } => "Forcing off…",
         MenuAction::StopVm { .. } => "Shutting down…",
         MenuAction::TakeOverVm(_) => "Taking over…",
-        MenuAction::HandBackVm(_) => "Handing back…",
+        MenuAction::HandBackVm(_) | MenuAction::ReturnReviewed { .. } => "Handing back…",
         MenuAction::ReleaseHumanLease(_) => "Letting go…",
         MenuAction::EmergencyDisconnect => "Disconnecting…",
         MenuAction::InstallMachine { .. } => "Preparing…",

@@ -7,6 +7,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteMode {
+    Manual,
+    Summary,
+    #[default]
+    Detailed,
+}
+
+/// Fixed local tags only. Never accept an endpoint or cloud model from the VM.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VisionModel {
+    #[serde(rename = "qwen3-vl:2b")]
+    Small,
+    #[default]
+    #[serde(rename = "qwen3-vl:4b")]
+    Medium,
+    #[serde(rename = "qwen3-vl:8b")]
+    Large,
+}
+
 /// File name of the app's own choices, beside the broker's settings.
 pub const PREFS_NAME: &str = "vm-app.json";
 /// The app's bundle identifier, which macOS lists the login item under.
@@ -15,6 +36,10 @@ const BUNDLE: &str = "so.pen.sheprd.vm-menubar";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    pub note_mode: NoteMode,
+    pub vision_model: VisionModel,
+    /// The person has allowed VM snapshots to go to the local Ollama service.
+    pub allow_ollama: bool,
     /// Notify when an agent asks for the person.
     pub notify: bool,
     /// Take the system-wide shortcut that disconnects every agent.
@@ -31,6 +56,9 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            note_mode: NoteMode::default(),
+            vision_model: VisionModel::default(),
+            allow_ollama: false,
             notify: true,
             // One more app holding a shortcut is the person's choice.
             shortcut: false,
@@ -45,6 +73,9 @@ impl Default for Prefs {
 /// One of them, changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pref {
+    NoteMode(NoteMode),
+    VisionModel(VisionModel),
+    AllowOllama(bool),
     Notify(bool),
     Shortcut(bool),
     Connections(bool),
@@ -55,6 +86,9 @@ impl Prefs {
     #[must_use]
     pub fn with(mut self, pref: Pref) -> Self {
         match pref {
+            Pref::NoteMode(mode) => self.note_mode = mode,
+            Pref::VisionModel(model) => self.vision_model = model,
+            Pref::AllowOllama(on) => self.allow_ollama = on,
             Pref::Notify(on) => self.notify = on,
             Pref::Shortcut(on) => self.shortcut = on,
             Pref::Connections(on) => self.connections = on,

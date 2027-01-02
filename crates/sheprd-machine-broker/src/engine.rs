@@ -202,6 +202,19 @@ impl<B: Backend> BrokerEngine<B> {
             }
             Request::Release { lease_id } => self.release(&lease_id, clock),
             Request::HandBack { lease_id } => self.hand_back(&lease_id, clock),
+            Request::HandBackWithNote { lease_id, note } => {
+                self.return_control(&lease_id, Some(note), clock)
+            }
+            Request::TakeHandoffNote { lease_id } => {
+                let mut state = self.lock_state();
+                let lease = state.lease_for_maintenance(&lease_id)?;
+                let (_, note) = lease
+                    .handoff
+                    .pending
+                    .take()
+                    .ok_or_else(|| Error::NotFound("no handoff note".into()))?;
+                Ok(Reply::HandoffNote { note })
+            }
             Request::TakeOver {
                 machine,
                 owner,
@@ -595,6 +608,7 @@ impl<B: Backend> BrokerEngine<B> {
             ttl,
             expires_at: now + ttl,
             guest: Default::default(),
+            handoff: Default::default(),
             paused_for_human: None,
         };
         let info = lease.to_info(now);

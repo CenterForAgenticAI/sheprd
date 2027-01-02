@@ -22,6 +22,8 @@ pub enum Error {
     CapacityFull(String),
     #[error("broker client error: {0}")]
     Client(#[from] sheprd_machine_broker_client::Error),
+    #[error("read the pending handoff note before continuing")]
+    HandoffPending,
     #[error("machine history: {0}")]
     History(#[from] rusqlite::Error),
     #[error("host machine error: {0}")]
@@ -73,6 +75,7 @@ impl Error {
             Self::AlreadyExists(_) => ErrorCode::AlreadyExists,
             Self::Busy(_) => ErrorCode::Busy,
             Self::CapacityFull(_) => ErrorCode::CapacityFull,
+            Self::HandoffPending => ErrorCode::HandoffPending,
             Self::Client(client) => client.broker_code().unwrap_or(ErrorCode::Internal),
             Self::Host(host) => match host {
                 sheprd_machine_host::Error::Cpus { .. }

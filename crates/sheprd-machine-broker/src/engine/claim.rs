@@ -74,22 +74,11 @@ impl<B: Backend> BrokerEngine<B> {
         if matches!(target, ClaimTarget::Image { .. }) {
             self.lock_state().may(&owner, Doing::MakeMachines)?;
         }
-        let ttl = Duration::from_secs(policy.clamped_ttl());
-        let wait = Duration::from_secs(policy.clamped_wait());
         match target {
-            ClaimTarget::Machine { name } => {
-                self.claim_machine(&name, owner, policy.network, ttl, wait, clock)
+            ClaimTarget::Machine { name } => self.claim_machine(&name, owner, policy, clock),
+            ClaimTarget::Image { image, name_prefix } => {
+                self.claim_image(&image, name_prefix.as_deref(), owner, policy, clock)
             }
-            ClaimTarget::Image { image, name_prefix } => self.claim_image(
-                &image,
-                name_prefix.as_deref(),
-                owner,
-                policy.network,
-                ttl,
-                wait,
-                policy.disposable,
-                clock,
-            ),
         }
     }
 
@@ -97,11 +86,12 @@ impl<B: Backend> BrokerEngine<B> {
         &self,
         raw_name: &str,
         owner: Owner,
-        network: NetworkPolicy,
-        ttl: Duration,
-        wait: Duration,
+        policy: LeasePolicy,
         clock: Clock,
     ) -> Result<Reply> {
+        let ttl = Duration::from_secs(policy.clamped_ttl());
+        let wait = Duration::from_secs(policy.clamped_wait());
+        let network = policy.network;
         let name = parse_name(raw_name)?;
         let canonical = name.as_str().to_owned();
         // Only a person can recover an offline disk left by a previous broker.
@@ -180,6 +170,10 @@ impl<B: Backend> BrokerEngine<B> {
                         ttl,
                         expires_at: tick + ttl,
                         guest: Default::default(),
+                        handoff: super::state::Handoff {
+                            enabled: policy.handoff_notes,
+                            pending: None,
+                        },
                         paused_for_human: None,
                     };
                     let info = lease.to_info(tick);
@@ -236,12 +230,13 @@ impl<B: Backend> BrokerEngine<B> {
         raw_image: &str,
         name_prefix: Option<&str>,
         owner: Owner,
-        network: NetworkPolicy,
-        ttl: Duration,
-        wait: Duration,
-        disposable: bool,
+        policy: LeasePolicy,
         clock: Clock,
     ) -> Result<Reply> {
+        let ttl = Duration::from_secs(policy.clamped_ttl());
+        let wait = Duration::from_secs(policy.clamped_wait());
+        let disposable = policy.disposable;
+        let network = policy.network;
         let image = parse_name(raw_image)?;
         // Validate prefix BEFORE enqueueing any waiter so invalid requests
         // never touch the wait queue.
@@ -314,8 +309,17 @@ impl<B: Backend> BrokerEngine<B> {
                     guard.started_by_agents.remove(name.as_str());
                 }
                 let now = clock.now();
-                let lease =
-                    ActiveLease::from_image(id, name, &image, owner, network, ttl, disposable, now);
+                let lease = ActiveLease::from_image(
+                    id,
+                    name,
+                    &image,
+                    owner,
+                    network,
+                    ttl,
+                    disposable,
+                    policy.handoff_notes,
+                    now,
+                );
                 return Ok(guard.grant_image(lease, now, "prewarmed"));
             }
             let slots = capacity::slots(host, &machines, &self.limits, sandbox, &guard);
@@ -358,6 +362,7 @@ impl<B: Backend> BrokerEngine<B> {
             network,
             ttl,
             disposable,
+            policy.handoff_notes,
             start_epoch,
             clock,
         )
@@ -406,6 +411,7 @@ impl<B: Backend> BrokerEngine<B> {
             NetworkPolicy::HostNat,
             ttl,
             disposable,
+            false,
             start_epoch,
             clock,
         )
@@ -422,6 +428,7 @@ impl<B: Backend> BrokerEngine<B> {
         network: NetworkPolicy,
         ttl: Duration,
         disposable: bool,
+        handoff_notes: bool,
         start_epoch: u64,
         clock: Clock,
     ) -> Result<Reply> {
@@ -460,7 +467,15 @@ impl<B: Backend> BrokerEngine<B> {
         }
 
         let lease = ActiveLease::from_image(
-            lease_id, clone_name, &image, owner, network, ttl, disposable, grant_now,
+            lease_id,
+            clone_name,
+            &image,
+            owner,
+            network,
+            ttl,
+            disposable,
+            handoff_notes,
+            grant_now,
         );
         Ok(guard.grant_image(lease, grant_now, "cloned"))
     }
@@ -476,6 +491,7 @@ impl ActiveLease {
         network: NetworkPolicy,
         ttl: Duration,
         disposable: bool,
+        handoff_notes: bool,
         now: Instant,
     ) -> Self {
         Self {
@@ -489,6 +505,10 @@ impl ActiveLease {
             ttl,
             expires_at: now + ttl,
             guest: Default::default(),
+            handoff: super::state::Handoff {
+                enabled: handoff_notes,
+                pending: None,
+            },
             paused_for_human: None,
         }
     }

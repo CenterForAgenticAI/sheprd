@@ -18,6 +18,7 @@ fn agent(label: &str, place: Option<(&str, &str)>) -> Owner {
 
 fn lease(owner: Owner, paused: Option<&str>) -> LeaseSummary {
     LeaseSummary {
+        handoff_notes: false,
         owner,
         role: LeaseRole::Driver,
         disposable: false,

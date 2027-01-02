@@ -196,6 +196,7 @@ mod tests {
             ready: true,
             disk_bytes: 0,
             driver: Some(LeaseSummary {
+                handoff_notes: false,
                 owner,
                 role: LeaseRole::Driver,
                 disposable: false,

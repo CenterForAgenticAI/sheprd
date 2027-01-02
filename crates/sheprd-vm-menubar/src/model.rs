@@ -97,6 +97,12 @@ pub enum MenuAction {
     ReleaseHumanLease(String),
     /// Ends the person's lease and returns the VM to the agent waiting for it.
     HandBackVm(String),
+    /// Bind the reviewed text to the exact takeover that opened the sheet.
+    ReturnReviewed {
+        name: String,
+        lease_id: sheprd_machine_broker_client::protocol::LeaseId,
+        note: Option<sheprd_machine_broker_client::protocol::HandoffNote>,
+    },
     /// Make a machine from an image and start a desktop if there is room.
     CreateVm {
         image: String,
@@ -177,6 +183,7 @@ impl MenuAction {
                 | Self::SetPref(Pref::Connections(false))
                 | Self::ReleaseHumanLease(_)
                 | Self::HandBackVm(_)
+                | Self::ReturnReviewed { .. }
                 | Self::CancelInstall
         )
     }
@@ -201,6 +208,7 @@ impl MenuAction {
             Self::TakeOverVm(_)
             | Self::ReleaseHumanLease(_)
             | Self::HandBackVm(_)
+            | Self::ReturnReviewed { .. }
             | Self::CancelInstall
             | Self::CopySetupPrompt
             | Self::CopyLogPrompt
@@ -228,6 +236,7 @@ impl MenuAction {
             | Self::TakeOverVm(name)
             | Self::ReleaseHumanLease(name)
             | Self::HandBackVm(name)
+            | Self::ReturnReviewed { name, .. }
             | Self::DeleteVm(name)
             | Self::RenameVm { name, .. }
             | Self::KeepVm(name)

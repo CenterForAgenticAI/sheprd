@@ -20,7 +20,7 @@ fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
 
 #[test]
 fn what_agents_log_is_read_while_a_page_shows_it() {
-    let dir = TempDir::new().unwrap();
+    let dir = private_dir();
     let config = ControllerConfig {
         socket_path: dir.path().join("broker.sock"),
         tokens_path: dir.path().join("tokens.json"),

@@ -363,6 +363,22 @@ impl Client {
         }
     }
 
+    /// Hand back with reviewed context for an opted-in waiting driver.
+    pub fn hand_back_with_note(
+        &mut self,
+        lease_id: &LeaseId,
+        note: crate::protocol::HandoffNote,
+    ) -> Result<(String, Owner)> {
+        note.validate()?;
+        match self.call(&Request::HandBackWithNote {
+            lease_id: lease_id.clone(),
+            note,
+        })? {
+            Reply::HandedBack { machine, owner } => Ok((machine, owner)),
+            _ => Err(Error::Protocol("expected handed_back reply")),
+        }
+    }
+
     /// Who used which machine between two times (Unix milliseconds).
     pub fn history(
         &mut self,

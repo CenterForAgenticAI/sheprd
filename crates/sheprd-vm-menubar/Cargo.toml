@@ -33,6 +33,7 @@ gpui.workspace = true
 gpui_platform = { features = ["font-kit", "runtime_shaders"], workspace = true }
 gpui-kit = { features = ["assets", "component", "gpui-pre"], workspace = true }
 image.workspace = true
+ureq.workspace = true
 sheprd-machine-host.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -341,6 +341,10 @@ impl<B: Backend> BrokerEngine<B> {
             self.notify.notify_all();
             return Err(Error::Busy("too many active driver leases".into()));
         }
+        let handoff_notes = guard
+            .drivers
+            .get(&machine)
+            .is_some_and(|lease| lease.id == *lease_id && lease.handoff.enabled);
         let lease = ActiveLease {
             id: new_id.clone(),
             machine: new_str.clone(),
@@ -352,6 +356,10 @@ impl<B: Backend> BrokerEngine<B> {
             ttl,
             expires_at: grant_now + ttl,
             guest: Default::default(),
+            handoff: super::state::Handoff {
+                enabled: handoff_notes,
+                pending: None,
+            },
             paused_for_human: None,
         };
         let info = lease.to_info(grant_now);

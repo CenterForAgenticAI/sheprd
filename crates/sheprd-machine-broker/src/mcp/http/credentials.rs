@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_saved_app_windows_key_opens_no_other_scope() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::test_dir::private_dir();
         let temp = dir.path().join("temporary.json");
         let apps = TokenStore::new(dir.path().join("apps.json"));
         let (reader, key) = apps.create("Reader", OwnerKind::Agent).unwrap();

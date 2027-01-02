@@ -30,6 +30,7 @@ pub(crate) fn driver(
         ttl,
         expires_at: now + ttl,
         guest: Default::default(),
+        handoff: Default::default(),
         paused_for_human: None,
     };
     let info = lease.to_info(now);

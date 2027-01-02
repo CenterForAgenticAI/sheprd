@@ -91,6 +91,7 @@ impl<T: BrokerTransport> BrokerMcpHandler<T> {
             ClaimTarget::Image { .. } => tools::opt_bool(args, "disposable")?.unwrap_or(true),
         };
         let policy = LeasePolicy {
+            handoff_notes: true,
             ttl_seconds,
             wait_seconds,
             disposable,
