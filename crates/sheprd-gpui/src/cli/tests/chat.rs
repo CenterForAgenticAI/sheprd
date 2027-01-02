@@ -137,7 +137,9 @@ fn chat_resume_lists_or_continues_a_session() {
             pane: pane.map(Into::into),
             cwd: cwd.map(Into::into),
             session: session.map(Into::into),
+            search: None,
             all,
+            closed: false,
         })
     };
     assert_eq!(
@@ -156,6 +158,21 @@ fn chat_resume_lists_or_continues_a_session() {
         command(&["chat", "resume", "abc-1", "--pane", "core:t7"]),
         resume(Some("core:t7"), None, Some("abc-1"), false)
     );
+    assert!(
+        matches!(command(&["chat","resume","--all","--search","closed chat"]),
+        ControlCommand::Chat(ChatCommand::Resume {search: Some(text), all: true, ..}) if text == "closed chat")
+    );
+    assert!(parse(&["chat", "resume", "--search", "word", "abc-1"]).is_err());
+    assert!(matches!(
+        command(&["chat", "resume", "--closed", "--all", "--search", "fix"]),
+        ControlCommand::Chat(ChatCommand::Resume {
+            closed: true,
+            all: true,
+            search: Some(_),
+            ..
+        })
+    ));
+    assert!(parse(&["chat", "resume", "--closed", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "abc-1"]).is_err());
     assert!(parse(&["chat", "resume", "--all", "--cwd", "/code"]).is_err());
     assert!(parse(&["chat", "resume", "abc-1", "abc-2"]).is_err());
@@ -371,4 +388,26 @@ fn a_role_is_listed_or_switched_for_one_chat() {
         role(Some("core:t7"), Some("security-auditor"))
     );
     assert_eq!(command(&["chat", "role", "none"]), role(None, Some("none")));
+}
+
+#[test]
+fn chat_timer_reads_or_takes_a_time() {
+    assert_eq!(
+        command(&["chat", "timer"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: None,
+            pane: None
+        })
+    );
+    assert_eq!(
+        command(&["chat", "timer", "1h30m", "--pane", "w1:p2"]),
+        ControlCommand::Chat(ChatCommand::Timer {
+            seconds: Some(5400),
+            pane: Some("w1:p2".into())
+        })
+    );
+    // Only the person lifts a limit, in the chat itself.
+    for bad in ["off", "60", "8d", "5s"] {
+        assert!(parse(&["chat", "timer", bad]).is_err(), "{bad}");
+    }
 }

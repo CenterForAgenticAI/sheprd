@@ -69,6 +69,15 @@ labels! {
 }
 
 labels! {
+    /// The first QUIC buffer budget that prevented admission.
+    BufferLimit {
+        Address => "address",
+        Block => "block",
+        Total => "total",
+    }
+}
+
+labels! {
     /// Which rate limit refused a caller.
     RateLimited {
         Connect => "connect",
@@ -150,6 +159,7 @@ pub struct Signals {
     arrivals: [[AtomicU64; Arrival::ALL.len()]; Kind::ALL.len()],
     auth_failures: [AtomicU64; AuthFailure::ALL.len()],
     backpressure: [AtomicU64; Direction::ALL.len()],
+    buffer_refusals: [AtomicU64; BufferLimit::ALL.len()],
     dropped: [AtomicU64; Dropped::ALL.len()],
     faults: [AtomicU64; Fault::ALL.len()],
     handshake_failures: [AtomicU64; HandshakeFailure::ALL.len()],
@@ -170,6 +180,7 @@ impl Default for Signals {
             arrivals: Default::default(),
             auth_failures: Default::default(),
             backpressure: Default::default(),
+            buffer_refusals: Default::default(),
             dropped: Default::default(),
             faults: Default::default(),
             handshake_failures: Default::default(),
@@ -240,6 +251,11 @@ impl Signals {
 
     pub fn refused(&self, reason: Refusal) {
         bump(&self.refusals[reason.index()]);
+    }
+
+    pub(crate) fn buffer_refused(&self, limit: BufferLimit) {
+        self.refused(Refusal::BufferFull);
+        bump(&self.buffer_refusals[limit.index()]);
     }
 
     pub fn timed_out(&self, stage: Stage) {
@@ -369,6 +385,16 @@ impl Signals {
             Refusal::ALL,
             Refusal::label,
             |reason| load(&self.refusals[reason.index()]),
+        );
+        series(
+            out,
+            "sheprd_relay_buffer_refusals_total",
+            "counter",
+            "QUIC connections and streams refused by the first exhausted buffer budget.",
+            "scope",
+            BufferLimit::ALL,
+            BufferLimit::label,
+            |limit| load(&self.buffer_refusals[limit.index()]),
         );
         series(
             out,

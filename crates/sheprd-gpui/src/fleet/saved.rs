@@ -4,10 +4,10 @@
 //! saved is forgotten when the fleet no longer lets this computer in
 //! there; devices a person saved are never touched.
 
-use super::Fleet;
+use crate::fleet::Fleet;
 use gpui::{App, BorrowAppContext};
 use sheprd_client::SavedHost;
-use sheprd_remote_control::control::fleet::View;
+use sheprd_remote_control::control::fleet::{HostKind, HostView, View};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
@@ -25,6 +25,42 @@ const MAX_FILE: u64 = 64 * 1024;
 pub(crate) fn device_id(host: &str) -> Option<String> {
     let id = host.get(..32)?.to_ascii_lowercase();
     sheprd_client::valid_profile_id(&id).then_some(id)
+}
+
+/// One record per saved device, and whether the fleet withholds it.
+pub(crate) fn preferred_hosts<'a>(
+    view: &'a View,
+    covered: &BTreeMap<String, String>,
+) -> impl Iterator<Item = (String, (&'a HostView, bool))> {
+    let distrusted =
+        |member: &String| view.suspended.contains(member) || view.equivocating.contains(member);
+    // A relay agent and the member that superseded it can both map to
+    // one saved SSH profile. Never let list order choose a destination
+    // for secrets, or let another route override a withheld profile.
+    let mut selected = BTreeMap::new();
+    for host in &view.hosts {
+        let Some(device) = device_id(&host.id) else {
+            continue;
+        };
+        let id = covered.get(&device).cloned().unwrap_or(device);
+        let withheld = host.held || host.flagged || distrusted(&host.added_by);
+        if !withheld && host.target.is_none() {
+            continue;
+        }
+        let kind = match host.kind {
+            HostKind::Member => 2,
+            HostKind::Sheprd => 1,
+            HostKind::Agent => 0,
+        };
+        let rank = (withheld, kind, host.rev, &host.id);
+        let entry = selected.entry(id).or_insert((rank, host));
+        if rank > entry.0 {
+            *entry = (rank, host);
+        }
+    }
+    selected
+        .into_iter()
+        .map(|(id, ((withheld, ..), host))| (id, (host, withheld)))
 }
 
 fn file() -> Option<PathBuf> {

@@ -53,18 +53,28 @@ pub(super) fn card_keys(
 }
 
 impl SheprdWindow {
-    /// Whether an agent's card, such as a secret or one-time code prompt,
-    /// shows in this window now: what [`Self::render_agent_interactions`]
-    /// draws. Nothing the app draws of its own may cover one.
+    pub(super) fn can_show_agent_card(&self) -> bool {
+        self.menu.page.is_none() && !self.zen_active()
+    }
+
+    /// The floating HUD and the window deck both use the top center of the
+    /// screen. Wait for the HUD to close before drawing the full card.
+    fn agent_card_store(&self, cx: &App) -> Option<Entity<InteractionStore>> {
+        if !self.can_show_agent_card() {
+            return None;
+        }
+        InteractionStore::try_global(cx).filter(|store| !store.read(cx).hud_open)
+    }
+
+    /// Whether an agent's card shows in this window now. Nothing the app
+    /// draws of its own may cover one.
     pub(crate) fn agent_interaction_shown(&self, window: &Window, cx: &App) -> bool {
-        self.menu.page.is_none()
-            && !self.zen_active()
-            && InteractionStore::try_global(cx).is_some_and(|store| {
-                !store
-                    .read(cx)
-                    .for_window(window.window_handle().window_id(), Instant::now())
-                    .is_empty()
-            })
+        self.agent_card_store(cx).is_some_and(|store| {
+            !store
+                .read(cx)
+                .for_window(window.window_handle().window_id(), Instant::now())
+                .is_empty()
+        })
     }
 
     /// Renders the active persistent modal / runbook / mini-diff / spotlight
@@ -74,10 +84,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.menu.page.is_some() || self.zen_active() {
-            return None;
-        }
-        let store = InteractionStore::try_global(cx)?;
+        let store = self.agent_card_store(cx)?;
         let now = Instant::now();
         let (active, total, deck_pos) = {
             let s = store.read(cx);

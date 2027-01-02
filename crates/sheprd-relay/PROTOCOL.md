@@ -553,7 +553,9 @@ Defaults; an operator may change them. A test relay may use shorter ones.
 
 The default 512 MiB QUIC budget charges the retry-validated address for
 128 KiB per connection plus 512 KiB per session endpoint, including across
-migration. A public address gets 1/16 and its wide block 1/8. This can bind
+migration. By default a public address gets 1/16 and its wide block 1/8.
+Operators can set the address allowance in bytes with `--max-buffer-per-ip`.
+The block gets twice that allowance, subject to the total. This can bind
 before session limits. A stream may have up to 1 MiB in flight toward the
 relay, and its connection 64 KiB plus 256 KiB per session; the relay raises
 the connection's window by 768 KiB for a session that fills its own over a

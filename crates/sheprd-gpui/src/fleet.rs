@@ -373,11 +373,9 @@ impl Fleet {
         };
         let mut map = BTreeMap::new();
         if let Some(view) = &fleet.view {
-            for host in &view.hosts {
-                if let Some(saved_id) = saved::device_id(&host.id)
-                    && let Some(endpoint_id) = fleet.covered.get(&saved_id)
-                {
-                    map.insert(endpoint_id.clone(), host.id.clone());
+            for (device, (host, _)) in saved::preferred_hosts(view, &fleet.covered) {
+                if saved::device_id(&host.id).is_some_and(|id| fleet.covered.contains_key(&id)) {
+                    map.insert(crate::endpoint::saved_endpoint_id(&device), host.id.clone());
                 }
             }
         }

@@ -86,12 +86,16 @@ without reading stdin or connecting to a daemon.
 
 ### Installing session reporters
 
-Run `sheprd-acp session-install claude|codex|copilot|opencode|pi|omp|letta` explicitly on each host
+Run `sheprd-acp session-install agy|claude|codex|copilot|opencode|pi|omp|letta` explicitly on each host
 where reporting is wanted. This command authorizes installation on that host;
 discovery, conversion, and normal startup never install anything. Linux/macOS
 use POSIX hooks; Windows uses bounded PowerShell hooks and a CIM process-birth
 probe. Windows runtime verification remains a platform CI/manual check; native
 Windows terminal-to-chat launch still follows the existing unsupported policy.
+
+For Antigravity on Linux and macOS, install with `sheprd-acp session-install agy`,
+then start `agy --no-server` in a Herdr 2 shell. The plugin reports the active
+conversation after a top-level turn finishes. See [session evidence](../../docs/agent-session-evidence.md).
 
 The installer copies the bundled owned assets into `sheprd-session-report/`
 inside the agent's configuration directory, then adds a registration preserving

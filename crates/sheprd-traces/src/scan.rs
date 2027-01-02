@@ -23,6 +23,7 @@ use std::{
 use uuid::Uuid;
 
 mod backfill;
+mod chats;
 mod open;
 mod stored;
 pub(crate) use stored::stored;
@@ -428,10 +429,14 @@ impl Backend<'_> {
                     }
                     Ok(!backend.stopped())
                 },
-                |key| stored::head(backend.borrow().store(), host, key),
+                |key| backend.borrow().store().cursor(&host.id, key),
             )?;
         }
-        batch.finish(self, host)
+        let report = batch.finish(self, host)?;
+        if let Err(error) = self.local_chats(redactor) {
+            tracing::warn!(%error, "could not index saved chat threads");
+        }
+        Ok(report)
     }
 
     pub(crate) fn index_paths(

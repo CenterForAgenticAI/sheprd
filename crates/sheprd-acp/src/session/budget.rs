@@ -246,6 +246,9 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn check_budget(&mut self) -> Result<(), Rejection> {
+        if self.time_is_up() {
+            return Err(Rejection::TimeLimit);
+        }
         let Some(store) = &self.budget.store else {
             return Ok(());
         };
@@ -254,9 +257,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.budget_result(result, &caps)
     }
 
-    /// Whether the budget takes no prompt now, without a word of it to the
+    /// Whether the budget or the time limit takes no prompt now, without a word of it to the
     /// person.
     pub(super) fn budget_paused(&self) -> bool {
+        if self.time_is_up() {
+            return true;
+        }
         let caps = self.budget.caps(self.config.harness);
         self.budget.store.as_ref().is_some_and(|store| {
             current(store).map_or(true, |account| caps.pause_reason(&account).is_some())
@@ -264,6 +270,9 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn reserve_budget(&mut self) -> Result<(), Rejection> {
+        if self.time_is_up() {
+            return Err(Rejection::TimeLimit);
+        }
         let caps = self.budget.caps(self.config.harness);
         let usd = self.usd();
         let result = self.budget.admit(self.pod_chat.as_ref(), usd, &caps);

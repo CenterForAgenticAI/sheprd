@@ -15,6 +15,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.lints.rust]
+unexpected_cfgs       = { level = "warn", check-cfg = ['cfg(sheprd_linked_release)'] }
 unsafe_code           = "deny"
 unused_qualifications = "deny"
 
@@ -180,6 +181,7 @@ moonframe-diagram    = { default-features = false, git = "https://github.com/moo
 # On the branch Moonframe follows, so that both share one copy. Cargo.lock pins
 # the commit, and flake.nix names it: its build fails if only the lock moves.
 moonkit-agents       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-github       = { branch = "main", default-features = false, features = ["sqlite"], git = "https://github.com/moonframehq/moonkit" }
 moonkit-host         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-luau         = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 moonkit-machine      = { branch = "main", git = "https://github.com/moonframehq/moonkit" }

@@ -3,7 +3,6 @@ import SheprdRemoteCore
 import SheprdRelay
 import Observation
 import os
-import WidgetKit
 
 private let log = Logger(subsystem: "so.pen.herdr.remote", category: "fleet")
 
@@ -25,6 +24,7 @@ final class Fleet {
     /// The demo's computers are shown (`DemoFleet`), as none is paired.
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()
+    var draftedPanes: Set<PaneKey> { drafts.marked }
     var pendingFavorites = PendingFavorites<PaneKey>()
     @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
     private(set) var links: [String: ComputerLink] = [:]
@@ -90,7 +90,12 @@ final class Fleet {
     let sessions: Sessions
     let cache: Cache
 
-    init(sessions: Sessions, cache: Cache = .shared) {
+    @ObservationIgnored private(set) var preparingChats: Task<Void, Never>?
+    @ObservationIgnored private var preparingKeys: (drafts: [PaneKey], chats: Set<PaneKey>)?
+    private let readDetails: FleetCache.ReadDetails
+
+    init(sessions: Sessions, cache: Cache = .shared, readDetails: @escaping FleetCache.ReadDetails = FleetCache.details) {
+        self.readDetails = readDetails
         self.sessions = sessions
         self.cache = cache
         carrier = RelayCarrier(
@@ -148,17 +153,8 @@ final class Fleet {
                 known.computer = computer
                 return known
             }
-            let lastSeen = cache.lastSeen(computer.device)
-            return Machine(
-                computer: computer,
-                lastKnownStatus: cache.lastLinkStatus(computer.device),
-                home: cache.home(computer.device),
-                updated: lastSeen,
-                lastSeenSaved: lastSeen,
-                answers: cache.answers(computer.device)
-            )
+            return Machine.cached(computer, in: cache)
         }
-        machines.forEach(discoverDrafts)
         if active { machines.forEach { startLink($0.computer) } }
         // From the cached homes at launch, and without forgotten ones.
         publishSummary()
@@ -185,8 +181,42 @@ final class Fleet {
         for key in chats.keys where DemoFleet.owns(key.device) { drop(key, saving: false) }
     }
 
+    @ObservationIgnored private(set) var restoringHomes: Task<Void, Never>?
+
+    /// A push can launch us with the Keychain available but the cache still
+    /// locked. Retry on unlock and on foregrounding in case we missed it.
+    @discardableResult
+    func restoreMissingHomes() -> Task<Void, Never>? {
+        if let restoringHomes { return restoringHomes }
+        let missing = machines.filter { !$0.hasWorkspaceSnapshot && !$0.pairingRevoked }
+        guard !demo, !missing.isEmpty else { return nil }
+        restoringHomes = Task { [cache] in
+            defer { restoringHomes = nil }
+            let snapshots = await FleetCache.homes(missing, in: cache)
+            guard !Task.isCancelled else { return }
+            var next = machines
+            var restored = false
+            for index in next.indices {
+                let pairing = next[index].pairingID
+                guard let snapshot = snapshots[pairing],
+                      next[index].restore(snapshot, for: pairing) else { continue }
+                if next[index].watching {
+                    cache.save(answers: next[index].answers, device: next[index].id)
+                }
+                restored = true
+            }
+            if restored {
+                machines = next
+                publishSummary()
+                rewarm()
+            }
+        }
+        return restoringHomes
+    }
+
     /// The app came to the foreground: links connect and catch up.
     func activate() {
+        restoreMissingHomes()
         active = true
         machines.forEach { startLink($0.computer) }
         for link in links.values { Task { await link.networkChanged() } }
@@ -203,8 +233,7 @@ final class Fleet {
                 machines[index].lastSeenSaved = updated
                 cache.save(lastSeen: updated, for: machines[index].id)
             }
-            machines[index].stale = true
-            machines[index].watching = false
+            machines[index].homeState = .waiting
         }
     }
 
@@ -242,6 +271,10 @@ final class Fleet {
     /// open keeps its mark, as its composer holds its draft and saves it
     /// again on leaving.
     func clearCache() {
+        restoringHomes?.cancel()
+        preparingChats?.cancel()
+        preparingChats = nil
+        preparingKeys = nil
         cache.clear()
         // Followed chats no screen shows would be saved again on leaving.
         for key in Array(chats.keys) where chatViewers[key] == nil { drop(key, saving: false) }
@@ -249,111 +282,13 @@ final class Fleet {
         drafts.forget { open[$0] == nil }
     }
 
-    private func discoverDrafts(on machine: Machine) {
-        let device = machine.id
-        let panes = (machine.home?.workspaces ?? []).flatMap(\.chats).map { PaneKey(device: device, pane: $0.pane) }
-        drafts.discover(panes) { cache.hasDraft($0.device, pane: $0.pane) }
-    }
-
-    // MARK: Lists
-
-    var chatItems: [ChatItem] {
-        machines.flatMap { machine in
-            (machine.home?.workspaces ?? []).flatMap { workspace in
-                workspace.chats.map { chat in
-                    let key = PaneKey(device: machine.computer.device, pane: chat.pane)
-                    var chat = chat
-                    chat.favorite = pendingFavorites.favorite(for: key, server: chat.favorite == true)
-                    let answered = chat.summary?.question.map { pending.answered(key, permission: $0.id) } ?? false
-                    let ended = chat.summary?.lastTurnEndedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-                    return ChatItem(
-                        computer: machine.computer,
-                        workspace: workspace,
-                        chat: chat,
-                        answered: answered,
-                        restarting: chat.summary?.status.restarts == true && pending.restarting(key),
-                        lastAnswer: ended ?? machine.answers[chat.pane],
-                        drafted: drafts.marked.contains(key)
-                    )
-                }
-            }
-        }
-    }
-
-    var terminalItems: [TerminalItem] {
-        machines.flatMap { machine in
-            (machine.home?.workspaces ?? []).flatMap { workspace in
-                workspace.terminals.map { terminal in
-                    var terminal = terminal
-                    if let pane = terminal.agent?.pane {
-                        let key = PaneKey(device: machine.computer.device, pane: pane)
-                        let favorite = pendingFavorites.favorite(for: key, server: terminal.agent?.favorite == true)
-                        terminal.agent?.favorite = favorite
-                    }
-                    return TerminalItem(computer: machine.computer, workspace: workspace, terminal: terminal)
-                }
-            }
-        }
-    }
-
     func updateDemo(_ change: (inout [Machine]) -> Void) {
         if demo { change(&machines) }
     }
 
-    /// Terminal tabs with an agent in them, listed beside the chats.
-    var agentTerminals: [TerminalItem] { terminalItems.filter { $0.agent != nil } }
-
-    var waiting: Int { machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) } }
-
-    /// Records each computer's waiting count where pushes find it, so a
-    /// push from one computer adds to the others' counts rather than
-    /// replacing them; the badge to show.
-    func recordBadge() -> Int {
-        guard !demo else { return 0 }
-        let defaults = UserDefaults(suiteName: "group.so.pen.herdr.remote")
-        var counts = BadgeCounts.load(from: defaults)
-        for machine in machines {
-            if let home = machine.home { counts.set(home.waiting, for: machine.computer.fingerprint.hex) }
-        }
-        counts.keep(only: Set(machines.map(\.computer.fingerprint.hex)))
-        counts.save(to: defaults)
-        return counts.total
-    }
-
-    /// Writes what widgets, Controls, Siri, Spotlight, and the share
-    /// extension show, and reloads the widgets when it changed.
-    func publishSummary() {
-        // Widgets, Siri, and Spotlight offer only real computers' chats.
-        guard !demo else { return }
-        let chats = chatItems.map { item in
-            WidgetSummary.Chat(
-                device: item.computer.device,
-                computerId: item.computer.fingerprint.hex,
-                computer: item.computer.name,
-                pane: item.chat.pane,
-                title: item.chat.title,
-                workspace: item.workspace.label,
-                workspaceId: item.workspace.id,
-                agent: item.chat.agent,
-                needsYou: item.needsYou,
-                working: item.working,
-                question: item.question.map { question in
-                    WidgetSummary.Question(
-                        permission: question.id,
-                        title: question.title,
-                        options: question.options.prefix(4).map { .init(id: $0.id, name: $0.name, kind: $0.kind) }
-                    )
-                }
-            )
-        }
-        if WidgetSummary(chats: chats, updated: .now).save() {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSummary.kind)
-        }
-        onSummary?()
-    }
-
     /// Called after each summary, for Spotlight.
-    @ObservationIgnored var onSummary: (() -> Void)?
+    @ObservationIgnored var onSummary: ((WidgetSummary) -> Void)?
+    @ObservationIgnored let summaries = FleetSummaries()
     /// Called when a computer's link comes online, for host pairing.
     @ObservationIgnored var onOnline: ((Computer) -> Void)?
     /// The tags a computer's home reports.
@@ -389,7 +324,7 @@ final class Fleet {
             return ChatStore(key: key, sample: sample)
         }
         chatViewers[key, default: 0] += 1
-        let store = follow(key, background: false)
+        let store = follow(key, background: false, cached: cache.chat(key.device, pane: key.pane))
         store.shown(true)
         return store
     }
@@ -400,9 +335,9 @@ final class Fleet {
         save(store)
         warmth.closed(store.key, at: .now)
         rewarm()
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(WarmChats<PaneKey>.lingers))
-            rewarm()
+            self?.rewarm()
         }
     }
 
@@ -426,12 +361,12 @@ final class Fleet {
     /// Follows a chat, on screen or in the `background`; one already
     /// followed the other way is followed again, as the computer tells
     /// the two apart.
-    private func follow(_ key: PaneKey, background: Bool) -> ChatStore {
+    private func follow(_ key: PaneKey, background: Bool, cached: @autoclosure () -> Cache.CachedChat?) -> ChatStore {
         if let open = chats[key] {
             if self.background.contains(key) != background { watch(open, background: background) }
             return open
         }
-        let store = ChatStore(key: key, cached: cache.chat(key.device, pane: key.pane))
+        let store = ChatStore(key: key, cached: cached())
         if let seeded = seededQuestions.removeValue(forKey: key) {
             _ = store.seedQuestion(seeded, live: false)
         }
@@ -470,8 +405,30 @@ final class Fleet {
             WarmChats.Listed(key: $0.key, computer: $0.key.device, busy: $0.working || $0.needsYou, lastAnswer: $0.lastAnswer)
         }
         let wanted = warmth.keys(listed, at: .now)
-        for key in wanted where chatViewers[key] == nil { _ = follow(key, background: true) }
         for key in Array(chats.keys) where chatViewers[key] == nil && !wanted.contains(key) { drop(key) }
+        for key in wanted where chatViewers[key] == nil && !background.contains(key) {
+            if let store = chats[key] { watch(store, background: true) }
+        }
+        let missing: Set<PaneKey> = wanted.filter { chats[$0] == nil }
+        let unchecked = listed.compactMap { drafts.needsDiscovery($0.key) ? $0.key : nil }
+        // Repeated status updates for the same panes must not restart a slow scan.
+        if let preparingKeys, preparingKeys.drafts == unchecked, preparingKeys.chats == missing { return }
+        preparingChats?.cancel()
+        preparingChats = nil
+        preparingKeys = nil
+        guard !missing.isEmpty || !unchecked.isEmpty else { return }
+        preparingKeys = (unchecked, missing)
+        preparingChats = Task { [weak self, readDetails, cache] in
+            guard !Task.isCancelled else { return }
+            let result = await readDetails(cache, unchecked, missing)
+            guard !Task.isCancelled, let self else { return }
+            preparingChats = nil
+            preparingKeys = nil
+            drafts.discover(unchecked) { result.drafted.contains($0) }
+            for key in missing where chats[key] == nil && chatViewers[key] == nil {
+                _ = follow(key, background: true, cached: result.chats[key])
+            }
+        }
     }
 
     func openTerm(_ key: PaneKey) -> TermStore {
@@ -838,7 +795,7 @@ final class Fleet {
         for store in chats.values where store.key.device == device { store.markStale() }
     }
 
-    private func handle(_ update: LinkUpdate, from device: String) {
+    func handle(_ update: LinkUpdate, from device: String) {
         guard let index = machines.firstIndex(where: { $0.id == device }) else { return }
         switch update {
         case let .status(status):
@@ -851,8 +808,10 @@ final class Fleet {
             } else {
                 sessions.disconnected(device)
             }
+            machines[index].homeState = .waiting
             machines[index].status = status
-            if status != .connecting, machines[index].lastKnownStatus != status {
+            if status != .connecting, machines[index].lastKnownStatus != status,
+               machines[index].lastKnownStatus != .revoked || Self.isOnline(status) {
                 machines[index].lastKnownStatus = status
                 cache.save(linkStatus: status, for: device)
             }
@@ -861,11 +820,15 @@ final class Fleet {
                     machines[index].lastSeenSaved = updated
                     cache.save(lastSeen: updated, for: device)
                 }
-                machines[index].watching = false
                 for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
-            if case .revoked = status { outbox.forget(device); stopLink(device) }
+            if case .revoked = status {
+                outbox.forget(device)
+                stopLink(device)
+                // A revoked link will not send another Home to refresh widgets.
+                publishSummary()
+            }
             // A race is over once the link is up or down: the addresses
             // still trying lost to the winner, which may then have failed.
             if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
@@ -894,6 +857,15 @@ final class Fleet {
                 enrollRelay(device, direct: origin != relayOrigins[device])
             }
             onShortcutsReported?(home.shortcutsMs, device)
+            // Accept Sheprd's live fields without superseding a usable
+            // workspace snapshot or a protected read still in flight.
+            guard home.suppliesWorkspaces else {
+                var machine = machines[index]
+                machine.home = machine.home.map { home.keepingWorkspaces(from: $0) } ?? home
+                machine.homeState = .unreachable
+                machines[index] = machine
+                return
+            }
             // The computer's load moves every few seconds; only the header
             // shows it, so the cache, widgets, and Spotlight wait for a
             // change to the workspaces.
@@ -917,11 +889,9 @@ final class Fleet {
             }
             machines[index].home = home
             settleFavorites(for: device, home: home)
-            machines[index].stale = false
-            machines[index].watching = true
+            machines[index].homeState = home.connected ? .current : .unreachable
             machines[index].updated = now
             machines[index].lastSeenSaved = now
-            discoverDrafts(on: machines[index])
             cache.save(home: home, device: device)
             cache.save(lastSeen: now, for: device)
             for key in Set(pending.items.filter { $0.key.device == device }.map(\.key)) {
@@ -931,7 +901,10 @@ final class Fleet {
             rewarm()
         case let .event(.error(message)):
             log.error("\(self.machines[index].computer.name, privacy: .public) refused: \(message, privacy: .public)")
+        case .event(.reload(.home)):
+            machines[index].homeState = .waiting
         case let .event(.refused(view, message)):
+            if case .home = view { machines[index].homeState = .refused }
             log.error("\(self.machines[index].computer.name, privacy: .public) refused \(String(describing: view), privacy: .public): \(message, privacy: .public)")
             if case let .term(pane) = view, let store = terms[PaneKey(device: device, pane: pane)], store.screen == nil {
                 store.problem = message

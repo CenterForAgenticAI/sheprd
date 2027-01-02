@@ -490,6 +490,9 @@ pub(crate) fn run() -> std::process::ExitCode {
     // Before anything opens a file in the state directory.
     let migration = sheprd_client::state_migration::migrate_state();
     sheprd_client::github_calls::install("app");
+    if let Some(state) = sheprd_remote_control::app::enroll::default_state_dir() {
+        sheprd_remote_control::control::github::install_cache(state);
+    }
     // Read behind, so the first timers know what other programs spent.
     let _ = sheprd_client::github_calls::glance(None);
     // A build with the `moonframe` feature opens the Luau window on a plain

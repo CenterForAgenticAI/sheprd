@@ -290,6 +290,28 @@ impl AppView {
                 ),
                 colors,
             ))
+            .children(snapshot.settings.as_ref().map(|settings| {
+                self.switch_row(
+                    "Record agent sessions",
+                    "Save VM screens as local MP4 videos in Recordings. They may show secrets. Recording stops when you take over.",
+                    settings.record_agents,
+                    |enabled| change(SettingsChange::RecordAgents { enabled }),
+                    colors, cx,
+                )
+            }))
+            .children(snapshot.settings.as_ref().map(|settings| setting(
+                "Recording storage",
+                "Delete the oldest videos first when saved recordings reach this limit.",
+                self.choices(
+                    "recording-limit",
+                    &[(256, "256 MiB"), (1024, "1 GiB"), (4096, "4 GiB")],
+                    settings.recording_limit_mib(),
+                    |mib| change(SettingsChange::RecordingLimit { mib }),
+                    colors,
+                    cx,
+                ),
+                colors,
+            )))
             .child(self.update_settings(colors, cx))
             .into_any_element()
     }

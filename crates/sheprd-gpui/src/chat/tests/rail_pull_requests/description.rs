@@ -132,15 +132,8 @@ fn the_rail_leads_to_the_sheet_and_the_number_to_github(cx: &mut TestAppContext)
     assert!(!open(cx));
 
     // One only mentioned opens here once it was read, else its page.
-    // The branch's own takes the rail's height in a small window.
-    let rail = cx.debug_bounds("chat-rail").unwrap();
-    cx.simulate_event(gpui::ScrollEvent {
-        position: rail.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1_000.))),
-        ..Default::default()
-    });
-    poll(&view, &program, cx);
-    click("chat-rail-pull-request-1", cx);
+    let mentioned = visible_control("chat-rail-pull-request-1", &view, &program, cx);
+    cx.simulate_click(mentioned.center(), Modifiers::default());
     assert_eq!(cx.opened_url().as_deref(), Some(URL));
     assert!(!open(cx));
     cx.update(|_, cx| Descriptions::seed(URL, "Another.", cx));

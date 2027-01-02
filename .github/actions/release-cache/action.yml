@@ -1,0 +1,53 @@
+name: Release compiler cache
+description: Share only compiler outputs from successful main releases.
+inputs:
+  mode:
+    description: restore before compiling or save after compiling
+    required: true
+  name:
+    description: Cache name selected before the build
+    required: false
+outputs:
+  name:
+    description: Cache name for this build
+    value: ${{ steps.source.outputs.name }}
+runs:
+  using: composite
+  steps:
+    - if: inputs.mode == 'restore'
+      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      with:
+        tool: sccache@0.20.1
+        fallback: none
+    - id: source
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python=python3
+        if [[ "$RUNNER_OS" == Windows ]]; then python=python; fi
+        "$python" scripts/release/release_cache.py
+    - if: inputs.mode == 'restore' && steps.source.outputs.artifact != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        github-token: ${{ github.token }}
+        run-id: ${{ steps.source.outputs.run }}
+        artifact-ids: ${{ steps.source.outputs.artifact }}
+        digest-mismatch: error
+        path: ${{ env.SCCACHE_DIR }}
+    - if: inputs.mode == 'save'
+      shell: bash
+      continue-on-error: true
+      run: |
+        sccache --show-stats
+        sccache --stop-server
+    - if: inputs.mode == 'save' && inputs.name != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ env.SCCACHE_DIR }}
+        compression-level: 0
+        retention-days: 2
+        if-no-files-found: warn

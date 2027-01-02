@@ -119,6 +119,7 @@ fn handshake(receiver: &Receiver<ClientMessage>) -> anyhow::Result<(u32, ClientC
             ClientCaps {
                 initial_tail,
                 lazy_media,
+                ..ClientCaps::default()
             },
         )),
         _ => bail!("the observer requires a compatible chat greeting"),

@@ -154,7 +154,6 @@ fn content(text: String) -> Vec<ToolContent> {
 impl<R: FnMut(Update)> Session<R> {
     /// Runs `line` as the person asked, whatever the agent is doing.
     pub(super) fn run_command(&mut self, line: &str) -> Result<(), Rejection> {
-        let line = line.trim();
         if !self.transcript.runs_commands {
             return Err(Rejection::Unsupported);
         }
@@ -168,7 +167,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut tool = Tool {
             call_id: format!("sheprd-run-{}", uuid::Uuid::new_v4()),
             content: Vec::new(),
-            kind: ToolKind::Execute,
+            kind: ToolKind::UserCommand,
             locations: Vec::new(),
             parent: None,
             started_ms: Some(now_ms()),
@@ -254,10 +253,7 @@ impl<R: FnMut(Update)> Session<R> {
                 };
                 // Long chats drop their oldest entries, perhaps this one.
                 if self.transcript.entry(run.entry).is_some() {
-                    self.emit(change.clone());
-                }
-                if over {
-                    self.observe_tool(&change);
+                    self.emit(change);
                 }
             }
             if over {

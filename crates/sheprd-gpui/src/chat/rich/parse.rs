@@ -1,5 +1,5 @@
 use super::{
-    Block, Fence, Inline, Kind, MathMode, Scale, Style, formula,
+    Block, Fence, Inline, Kind, MathMode, Scale, ScreenLabel, Style, formula,
     math_input::Normalized,
     size::{Size, Sizes},
 };
@@ -23,22 +23,24 @@ const MAX_LANGUAGE: usize = 64;
 /// laid out as shaped text runs; only mixed math needs individual inline atoms.
 #[cfg(test)]
 pub(in crate::chat) fn parse(text: &str, visuals: &mut Visuals) -> Option<Vec<Block>> {
-    parse_with(text, Breaks::Soft, visuals)
+    parse_with(text, Markdown::Reply, visuals)
 }
 
-/// What a single newline inside a paragraph becomes.
+/// Only agent replies infer navigation links from bare identifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::chat) enum Breaks {
+pub(in crate::chat) enum Markdown {
     /// A line break, as a person typing Shift-Enter in the composer means.
-    Hard,
+    Lines,
     /// A space, as Markdown reflows an agent's wrapped prose.
-    Soft,
+    Reply,
+    /// Reflowed answers supplied by the person.
+    Answers,
 }
 
-/// [`parse`], choosing what a single newline becomes.
+/// Parse a fragment according to its source.
 pub(in crate::chat) fn parse_with(
     text: &str,
-    breaks: Breaks,
+    mode: Markdown,
     visuals: &mut Visuals,
 ) -> Option<Vec<Block>> {
     // Inline layout creates native word elements. Oversized rich fragments
@@ -58,8 +60,7 @@ pub(in crate::chat) fn parse_with(
     if events.len() > MAX_EVENTS {
         return None;
     }
-    let mut builder = Builder::new(&display.markdown, &display.sources, visuals);
-    builder.breaks = breaks;
+    let mut builder = Builder::new(&display.markdown, &display.sources, visuals, mode);
     for (event, range) in super::bare_links::join(&display.markdown, events) {
         builder.event(event, range)?;
     }
@@ -79,6 +80,7 @@ struct OpenCode {
 struct OpenLink {
     /// The enclosing link's target, restored when this one ends.
     previous: Option<String>,
+    start: usize,
     /// A destination that cannot be opened, written out after the label so
     /// it stays visible.
     literal: Option<String>,
@@ -95,7 +97,7 @@ enum Mark {
 /// The blocks parsed so far and the Markdown containers open around the
 /// next event.
 struct Builder<'a> {
-    breaks: Breaks,
+    mode: Markdown,
     /// The protected Markdown event ranges index.
     markdown: &'a str,
     /// Display math sources by the offset of their placeholder.
@@ -133,9 +135,10 @@ impl<'a> Builder<'a> {
         markdown: &'a str,
         display: &'a HashMap<usize, String>,
         visuals: &'a mut Visuals,
+        mode: Markdown,
     ) -> Self {
         Self {
-            breaks: Breaks::Soft,
+            mode,
             markdown,
             display,
             visuals,
@@ -187,6 +190,7 @@ impl<'a> Builder<'a> {
         {
             text = rest;
         }
+        let infer = self.mode == Markdown::Reply && self.links.is_empty();
         let base = self.style.clone();
         let content = &mut self.content;
         self.sizes.split(text, |piece, size| {
@@ -197,7 +201,7 @@ impl<'a> Builder<'a> {
                 size,
                 ..base.clone()
             };
-            push_linked_text(content, piece, &style);
+            push_linked_text(content, piece, &style, infer);
         });
         self.style.size = self.sizes.current();
     }
@@ -272,15 +276,22 @@ impl<'a> Builder<'a> {
             Event::Text(text) => self.prose(&text),
             Event::Html(text) | Event::InlineHtml(text) => self.text(&text),
             Event::Code(text) => {
+                if self.mode == Markdown::Reply
+                    && self.links.is_empty()
+                    && let Some(button) = super::screens::bare(&text, &self.style)
+                {
+                    self.content.push(button);
+                    return Some(());
+                }
                 let mut style = self.style.clone();
-                style.code = true;
+                style.code = style.screen.is_none();
                 push_text(
                     &mut self.content,
                     &text.replace('\t', &" ".repeat(super::TAB_WIDTH)),
                     &style,
                 );
             }
-            Event::SoftBreak if self.breaks == Breaks::Soft => self.text(" "),
+            Event::SoftBreak if self.mode != Markdown::Lines => self.text(" "),
             Event::SoftBreak | Event::HardBreak => self.content.push(Inline::Break),
             Event::TaskListMarker(done) => self.text(if done { "☑ " } else { "☐ " }),
             Event::Rule => {
@@ -390,10 +401,24 @@ impl<'a> Builder<'a> {
             TagEnd::Emphasis => self.mark(Mark::Italic, false),
             TagEnd::Strikethrough => self.mark(Mark::Strike, false),
             TagEnd::Link => {
-                if let Some(OpenLink { previous, literal }) = self.links.pop() {
+                if let Some(OpenLink {
+                    previous,
+                    literal,
+                    start,
+                }) = self.links.pop()
+                {
                     if let Some(target) = literal {
                         self.text(&format!("]({target})"));
                     }
+                    if self.style.screen.is_some()
+                        && let Some([Inline::Text(text, style)]) = self.content.get_mut(start..)
+                        && let Some(url) = &self.style.link
+                        && let Some((label, source)) = super::screens::replacement(text, url)
+                    {
+                        style.screen = Some(source);
+                        *text = label;
+                    }
+                    self.style.screen = None;
                     self.style.link = previous;
                 }
             }
@@ -442,7 +467,16 @@ impl<'a> Builder<'a> {
         if literal.is_some() {
             self.text("[");
         }
-        self.links.push(OpenLink { previous, literal });
+        self.style.screen = (self.mode == Markdown::Reply
+            && self.style.link.as_deref().is_some_and(|url| {
+                url.starts_with("sheprd://") && crate::chat::screen_link::parse(url).is_some()
+            }))
+        .then_some(ScreenLabel::Named);
+        self.links.push(OpenLink {
+            previous,
+            literal,
+            start: self.content.len(),
+        });
     }
 
     fn end_code(&mut self) {
@@ -509,6 +543,9 @@ impl<'a> Builder<'a> {
 }
 
 fn push_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
+    if text.is_empty() {
+        return;
+    }
     // The fragment is already bounded by message(). Keep line breaks in
     // literal image/HTML source; stripping them can concatenate its tokens.
     let text: String = text
@@ -528,6 +565,11 @@ fn push_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
 /// link policy: a web address, a file, a `sheprd://` screen, or a shared
 /// file. `None` for any other scheme, which stays visible but inert.
 pub(in crate::chat) fn link_target(destination: &str) -> Option<String> {
+    // An inert link can show its destination verbatim. Reject unsafe input
+    // before parsing so stripping controls cannot redirect an active link.
+    if destination.contains(crate::notifications::unsafe_char) {
+        return None;
+    }
     crate::browser::WebUrl::try_from(destination)
         .ok()
         .map(|url| url.as_str().to_owned())
@@ -542,7 +584,7 @@ pub(in crate::chat) fn link_target(destination: &str) -> Option<String> {
 /// Preserve the plain renderer's bare web links without reinterpreting code
 /// or explicit link labels. Inspect each whitespace-delimited token once;
 /// candidates passed to the shared detector are bounded by its URL limit.
-fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
+fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style, infer: bool) {
     if style.code || style.link.is_some() {
         push_text(content, text, style);
         return;
@@ -552,6 +594,15 @@ fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
             .trim_end_matches(char::is_whitespace)
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '"', '>'])
             .len();
+        if infer {
+            let candidate = token[..end].trim_start_matches(['(', '\'', '"', '“']);
+            if let Some(button) = super::screens::bare(candidate, style) {
+                push_text(content, &token[..end - candidate.len()], style);
+                content.push(button);
+                push_text(content, &token[end..], style);
+                continue;
+            }
+        }
         let found = token[..end]
             .match_indices("http")
             .find_map(|(start, _)| {
@@ -570,7 +621,11 @@ fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
                             .map(|_| (start, candidate))
                     })
             });
-        if let Some((start, url)) = found {
+        // Inferred links bypass link_target. Never make a different address
+        // clickable from the one left after push_text filters the prose.
+        if let Some((start, url)) = found
+            && !url.contains(crate::notifications::unsafe_char)
+        {
             push_text(content, &token[..start], style);
             let mut linked = style.clone();
             linked.link = Some(url.to_owned());

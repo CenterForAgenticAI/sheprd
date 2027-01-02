@@ -1,15 +1,18 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{
-    engine::{ClaimOutcome, ClaimRequest, LockTable, OwnerKey, OwnerMeta, ReleaseError},
+use crate::control::protocol::locks::LockProvenance;
+use crate::control::server::locks::{
+    engine::{
+        ClaimOutcome, ClaimRequest, LockTable, OwnerKey, OwnerMeta, ReleaseError, WaiterGuard,
+    },
     path::{NormalizedPath, canonicalize_for_lock},
 };
-use crate::control::protocol::locks::LockProvenance;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 
+mod admission;
 mod local_socket;
 
 fn owner(pane: &str) -> OwnerKey {
@@ -32,12 +35,12 @@ fn path(p: &str) -> NormalizedPath {
     NormalizedPath::from_resolved(Path::new(p))
 }
 
-fn claim_req(
+fn claim_req<'a>(
     pane: &str,
     paths: &[&str],
     provenance: LockProvenance,
-    seq: Option<u64>,
-) -> ClaimRequest {
+    waiter: Option<&'a WaiterGuard>,
+) -> ClaimRequest<'a> {
     ClaimRequest {
         endpoint: "local".into(),
         owner: owner(pane),
@@ -46,7 +49,7 @@ fn claim_req(
         provenance,
         reason: None,
         ttl: Duration::from_secs(60),
-        waiter_sequence: seq,
+        waiter,
     }
 }
 
@@ -143,7 +146,7 @@ fn ab_ba_deadlock_detected_immediately() {
     ));
 
     // A waits on b.rs (held by B) -> allowed.
-    let (_guard_a, _seq_a) = table
+    let _guard_a = table
         .register_waiter(
             "local",
             owner("A"),
@@ -186,7 +189,7 @@ fn three_way_deadlock_cycle_detected() {
         ));
     }
 
-    let (_ga, _) = table
+    let _ga = table
         .register_waiter(
             "local",
             owner("A"),
@@ -195,7 +198,7 @@ fn three_way_deadlock_cycle_detected() {
             now,
         )
         .unwrap();
-    let (_gb, _) = table
+    let _gb = table
         .register_waiter(
             "local",
             owner("B"),
@@ -243,7 +246,7 @@ fn directory_upgrade_deadlock_detected() {
     ));
 
     // A wants checkout root `.` -> blocked by B.
-    let (_ga, _) = table
+    let _ga = table
         .register_waiter(
             "local",
             owner("A"),
@@ -282,7 +285,7 @@ fn fifo_barrier_prevents_starvation_without_blocking_active_holders() {
     ));
 
     // B queues for checkout root `/repo`.
-    let (_gb, seq_b) = table
+    let guard_b = table
         .register_waiter(
             "local",
             owner("B"),
@@ -321,7 +324,7 @@ fn fifo_barrier_prevents_starvation_without_blocking_active_holders() {
         .unwrap();
     assert!(matches!(
         table.try_claim(
-            claim_req("B", &["/repo"], LockProvenance::Hook, Some(seq_b)),
+            claim_req("B", &["/repo"], LockProvenance::Hook, Some(&guard_b)),
             now
         ),
         ClaimOutcome::Granted(_)
@@ -348,7 +351,7 @@ fn waiter_guard_drop_removes_wfg_edge_immediately() {
         ClaimOutcome::Granted(_)
     ));
 
-    let (guard_a, _) = table
+    let guard_a = table
         .register_waiter(
             "local",
             owner("A"),
@@ -360,7 +363,7 @@ fn waiter_guard_drop_removes_wfg_edge_immediately() {
     drop(guard_a);
 
     // After A's Watch dropped (disconnect/timeout), B can safely wait on a.rs.
-    let (_guard_b, _) = table
+    let _guard_b = table
         .register_waiter(
             "local",
             owner("B"),
@@ -555,7 +558,7 @@ fn parallel_claims_and_waits_preserve_wfg_edges_and_detect_deadlocks() {
     }
 
     // A waits on B's b.rs.
-    let (_wait_a_on_b, _) = table
+    let _wait_a_on_b = table
         .register_waiter(
             "local",
             owner("A"),
@@ -575,7 +578,7 @@ fn parallel_claims_and_waits_preserve_wfg_edges_and_detect_deadlocks() {
     ));
 
     // A also starts a second parallel wait on C's d.rs -> BOTH waits stay active.
-    let (_wait_a_on_c, _) = table
+    let _wait_a_on_c = table
         .register_waiter(
             "local",
             owner("A"),
@@ -734,4 +737,124 @@ fn recent_lock_history_tracks_released_and_turn_ended_locks_for_siblings() {
         t0 + Duration::from_secs(3700),
     );
     assert!(expired.is_empty());
+}
+
+fn parked_claim(
+    table: &mut LockTable,
+    now: Instant,
+) -> crate::control::server::locks::WaitingClaim {
+    let provenance = LockProvenance::Manual;
+    assert!(matches!(
+        table.try_claim(claim_req("A", &["/repo"], provenance, None), now),
+        ClaimOutcome::Granted(_)
+    ));
+    let guard = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo")],
+            now,
+        )
+        .unwrap();
+    crate::control::server::locks::WaitingClaim {
+        progress_chunk: true,
+        guard,
+        revision: table.revision,
+        deadline: now + Duration::from_secs(5),
+        provenance,
+        reason: None,
+    }
+}
+
+#[test]
+fn identical_parked_claims_share_fifo_priority_but_complete_independently() {
+    use crate::control::protocol::{Response, locks::Reply};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut first = parked_claim(&mut table, now);
+    let mut second = parked_claim(&mut table, now);
+    assert_eq!(table.waiters[0].sequence, table.waiters[1].sequence);
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, now)
+        .unwrap();
+
+    // Complete the newer request first to catch cleanup by queue order.
+    for claim in [&mut second, &mut first] {
+        assert!(matches!(
+            claim.poll(&mut table, now),
+            Some(Response::Lock {
+                reply: Reply::Claimed { waited: true, .. }
+            })
+        ));
+        assert!(table.waiter(&claim.guard).is_none());
+    }
+    assert!(table.waiters.is_empty());
+    assert_eq!(table.locks.len(), 1);
+    assert_eq!(table.locks[0].owner, owner("B"));
+}
+
+#[test]
+fn delayed_tick_does_not_grant_an_expired_waiter() {
+    use crate::control::protocol::{ErrorCode, Response};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    let late = now + Duration::from_secs(6);
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, late)
+        .unwrap();
+    assert!(matches!(
+        claim.poll(&mut table, late),
+        Some(Response::Error {
+            code: ErrorCode::Busy,
+            ..
+        })
+    ));
+    assert!(table.locks.is_empty());
+    drop(claim);
+    table.prune_expired(now + Duration::from_secs(7));
+    assert!(!table.needs_owner_sync());
+}
+
+#[test]
+fn parked_claim_uses_refreshed_metadata_and_wakes_on_release() {
+    use crate::control::protocol::{Response, locks::Reply};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    let revision = table.revision;
+    for i in 0..80 {
+        assert!(
+            claim
+                .poll(&mut table, now + Duration::from_millis(i * 50))
+                .is_none()
+        );
+        assert_eq!(table.revision, revision);
+    }
+    let later = now + Duration::from_secs(4);
+    table.sync_owner_states(|_| Some(meta("updated", "working")), later);
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, later)
+        .unwrap();
+    assert!(matches!(claim.poll(&mut table, later),
+        Some(Response::Lock { reply: Reply::Claimed { locks, waited: true } })
+            if locks[0].owner.label.as_deref() == Some("updated")));
+}
+
+#[test]
+fn a_closed_waiter_cannot_reacquire_through_its_parked_watch() {
+    use crate::control::protocol::{ErrorCode, Response};
+    let now = Instant::now();
+    let mut table = LockTable::default();
+    let mut claim = parked_claim(&mut table, now);
+    table.prune_dead_owners(|o| *o != owner("B"), now);
+    assert!(matches!(
+        claim.poll(&mut table, now),
+        Some(Response::Error {
+            code: ErrorCode::NotFound,
+            ..
+        })
+    ));
+    assert_eq!(table.locks[0].owner, owner("A"));
 }

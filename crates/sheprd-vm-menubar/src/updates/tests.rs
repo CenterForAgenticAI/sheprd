@@ -115,6 +115,37 @@ fn even_a_wanted_update_waits_for_work_the_machines_do_not_show() {
 }
 
 #[test]
+fn remote_installs_hold_restarts_until_the_last_worker_finishes() {
+    let folder = tempfile::tempdir().unwrap();
+    let updates = Updates::with(
+        Placement::Standalone,
+        Updater::default(),
+        folder.path().join(NOTE_NAME),
+    );
+    let quiet = automatic(snapshot(Vec::new()));
+    let tick = || {
+        let now = Activity {
+            window_open: false,
+            ..idle(&quiet)
+        };
+        assert!(!updates.advance(now));
+        updates.inner.borrow().held.clone()
+    };
+
+    assert_eq!(tick(), None);
+    let first = updates.hold_for_remote_install().unwrap();
+    let second = updates.hold_for_remote_install().unwrap();
+    assert_eq!(tick(), Some(Hold::Busy));
+    std::thread::spawn(move || drop(first)).join().unwrap();
+    assert_eq!(tick(), Some(Hold::Busy));
+    drop(second);
+    assert_eq!(tick(), None);
+
+    updates.inner.borrow_mut().restarting = Some(false);
+    assert!(updates.hold_for_remote_install().is_none());
+}
+
+#[test]
 fn a_hold_says_who_it_waits_for() {
     let said = |hold: Hold| hold.to_string();
     assert_eq!(

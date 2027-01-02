@@ -420,7 +420,8 @@ struct Composer: View {
         .sheet(isPresented: $browsing, onDismiss: applySelection) {
             ComposerPalette(agent: transcript.agent, choices: choices + suggested, full: pictures.count >= 4,
                             paste: clipboardHasImage, context: contextScope != nil,
-                            busy: transcript.status == .working, suggests: destination == .chat, tab: $tab,
+                            busy: transcript.status == .working, suggests: destination == .chat,
+                            timer: destination == .chat && transcript.offersTimeLimit, tab: $tab,
                             sendsImmediately: sendsImmediately) { action in
                 guard browsing else { return }
                 browsing = false
@@ -442,6 +443,7 @@ struct Composer: View {
         case .photos: choosingPhotos = true
         case .camera: takingPhoto = true
         case .paste: pastePhotos()
+        case .timer: chrome.pickingTimer = true
         case .context(let kind): show(.list(kind))
         case .pick(let row): pick(row)
         }

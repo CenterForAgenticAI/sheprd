@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{
+use crate::control::client::locks::{
     bash_git::classify_bash_git_write,
     hook::{
         FileFingerprint, HookInputError, extract_hook_targets, find_stale_files, parse_hook_stdin,
@@ -341,4 +341,101 @@ fn post_wait_stale_content_guard_detects_modifications_and_creation() {
     let stale = find_stale_files(&before);
     assert_eq!(stale, vec![existing, created]);
     let _ = Path::new(".");
+}
+
+#[test]
+fn control_read_timeout_has_a_distinct_exit_from_lock_contention() {
+    let error = crate::Error::Control(crate::control::Error::Io(
+        std::io::ErrorKind::TimedOut.into(),
+    ));
+    assert_eq!(status(&error), exit::TIMEOUT);
+    assert_eq!(code(&error), "timeout");
+}
+
+#[test]
+fn hook_blocks_unconfirmed_claims_even_when_no_holder_is_reported() {
+    use crate::control::{Error, client::locks::hook::claim_exit, protocol::Response};
+    use std::{io::ErrorKind, process::ExitCode};
+    for error in [
+        Error::Io(ErrorKind::TimedOut.into()),
+        Error::Io(ErrorKind::BrokenPipe.into()),
+        Error::Unavailable {
+            path: "busy.sock".into(),
+            source: ErrorKind::WouldBlock.into(),
+        },
+        Error::Unavailable {
+            path: "full.sock".into(),
+            source: ErrorKind::ConnectionRefused.into(),
+        },
+        Error::Unavailable {
+            path: "private.sock".into(),
+            source: ErrorKind::PermissionDenied.into(),
+        },
+        Error::NoResponse,
+        Error::Rejected {
+            code: ErrorCode::Timeout,
+            message: String::new(),
+        },
+        Error::Rejected {
+            code: ErrorCode::Busy,
+            message: String::new(),
+        },
+    ] {
+        assert_eq!(claim_exit(Err(error), &[]), ExitCode::from(2));
+    }
+    assert_eq!(
+        claim_exit(Ok(Response::done("unexpected")), &[]),
+        ExitCode::from(2)
+    );
+    let absent = Error::Unavailable {
+        path: "missing.sock".into(),
+        source: ErrorKind::NotFound.into(),
+    };
+    assert_eq!(claim_exit(Err(absent), &[]), ExitCode::SUCCESS);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn hook_blocks_when_a_live_listener_refuses_a_connection() {
+    use crate::control::{Error, client::locks::hook::claim_exit};
+    use std::{
+        io::ErrorKind,
+        os::unix::net::{UnixListener, UnixStream},
+        process::ExitCode,
+    };
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("control.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    socket2::SockRef::from(&listener).listen(1).unwrap();
+    let _queued = UnixStream::connect(&path).unwrap();
+    let source = UnixStream::connect(&path).unwrap_err();
+    assert_eq!(source.kind(), ErrorKind::ConnectionRefused);
+    let error = Error::Unavailable {
+        path: path.clone(),
+        source,
+    };
+    assert_eq!(claim_exit(Err(error), &[]), ExitCode::from(2));
+    drop(listener.accept().unwrap());
+    let _connected = UnixStream::connect(path).unwrap();
+}
+
+#[test]
+fn hook_checks_for_edits_while_the_claim_was_queued_before_dispatch() {
+    use crate::control::{
+        client::locks::hook::claim_exit,
+        protocol::{Response, locks::Reply},
+    };
+    use std::process::ExitCode;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.rs");
+    let before = [(path.clone(), FileFingerprint::capture(&path))];
+    let claimed = Response::Lock {
+        reply: Reply::Claimed {
+            locks: vec![],
+            waited: false,
+        },
+    };
+    assert_eq!(claim_exit(Ok(claimed.clone()), &before), ExitCode::SUCCESS);
+    std::fs::write(path, "concurrent edit").unwrap();
+    assert_eq!(claim_exit(Ok(claimed), &before), ExitCode::from(2));
 }

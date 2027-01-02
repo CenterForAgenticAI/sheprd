@@ -42,6 +42,7 @@ pub(super) fn tool_kind(kind: ToolKind) -> String {
         ToolKind::Move => fl!("chat-tool-move"),
         ToolKind::Search => fl!("chat-tool-search"),
         ToolKind::Execute => fl!("chat-tool-run"),
+        ToolKind::UserCommand => "$".to_owned(),
         ToolKind::Think => fl!("chat-tool-think"),
         ToolKind::Subagent => fl!("chat-tool-subagent"),
         ToolKind::Fetch => fl!("chat-tool-fetch"),
@@ -99,7 +100,7 @@ impl SheprdWindow {
             if tool.parent.is_some() {
                 return div().into_any_element();
             }
-            if !chat.shows_tool(entry.id) {
+            if !chat.shows_entry(entry) {
                 return match page_written(tool) {
                     Some(path) => self
                         .chat_column(self.render_chat_file_page(pane_id, entry.id, path, cx))
@@ -111,6 +112,7 @@ impl SheprdWindow {
         chat.prepared
             .request_visible(entry.id, chat.expanded.contains(&entry.id));
         let body = chat.prepared.body(entry.id);
+        let mut reaction = None;
         let content = match &entry.kind {
             EntryKind::User { text, .. }
                 if let Some(line) = chat.updates.line(entry.id)
@@ -120,6 +122,16 @@ impl SheprdWindow {
                 self.render_chat_automatic(pane_id, entry.id, line, text, open, None, cx)
             }
             EntryKind::User { text, .. } | EntryKind::Agent { text } => {
+                let agent = matches!(entry.kind, EntryKind::Agent { .. });
+                let text = if agent {
+                    let (reaction, rest) = sheprd_chat_protocol::reaction::split(text);
+                    if reaction.is_some() && rest.trim().is_empty() {
+                        return div().into_any_element();
+                    }
+                    rest
+                } else {
+                    text.as_str()
+                };
                 // A layout may set the user's prompts in a quieter voice.
                 let voice = match &entry.kind {
                     EntryKind::User { .. } => Voice::message(
@@ -135,15 +147,21 @@ impl SheprdWindow {
                     && chat.session.transcript().session.is_some()
                     && chat.session.transcript().thread.is_some())
                 .then_some(pane_id);
+                reaction = self.chat_reaction(chat, entry, cx);
+                let mut tail = None;
                 let message = match body.as_deref() {
-                    Some(Body::Message(parts)) => self.render_chat_message(
-                        pane_id,
-                        entry.id,
-                        parts,
-                        &chat.prepared.visuals,
-                        voice,
-                        cx,
-                    ),
+                    Some(Body::Message(parts)) => {
+                        let (message, last) = self.render_chat_message(
+                            pane_id,
+                            entry.id,
+                            parts,
+                            &chat.prepared.visuals,
+                            voice,
+                            cx,
+                        );
+                        tail = last;
+                        message
+                    }
                     Some(Body::UserTextFile(file)) => self.render_user_text_file(
                         pane_id,
                         entry.id,
@@ -151,46 +169,39 @@ impl SheprdWindow {
                         chat.expanded.contains(&entry.id),
                         cx,
                     ),
-                    Some(Body::Summary(summary)) => {
-                        // Copy takes the whole summary, as its cut note says.
-                        let card = div()
-                            .group("chat-agent-message")
-                            .child(self.render_chat_summary(
-                                pane_id,
-                                entry,
-                                summary,
-                                chat.expanded.contains(&entry.id),
-                                cx,
-                            ))
-                            .child(self.render_chat_copy(
-                                entry.id.0,
-                                text,
-                                CopyPlacement::Footer,
-                                fork,
-                                cx,
-                            ));
-                        return self.render_chat_entry_row(chat, index, card, cx);
-                    }
+                    Some(Body::Summary(summary)) => self.render_chat_summary(
+                        pane_id,
+                        entry,
+                        summary,
+                        chat.expanded.contains(&entry.id),
+                        cx,
+                    ),
                     _ => self.render_chat_text(
                         pane_id,
                         entry.id,
                         Region::Body(0),
                         Cell::default(),
-                        text.clone(),
+                        text.to_owned(),
                         cx,
                     ),
                 };
-                let message =
-                    div()
-                        .group("chat-agent-message")
-                        .child(message)
-                        .child(self.render_chat_copy(
-                            entry.id.0,
-                            text,
-                            copy_placement(body.as_deref()),
-                            fork,
-                            cx,
-                        ));
+                let id = entry.id.0;
+                let message = message.debug_selector(move || format!("chat-message-body-{id}"));
+                let placement = if matches!(body.as_deref(), Some(Body::Summary(_))) {
+                    CopyPlacement::Footer
+                } else {
+                    copy_placement(body.as_deref())
+                };
+                let copy = self.render_chat_copy(entry.id.0, text, placement, fork, cx);
+                let message = crate::chat::view::reactions::message(
+                    self.config.chat.layout,
+                    voice.side,
+                    message,
+                    copy,
+                    tail,
+                    &mut reaction,
+                )
+                .group("chat-agent-message");
                 match chat.updates.line(entry.id) {
                     Some(line) => self.render_chat_automatic(
                         pane_id,
@@ -237,7 +248,7 @@ impl SheprdWindow {
                 );
                 if handoff.once.is_some() {
                     let line = self.chat_once_line(entry.id.0, handoff, text);
-                    return self.render_chat_entry_row(chat, index, line, cx);
+                    return self.render_chat_entry_row(chat, index, line, None, cx);
                 }
                 layout_for(self.config.chat.layout).turn(text.into_any_element(), &self.chat_look())
             }
@@ -271,7 +282,7 @@ impl SheprdWindow {
             ),
             EntryKind::Notice { .. } => self.render_chat_notice(pane_id, entry, cx),
         };
-        self.render_chat_entry_row(chat, index, content, cx)
+        self.render_chat_entry_row(chat, index, content, reaction, cx)
     }
 
     /// An entry's row in the list, as the chat's layout draws it.
@@ -280,16 +291,14 @@ impl SheprdWindow {
         chat: &ChatPane,
         index: usize,
         content: Div,
+        reaction: Option<Stateful<Div>>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entries = &chat.session.transcript().entries;
         let Some(entry) = entries.get(index) else {
             return div().into_any_element();
         };
-        let visible = |candidate: &&Entry| {
-            !chat.updates.hides(candidate.id)
-                && (!matches!(candidate.kind, EntryKind::Tool(_)) || chat.shows_tool(candidate.id))
-        };
+        let visible = |candidate: &&Entry| chat.shows_entry(candidate);
         let previous = entries[..index].iter().rev().find(visible);
         let next = entries[index + 1..].iter().find(visible);
         // An update's line, and a turn's end its line stands for, end what
@@ -332,6 +341,7 @@ impl SheprdWindow {
                 )),
                 _ => None,
             },
+            reaction,
             content,
         };
         let layout = layout_for(self.config.chat.layout);
@@ -439,13 +449,14 @@ impl SheprdWindow {
                             .child(format!("\u{2212}{removed}")),
                     )
             });
+        let kind = tool_kind(tool.kind);
         // The gutter's dot carries the state's color; the row stays plain.
         let header = div()
             .id(("chat-tool", entry.0))
             .debug_selector(move || format!("chat-tool-{}", entry.0))
             .aria_label(fl!(
                 "rich-tools-details",
-                kind = tool_kind(tool.kind),
+                kind = kind.clone(),
                 label = tool_header(&tool.title)
             ))
             .flex()
@@ -457,7 +468,7 @@ impl SheprdWindow {
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(hues.blue))
-                    .child(tool_kind(tool.kind)),
+                    .child(kind),
             )
             .child(
                 div()
@@ -491,6 +502,7 @@ impl SheprdWindow {
                     .flex_none()
                     .text_size(small)
                     .text_color(rgb(color))
+                    .debug_selector(move || format!("chat-tool-{}-{status:?}", entry.0))
                     .child(status.label()),
             );
         // A layout may nest a call from the column edge; its body sits

@@ -42,8 +42,8 @@ class DownloadRedirectsTests(unittest.TestCase):
         )
         rendered = download_redirects.render_redirects(targets, version=version)
         for slug, url in targets.items():
-            self.assertIn(f"/download/{slug} {url} 302!\n", rendered)
-            self.assertIn(f"/download/{slug}/ {url} 302!\n", rendered)
+            self.assertIn(f"/download/{slug} {url} 302\n", rendered)
+            self.assertIn(f"/download/{slug}/ {url} 302\n", rendered)
 
     def test_rejects_draft_prerelease_bad_tag_or_tampered_url(self):
         with self.assertRaises(ValueError):
@@ -135,10 +135,10 @@ class DownloadRedirectsTests(unittest.TestCase):
             out = Path(tmp) / "_redirects"
             download_redirects.main(["--fallback", str(out)])
             text = out.read_text(encoding="utf-8")
-            self.assertIn(f"/download/macos {download_redirects.RELEASES_LATEST} 302!\n", text)
-            self.assertIn(f"/download/windows {download_redirects.RELEASES_LATEST} 302!\n", text)
-            self.assertIn(f"/download/windows-arm64 {download_redirects.RELEASES_LATEST} 302!\n", text)
-            self.assertIn(f"/download/vm {download_redirects.VM.fallback} 302!\n", text)
+            self.assertIn(f"/download/macos {download_redirects.RELEASES_LATEST} 302\n", text)
+            self.assertIn(f"/download/windows {download_redirects.RELEASES_LATEST} 302\n", text)
+            self.assertIn(f"/download/windows-arm64 {download_redirects.RELEASES_LATEST} 302\n", text)
+            self.assertIn(f"/download/vm {download_redirects.VM.fallback} 302\n", text)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,21 @@ public struct AnswerTimes: Codable, Hashable, Sendable {
 
     public init() {}
 
+    /// A late cache read can fill gaps in a live list, never replace a
+    /// date observed on this connection or bring back a closed chat.
+    public mutating func restoreMissing(from saved: Self, in home: Home) -> Bool {
+        guard !saved.panes.isEmpty else { return false }
+        let before = panes.count
+        for workspace in home.workspaces {
+            for chat in workspace.chats where panes[chat.pane] == nil {
+                guard let summary = chat.summary, summary.lastTurnEndedMs == nil,
+                      let date = saved[chat.pane] else { continue }
+                panes[chat.pane] = date
+            }
+        }
+        return before != panes.count
+    }
+
     /// Follows `next` after `previous`, both live: a chat that stopped
     /// working or has a new answer answered `now`. Chats that left, or
     /// whose computer now dates them itself, are forgotten.

@@ -55,7 +55,9 @@ const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
 /// a state holding vault keys ([`super::VAULT_KEY_LEVEL`]). Level 5 syncs
 /// MCP servers with fields older builds reject. Level 6 reads `HookLabels`
 /// ([`hook_labels::HOOK_LABELS_LEVEL`]). The fleet log stays at version 1.
-pub const LEVEL: u8 = hook_labels::HOOK_LABELS_LEVEL;
+/// Level 7 supports authenticated, sealed GitHub cache exchanges.
+pub const LEVEL: u8 = GITHUB_LEVEL;
+pub const GITHUB_LEVEL: u8 = 7;
 pub const LARGE_FLEET_LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;

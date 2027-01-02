@@ -9,5 +9,6 @@
   "drafts": true,
   "auth": true,
   "roles": true,
+  "time_limits": true,
   "rail": true
 }

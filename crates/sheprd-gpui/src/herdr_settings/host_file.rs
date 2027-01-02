@@ -16,6 +16,7 @@ use std::{
 const LIMIT: u64 = 64 * 1024;
 const PRESENT: &str = "herdr-config:present\n";
 const UNSAFE_EXIT: i32 = 65;
+const LOCK_EXIT: i32 = 67;
 const OUTDATED_EXIT: i32 = 66;
 const CONFLICT_EXIT: i32 = 75;
 const LIMITS: ScriptLimits = ScriptLimits {
@@ -126,7 +127,7 @@ if [ "$links" -gt 0 ] && [ ! -f "$path" ]; then exit {UNSAFE_EXIT}; fi"#,
         if text.len() as u64 > LIMIT {
             return Err(Error::RemoteTooLarge);
         }
-        let script = write_script(&self.find(), expected.map(str::len), text.len());
+        let script = write_script(self, expected.map(str::len), text.len());
         let input = [expected.unwrap_or("").as_bytes(), text.as_bytes()].concat();
         run(host, &format!("{prefix}{script}"), &input, cancelled).map(drop)
     }
@@ -158,6 +159,11 @@ fn run(
             if status.code() == Some(OUTDATED_EXIT) =>
         {
             Err(Error::RemoteOutdated)
+        }
+        Err(sheprd_client::Error::ScriptExit { status, .. })
+            if status.code() == Some(LOCK_EXIT) =>
+        {
+            Err(Error::RemoteLock)
         }
         Err(error) => Err(Error::Remote(error)),
     }
@@ -213,15 +219,43 @@ exec cat "$path""#,
     )
 }
 
+/// The same config-gpui.lock that local windows and the paired-device
+/// daemon take. Descriptor 9 stays open in the shell after flock or Perl
+/// (macOS) exits. Refuse an unlocked write if neither tool is installed.
+/// Re-resolve under the lock in case a migration or link change intervened.
+fn claim_settings(find: &str) -> String {
+    format!(
+        // i18n: data
+        r#"lock=$root/sheprd/config-gpui.lock
+if [ -L "$lock" ] || {{ [ -e "$lock" ] && [ ! -f "$lock" ]; }}; then exit {UNSAFE_EXIT}; fi
+exec 9>>"$lock"
+if command -v flock >/dev/null 2>&1; then
+    flock -n 9 || exit {LOCK_EXIT}
+elif command -v perl >/dev/null 2>&1; then
+    perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or exit 1; flock($f, LOCK_EX | LOCK_NB) or exit 1' || exit {LOCK_EXIT}
+else
+    exit {LOCK_EXIT}
+fi
+original=$path
+{find}
+[ "$original" = "$path" ] || exit {CONFLICT_EXIT}"#,
+    )
+}
+
 /// Stdin holds the expected current text (`expected` bytes, `None` for no
 /// file) followed by the replacement. The replacement goes to a private
 /// temporary file beside the config and is renamed over it only while the
-/// config still holds the expected text. Another writer can still slip in
-/// between that comparison and the rename; Herdr itself takes no lock to honor.
+/// config still holds the expected text. Take Sheprd's lock only after
+/// the upload finishes. Herdr and external editors take no lock to honor.
 ///
 /// A dropped connection ends stdin early, just like the end of the text, so
 /// the script first counts what came: `replacement` is the new text's bytes.
-fn write_script(find: &str, expected: Option<usize>, replacement: usize) -> String {
+fn write_script(file: HostFile, expected: Option<usize>, replacement: usize) -> String {
+    let find = file.find();
+    let claim = match file {
+        HostFile::Sheprd => claim_settings(&find),
+        HostFile::Herdr => String::new(),
+    };
     let total = expected.unwrap_or(0) + replacement;
     let check = match expected {
         None => format!(
@@ -251,10 +285,13 @@ if [ -L "$path" ]; then exit {UNSAFE_EXIT}; fi
 if [ -e "$path" ] && [ ! -f "$path" ]; then exit {UNSAFE_EXIT}; fi
 dir=$(dirname -- "$path") || exit 1
 mkdir -p -- "$dir" || exit 1
-tmp=$(mktemp "$dir/.config.toml.XXXXXX") || exit 1
-trap 'rm -f -- "$tmp" "$tmp.old" "$tmp.new"' EXIT
+stage=$(mktemp -d "$dir/.config.toml.XXXXXX") || exit 1
+tmp=$stage/input
+trap 'rm -f -- "$tmp" "$tmp.old" "$tmp.new"; rmdir -- "$stage"' EXIT
 cat > "$tmp" || exit 1
 [ $(wc -c < "$tmp") -eq {total} ] || exit 1
+{claim}
+if [ -L "$path" ]; then exit {UNSAFE_EXIT}; fi
 {check}
 mv -f -- "$tmp.new" "$path" || exit 1"#
     )
@@ -305,6 +342,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn desktop_save_respects_the_paired_device_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("sheprd/config-gpui.toml");
+        let path = sheprd_client::settings_files::overrides_path(&base);
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let lock_path = sheprd_client::settings_files::lock_path(&base);
+        let lock = sheprd_client::settings_files::open_lock(&lock_path).unwrap();
+        lock.try_lock().unwrap();
+        assert!(matches!(
+            write(root.path(), None, "a = 1"),
+            Err(Error::RemoteLock)
+        ));
+        assert!(!path.exists());
+        drop(lock);
+        write(root.path(), None, "a = 1").unwrap();
+        std::fs::remove_file(&lock_path).unwrap();
+        let other = root.path().join("other");
+        std::os::unix::fs::symlink(&other, &lock_path).unwrap();
+        assert!(matches!(
+            write(root.path(), Some("a = 1"), "a = 2"),
+            Err(Error::RemoteUnsafePath)
+        ));
+        assert!(!other.exists());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "a = 1");
+    }
+
     /// As when the connection drops: the script sees its input end early.
     #[test]
     fn a_write_cut_short_changes_nothing() {
@@ -317,7 +381,7 @@ mod tests {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, before).unwrap();
             }
-            let script = write_script(&HostFile::Sheprd.find(), before.map(str::len), text.len());
+            let script = write_script(HostFile::Sheprd, before.map(str::len), text.len());
             let script = format!("{}{script}", prefix(root.path()));
             let input = [before.unwrap_or(""), text].concat();
             for cut in (0..input.len()).step_by(6) {
@@ -335,7 +399,8 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
         let left = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
-        assert_eq!(left, 1, "no temporary files stay behind");
+        assert!(path.with_file_name("config-gpui.lock").is_file());
+        assert_eq!(left, 2, "only the config and its lock stay behind");
     }
 
     #[test]

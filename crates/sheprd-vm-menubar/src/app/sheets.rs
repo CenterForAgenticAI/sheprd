@@ -1,6 +1,7 @@
 //! What opens over the page to ask one thing: a new machine, a name, or
 //! whether the person is sure.
 
+mod confirm;
 mod connect;
 mod resources;
 mod source;
@@ -24,7 +25,7 @@ use gpui_kit::component::{
     switch::Switch,
 };
 use sheprd_vm_menubar::{
-    model::{CAN_SUSPEND, MenuAction, format_bytes},
+    model::{CAN_SUSPEND, MenuAction},
     names,
     updates::Offer,
 };
@@ -54,6 +55,8 @@ pub(crate) enum Agent {
 pub(crate) enum Sheet {
     HandBack,
     Resources(resources::Editor),
+    AddHost(Field),
+    InstallHost(String),
     New {
         source: Source,
         name: Field,
@@ -94,10 +97,11 @@ pub(crate) enum Sheet {
 impl Sheet {
     fn field(&self) -> Option<&Field> {
         match self {
-            Self::New { name, .. } | Self::Name { name, .. } => Some(name),
+            Self::AddHost(name) | Self::New { name, .. } | Self::Name { name, .. } => Some(name),
             Self::Connect { name, agent } => (*agent == Agent::Other).then_some(name),
             Self::LogSetup { place, host } => (*place == Place::Elsewhere).then_some(host),
             Self::HandBack
+            | Self::InstallHost(_)
             | Self::Confirm { .. }
             | Self::Quit { .. }
             | Self::Resources(_)
@@ -285,120 +289,6 @@ impl AppView {
         self.show_sheet(Sheet::Connect { agent, name }, window, cx);
     }
 
-    fn confirm(
-        &mut self,
-        title: String,
-        body: String,
-        button: &'static str,
-        action: MenuAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let sheet = Sheet::Confirm {
-            title,
-            body,
-            button,
-            action,
-        };
-        self.show_sheet(sheet, window, cx);
-    }
-
-    pub(crate) fn ask_force_off(
-        &mut self,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirm(
-            format!("Force {name} off?"),
-            "It stops at once, as if its power were cut. Anything not saved in it is lost, so use this only when it does not shut down."
-                .to_owned(),
-            "Force power off",
-            MenuAction::StopVm { name, force: true },
-            window,
-            cx,
-        );
-    }
-
-    pub(crate) fn ask_delete_machine(
-        &mut self,
-        name: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let size = self.machine(&name).map_or(0, |machine| machine.disk_bytes);
-        self.confirm(
-            format!("Delete {name}?"),
-            format!(
-                "Its disk and everything on it is deleted ({}). This cannot be undone.",
-                format_bytes(size)
-            ),
-            "Delete machine",
-            MenuAction::DeleteVm(name),
-            window,
-            cx,
-        );
-    }
-
-    pub(crate) fn ask_delete_image(
-        &mut self,
-        image: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirm(
-            format!("Delete the image {image}?"),
-            "Machines made from it stay as they are. You cannot make new ones from it, and this cannot be undone."
-                .to_owned(),
-            "Delete image",
-            MenuAction::DeleteImage(image),
-            window,
-            cx,
-        );
-    }
-
-    pub(crate) fn ask_revoke(
-        &mut self,
-        id: String,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirm(
-            format!("Take {name}’s access away?"),
-            "It stops at once and loses the machine it is using. To let it back in, connect it again."
-                .to_owned(),
-            "Revoke access",
-            MenuAction::RevokeKey(id),
-            window,
-            cx,
-        );
-    }
-
-    pub(crate) fn ask_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm(
-            "Disconnect all agents?".to_owned(),
-            "Every agent stops at once and loses its access. Temporary machines they were using are deleted; your other machines keep running. You’ll connect each agent again when you’re ready."
-                .to_owned(),
-            "Disconnect all agents",
-            MenuAction::EmergencyDisconnect,
-            window,
-            cx,
-        );
-    }
-
-    pub(crate) fn ask_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirm(
-            "Restart what runs your machines?".to_owned(),
-            "Your machines keep running. Every agent using one loses its turn and has to ask for it again."
-                .to_owned(),
-            "Restart",
-            MenuAction::RestartBroker,
-            window,
-            cx,
-        );
-    }
-
     pub(crate) fn ask_quit(
         &mut self,
         machines: Vec<String>,
@@ -428,7 +318,7 @@ impl AppView {
         };
         match sheet {
             Sheet::HandBack => self.reviewed_action(true, cx),
-            Sheet::Resources(_) => None,
+            Sheet::Resources(_) | Sheet::AddHost(_) | Sheet::InstallHost(_) => None,
             Sheet::New { source, keep, .. } => source.action(
                 &self.data.snapshot,
                 named(Taken::Machines)?,
@@ -456,6 +346,17 @@ impl AppView {
     }
 
     pub(crate) fn submit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Sheet::InstallHost(host)) = &self.sheet {
+            self.submit_host_install(host.clone(), window, cx);
+            return;
+        }
+        if let Some(Sheet::AddHost(field)) = &self.sheet {
+            if let Some(host) = self.new_host(field, cx) {
+                self.close_sheet(window, cx);
+                self.change_host(sheprd_machine_broker::inventory::Change::Add, host, cx);
+            }
+            return;
+        }
         if matches!(self.sheet, Some(Sheet::Resources(_))) {
             self.submit_resources(window, cx);
             return;
@@ -488,6 +389,8 @@ impl AppView {
         let sheet = self.sheet.as_ref()?;
         let updating = matches!(sheet, Sheet::Update(_));
         let ready = match sheet {
+            Sheet::InstallHost(host) => self.can_install_host(host),
+            Sheet::AddHost(field) => self.new_host(field, cx).is_some(),
             Sheet::Resources(editor) => editor.ready(cx),
             Sheet::Update(_) => true,
             _ => self.sheet_action(cx).is_some(),
@@ -501,6 +404,13 @@ impl AppView {
                 "Send & hand back",
                 Weight::Primary,
                 true,
+            ),
+            Sheet::InstallHost(host) => self.install_title(host),
+            Sheet::AddHost(_) => (
+                "Add SSH host".to_owned(),
+                "Add host",
+                Weight::Primary,
+                false,
             ),
             Sheet::Resources(editor) => (
                 format!("Resources for {}", editor.machine),
@@ -547,6 +457,8 @@ impl AppView {
         };
         let content = match sheet {
             Sheet::HandBack => self.handoff_fields(colors, cx),
+            Sheet::InstallHost(_) => self.install_details(colors),
+            Sheet::AddHost(field) => self.host_form(field, colors, cx),
             Sheet::Resources(editor) => self.resource_form(editor, colors, cx),
             Sheet::New { source, keep, name } => {
                 self.new_machine_form(source, *keep, name, colors, cx)

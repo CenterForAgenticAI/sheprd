@@ -85,6 +85,7 @@ error-github-pull-request-process = { $kind ->
     [wait] Git PR 찾기의 프로세스를 기다리지 못했습니다.
    *[other] Git PR 찾기 작업을 하지 못했습니다: { $operation }.
 }
+error-github-pull-request-refreshing = 이 풀 리퀘스트를 이미 새로고침하고 있습니다.
 error-github-pull-request-repository = GitHub 저장소를 쓸 수 없습니다. 저장소 접근과 토큰 권한을 확인하세요.
 error-github-pull-request-repository-mismatch = 로컬 저장소가 데몬 메타데이터와 맞지 않습니다.
 error-github-pull-request-size = PR 응답이 크기 한도를 넘었습니다.

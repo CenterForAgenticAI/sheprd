@@ -16,6 +16,18 @@ fn create(path: &Path) -> io::Result<()> {
     fs::create_dir(path)
 }
 
+/// Has files made from here on, also by the test, closed to their group's and
+/// others' writes. Built by bare rustc, this has no crate to ask with.
+#[cfg(unix)]
+fn close_to_group() {
+    unsafe extern "C" {
+        // `mode_t` is 16 bits on macOS and 32 on Linux, passed alike.
+        safe fn umask(mask: std::ffi::c_uint) -> std::ffi::c_uint;
+    }
+    let was = umask(0o022) & 0o777;
+    umask(was | 0o022);
+}
+
 fn new_home() -> io::Result<PathBuf> {
     let base = env::var_os("HERDR_TEST_TMPDIR")
         .map(PathBuf::from)
@@ -67,6 +79,11 @@ fn run(home: &Path) -> io::Result<i32> {
     test.env("USERPROFILE", home)
         .env("APPDATA", home.join("config"))
         .env("LOCALAPPDATA", home.join("data"));
+
+    // Credential and socket folders refuse to be group-writable, which the
+    // folders tests create would be under the umask 002 of some systems.
+    #[cfg(unix)]
+    close_to_group();
 
     let status = test.status()?;
     #[cfg(unix)]

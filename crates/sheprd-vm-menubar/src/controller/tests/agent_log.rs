@@ -106,3 +106,60 @@ fn what_agents_log_is_read_while_a_page_shows_it() {
     assert!(controller.agent_log().unwrap().computers.is_empty());
     controller.shutdown();
 }
+
+/// Refuses every request as a broker from before the agent log refuses its.
+#[cfg(unix)]
+fn older_broker(socket: &std::path::Path) {
+    use sheprd_machine_broker_client::protocol::{
+        ErrorCode, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, WireResponse, read_frame, write_frame,
+    };
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming().map_while(std::result::Result::ok) {
+            // A connection that only checks for a broker sends nothing.
+            if read_frame::<serde_json::Value>(&stream, MAX_REQUEST_BYTES).is_ok() {
+                let response = WireResponse::error(
+                    ErrorCode::InvalidRequest,
+                    "invalid broker JSON: unknown variant `log_read`, expected `hello`",
+                );
+                let _ = write_frame(&stream, &response, MAX_RESPONSE_BYTES);
+            }
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn no_prompt_is_copied_while_an_older_broker_runs() {
+    let dir = TempDir::new().unwrap();
+    let socket_path = dir.path().join("broker.sock");
+    older_broker(&socket_path);
+    let config = ControllerConfig {
+        socket_path,
+        tokens_path: dir.path().join("tokens.json"),
+        broker_bin_path: "/opt/sheprd-machine-broker".into(),
+        embed_broker_if_offline: false,
+        mcp_http_bind: None,
+        login: None,
+        machines_end_with_app: false,
+    };
+    let controller = MenuController::start_with_backend(config, EmptyBackend::default);
+    for action in [
+        MenuAction::CopyLogPrompt,
+        MenuAction::ConnectLogComputer("db-01".into()),
+    ] {
+        let ticket = controller.dispatch(action);
+        until("the action did not end", || {
+            controller.is_done(ticket).then_some(())
+        });
+        let feedback = controller.feedback().unwrap();
+        assert!(feedback.failed);
+        assert!(
+            feedback.text.contains("older than this app"),
+            "{}",
+            feedback.text
+        );
+        assert!(controller.take_clipboard().is_none());
+    }
+    controller.shutdown();
+}

@@ -108,6 +108,7 @@ impl ChatLayout for IMessage {
                     .when(place == Side::Agent, |row| row.items_start())
                     .children(heading)
                     .child(bubble)
+                    .children(super::edge_reaction(row.reaction, 9.))
             }
         };
         look.column(

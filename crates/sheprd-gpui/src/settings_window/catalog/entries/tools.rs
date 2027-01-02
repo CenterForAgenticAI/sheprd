@@ -371,6 +371,12 @@ pub(super) const TOOLS: &[Entry] = &[
         "settings-roles-folder-description",
     ),
     entry(
+        Section::Skills,
+        "skills-library",
+        "settings-skills-section",
+        "settings-skills-lead",
+    ),
+    entry(
         Section::TextShortcuts,
         "text-shortcuts-add",
         "settings-text-shortcuts-add",

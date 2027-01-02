@@ -333,6 +333,8 @@ private struct ComputerHealthRow: View {
 
         if needsUpdate {
             ComputerStatusLine(status: .outdated).font(.caption)
+        } else if let detail = machine?.workspaceDetail {
+            Text(detail).font(.caption).foregroundStyle(.secondary)
         }
 
         if load != nil || waiting > 0 || working > 0 {

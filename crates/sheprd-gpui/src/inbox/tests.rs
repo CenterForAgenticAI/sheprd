@@ -533,6 +533,7 @@ fn a_shortcut_not_approved_yet_is_asked_about_in_its_chat(cx: &mut TestAppContex
             agent: "claude".into(),
             entries: vec![entry],
             runs_commands: true,
+            private_commands: true,
             status: Status::Idle,
             ..Transcript::default()
         };

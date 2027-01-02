@@ -247,6 +247,34 @@ impl Service {
         self.readers.clone()
     }
 
+    /// Capture the time before scheduling the write. A close can race
+    /// startup while the indexer is still opening the database.
+    pub(crate) fn record_chat_close(cx: &gpui::App, chat: sheprd_traces::ChatClose) {
+        let Some(service) = cx.try_global::<Self>() else {
+            return;
+        };
+        let Some(pool) = service.read_pool() else {
+            return;
+        };
+        let settings = service.settings;
+        let writer = service.writer_handle();
+        let at = chrono::Utc::now().timestamp_millis();
+        cx.background_executor()
+            .spawn(async move {
+                let chat = chat.prepare(&Redactor::new(std::env::home_dir().as_deref()), at);
+                let save = move |store: &mut Store| chat.close(store);
+                let result = match writer {
+                    Some(writer) => writer.write_high(save),
+                    None => Store::open_with_settings(pool.path(), settings)
+                        .and_then(|mut store| save(&mut store)),
+                };
+                if let Err(error) = result {
+                    tracing::warn!(%error, "could not record a closed chat");
+                }
+            })
+            .detach();
+    }
+
     fn writer_handle(&self) -> Option<StoreWriterHandle> {
         self.writer
             .lock()

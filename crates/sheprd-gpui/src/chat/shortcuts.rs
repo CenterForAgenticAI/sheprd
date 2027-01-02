@@ -1,6 +1,6 @@
 //! One set of choices for the composer's + menu and slash completion.
 
-mod approve;
+pub(super) mod approve;
 mod quick;
 pub(super) mod run;
 
@@ -816,7 +816,7 @@ impl SheprdWindow {
         }
         if let Completion::Shortcut(shortcut) = row
             && !stage
-            && run::runs(&shortcut.text, pane.session.transcript())
+            && run::runs(&shortcut.text)
         {
             let (id, label, text) = (shortcut.id.clone(), shortcut.label(), shortcut.text.clone());
             return self.pick_running_shortcut(pane_id, &id, &label, &text, window, cx);
@@ -855,11 +855,14 @@ impl SheprdWindow {
             Completion::Command(command) => (format!("/{} {base}", command.name), None, false),
             Completion::Shortcut(s) => {
                 if stage {
-                    (
-                        text_shortcuts::drafted_line(base, &s.text),
-                        Some(s.id.clone()),
-                        false,
-                    )
+                    let draft = if base.trim().is_empty()
+                        && crate::chat::drafts::command_line(&s.text).is_some()
+                    {
+                        s.text.clone()
+                    } else {
+                        text_shortcuts::drafted_line(base, &s.text)
+                    };
+                    (draft, Some(s.id.clone()), false)
                 } else {
                     let (text, send) = applied(base, nothing_else, &s.text);
                     (text, Some(s.id.clone()), send)

@@ -49,6 +49,7 @@ pub(super) const HEADS: &str = r#"query($owner: String!, $repo: String!, $branch
 /// accounts GitHub paused, each with only its own checkouts.
 #[derive(Default)]
 pub(super) struct Batch {
+    pub cached: Vec<super::shared::Cached>,
     pub found: Vec<(Input, Result)>,
     pub failed: Vec<(Vec<Input>, Error)>,
     pub deferred: Vec<Input>,
@@ -83,7 +84,7 @@ pub(super) fn fetch_batch(
     origin: &Origin,
     origins: &mut Origins,
     tokens: &Tokens,
-    paused: &[String],
+    paused: &[super::store::Pause],
     cancelled: impl Fn() -> bool,
 ) -> Batch {
     let mut batch = Batch::default();
@@ -112,7 +113,20 @@ pub(super) fn fetch_batch(
                 },
             )
         }));
-        if paused.contains(&login) {
+        if let Some(hold) = paused.iter().find(|p| p.login == login) {
+            let mut targets = targets;
+            if hold.rate_limited
+                && let Some(mut reads) = super::shared::Reads::start(&token)
+            {
+                reads.saved(
+                    &mut targets,
+                    origin,
+                    &token,
+                    &cancelled,
+                    &mut batch,
+                    hold.until,
+                );
+            }
             batch
                 .held
                 .extend(targets.into_iter().map(|(input, _)| (input, login.clone())));
@@ -125,14 +139,42 @@ pub(super) fn fetch_batch(
                 &token, query, variables, aliases, TIMEOUT, &cancelled, cooldown,
             )
         };
+        let mut reads = super::shared::Reads::start(&token);
+        let mut targets = targets;
+        if let Some(cache) = &mut reads {
+            cache.select(&mut targets, origin, &token, &cancelled, &mut batch);
+            cooldown = cache.paused();
+        }
         let before = batch.found.len();
+        let failed = batch.failed.len();
         ask(
             targets,
             request,
-            |response, target, pause| answer_for(response, target, &token, &cancelled, pause),
+            |response, target, pause| match &mut reads {
+                Some(cache) => cache.answer(response, target, &token, &cancelled, pause),
+                None => answer_for(response, target, &token, &cancelled, pause),
+            },
             (&mut batch, &mut cooldown),
         );
         read_layers(&mut batch.found[before..], request, &mut cooldown);
+        if let Some(mut cache) = reads {
+            let mut errors = batch.failed[failed..].iter().map(|(_, e)| e).chain(
+                batch.found[before..]
+                    .iter()
+                    .filter_map(|(_, r)| r.as_ref().err()),
+            );
+            let refused = errors.clone().any(|e| matches!(e, Error::RateLimit { .. }));
+            let denied = errors.any(super::shared::denied);
+            if refused && !denied {
+                cache.restore(
+                    &mut batch,
+                    &token,
+                    cooldown.unwrap_or(Duration::from_secs(60)),
+                    &cancelled,
+                );
+            }
+            cache.complete(&token, false, denied, &mut cooldown);
+        }
         if let Some(cooldown) = cooldown {
             batch.paused.push(Paused {
                 login,

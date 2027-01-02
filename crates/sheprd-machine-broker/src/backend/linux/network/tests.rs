@@ -239,8 +239,22 @@ fn grant_is_live_only_for_this_boot_and_revocation_closes_connections() {
     assert_eq!(change("public"), Policy::Public);
     drop(network);
     assert!(!socket.exists());
-    let _restarted = Network::start(&name, &agent).unwrap();
+    let _restarted = restart(&name, &agent);
     assert_eq!(change(""), Policy::Offline);
+}
+
+/// Another test that starts a program holds a copy of every socket from its
+/// fork to its exec, and the name of a closed one stays taken meanwhile.
+fn restart(name: &Name, agent: &Path) -> Network {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match Network::start(name, agent) {
+            Err(error) if error.kind() == ErrorKind::AddrInUse && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            started => return started.unwrap(),
+        }
+    }
 }
 
 #[test]

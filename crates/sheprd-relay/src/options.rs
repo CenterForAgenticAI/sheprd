@@ -15,6 +15,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     net::SocketAddr,
+    num::NonZeroU64,
     path::PathBuf,
     time::Duration,
 };
@@ -111,6 +112,9 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --max-sessions-per-route N     Per computer (default 32)
   --max-buffer BYTES             Bytes held for QUIC peers at once, across
                                  connections (default 512MiB)
+  --max-buffer-per-ip BYTES      Per public IPv4 address or IPv6 /64 (default
+                                 1/16 of --max-buffer), twice that per /24
+                                 or /48, always within the total
   --session-bandwidth BYTES      Per session, each way, per second; 0 is
                                  unlimited (default 4MiB)
   --total-bandwidth BYTES        Across sessions, each way, per second; 0 is
@@ -194,6 +198,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("listens-per-minute", Kind::Count),
     ("max-acme-hosts-per-week", Kind::Count),
     ("max-buffer", Kind::Bytes),
+    ("max-buffer-per-ip", Kind::Bytes),
     ("max-connections", Kind::Count),
     ("max-connections-per-ip", Kind::Count),
     ("max-frame", Kind::Bytes),
@@ -509,6 +514,9 @@ impl Options {
             "listens-per-minute" => limits.listens_per_minute = per_minute()?,
             "max-acme-hosts-per-week" => limits.max_acme_hosts_per_week = count()?,
             "max-buffer" => limits.max_buffer = bytes()?,
+            "max-buffer-per-ip" => {
+                limits.max_buffer_per_ip = Some(NonZeroU64::new(bytes()?).ok_or_else(invalid)?);
+            }
             "max-connections" => limits.max_connections = count()?,
             "max-connections-per-ip" => limits.max_connections_per_ip = count()?,
             "max-frame" => {

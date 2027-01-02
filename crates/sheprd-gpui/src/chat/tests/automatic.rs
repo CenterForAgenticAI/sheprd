@@ -242,7 +242,11 @@ fn a_message_too_long_to_draw_whole_offers_to_copy_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-queue-copy-1").is_none());
     let row = cx.debug_bounds("chat-queued-0").unwrap().center();
     cx.simulate_click(row, Modifiers::default());
+    let area = cx.debug_bounds("chat-queue-viewport").unwrap();
+    overlay::scroll_queue_to_bottom(cx, area);
+    poll(&view, &program, cx);
     let copy = cx.debug_bounds("chat-queue-copy-0").unwrap().center();
+    assert!(area.contains(&copy), "copy at {copy:?} outside {area:?}");
     cx.simulate_click(copy, Modifiers::default());
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
@@ -294,16 +298,20 @@ fn a_steered_update_opens_above_the_composer_and_folds_again(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppContext) {
+fn what_an_agent_wrote_is_not_the_persons(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
-    let told = format!(
-        "{}\n\nAdd a test.",
-        sheprd_chat_protocol::WorkerMessage::HEADER
-    );
+    let [creator, own] =
+        sheprd_chat_protocol::Relayed::ALL.map(|from| format!("{}\n\nAdd a test.", from.header()));
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
-    transcript.entries = vec![user(1, "Fix it"), agent(2, "Done."), user(3, &told)];
+    transcript.entries = vec![
+        user(1, "Fix it"),
+        agent(2, "Done."),
+        user(3, &creator),
+        agent(4, "Added."),
+        user(5, &own),
+    ];
     let snapshot = ServerMessage::Snapshot {
         cursor: cursor(1, 0),
         transcript: Box::new(transcript),
@@ -321,7 +329,7 @@ fn what_the_chat_that_started_this_one_adds_is_not_the_persons(cx: &mut TestAppC
                 cx.debug_bounds(selector).is_some()
             })
         };
-        assert!(named(3, cx), "{mode:?}");
+        assert!(named(3, cx) && named(5, cx), "{mode:?}");
         assert!(!named(1, cx), "{mode:?}");
     }
 }

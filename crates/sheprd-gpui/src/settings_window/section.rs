@@ -237,6 +237,7 @@ pub(super) enum Section {
     Chat,
     Roles,
     TextShortcuts,
+    Skills,
     Code,
     Browser,
     Integrations,
@@ -271,6 +272,7 @@ impl Section {
             Self::Tabs => "tabs",
             Self::Roles => "roles",
             Self::TextShortcuts => "text-shortcuts",
+            Self::Skills => "skills",
             _ => self
                 .message()
                 .strip_prefix("settings-section-")
@@ -290,6 +292,7 @@ impl Section {
         Self::Chat,
         Self::Roles,
         Self::TextShortcuts,
+        Self::Skills,
         Self::Code,
         Self::Browser,
         Self::Integrations,
@@ -319,7 +322,7 @@ impl Section {
             Self::General => Pane::General,
             Self::Theme | Self::Fonts => Pane::Appearance,
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
-            Self::Chat | Self::Roles | Self::TextShortcuts => Pane::Agents,
+            Self::Chat | Self::Roles | Self::TextShortcuts | Self::Skills => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
             Self::Browser => Pane::Browser,
             #[cfg(feature = "mcp")]
@@ -368,6 +371,7 @@ impl Section {
             Self::Voice => "settings-section-voice",
             Self::Roles => "settings-roles-section",
             Self::TextShortcuts => "settings-text-shortcuts-section",
+            Self::Skills => "settings-skills-section",
             Self::Integrations => "settings-section-integrations",
             Self::Plugins => "settings-section-plugins",
             #[cfg(feature = "mcp")]
@@ -406,6 +410,7 @@ impl Section {
             Self::Voice => "settings-voice-lead",
             Self::Roles => "settings-roles-lead",
             Self::TextShortcuts => "settings-text-shortcuts-lead",
+            Self::Skills => "settings-skills-lead",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-lead-cloud-devices",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -440,6 +445,7 @@ impl Section {
             Self::Voice => "icons/mic.svg",
             Self::Roles => "icons/hammer.svg",
             Self::TextShortcuts => "icons/note.svg",
+            Self::Skills => "icons/sparkles.svg",
             Self::Integrations => "icons/agent-generic.svg",
             Self::Plugins => "icons/plug.svg",
             #[cfg(feature = "mcp")]
