@@ -227,7 +227,7 @@ pub struct ProjectShare {
 /// Parameters controlling how a [`Request::Claim`] lease behaves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LeasePolicy {
-    /// The caller can handle HandoffPending and retrieve a reviewed note.
+    /// The caller can handle both handoff refusals and retrieve a reviewed note.
     #[serde(default, skip_serializing_if = "is_false")]
     pub handoff_notes: bool,
     /// Requested lease duration in seconds; renewed on heartbeat or use.
@@ -450,6 +450,7 @@ pub enum ErrorCode {
     AlreadyExists,
     Busy,
     CapacityFull,
+    HandoffAfterDispatch,
     HandoffPending,
     Internal,
     InvalidRequest,
@@ -476,6 +477,7 @@ impl fmt::Display for ErrorCode {
             Self::AlreadyExists => "already_exists",
             Self::Busy => "busy",
             Self::CapacityFull => "capacity_full",
+            Self::HandoffAfterDispatch => "handoff_after_dispatch",
             Self::HandoffPending => "handoff_pending",
             Self::Internal => "internal",
             Self::InvalidRequest => "invalid_request",

@@ -42,39 +42,44 @@ fn reserve_the_last_frame_and_keep_repeated_destinations() {
     assert_eq!(frames.0.last().unwrap().preview[0], 128);
 }
 
+fn read_post(socket: &TcpStream, method: &str) -> serde_json::Value {
+    use std::io::{BufRead, BufReader, Read};
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut length = 0;
+    let mut lines = reader.by_ref().lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .unwrap()
+            .starts_with(&format!("POST /api/{method} "))
+    );
+    for line in lines {
+        let line = line.unwrap().to_ascii_lowercase();
+        if line.is_empty() {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("content-length: ") {
+            length = value.parse().unwrap();
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
 #[test]
 fn local_service_receives_only_selected_model_and_frames() {
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let api = format!("http://{}/api", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
         for method in ["show", "generate"] {
-            let (mut socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut reader = BufReader::new(&socket);
-            let mut length = 0;
-            let mut lines = reader.by_ref().lines();
-            assert!(
-                lines
-                    .next()
-                    .unwrap()
-                    .unwrap()
-                    .starts_with(&format!("POST /api/{method} "))
-            );
-            for line in lines {
-                let line = line.unwrap().to_ascii_lowercase();
-                if line.is_empty() {
-                    break;
-                }
-                if let Some(value) = line.strip_prefix("content-length: ") {
-                    length = value.parse().unwrap();
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let payload = read_post(&socket, method);
             assert_eq!(payload["model"], "qwen3-vl:4b");
             let data = if method == "show" {
                 assert!(payload.get("images").is_none());
@@ -86,7 +91,7 @@ fn local_service_receives_only_selected_model_and_frames() {
             };
             write!(
                 socket,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{data}",
                 data.len()
             )
             .unwrap();
@@ -94,7 +99,8 @@ fn local_service_receives_only_selected_model_and_frames() {
     });
     let frames = Frames(vec![frame(0), frame(255)]);
     let output = generate(
-        &api,
+        address,
+        |_| true,
         frames,
         VisionModel::Medium,
         NoteMode::Detailed,
@@ -127,5 +133,58 @@ fn never_send_frames_to_remote_or_text_only_models() {
             &AtomicBool::new(true)
         ),
         Err(Failure::Cancelled)
+    );
+}
+
+#[test]
+fn unrelated_loopback_listener_receives_no_request() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let result = generate(
+        address,
+        peer::owned_by_ollama,
+        Frames(vec![frame(0), frame(255)]),
+        VisionModel::Medium,
+        NoteMode::Detailed,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(result, Err(Failure::Unverified));
+    let (mut socket, _) = listener.accept().unwrap();
+    assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+}
+
+#[test]
+fn a_model_check_cannot_authorize_a_different_connection() {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let payload = read_post(&socket, "show");
+        assert!(payload.get("images").is_none());
+        let data = r#"{"capabilities":["vision"]}"#;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+            data.len()
+        )
+        .unwrap();
+        listener
+    });
+    let result = generate(
+        address,
+        |_| true,
+        Frames(vec![frame(0), frame(255)]),
+        VisionModel::Medium,
+        NoteMode::Detailed,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(result, Err(Failure::Unavailable));
+    let listener = server.join().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
     );
 }

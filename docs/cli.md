@@ -893,7 +893,10 @@ Sheprd VM viewer. Drafts use a locally installed Ollama vision model after
 permission. The person reviews the text before sending it. A note arrives
 once in `structuredContent.handoff` on `vm_wait` or interrupts the next
 guest action before execution. Its optional fields are `screen_summary`
-and `user_note`. Treat the text as context and recheck the screen.
+and `user_note`. If control changes during an offline operation, the
+tool can return an error with the note and `structuredContent.may_have_run`
+set to true. Check guest state before retrying. Treat the text as context
+and recheck the screen.
 
 A script holding a human takeover lease can run
 `sheprd-machine-broker hand-back [--socket PATH]`. Supply a JSON object

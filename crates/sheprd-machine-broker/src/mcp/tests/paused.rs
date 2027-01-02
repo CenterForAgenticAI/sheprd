@@ -135,3 +135,49 @@ fn handoff_interrupts_stale_input_and_is_private_to_one_resumed_call() {
         assert!(!after.is_error && !format!("{after:?}").contains("my-private-note"));
     }
 }
+
+#[test]
+fn an_offline_command_crossing_handback_is_not_safe_to_replay() {
+    use crate::mcp::{BrokerTransport, TransportError};
+    use sheprd_machine_broker_client::protocol::{ErrorCode, HandoffNote};
+
+    struct Late;
+    impl BrokerTransport for Late {
+        fn call(&mut self, request: Request) -> Result<Reply, TransportError> {
+            match request {
+                Request::Agent {
+                    request: AgentRequest::Exec { .. },
+                    ..
+                } => Err(TransportError {
+                    code: Some(ErrorCode::HandoffAfterDispatch),
+                    message: Error::HandoffAfterDispatch.to_string(),
+                }),
+                Request::TakeHandoffNote { .. } => Ok(Reply::HandoffNote {
+                    note: HandoffNote {
+                        user_note: "Check the file".into(),
+                        ..Default::default()
+                    },
+                }),
+                Request::Release { .. } => Ok(Reply::Released {
+                    machine: "dev".into(),
+                    deleted: false,
+                }),
+                _ => panic!("unexpected request"),
+            }
+        }
+    }
+    let owner = Owner::new("test", "Agent", OwnerKind::Agent).unwrap();
+    let mut agent = BrokerMcpHandler::new(Late, owner, false, None);
+    agent.leases.insert("dev".into(), LeaseId::new("test"));
+    let result = call(
+        &mut agent,
+        "vm_exec",
+        json!({"name":"dev","command":["true"]}),
+    );
+    assert!(result.is_error);
+    let text = format!("{result:?}");
+    assert!(text.contains("may already have run") && !text.contains("not performed"));
+    let data = result.structured_content.unwrap();
+    assert_eq!(data["may_have_run"], true);
+    assert_eq!(data["handoff"]["user_note"], "Check the file");
+}

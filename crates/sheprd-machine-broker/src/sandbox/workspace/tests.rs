@@ -10,6 +10,10 @@ use std::{
 };
 
 #[path = "../../../../test-support/executable.rs"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Unix-only fixture writer runs /bin/sh"
+)]
 mod executable;
 
 fn git(dir: &Path, args: &[&str]) {

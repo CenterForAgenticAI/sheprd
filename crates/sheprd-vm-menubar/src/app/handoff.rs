@@ -319,6 +319,9 @@ impl AppView {
                         s.summary = Some(Field::new(value, 5, window, cx));
                         s.status = "Check the draft for mistakes or private information.";
                     }
+                    Err(Failure::Unverified) => {
+                        s.status = "Couldn’t verify Ollama under your account. No screens sent. Run ollama serve as yourself and check that lsof is installed.";
+                    }
                     Err(Failure::Unavailable) => {
                         s.status =
                             "Check Ollama and the model in General settings, or write a note.";

@@ -592,7 +592,14 @@ impl<B: Backend> BrokerEngine<B> {
             None
         };
         let reply = crate::guest_io::request_until(name, socket, request, write_by);
-        check()?;
+        // Only the preflight can promise nothing ran. Keep a late reply
+        // private across the change of driver, even with the same lease ID.
+        if let Err(error) = check() {
+            return Err(match error {
+                Error::HandoffPending => Error::HandoffAfterDispatch,
+                other => other,
+            });
+        }
         reply
     }
 

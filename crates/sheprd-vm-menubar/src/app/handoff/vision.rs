@@ -1,4 +1,7 @@
 //! Only the VM's own frames enter this module. No clipboard, disk or host capture.
+mod peer;
+mod transport;
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{
     RgbImage,
@@ -12,13 +15,14 @@ use sheprd_vm_menubar::{
     prefs::{NoteMode, VisionModel},
 };
 use std::{
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
 const MAX_FRAMES: usize = 12;
 const MAX_JPEG: usize = 512 * 1024;
-const LOCAL: &str = "http://127.0.0.1:11434/api";
+const LOCAL: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 11434);
 
 pub(super) struct Frame {
     preview: Vec<u8>,
@@ -83,6 +87,7 @@ impl Frames {
 #[derive(Debug, PartialEq)]
 pub(super) enum Failure {
     Unavailable,
+    Unverified,
     Unclear,
     Cancelled,
 }
@@ -139,11 +144,12 @@ pub(super) fn draft(
     mode: NoteMode,
     cancelled: &AtomicBool,
 ) -> Result<String, Failure> {
-    generate(LOCAL, frames, model, mode, cancelled)
+    generate(LOCAL, peer::owned_by_ollama, frames, model, mode, cancelled)
 }
 
 fn generate(
-    api: &str,
+    address: SocketAddr,
+    verify: impl FnOnce(&TcpStream) -> bool,
     frames: Frames,
     model: VisionModel,
     mode: NoteMode,
@@ -155,13 +161,13 @@ fn generate(
     if cancelled.load(Ordering::Acquire) {
         return Err(Failure::Cancelled);
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(1)))
-        .timeout_global(Some(Duration::from_secs(45)))
-        .build()
-        .into();
+    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(1))
+        .map_err(|_| Failure::Unavailable)?;
+    if !verify(&stream) {
+        return Err(Failure::Unverified);
+    }
+    let agent = transport::agent(stream);
+    let api = format!("http://{address}/api");
     // Check for a local vision model before including any image data.
     let info: Model = post(&agent, &format!("{api}/show"), json!({"model":model}))?;
     if !info.local_vision() {
