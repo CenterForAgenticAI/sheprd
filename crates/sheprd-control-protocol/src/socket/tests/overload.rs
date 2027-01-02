@@ -216,7 +216,10 @@ fn a_connection_refusal_can_arrive_before_the_client_writes() {
 
     let (_address, server, client) = pair();
     drop(server);
-    assert!(exchange(&client, &open("https://a.test/")).is_err());
+    assert!(matches!(
+        exchange(&client, &open("https://a.test/")),
+        Err(crate::Error::Io(error)) if error.kind() == std::io::ErrorKind::BrokenPipe
+    ));
 }
 
 #[test]

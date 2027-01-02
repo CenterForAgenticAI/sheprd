@@ -483,25 +483,25 @@ fn call_once(path: &Path, request: &Request) -> crate::Result<Response> {
 }
 
 fn exchange(stream: &Connection, request: &Request) -> crate::Result<Response> {
-    if let Err(error) = write_line(stream, request) {
-        // At the connection cap refuse() writes Busy and closes without
-        // reading. Unix can report EPIPE before we read that buffered reply.
-        // Accept only an explicit refusal, never infer one from a failed send.
-        #[cfg(unix)]
-        if matches!(&error, crate::Error::Io(e) if e.kind() == std::io::ErrorKind::BrokenPipe)
-            && stream.watch(true).is_ok()
-            && let Ok(line) = read_line(stream)
-            && let Ok(
-                busy @ Response::Error {
-                    code: ErrorCode::Busy,
-                    ..
-                },
-            ) = serde_json::from_slice(&line)
-        {
-            return Ok(busy);
-        }
-        return Err(error);
+    let sent = write_line(stream, request);
+    // At the connection cap refuse() writes Busy and closes without
+    // reading. Unix can report EPIPE before we read that buffered reply.
+    // Accept only an explicit refusal, never infer one from a failed send.
+    #[cfg(unix)]
+    if let Err(crate::Error::Io(error)) = &sent
+        && error.kind() == std::io::ErrorKind::BrokenPipe
+        && stream.watch(true).is_ok()
+        && let Ok(line) = read_line(stream)
+        && let Ok(
+            busy @ Response::Error {
+                code: ErrorCode::Busy,
+                ..
+            },
+        ) = serde_json::from_slice(&line)
+    {
+        return Ok(busy);
     }
+    sent?;
     let line = read_line(stream).map_err(response_error)?;
     if line.is_empty() {
         return Err(crate::Error::NoResponse);

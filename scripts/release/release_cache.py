@@ -104,7 +104,7 @@ def main():
         print(f"name={name}", file=output)
     try:
         selected = previous(name, sha)
-    except (subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
         # No remote bytes have been downloaded yet. Use an empty cache.
         print("::warning::Cannot establish release cache provenance. Building cold.")
         return
