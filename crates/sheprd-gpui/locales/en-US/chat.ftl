@@ -285,10 +285,16 @@ chat-poll-minutes = { $minutes }m
 chat-poll-hours = { $hours }h
 chat-answer-cut = The rest of this answer is too long to show here; Copy takes all of it.
 
-# Copy buttons and what their flash says.
+# Prompt editing and reactions.
 chat-edit-prompt = Edit in new chat
 chat-edit-opening = Opening draft with current files…
 chat-edit-unavailable = Reconnect and choose the prompt again.
+chat-agree = Agree and proceed
+chat-agree-button = 👍 Proceed
+chat-agent-reaction = Agent reacted { $emoji }
+chat-your-reaction = You agreed to proceed
+
+# Copy buttons and what their flash says.
 chat-copy = Copy
 chat-copy-message-done = Copied the message
 chat-copy-answers-label = Copy answers
