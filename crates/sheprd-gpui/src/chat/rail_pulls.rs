@@ -47,6 +47,8 @@ const SETTLED: Duration = Duration::from_secs(15 * 60);
 const DROPPED: Duration = Duration::from_secs(15);
 /// How long one that could not be read waits before it is tried again.
 const RETRY: Duration = Duration::from_secs(120);
+/// A peer is still reading GitHub. Rejoin the same lease after a short delay.
+const REJOIN: Duration = Duration::from_secs(2);
 /// Reads at once, across every chat and window.
 const MAX_IN_FLIGHT: usize = 2;
 /// Addresses whose last read is remembered; the oldest read goes first.
@@ -83,10 +85,16 @@ pub(crate) struct RailPulls {
     nudged: u64,
 }
 
+#[derive(Clone, Copy)]
+enum Status {
+    Refreshing,
+    Unavailable,
+    Open,
+    Settled,
+}
+
 struct Read {
-    /// Whether the last read found the pull request (`None` when it failed),
-    /// and whether that one had merged or closed.
-    found: Option<bool>,
+    status: Status,
     /// The commit the last read that found it saw at its head, which a nudge
     /// may name it by.
     head: String,
@@ -123,15 +131,16 @@ impl RailPulls {
             return false;
         }
         self.read.get(key).is_none_or(|read| {
-            let wait = match read.found {
-                Some(_) if !answered => DROPPED,
-                None => RETRY,
-                Some(_) if read.nudged => nudge::FLOOR,
-                Some(true) => SETTLED.mul_f32(pace.stretch),
-                Some(false) if !read.undecided && nudge::covers_pull(&self.covered, &key.url) => {
+            let wait = match read.status {
+                Status::Refreshing => REJOIN,
+                Status::Unavailable => RETRY,
+                _ if !answered => DROPPED,
+                _ if read.nudged => nudge::FLOOR,
+                Status::Settled => SETTLED.mul_f32(pace.stretch),
+                Status::Open if !read.undecided && nudge::covers_pull(&self.covered, &key.url) => {
                     COVERED
                 }
-                Some(false) => EVERY.mul_f32(pace.stretch).min(COVERED),
+                Status::Open => EVERY.mul_f32(pace.stretch).min(COVERED),
             };
             now.saturating_duration_since(read.at) >= wait
         })
@@ -151,7 +160,10 @@ impl RailPulls {
         }
         self.nudged = seq;
         for (key, read) in &mut self.read {
-            read.nudged |= nudge.about_pull(&key.url, &read.head);
+            if nudge.about_pull(&key.url, &read.head) {
+                sheprd_github::pull_request::shared::invalidate_pull(&key.url);
+                read.nudged = true;
+            }
         }
         // The first read has no cached head, and a refresh may return a new one.
         if !matches!(nudge.target(), nudge::Target::Branch(_)) {
@@ -164,14 +176,21 @@ impl RailPulls {
     /// Notes that a read of `key` ended and what it `found`, which the
     /// caller keeps in the shared store. A failed read leaves what an
     /// earlier one found there, so it does not blink out.
-    fn finish(&mut self, key: Key, found: Option<&PullRequest>, now: Instant) {
+    fn finish(&mut self, key: Key, found: Option<&PullRequest>, now: Instant) -> &mut Read {
         let head = found.map(|pr| pr.head_ref_oid.clone());
         let undecided = found
             .is_some_and(|pr| pr.merge_state_status == MergeState::Unknown || pr.awaits_status());
-        let found = found.map(|pr| matches!(pr.state, State::Merged | State::Closed));
+        let status = match found {
+            None => Status::Unavailable,
+            Some(pr) if matches!(pr.state, State::Merged | State::Closed) => Status::Settled,
+            Some(_) => Status::Open,
+        };
         let nudged = self.in_flight.remove(&key).is_some_and(|pending| {
             pending.any(|event| event.about_pull(&key.url, head.as_deref().unwrap_or_default()))
         });
+        if nudged {
+            sheprd_github::pull_request::shared::invalidate_pull(&key.url);
+        }
         if !self.read.contains_key(&key)
             && self.read.len() >= MAX_KEPT
             && let Some(oldest) = self
@@ -183,7 +202,7 @@ impl RailPulls {
             self.read.remove(&oldest);
         }
         let read = self.read.entry(key).or_insert_with(|| Read {
-            found,
+            status,
             head: String::new(),
             at: now,
             nudged: false,
@@ -193,10 +212,36 @@ impl RailPulls {
         read.at = now;
         // A failed read waits to retry, so a dropped answer it cannot
         // restore is not asked for on every tick.
-        read.found = found;
+        read.status = status;
         read.undecided = undecided;
         if let Some(head) = head {
             read.head = head;
+        }
+        read
+    }
+
+    fn complete(
+        &mut self,
+        key: Key,
+        result: sheprd_github::Result<Option<PullRequest>>,
+        now: Instant,
+    ) -> Option<PullRequest> {
+        match result {
+            Ok(found) => {
+                self.finish(key, found.as_ref(), now);
+                found
+            }
+            Err(sheprd_github::Error::PullRequest(
+                sheprd_github::pull_request::Error::Refreshing,
+            )) => {
+                self.finish(key, None, now).status = Status::Refreshing;
+                None
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Cannot read a rail pull request");
+                self.finish(key, None, now);
+                None
+            }
         }
     }
 }
@@ -209,17 +254,18 @@ pub(crate) fn parts(url: &str) -> Option<(String, String, u64)> {
     Some((owner.to_owned(), repo.to_owned(), pull.number))
 }
 
-/// Reads the pull request at `url` with `token`. Blocking.
-pub(crate) fn read(url: &str, token: &ServerToken) -> crate::Result<Option<PullRequest>> {
+/// Check the confirmed head directly before a merge, bypassing display caches.
+pub(crate) fn read_for_merge(url: &str, token: &ServerToken) -> crate::Result<Option<PullRequest>> {
     let (owner, repo, number) = parts(url).ok_or(sheprd_github::Error::Status(404))?;
-    Ok(sheprd_github::pull_request::by_number(
-        &owner,
-        &repo,
-        number,
-        token,
-        || false,
-        &mut None,
+    Ok(sheprd_github::pull_request::live_by_number(
+        &owner, &repo, number, token,
     )?)
+}
+
+/// Reads the pull request at `url` with `token`. Blocking.
+fn read(url: &str, token: &ServerToken) -> sheprd_github::Result<Option<PullRequest>> {
+    let (owner, repo, number) = parts(url).ok_or(sheprd_github::Error::Status(404))?;
+    sheprd_github::pull_request::by_number(&owner, &repo, number, token, || false, &mut None)
 }
 
 /// The pull requests a panel's buttons act on or wait for.
@@ -347,7 +393,7 @@ impl SheprdWindow {
     fn finish_rail_read(
         &mut self,
         key: Key,
-        found: Option<PullRequest>,
+        result: sheprd_github::Result<Option<PullRequest>>,
         started: Instant,
         requested: &Tokens,
     ) {
@@ -358,8 +404,7 @@ impl SheprdWindow {
             return;
         }
         let now = Instant::now();
-        reads.finish(key, found.as_ref(), now);
-        if let Some(pr) = found {
+        if let Some(pr) = reads.complete(key, result, now) {
             self.menu.pr_cache.record_read(pr, started, now);
         }
     }
@@ -404,17 +449,13 @@ impl SheprdWindow {
                     .background_executor()
                     .spawn(async move { read(&url, &token) })
                     .await;
-                let found = result
-                    .map_err(|error| tracing::debug!(%error, "Cannot read a rail pull request"))
-                    .ok()
-                    .flatten();
                 if this.upgrade().is_none() {
                     // Its window closed: another may read it.
                     reads.borrow_mut().in_flight.remove(&key);
                     return;
                 }
                 let _ = this.update(cx, |this, cx| {
-                    this.finish_rail_read(key, found, now, &requested);
+                    this.finish_rail_read(key, result, now, &requested);
                     cx.notify();
                 });
             })

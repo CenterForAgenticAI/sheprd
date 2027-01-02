@@ -19,6 +19,7 @@
 //! who else is ([`Peers::online`]).
 
 mod follow;
+pub(crate) mod github;
 pub(crate) mod mcp;
 
 use super::{Fleet, Holder, removals::Backoff};
@@ -68,6 +69,10 @@ pub(crate) struct Peers {
 
 #[derive(Debug, Default)]
 struct Shared {
+    github: (
+        Option<FleetId>,
+        sheprd_github::pull_request::shared::wire::Board,
+    ),
     mcp: mcp::Activity,
     /// This computer's digest when it last synced each member, either
     /// way: a member is owed a sync once it moves.

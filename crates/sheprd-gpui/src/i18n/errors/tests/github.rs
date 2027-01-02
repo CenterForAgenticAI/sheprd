@@ -100,6 +100,7 @@ fn every_pull_request_variant_has_a_message() {
         pull_request::Error::Metadata,
         pull_request::Error::MissingWorktree,
         pull_request::Error::Origin,
+        pull_request::Error::Refreshing,
         pull_request::Error::Repository,
         pull_request::Error::RepositoryMismatch,
         pull_request::Error::Size,

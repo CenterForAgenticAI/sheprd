@@ -254,6 +254,7 @@ pub(super) async fn fleet_session(
     use crate::control::fleet::removal::{
         PROOF_LEN, PURPOSE_FOLLOW, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC, proves,
     };
+    use crate::fleet::spread::github::PURPOSE as GITHUB;
     use crate::fleet::spread::mcp::PURPOSE_MCP;
     use crate::native::chat_moves::PURPOSE;
     let mut first = [0];
@@ -262,7 +263,13 @@ pub(super) async fn fleet_session(
         .map_err(super::Error::Ssh)?;
     if !matches!(
         first[0],
-        PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC | PURPOSE_FOLLOW | PURPOSE_MCP | PURPOSE
+        PURPOSE_REMOVAL
+            | PURPOSE_SSH
+            | PURPOSE_SYNC
+            | PURPOSE_FOLLOW
+            | PURPOSE_MCP
+            | PURPOSE
+            | GITHUB
     ) {
         // No purpose byte, so no proof: the member's only if an earlier
         // session proved this key for it.
@@ -318,6 +325,12 @@ pub(super) async fn fleet_session(
         }
         PURPOSE_REMOVAL => {
             crate::fleet::removals::serve(fleet.clone(), &fleet.inbound, &mut tunnel).await;
+            Ok(())
+        }
+        GITHUB => {
+            if kept && !state.demo {
+                crate::fleet::spread::github::serve(fleet, peer.member, hash, &mut tunnel).await;
+            }
             Ok(())
         }
         PURPOSE_MCP => {

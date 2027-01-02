@@ -311,7 +311,7 @@ impl SheprdWindow {
                             .map_err(sheprd_github::Error::from)?;
                         token = sheprd_github::cli::token_for_login(&profile, &login)?;
                     }
-                    let pr = crate::chat::rail_pulls::read(&asked, &token)?
+                    let pr = crate::chat::rail_pulls::read_for_merge(&asked, &token)?
                         .ok_or(pr_actions::Error::MergeChanged)?;
                     Ok((pr, token, requested))
                 })

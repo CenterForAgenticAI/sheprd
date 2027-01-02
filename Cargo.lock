@@ -8232,16 +8232,29 @@ dependencies = [
 [[package]]
 name = "moonkit-agents"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "moonkit-github"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
+dependencies = [
+ "getrandom 0.4.3",
+ "moonkit-time",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-host"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -8249,7 +8262,7 @@ dependencies = [
 [[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
@@ -8258,7 +8271,7 @@ dependencies = [
 [[package]]
 name = "moonkit-machine"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "serde",
  "serde_json",
@@ -8268,7 +8281,7 @@ dependencies = [
 [[package]]
 name = "moonkit-memory"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -8277,16 +8290,24 @@ dependencies = [
 [[package]]
 name = "moonkit-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
 ]
 
 [[package]]
+name = "moonkit-time"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "moonkit-voice"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?branch=main#3d419227163110a1f9c6b1a15714afe80fa1e778"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#18d00dea5b4ede13ed58e3003fc2f20e075ef25c"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -12782,8 +12803,13 @@ dependencies = [
 name = "sheprd-github"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "chacha20poly1305",
  "chrono",
  "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "moonkit-github",
+ "rusqlite",
  "rustix",
  "secrecy",
  "serde",

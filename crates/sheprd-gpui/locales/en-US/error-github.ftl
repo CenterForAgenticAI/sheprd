@@ -97,6 +97,7 @@ error-github-pull-request-process = { $kind ->
     [wait] Could not wait for process for Git PR lookup.
    *[other] Could not { $operation } for Git PR lookup.
 }
+error-github-pull-request-refreshing = This pull request is already being refreshed.
 error-github-pull-request-repository = GitHub repository unavailable. Check repository access and token permissions.
 error-github-pull-request-repository-mismatch = Local repository does not match daemon metadata.
 error-github-pull-request-size = PR response exceeded the size limit.
