@@ -384,6 +384,51 @@ fn a_host_that_joins_the_fleet_is_offered_at_once(cx: &mut gpui::TestAppContext)
 }
 
 #[test]
+fn duplicate_fleet_routes_prefer_the_member_in_either_order() {
+    let mut member = fleet_host(&"b".repeat(64), Some("me@member"), false);
+    member.name = "member".into();
+    let mut agent = fleet_host(&"c".repeat(64), Some("me@agent"), false);
+    agent.kind = HostKind::Agent;
+    agent.rev = member.rev + 1;
+    let covered = [
+        ("b".repeat(32), "mine".into()),
+        ("c".repeat(32), "mine".into()),
+    ]
+    .into();
+    for hosts in [vec![member.clone(), agent.clone()], vec![agent, member]] {
+        let view = fleet_view(hosts);
+        let found = fleet_hosts(Some(&view), &covered);
+        assert_eq!(
+            found.named(),
+            [(
+                "ssh:mine".into(),
+                ("member".into(), Some(target("me@member")))
+            )]
+            .into()
+        );
+        // Uncovered devices stay separate.
+        assert_eq!(fleet_hosts(Some(&view), &BTreeMap::new()).hosts.len(), 2);
+    }
+}
+
+#[test]
+fn duplicate_fleet_routes_never_override_a_withheld_device() {
+    let member = fleet_host(&"b".repeat(64), Some("me@member"), false);
+    let mut held = fleet_host(&"c".repeat(64), None, true);
+    held.kind = HostKind::Agent;
+    let covered = [
+        ("b".repeat(32), "mine".into()),
+        ("c".repeat(32), "mine".into()),
+    ]
+    .into();
+    for hosts in [vec![member.clone(), held.clone()], vec![held, member]] {
+        let view = fleet_view(hosts);
+        let found = fleet_hosts(Some(&view), &covered);
+        assert_eq!(found.hosts, [("ssh:mine".into(), None)].into());
+    }
+}
+
+#[test]
 fn a_fleet_host_a_saved_device_covers_is_offered_under_that_device() {
     let view = fleet_view(vec![fleet_host(
         &"b".repeat(64),
@@ -568,4 +613,29 @@ fn a_held_host_a_saved_device_covers_hears_nothing_through_that_device() {
         .insert(EntityId::from(1_u64), reached(&["ssh:mine", "ssh:a"], now));
     let machines: Vec<String> = sharing.machines(now).into_keys().collect();
     assert_eq!(machines, ["ssh:a"]);
+}
+
+#[test]
+fn signing_prefers_only_the_direct_tunnel_of_the_selected_host() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let direct = "penso@d-0123456789abcdef.sheprd.invalid";
+    let mut member = fleet_host(&"b".repeat(64), Some(relay), false);
+    for (advertised, expected) in [
+        (Some(direct), Some(direct)),
+        (Some("penso@d-fedcba9876543210.sheprd.invalid"), Some(relay)),
+        (Some("other@d-0123456789abcdef.sheprd.invalid"), Some(relay)),
+        (None, Some(relay)),
+    ] {
+        member.direct_target = advertised.map(str::to_owned);
+        let view = fleet_view(vec![member.clone()]);
+        let hosts = fleet_hosts(Some(&view), &BTreeMap::new());
+        let id = format!("ssh:{}", "b".repeat(32));
+        assert_eq!(hosts.named()[&id].1, expected.map(target));
+        assert_eq!(hosts.hosts[&id], Some(target(relay)));
+    }
+    member.held = true;
+    member.direct_target = Some(direct.into());
+    let view = fleet_view(vec![member]);
+    let hosts = fleet_hosts(Some(&view), &BTreeMap::new());
+    assert!(hosts.named().values().all(|(_, target)| target.is_none()));
 }

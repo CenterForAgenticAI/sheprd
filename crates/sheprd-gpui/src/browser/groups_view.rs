@@ -824,9 +824,10 @@ impl SheprdWindow {
 
     /// Closes a browser tab. The group showing it moves to the tab after it
     /// in its strip, or before it; a group of a split left with none closes.
-    pub(crate) fn close_browser_tab(
+    pub(super) fn dismiss_browser_tab(
         &mut self,
         id: TabId,
+        user_close: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -835,16 +836,15 @@ impl SheprdWindow {
         };
         self.keep_core_workspace_folders(&tab.scope, cx);
         let pick = Pick::Page(id);
-        let key = (tab.scope, tab.workspace_id);
-        // Only the focused workspace's strips are known here; another
-        // workspace's group is given a tab when it is next shown.
+        let key = (tab.scope.clone(), tab.workspace_id.clone());
+        // A background workspace's group gets a tab when it is next shown.
         let focused = self.browser_key().as_ref() == Some(&key);
         let layout = self.browser.layouts.get(&key);
         let group = layout.filter(|_| focused).map(|layout| layout.owner(&pick));
         let before = group.map_or_else(Vec::new, |group| self.group_tabs(group, cx));
         let layout = self.browser.layouts.get_mut(&key);
         let shown = layout.and_then(|layout| layout.forget(&pick));
-        crate::browser::Store::update(cx, |store| store.close(id));
+        self.commit_or_defer_page(&tab, user_close, cx);
         self.forget_browser_tabs(|tab| tab == id);
         if !focused {
             self.browser.emptied.extend(shown);

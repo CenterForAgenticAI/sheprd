@@ -53,7 +53,7 @@ fn a_typed_call_reads_the_refusal() {
 }
 
 #[test]
-fn fleet_and_relay_discovery_skip_a_shadowing_executable_without_consuming_input() {
+fn capability_probes_skip_a_shadowing_executable_without_consuming_input() {
     use std::{fs, io::Write, os::unix::fs::symlink, process::Stdio};
 
     let home = tempfile::tempdir().unwrap();
@@ -66,6 +66,7 @@ fn fleet_and_relay_discovery_skip_a_shadowing_executable_without_consuming_input
     let binary = current.join(name);
     symlink(env!("CARGO_BIN_EXE_sheprd-remote-control"), &binary).unwrap();
     for find in [
+        sheprd_client::find_remote_control!(@signing),
         sheprd_client::find_remote_control!("fleet apply"),
         sheprd_client::find_remote_control!("relays --offer"),
     ] {

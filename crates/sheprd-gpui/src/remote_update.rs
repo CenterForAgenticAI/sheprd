@@ -29,7 +29,7 @@ pub(crate) use batch::{
 pub(crate) use dialog::batch_item_detail;
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
-pub(crate) use fetch::script;
+pub(crate) use fetch::{APP_CANDIDATES, script};
 pub(crate) use password::PasswordPrompt;
 pub(crate) use status::Activity;
 
@@ -268,6 +268,10 @@ impl HostUpdate {
         }
     }
 
+    pub(crate) fn missing_suite(&self) -> bool {
+        matches!(self.activity(), Activity::Failed(Error::Missing))
+    }
+
     pub(crate) fn refreshing(&self) -> bool {
         self.task.is_some() || self.last.is_none()
     }
@@ -421,6 +425,42 @@ impl Drop for RemoteUpdates {
 }
 
 impl RemoteUpdates {
+    pub(crate) fn has_missing_suite(&self) -> bool {
+        self.hosts.iter().any(HostUpdate::missing_suite)
+    }
+
+    /// The banner follows cached reports only. An app that has not checked
+    /// for updates yet may still be behind the other machines.
+    pub(crate) fn lagging_host(&self, local: &str) -> Option<&HostUpdate> {
+        let reports = || {
+            self.hosts.iter().filter_map(|host| match host.activity() {
+                Activity::Report(remote) if !remote.phase.busy() => Some((host, remote)),
+                _ => None,
+            })
+        };
+        let newest = reports()
+            .filter_map(|(_, remote)| remote.current.as_deref())
+            .filter(|version| crate::updater::is_release(version))
+            .fold(local, |best, version| {
+                if !crate::updater::is_release(best) || crate::updater::is_newer(version, best) {
+                    version
+                } else {
+                    best
+                }
+            });
+        reports()
+            .find(|(_, remote)| remote.phase == Phase::Offered)
+            .or_else(|| {
+                reports().find(|(_, remote)| {
+                    remote
+                        .current
+                        .as_deref()
+                        .is_some_and(|version| crate::updater::is_newer(newest, version))
+                })
+            })
+            .map(|(host, _)| host)
+    }
+
     pub(crate) fn host(&self, machine: &Machine) -> Option<&HostUpdate> {
         self.hosts.iter().find(|host| host.machine == *machine)
     }

@@ -22,6 +22,7 @@ fn a_greeting_from_before_revisions_reads_as_revision_zero() {
             viewed: false,
             reports: false,
             roles: false,
+            time_limits: false,
         }
     );
 }

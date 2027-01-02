@@ -151,6 +151,7 @@ impl SheprdWindow {
             let Some(pane) = self.chats.pane_mut(&id) else {
                 continue;
             };
+            changed |= pane.settle_timer();
             let before = pane.autopilot.phase();
             let action = pane.autopilot.tick(Input {
                 suggestions: &live,
@@ -198,6 +199,7 @@ impl SheprdWindow {
         };
         pane.history.push(&chip.text, pane.session.transcript());
         let mut origin = pane.target.origin(cx);
+        origin.auto = true;
         if let Some(id) = &chip.shortcut {
             origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
         }

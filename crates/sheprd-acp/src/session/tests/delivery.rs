@@ -259,3 +259,23 @@ fn watch_cannot_queue_behind_a_concurrent_prompt() {
     // Phones hear of no turn a watch woke.
     assert!(h.transcript().turn.unwrap().automated);
 }
+
+/// Late words for a chat that is no longer the one they were meant for.
+#[test]
+fn only_a_delivery_that_is_taken_lifts_a_reached_time_limit() {
+    use std::time::{Duration, Instant};
+    let mut h = ready();
+    let (seconds, loosen) = (Some(60), true);
+    h.command(0, Command::SetTimeLimit { seconds, loosen });
+    h.session.tick(Instant::now() + Duration::from_secs(61));
+    let mut stale = delivery(&h);
+    let Command::DeliverPrompt { target, .. } = &mut stale else {
+        unreachable!()
+    };
+    target.epoch = Uuid::new_v4();
+    h.command(0, stale);
+    assert!(h.transcript().time_limit.unwrap().reached);
+    let command = delivery(&h);
+    h.command(0, command);
+    assert_eq!(h.transcript().time_limit, None);
+}

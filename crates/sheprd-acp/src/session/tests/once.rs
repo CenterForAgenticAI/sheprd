@@ -738,3 +738,84 @@ fn both_agents_hear_that_the_person_stopped_the_last_turn() {
     let sent = requests(&claude);
     assert!(!sent.last().unwrap().to_string().contains(STOPPED));
 }
+
+/// Going back would start the chat's own agent, which no one may but the
+/// person once Sheprd stopped the chat.
+#[test]
+fn time_that_ends_during_a_lent_prompt_starts_no_agent() {
+    use std::time::{Duration, Instant};
+    let mut h = talked();
+    let (seconds, loosen) = (Some(3600), true);
+    h.command(1, Command::SetTimeLimit { seconds, loosen });
+    let (flow, _) = ask_once(&mut h, "second opinion?", sonnet(OnceContext::Prompt));
+    assert_eq!(flow, launches(1, None));
+    let (_outbox, sent) = answers_as(&mut h, 1);
+    let turn = sent[0]["id"].as_i64().unwrap();
+    let end = Instant::now() + Duration::from_secs(3600);
+    h.session.tick(end);
+    respond_as(&mut h, 1, turn, json!({"stopReason": "cancelled"}));
+    assert_eq!(h.session.take_launch(), None, "the agent is not gone yet");
+    h.session.tick(end);
+    assert!(h.session.take_kill());
+    let gone = Input::AgentExited {
+        code: None,
+        harness: HarnessId(1),
+        stderr: vec![],
+    };
+    assert_eq!(h.input(gone), Flow::Continue);
+    h.session.tick(end);
+    assert_eq!(h.session.take_launch(), None);
+    assert!(
+        h.session
+            .next_tick()
+            .is_none_or(|next| next > end - Duration::from_secs(3590))
+    );
+    assert!(h.transcript().time_limit.unwrap().reached);
+
+    // The person goes on, with the chat's own agent and its session.
+    let back = h.input(Input::Command {
+        command: Command::Prompt {
+            text: "go on".to_owned(),
+            attachments: vec![],
+            origin: Some(Origin::new(
+                sheprd_chat_protocol::Device::Desktop,
+                sheprd_chat_protocol::Via::Local,
+            )),
+        },
+        conn: ConnId(1),
+        id: CommandId::random(),
+    });
+    assert_eq!(back, launches(2, Some("s1")));
+    assert_eq!(h.transcript().time_limit, None);
+    let outbox = comes_back(&mut h, 2);
+    let sent = requests(&outbox);
+    assert_eq!(blocks(sent.last().unwrap()).last().unwrap(), "go on");
+}
+
+#[test]
+fn only_the_persons_own_one_off_prompt_lifts_a_reached_limit() {
+    use sheprd_chat_protocol::{Device, Via};
+    use std::time::{Duration, Instant};
+    let mut h = talked();
+    let (seconds, loosen) = (Some(60), true);
+    h.command(1, Command::SetTimeLimit { seconds, loosen });
+    h.session.tick(Instant::now() + Duration::from_secs(61));
+    for (relayed, origin) in [
+        (true, Some(Origin::new(Device::Desktop, Via::Local))),
+        (false, None),
+        (false, Some(Origin::new(Device::Desktop, Via::Local))),
+    ] {
+        assert!(h.transcript().time_limit.unwrap().reached);
+        let (text, attachments) = ("small thing".to_owned(), vec![]);
+        let once = sonnet(OnceContext::Short);
+        let command = Command::PromptOnce {
+            text,
+            attachments,
+            origin,
+            once,
+            relayed,
+        };
+        h.command(1, command);
+    }
+    assert_eq!(h.transcript().time_limit, None);
+}

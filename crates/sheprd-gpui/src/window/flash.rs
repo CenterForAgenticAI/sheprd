@@ -55,27 +55,53 @@ pub(crate) struct Flash {
     pub(crate) icon: Option<&'static str>,
     /// Stays up until closed or replaced, rather than retiring on a timer.
     pub(crate) sticky: bool,
-    /// What a sticky flash's button does about it.
+    /// What a flash's button does about it.
     pub(crate) action: Option<FlashAction>,
 }
 
-/// What a sticky flash offers to do.
+/// What a flash offers to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FlashAction {
     /// Start the chat again whose line was typed into `pane`.
     RetryChat { pane: String },
+    UndoChat {
+        key: (crate::browser::Scope, String),
+        endpoint: sheprd_chat_protocol::EndpointId,
+    },
 }
 
 impl FlashAction {
     fn label(&self) -> String {
         match self {
             Self::RetryChat { .. } => fl!("chat-start-retry"),
+            Self::UndoChat { .. } => fl!("menus-undo"),
         }
     }
 
-    fn run(&self, view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
+    pub(crate) fn run(
+        &self,
+        view: &mut SheprdWindow,
+        window: &mut gpui::Window,
+        cx: &mut Context<SheprdWindow>,
+    ) {
         match self {
             Self::RetryChat { pane } => view.retry_chat_start(pane, cx),
+            Self::UndoChat { key, endpoint } => {
+                if view
+                    .flash
+                    .as_ref()
+                    .and_then(|(flash, _)| flash.action.as_ref())
+                    != Some(self)
+                {
+                    return;
+                }
+                view.dismiss_flash(cx);
+                if view.browser_key().as_ref() != Some(key) {
+                    view.show_flash(Flash::hint(fl!("chat-resume-undo-workspace")), cx);
+                } else if !view.undo_live_chat(endpoint, window, cx) {
+                    view.undo_saved_chat(key, endpoint, window, cx);
+                }
+            }
         }
     }
 }
@@ -175,6 +201,9 @@ impl Flash {
     }
 
     fn duration(&self) -> Duration {
+        if matches!(self.action, Some(FlashAction::UndoChat { .. })) {
+            return Duration::from_secs(10);
+        }
         match self.tone {
             Tone::Hint => HINT_DURATION,
             Tone::Success | Tone::Warning if self.detail.is_some() => DETAIL_DURATION,
@@ -431,17 +460,17 @@ impl SheprdWindow {
         }
     }
 
-    /// A sticky flash in `slot` as a full-width bar, for a page's toolbar or
+    /// An actionable or sticky flash in `slot` as a full-width bar, for a page's toolbar or
     /// a stand-in, whose own one-line flash would cut it short and offer no
-    /// close button. None when the flash up is not sticky or not this slot's.
+    /// close button. None when the flash up is inline or in another slot.
     pub(crate) fn render_sticky_flash(
         &self,
         slot: crate::browser::Slot,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (flash, shown) = self
-            .flash_shown()
-            .filter(|(flash, _)| flash.sticky && self.flash_in_slot(slot))?;
+        let (flash, shown) = self.flash_shown().filter(|(flash, _)| {
+            (flash.sticky || flash.action.is_some()) && self.flash_in_slot(slot)
+        })?;
         let live = self.flash.is_some();
         Some(
             div()
@@ -460,8 +489,9 @@ impl SheprdWindow {
     /// The flash a one-line display shows in `slot`: a non-sticky one, as a
     /// sticky one shows in [`Self::render_sticky_flash`] instead.
     pub(crate) fn inline_flash_shown(&self, slot: crate::browser::Slot) -> Option<(&Flash, f32)> {
-        self.flash_shown()
-            .filter(|(flash, _)| !flash.sticky && self.flash_in_slot(slot))
+        self.flash_shown().filter(|(flash, _)| {
+            !flash.sticky && flash.action.is_none() && self.flash_in_slot(slot)
+        })
     }
 
     fn render_flash_action(&self, action: FlashAction, cx: &mut Context<Self>) -> impl IntoElement {
@@ -481,9 +511,9 @@ impl SheprdWindow {
             .cursor_pointer()
             .hover(|style| style.bg(rgb(self.theme.active)))
             .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                action.run(this, cx);
+                action.run(this, window, cx);
             }))
     }
 

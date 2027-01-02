@@ -268,6 +268,15 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Timer {
+            seconds: None,
+            pane,
+        } => timer::read(&caller, pane, cx),
+        // Parked by `serve_parked` until the chat acknowledges it.
+        ChatOp::Timer { .. } => Response::error(
+            ErrorCode::Failed,
+            "A time limit is answered once the chat acknowledges it",
+        ),
         ChatOp::Unread { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -625,6 +634,13 @@ pub(super) fn serve_parked(
     {
         return inbox::edit(&caller, pane, action, until_ms, incoming, watches, cx);
     }
+    if let ChatOp::Timer {
+        seconds: Some(seconds),
+        pane,
+    } = op
+    {
+        return timer::set(&caller, pane, seconds, incoming, watches, cx);
+    }
     if let ChatOp::Fork { pane, entry } = op {
         return resume::fork(caller, pane, entry, incoming, cx);
     }
@@ -632,14 +648,18 @@ pub(super) fn serve_parked(
         cwd,
         pane,
         session,
+        search,
         all,
+        closed,
     } = op
     {
         let asked = resume::Asked {
             cwd,
             pane,
             session,
+            search,
             all,
+            closed,
         };
         return resume::serve(caller, asked, incoming, watches, cx);
     }
@@ -826,6 +846,7 @@ pub(super) mod remote;
 mod resume;
 mod roles;
 mod switch;
+mod timer;
 
 mod info {
     use crate::{

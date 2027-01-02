@@ -21,7 +21,7 @@ enum CloseTarget: Hashable, Identifiable {
         }
     }
 
-    private var title: String {
+    var title: String {
         switch self {
         case let .chat(_, title), let .tab(_, _, title): title.isEmpty ? String(localized: "this tab") : title
         }
@@ -42,6 +42,29 @@ enum CloseTarget: Hashable, Identifiable {
         case .tab: String(localized: "The tab closes in Sheprd with everything running in it.")
         }
     }
+}
+
+/// Each confirmation gets its own token. An old timer or button must
+/// never act on a second close of the same pane after an Undo.
+struct PendingChatClose: Identifiable {
+    let id = UUID()
+    let key: PaneKey
+    let title: String
+    let deadline: ContinuousClock.Instant
+    let window: Duration
+
+    var remaining: Double {
+        guard window > .zero else { return 0 }
+        return ContinuousClock.now.duration(to: deadline) / window
+    }
+}
+
+private struct ChatCloseIdentity: Equatable {
+    let connection: UUID?
+    let workspace: String
+    let tab: String
+    let epoch: String?
+    let thread: String?
 }
 
 /// Why a screen's rows did not close. A close can outlive its screen, whose
@@ -76,7 +99,24 @@ extension View {
     /// The app's notice (`AppModel.notice`), for the window and for each
     /// sheet that covers it; `active` on the one in front only.
     func noticeAlert(_ model: AppModel, when active: Bool = true) -> some View {
-        alert(model.noticeTitle ?? "Not sent", isPresented: Binding(
+        overlay(alignment: .top) {
+            let pending = model.pendingChatCloses
+            if active, !LockState.shared.hidesNames, let first = pending.first {
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                    ToastCapsule(
+                        lead: .symbol("bubble.left", .accentColor),
+                        title: pending.count == 1 ? String(localized: "Closing chat…") : String(localized: "Closing \(pending.count) chats…"),
+                        progress: first.remaining,
+                        action: SurfaceAction(label: pending.count == 1 ? String(localized: "Undo") : String(localized: "Undo all")) {
+                            for close in pending { model.undoChatClose(close) }
+                        }
+                    ) { Text(first.title).lineLimit(1) }
+                }
+                .padding(.horizontal, Tokens.Space.xl)
+                .padding(.top, Tokens.Space.m)
+            }
+        }
+        .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(
             get: { active && model.notice != nil },
             set: { if !$0, active { model.notice = nil; model.noticeTitle = nil } }
         )) {
@@ -141,36 +181,91 @@ private struct CloseRefusalAlert: ViewModifier {
 }
 
 extension AppModel {
+    func undoChatClose(_ pending: PendingChatClose) {
+        guard let index = pendingChatCloses.firstIndex(where: { $0.id == pending.id }) else { return }
+        pendingChatCloses.remove(at: index)
+        closing.remove(.chat(pending.key))
+    }
+
+    func keepChatOpen(_ key: PaneKey) {
+        if let pending = pendingChatCloses.first(where: { $0.key == key }) { undoChatClose(pending) }
+    }
+
+    private func chatCloseIdentity(_ key: PaneKey) -> ChatCloseIdentity? {
+        guard let machine = fleet.machines.first(where: { $0.id == key.device }),
+              !machine.stale, case .online = machine.status,
+              let home = machine.home else { return nil }
+        for workspace in home.workspaces {
+            if let chat = workspace.chats.first(where: { $0.pane == key.pane }) {
+                return ChatCloseIdentity(
+                    connection: machine.connectionID, workspace: workspace.id, tab: chat.tab,
+                    epoch: chat.summary?.epoch, thread: chat.summary?.threadID
+                )
+            }
+        }
+        return nil
+    }
+
     /// Closes what a row offered, once however often it is asked. The row
     /// shows it is closing until the computer's next home takes it off the
     /// lists. A refusal is told on the screen of `refusals` while that shows,
     /// else as the app's notice. `send` stands in for the computer in tests.
     func close(
         _ target: CloseTarget, refusals: CloseRefusals? = nil,
+        undoWindow: Duration = .seconds(10),
         send: (@MainActor (CloseTarget) async throws -> Void)? = nil
     ) {
         guard closing.insert(target.id).inserted else { return }
-        Task {
-            defer { closing.remove(target.id) }
-            do {
-                #if DEBUG
-                // `-slowClose SECONDS` holds a close back, as a slow link does.
-                let slow = UserDefaults.standard.double(forKey: "slowClose")
-                if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
-                #endif
-                if let send { try await send(target) } else { try await sendClose(target) }
-            } catch {
-                if let refusals, refusals.shown {
-                    refusals.reason = error.localizedDescription
-                } else {
-                    tellNotClosed(error.localizedDescription)
-                }
+        if case let .chat(key, _) = target {
+            guard let expected = chatCloseIdentity(key) else {
+                closing.remove(target.id)
+                tellNotClosed(String(localized: "Chat unavailable. Reconnect and try again."))
                 return
             }
-            // A computer that went quiet does not hold the row for good.
-            for _ in 0..<50 where lists(target) {
-                try? await Task.sleep(for: .milliseconds(200))
+            let deadline = ContinuousClock.now + undoWindow
+            let pending = PendingChatClose(key: key, title: target.title, deadline: deadline, window: undoWindow)
+            pendingChatCloses.append(pending)
+            Task {
+                try? await Task.sleep(until: deadline, clock: .continuous)
+                guard let index = pendingChatCloses.firstIndex(where: { $0.id == pending.id }) else { return }
+                pendingChatCloses.remove(at: index)
+                // Never send a delayed kill after suspension, reconnection or pane reuse.
+                guard !Task.isCancelled, ContinuousClock.now < deadline + .seconds(2),
+                      expected == chatCloseIdentity(key) else {
+                    closing.remove(target.id)
+                    tellNotClosed(String(localized: "The chat or connection changed. Check the chat and try again."))
+                    return
+                }
+                await finishClose(target, refusals: refusals, send: send)
             }
+        } else {
+            Task { await finishClose(target, refusals: refusals, send: send) }
+        }
+    }
+
+    private func finishClose(
+        _ target: CloseTarget, refusals: CloseRefusals?,
+        send: (@MainActor (CloseTarget) async throws -> Void)?
+    ) async {
+        defer { closing.remove(target.id) }
+        do {
+            #if DEBUG
+            // `-slowClose SECONDS` holds a close back, as a slow link does.
+            let slow = UserDefaults.standard.double(forKey: "slowClose")
+            if slow > 0 { try await Task.sleep(for: .seconds(slow)) }
+            #endif
+            if let send { try await send(target) } else { try await sendClose(target) }
+        } catch {
+            if let refusals, refusals.shown {
+                refusals.reason = error.localizedDescription
+            } else {
+                tellNotClosed(error.localizedDescription)
+            }
+            return
+        }
+        // A computer that went quiet does not hold the row for good.
+        for _ in 0..<50 where lists(target) {
+            try? await Task.sleep(for: .milliseconds(200))
         }
     }
 

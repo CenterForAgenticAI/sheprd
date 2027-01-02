@@ -252,7 +252,11 @@ impl SheprdWindow {
             let key = pane_id.to_owned();
             let redraw = cx.subscribe(
                 &input,
-                move |this, _, _: &crate::search_input::Changed, cx| {
+                move |this, input, _: &crate::search_input::Changed, cx| {
+                    if resume {
+                        let query = input.read(cx).text().to_owned();
+                        this.search_project_chats(&key, &query, cx);
+                    }
                     if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
                         pane.palette.submenu_active = true;
                         pane.reset_palette_selection();

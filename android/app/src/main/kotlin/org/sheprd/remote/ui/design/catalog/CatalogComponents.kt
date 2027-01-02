@@ -80,12 +80,16 @@ import org.sheprd.remote.ui.chat.PinnedPromptCard
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.model.AgentRole
 import org.sheprd.model.PromptRole
+import org.sheprd.model.TimeLimit
 import org.sheprd.remote.ui.chat.ChatTitleRibbon
 import org.sheprd.remote.ui.chat.RibbonRole
 import org.sheprd.remote.ui.chat.RoleSheetContent
 import org.sheprd.remote.ui.chat.RolesOffered
 import org.sheprd.remote.ui.design.RoleBadge
 import org.sheprd.remote.ui.design.RoleByline
+import org.sheprd.remote.ui.design.RunningLine
+import org.sheprd.remote.ui.design.RunningWork
+import org.sheprd.remote.ui.design.TimeLimitSheetContent
 import org.sheprd.remote.ui.design.RoleSwitchLine
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -217,6 +221,16 @@ internal fun StatusPage() {
             Home.PullRequest.Tone.entries.forEach { PullRequestPill(Home.PullRequest(400L + it.ordinal, "", it)) }
         }
     }
+    CatalogSection("Running line") {
+        // Above the composer while a time limit is set: red in the last minute, alone between turns.
+        val opened = remember { System.currentTimeMillis() }
+        val working = RunningWork(null, opened - 1_081_000)
+        RunningLine(working, TimeLimit(opened + 2_519_000), onAction = {})
+        RunningLine(working, TimeLimit(opened + 48_000), onAction = {})
+        RunningLine(null, TimeLimit(opened + 2_519_000), onAction = {})
+        RunningLine(null, TimeLimit(0, reached = true))
+    }
+    CatalogSection("Time limit sheet") { TimeLimitSheetContent(running = false) {} }
     CatalogSection("Role badges") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalAlignment = Alignment.CenterVertically) {
             CatalogSamples.roles.forEach { RoleBadge(it.role) }

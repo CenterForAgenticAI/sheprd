@@ -804,6 +804,9 @@ pub enum Reply {
         /// Why the saved settings could not be read; the strictest apply.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
+        /// A transient failure, separate from errors loading the settings.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recording_problem: Option<String>,
     },
     Agent {
         /// Raw JSON reply envelope returned by Sheprd Agent inside the guest.

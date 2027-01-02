@@ -163,3 +163,52 @@ pub(super) fn json_object(value: Value) -> Map<String, Value> {
         }
     }
 }
+
+/// Uses the same bounded decoders as the viewer tools. Some Linux guests
+/// have grim without JPEG support and can only return a PNG screenshot.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn recording_frame(
+    since: &mut Option<String>,
+    ask: impl Fn(&sheprd_machine_protocol::Request) -> crate::Result<Value>,
+) -> crate::Result<Vec<u8>> {
+    use sheprd_machine_protocol::{Picture, Refusal, Request, parse_value};
+    let payload = ask(&Request::Frame {
+        width: 1920,
+        quality: 75,
+        since: since.clone(),
+    })?;
+    match super::desktop::Frame::parse(payload, since.as_deref()) {
+        Ok(frame) => {
+            *since = Some(frame.hash.clone());
+            let (w, h) = frame.size();
+            if w <= 1920 && h <= 1080 {
+                return Ok(frame.jpeg);
+            }
+            let screen = image::load_from_memory_with_format(&frame.jpeg, ImageFormat::Jpeg)
+                .map_err(std::io::Error::other)?;
+            return recording_jpeg(&screen);
+        }
+        Err(crate::Error::AgentReply(sheprd_machine_protocol::Error::Refused {
+            refusal: Refusal::Unsupported | Refusal::Invalid | Refusal::Failed,
+            ..
+        })) => {}
+        Err(other) => return Err(other),
+    }
+    let picture: Picture = parse_value(ask(&Request::Screenshot)?)?;
+    let png = picture.decode_png()?;
+    let screen = decode_png(&png).map_err(|message| crate::Error::AgentRefused { message })?;
+    *since = None;
+    recording_jpeg(&screen)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn recording_jpeg(screen: &DynamicImage) -> crate::Result<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    let pixels = screen
+        .thumbnail(1920.min(screen.width()), 1080.min(screen.height()))
+        .into_rgb8();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75)
+        .encode_image(&pixels)
+        .map_err(std::io::Error::other)?;
+    Ok(jpeg)
+}

@@ -236,6 +236,39 @@ mod capture {
             ("quit", WindowAppearance::Light, |view, window, cx| {
                 view.ask_quit(vec!["forecast-ui".into(), "qa".into()], window, cx);
             }),
+            (
+                "recordings-narrow",
+                WindowAppearance::Light,
+                |view, _, _| {
+                    view.page = Page::Recordings;
+                    view.data
+                        .snapshot
+                        .settings
+                        .get_or_insert_default()
+                        .record_agents = true;
+                    let now = view.data.now_ms;
+                    view.recordings.sessions = Some(
+                        [
+                            ("forecast-ui", "Codex (Forecast · main)", 5, 37),
+                            ("qa", "Claude (Forecast · toolbar)", 30, 19),
+                            ("forecast-ui", "Codex (Forecast · main)", 65, 82),
+                        ]
+                        .into_iter()
+                        .map(|(machine, agent, minutes, frames)| {
+                            let end_ms = now - minutes * MINUTE;
+                            sheprd_machine_broker::recordings::Session {
+                                id: minutes.to_string(),
+                                machine: machine.into(),
+                                agent: agent.into(),
+                                start_ms: end_ms - 3 * MINUTE,
+                                end_ms,
+                                frames,
+                            }
+                        })
+                        .collect(),
+                    );
+                },
+            ),
             ("settings-general", WindowAppearance::Light, |view, _, _| {
                 view.page = Page::Settings(Pane::General);
             }),

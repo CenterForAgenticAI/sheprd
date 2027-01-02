@@ -549,7 +549,7 @@ impl<B: Backend> BrokerEngine<B> {
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn exchange_offline(
+    pub(super) fn exchange_offline(
         &self,
         lease_id: &LeaseId,
         generation: u64,

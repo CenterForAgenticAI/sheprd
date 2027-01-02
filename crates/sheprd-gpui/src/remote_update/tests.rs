@@ -48,3 +48,40 @@ fn states_the_command_line_names_map_to_phases() {
         assert_eq!(Phase::parse(state, None), phase, "{state}");
     }
 }
+
+#[test]
+fn settings_banner_tracks_version_gaps_and_offers_but_skips_busy_hosts() {
+    use crate::automations::Wanted;
+    let mut updates = RemoteUpdates::default();
+    let wanted = |name: &str| {
+        let target = sheprd_client::ConnectTarget::Ssh {
+            target: name.into(),
+            session: "default".into(),
+        };
+        Wanted {
+            machine: Machine::of(&target).unwrap(),
+            label: name.into(),
+            endpoint: None,
+            host: Host::new(&target).unwrap(),
+        }
+    };
+    let current = "20261230.10";
+    let old = "20261230.9";
+    let lagging =
+        |updates: &RemoteUpdates, local| updates.lagging_host(local).map(|h| h.label.clone());
+    assert!(updates.lagging_host(current).is_none());
+    updates.install_for_test(wanted("a"), Ok(remote(Phase::Current, old)));
+    assert_eq!(lagging(&updates, current).as_deref(), Some("a"));
+    assert!(updates.lagging_host(old).is_none());
+    updates.install_for_test(wanted("b"), Ok(remote(Phase::Current, current)));
+    assert_eq!(lagging(&updates, old).as_deref(), Some("a"));
+    updates.install_for_test(
+        wanted("a"),
+        Ok(remote(Phase::Working(Step::Installing), old)),
+    );
+    assert!(updates.lagging_host(current).is_none());
+    updates.install_for_test(wanted("a"), Ok(remote(Phase::Current, current)));
+    assert!(updates.lagging_host(current).is_none());
+    updates.install_for_test(wanted("b"), Ok(offered(current, "20261231.1")));
+    assert_eq!(lagging(&updates, current).as_deref(), Some("b"));
+}

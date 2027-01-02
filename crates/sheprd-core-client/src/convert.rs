@@ -60,6 +60,14 @@ pub fn movable(info: &TerminalInfo) -> Result<Agent, convert::Error> {
         return Err(convert::Error::AlreadyChat);
     }
     let kind = agent_kind(info).ok_or(convert::Error::NoAgent)?;
+    // The terminal calls Antigravity "agy". Its ACP launcher uses the
+    // catalog name. Only Herdr 2 has our process-bound Stop reporter.
+    if kind == AgentKind::Antigravity {
+        let agent = Agent::Antigravity;
+        let process = agent_process(info, agent)?;
+        flags::chat(kind, &process.argv)?;
+        return Ok(agent);
+    }
     let agent: Agent = kind
         .name()
         .parse()
@@ -81,11 +89,14 @@ pub fn movable_in_tmux(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     Ok(agent)
 }
 
-/// Whether the terminal's agent may move now: movable, and between turns.
+/// Preliminary check before the worker reads the process-bound evidence.
+/// agy may have no OSC status. Only its verified Stop hook can authorize
+/// the move in that case. A working or blocked status always vetoes it.
 pub fn check(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     let agent = movable(info)?;
     match info.agent {
         AgentStatus::Idle | AgentStatus::Done => Ok(agent),
+        AgentStatus::Unknown if agent == Agent::Antigravity => Ok(agent),
         AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Unknown => {
             Err(convert::Error::Busy(agent))
         }
@@ -100,10 +111,18 @@ fn agent_process(info: &TerminalInfo, agent: Agent) -> Result<&Process, convert:
         .ok_or(convert::Error::NotRunning(agent))
 }
 
+fn terminal_kind(agent: Agent) -> Option<AgentKind> {
+    if agent == Agent::Antigravity {
+        Some(AgentKind::Antigravity)
+    } else {
+        AgentKind::parse(agent.name())
+    }
+}
+
 /// Whether `process` is `agent` itself, not a shell or another program.
 fn runs(process: &Process, agent: Agent) -> bool {
     AgentKind::identify(None, &process.name, &process.argv)
-        .is_some_and(|kind| kind.name() == agent.name())
+        .is_some_and(|kind| Some(kind) == terminal_kind(agent))
 }
 
 /// Whether the shell the terminal started has it again: the process in
@@ -120,7 +139,7 @@ pub fn shell_back(record: &Terminal, agent: Agent) -> bool {
 /// Whether the process in front is `agent`.
 fn front_runs(front: &crate::wire::Foreground, agent: Agent) -> bool {
     AgentKind::identify(None, &front.name, &front.argv)
-        .is_some_and(|kind| kind.name() == agent.name())
+        .is_some_and(|kind| Some(kind) == terminal_kind(agent))
 }
 
 /// Whether `agent` is the program the terminal started, so stopping it
@@ -195,9 +214,14 @@ pub fn run(
     if agent_is_program(&raw, agent) {
         return Err(convert::Error::NoShell(agent).into());
     }
-    let kind = AgentKind::parse(agent.name()).ok_or(convert::Error::NoAgent)?;
+    let kind = terminal_kind(agent).ok_or(convert::Error::NoAgent)?;
     let binding = match crate::sessions::discover_in(core, terminal.as_str(), kind, Some(home)) {
         Ok(binding) => binding,
+        Err(crate::Error::Sessions(crate::sessions::Error::Cleared))
+            if agent == Agent::Antigravity =>
+        {
+            return Err(convert::Error::Busy(agent).into());
+        }
         Err(crate::Error::Sessions(
             crate::sessions::Error::Absent | crate::sessions::Error::Cleared,
         )) => {

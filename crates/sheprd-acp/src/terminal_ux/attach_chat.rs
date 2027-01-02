@@ -66,6 +66,7 @@ impl ChatBridge {
             viewed: true,
             reports: false,
             roles: false,
+            time_limits: false,
             initial_tail: 0,
             lazy_media: false,
         };

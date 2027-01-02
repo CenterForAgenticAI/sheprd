@@ -87,7 +87,12 @@ import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.Transcript
+import org.sheprd.model.TranscriptStatus
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.ui.design.RunningLine
+import org.sheprd.remote.ui.design.RunningWork
+import org.sheprd.remote.ui.design.TimeLimitSheet
+import org.sheprd.remote.ui.design.TimerAction
 import org.sheprd.terminal.TermInput
 import org.sheprd.remote.data.ChatCreditFeed
 import org.sheprd.remote.data.FleetController
@@ -461,6 +466,10 @@ fun ChatScreen(
     val roles = rememberChatRole(key, transcript, settings.agentRoles) { brief ->
         fleet.sendChatCommand(key, ChatCommand.SetRole(brief)).also { sendError = it ?: sendError }
     }
+    val timer = rememberChatTimer(key, transcript) { command ->
+        fleet.sendChatCommand(key, command).also { sendError = it ?: sendError }
+    }
+    var showTimerSheet by remember(key) { mutableStateOf(false) }
     var showRoleSheet by remember(key) { mutableStateOf(false) }
     val ribbonLine = transcript?.ribbonLine
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
@@ -807,6 +816,7 @@ fun ChatScreen(
                         send = { step -> offeredNow?.let { sendNext(step, it.entry) } },
                     )
                 },
+                onTimer = { showTimerSheet = true }.takeIf { terminal == null && !chatState.stale },
                 onText = { text, focus ->
                     dictation.cancel()
                     draft = text
@@ -853,6 +863,21 @@ fun ChatScreen(
                     val nextCard = nextStep?.takeIf {
                         !sending && nextSuggestions.isNotEmpty() && (!typing || adding != null || it.stoppedPrompt != null)
                     }?.let { NextCard(it, nextSuggestions, adding != null) }
+                    // Only while a limit is set: without one, the bar is as it was.
+                    ComposerReveal(timer.limit.takeIf { terminal == null }) { limit ->
+                        RunningLine(
+                            working = if (chatState.stale || transcript?.status != TranscriptStatus.Working) null
+                            else RunningWork(transcript.runningTool?.title, transcript.turn?.startedMs),
+                            limit = limit,
+                            onAction = if (chatState.stale || transcript?.readOnly != false) null else { action ->
+                                when (action) {
+                                    TimerAction.EXTEND -> timer.extend()
+                                    TimerAction.PICK -> showTimerSheet = true
+                                    TimerAction.OFF -> timer.set(null)
+                                }
+                            },
+                        )
+                    }
                     ComposerReveal(nextCard) { card ->
                         val shownNext = card.offer
                         NextStepSuggestions(
@@ -1005,6 +1030,9 @@ fun ChatScreen(
     }
     if (showMove && transcript != null) {
         ContinueChatSheet(fleet, key, transcript, sending, { showMove = false }, onOpenRoute)
+    }
+    if (showTimerSheet) {
+        TimeLimitSheet(timer.limit?.reached == false, onStart = timer::set, onDismiss = { showTimerSheet = false })
     }
     if (showRoleSheet && roles.offered) {
         RoleSheet(

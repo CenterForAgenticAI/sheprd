@@ -166,6 +166,18 @@ pub(crate) fn copy_script(program: &str, version: &str, sha256: &str) -> String 
     };
     format!(
         // i18n: data
+        r#"{stage}ln -sfn "$dir/$program" "$HOME/.local/bin/$program"
+ln -sfn "$dir/$program" "$HOME/.local/bin/"{alias}
+"#,
+        stage = stage_script(program, version, sha256),
+        alias = shell_quote(alias),
+    )
+}
+
+/// Install the verified bytes without changing which executable is on PATH.
+pub(crate) fn stage_script(program: &str, version: &str, sha256: &str) -> String {
+    format!(
+        // i18n: data
         r#"program={program}
 version={version}
 sum={sum}
@@ -179,11 +191,8 @@ got=${{got%% *}}
 if [ "$got" != "$sum" ]; then echo "the copy does not match its checksum" >&2; exit {CHECKSUM_EXIT}; fi
 chmod 755 "$part"
 mv -f "$part" "$dir/$program"
-ln -sfn "$dir/$program" "$HOME/.local/bin/$program"
-ln -sfn "$dir/$program" "$HOME/.local/bin/"{alias}
 "#,
         program = shell_quote(program),
-        alias = shell_quote(alias),
         version = shell_quote(version),
         sum = shell_quote(sha256),
     )

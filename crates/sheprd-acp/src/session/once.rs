@@ -512,6 +512,11 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(lent) = &self.once else {
             return false;
         };
+        // Going back starts the chat's own agent: not for a chat whose time
+        // is up, until the person goes on with it.
+        if self.time_is_up() || self.stopping_agent() {
+            return false;
+        }
         let stopped = matches!(
             self.transcript.status,
             Status::Failed { .. } | Status::Exited { .. }

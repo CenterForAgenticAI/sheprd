@@ -22,6 +22,8 @@ pub enum Error {
     /// system the script installs on.
     #[error("the pinned herdr-core has no usable {0} build")]
     NoPinnedBuild(&'static str),
+    #[error("an existing herdr-core entry blocks installation and was left unchanged")]
+    Occupied,
     /// The pinned release could not be read.
     #[error("the pinned herdr-core release is unreadable")]
     Pinned(#[source] serde_json::Error),

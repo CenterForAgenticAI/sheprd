@@ -1,6 +1,8 @@
 //! Submitting a prompt, a personal shell command, or a sign-in answer.
 
-use crate::chat::{chats, drafts::command_line, next_steps, shortcuts::approve, view::sign_in};
+use crate::chat::{
+    chats, drafts::command_line, next_steps, resume, shortcuts::approve, view::sign_in,
+};
 use crate::window::update_here::UpdateHere as _;
 use crate::{
     SheprdWindow,
@@ -18,6 +20,56 @@ pub(in crate::chat) struct PendingCommand {
 }
 
 impl SheprdWindow {
+    /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
+    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
+        self.remember_chat_mode(pane_id, &command, cx);
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        pane.error = pane.send(command).err().map(|error| error.localize());
+        cx.notify();
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the command id so callers such as `chat switch`
+    /// can wait for the matching `Ack`.
+    pub(crate) fn chat_send_tracked(
+        &mut self,
+        pane_id: &str,
+        target: &crate::chat::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> crate::chat::Result<sheprd_chat_protocol::CommandId> {
+        if self.chats.is_foreground_target(target) {
+            self.remember_chat_mode(pane_id, &command, cx);
+        }
+        let Some(pane) = self
+            .chats
+            .at_mut(target)
+            .filter(|pane| pane.target.pane_id == pane_id)
+        else {
+            return Err(crate::chat::Error::NotAttached);
+        };
+        let result = pane.send(command);
+        pane.error = result.as_ref().err().map(|error| error.localize());
+        cx.notify();
+        result
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &crate::chat::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> crate::chat::Result<()> {
+        self.chat_send_tracked(pane_id, target, command, cx)
+            .map(|_| ())
+    }
+
     pub(super) fn settle_chat_commands(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         let mut used = Vec::new();
@@ -69,6 +121,10 @@ impl SheprdWindow {
             && let Some(input) = &pane.composer
         {
             let draft = input.read(cx).text();
+            if resume::asked(draft) && self.can_resume_chat() {
+                self.open_chat_resume(pane_id, window, cx);
+                return;
+            }
             if draft.trim().strip_prefix('/') == Some(next_steps::COMMAND) {
                 self.open_chat_suggestions(pane_id, window, cx);
                 return;

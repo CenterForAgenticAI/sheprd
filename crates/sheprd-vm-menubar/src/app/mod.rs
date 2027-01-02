@@ -14,6 +14,7 @@ pub(crate) mod live_screen;
 pub(crate) mod machine_page;
 pub(crate) mod overview_page;
 pub(crate) mod panel;
+mod recordings;
 pub(crate) mod screens;
 pub(crate) mod settings_page;
 pub(crate) mod sheets;
